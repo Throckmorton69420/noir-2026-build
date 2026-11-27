@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Fixture: docs + code</title>
+<style>
+  body { margin: 0; font: 15px/1.6 -apple-system, sans-serif; color: #24292f; background: #fff; display: grid; grid-template-columns: 240px 1fr 200px; }
+  nav.side { border-right: 1px solid #d0d7de; padding: 16px; background: #f6f8fa; min-height: 100vh; }
+  nav.side a { display: block; color: #57606a; text-decoration: none; padding: 4px 8px; border-radius: 6px; font-size: 14px; }
+  nav.side a.active { background: #ddf4ff; color: #0969da; font-weight: 600; }
+  nav.side .group { font-size: 11px; text-transform: uppercase; color: #6e7781; margin: 12px 0 4px; letter-spacing: .04em; }
+  main { padding: 24px 32px; max-width: 760px; }
+  h1 { font-size: 32px; margin: 0 0 6px; }
+  .lead { color: #57606a; font-size: 17px; }
+  code { background: #eff1f3; color: #24292f; padding: 2px 5px; border-radius: 4px; font: 13px ui-monospace, Menlo, monospace; }
+  pre { background: #f6f8fa; border: 1px solid #d0d7de; border-radius: 8px; padding: 14px; overflow: auto; font: 13px/1.5 ui-monospace, Menlo, monospace; }
+  pre code { background: transparent; padding: 0; }
+  .k { color: #cf222e; } .s { color: #0a3069; } .c { color: #6e7781; font-style: italic; } .f { color: #8250df; } .n { color: #0550ae; } .v { color: #953800; }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; }
+  th { text-align: left; background: #f6f8fa; color: #24292f; border: 1px solid #d0d7de; padding: 6px 10px; }
+  td { border: 1px solid #d0d7de; padding: 6px 10px; }
+  tr:nth-child(even) td { background: #f9fafb; }
+  .note { background: #ddf4ff; border-left: 4px solid #54aeff; color: #0a3069; padding: 10px 14px; border-radius: 6px; margin: 14px 0; }
+  .warn { background: #fff8c5; border-left: 4px solid #d4a72c; color: #4d2d00; padding: 10px 14px; border-radius: 6px; margin: 14px 0; }
+  .danger { background: #ffebe9; border-left: 4px solid #ff8182; color: #82071e; padding: 10px 14px; border-radius: 6px; margin: 14px 0; }
+  .ok { background: #dafbe1; border-left: 4px solid #4ac26b; color: #044f1e; padding: 10px 14px; border-radius: 6px; margin: 14px 0; }
+  kbd { border: 1px solid #d0d7de; border-bottom-width: 2px; border-radius: 4px; padding: 1px 5px; font: 12px ui-monospace, monospace; background: #f6f8fa; color: #24292f; }
+  .tabs { display: flex; gap: 2px; border-bottom: 1px solid #d0d7de; }
+  .tabs span { padding: 6px 12px; font-size: 13px; color: #57606a; }
+  .tabs span.on { color: #24292f; border-bottom: 2px solid #fd8c73; font-weight: 600; }
+  .toc { padding: 24px 12px; font-size: 13px; }
+  .toc a { display: block; color: #6e7781; text-decoration: none; padding: 2px 0; }
+  .toc a.cur { color: #0969da; }
+  .deprecated { color: #8c959f; text-decoration: line-through; }
+  .label { display: inline-block; font-size: 12px; font-weight: 600; border-radius: 999px; padding: 0 7px; border: 1px solid; }
+  .label.blue { color: #0969da; border-color: #54aeff; background: #ddf4ff; }
+  .label.purple { color: #8250df; border-color: #c297ff; background: #fbefff; }
+  .editor { background: #0d1117; color: #c9d1d9; border-radius: 8px; padding: 12px; font: 13px/1.5 ui-monospace, monospace; }
+  .editor .k { color: #ff7b72; } .editor .s { color: #a5d6ff; } .editor .c { color: #8b949e; }
+</style></head>
+<body>
+  <nav class="side"><div class="group">Getting started</div><a href="#">Installation</a><a href="#" class="active">Configuration</a><a href="#">CLI reference</a><div class="group">Guides</div><a href="#">Theming</a><a href="#">Plugins</a></nav>
+  <main>
+    <h1>Configuration</h1>
+    <p class="lead">Configure the runtime with a single file. All keys are optional.</p>
+    <div class="tabs"><span class="on">JavaScript</span><span>TypeScript</span><span>JSON</span></div>
+    <pre><code><span class="c">// noir.config.js — generated defaults</span>
+<span class="k">export default</span> {
+  <span class="n">theme</span>: <span class="s">"black"</span>,
+  <span class="n">antiSmear</span>: <span class="k">false</span>,
+  <span class="n">maxSlice</span>: <span class="v">2.8</span>,
+  <span class="f">onReady</span>() { <span class="k">return</span> <span class="k">true</span>; }
+};</code></pre>
+    <p>Use <code>noir --check</code> to validate. Press <kbd>⌘</kbd> + <kbd>K</kbd> to search. <span class="label blue">v3.2</span> <span class="label purple">beta</span></p>
+    <div class="note"><strong>Note:</strong> values are merged with the built-in defaults.</div>
+    <div class="warn"><strong>Warning:</strong> changing <code>maxSlice</code> above 3.2 ms may drop frames.</div>
+    <div class="danger"><strong>Danger:</strong> never commit production keys.</div>
+    <div class="ok"><strong>Tip:</strong> run the doctor command after upgrades.</div>
+    <table><tr><th>Key</th><th>Type</th><th>Default</th></tr>
+      <tr><td><code>theme</code></td><td>string</td><td>"black"</td></tr>
+      <tr><td><code>antiSmear</code></td><td>boolean</td><td>false</td></tr>
+      <tr><td><code>hdrLimit</code></td><td>boolean</td><td>true</td></tr>
+      <tr><td class="deprecated">legacyMode</td><td>string</td><td>—</td></tr></table>
+    <h3>Embedded editor (already dark)</h3>
+    <div class="editor"><span class="c"># shell</span><br><span class="k">export</span> NOIR=<span class="s">"on"</span></div>
+  </main>
+  <aside class="toc"><a href="#" class="cur">Configuration</a><a href="#">Defaults</a><a href="#">Validation</a><a href="#">Editor</a></aside>
+</body></html>

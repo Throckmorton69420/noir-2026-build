@@ -162,6 +162,23 @@ for needle, why in (
     ("releaseCoreInlineOverrides", "QR subtree Core-override release"),
 ):
     assert needle in enh_rel, f"noir-enhance release missing: {why}"
+# Legibility floor (all themes) + CSS background-image cutouts (2026-11-27 legibility round)
+for needle, why in (
+    ("function planTextContrast", "shared WCAG text floor"),
+    ("function adaptiveContrastColor", "bidirectional, alpha-aware contrast search"),
+    ("function getEffectiveBackgroundCandidates", "gradient-aware painted-background candidates"),
+    ("function coveringPositionedSibling", "positioned overlay-sibling background detection"),
+    ("var textFloorOnly", "light-theme text-only floor"),
+    ("prefers-contrast: more", "OS Increase Contrast -> WCAG AAA floor"),
+    ("function planBackgroundCutout", "CSS background-image transparent-image modes"),
+    ("function coreOriginalFromInverted", "unwrap Core's inverted background to classify the original"),
+    ('[data-noir-timg-bg-restore=\\"1\\"] { background-image: var(--noir-enh-bg-orig) !important; }', "pinned original background beneath mats"),
+    ('text[data-noir-text=\\"boost\\"], tspan[data-noir-text=\\"boost\\"] { fill:', "SVG text fill boost"),
+):
+    assert needle in enh_rel, f"noir-enhance release missing: {why}"
+assert "-webkit-text-fill-color: var(--noir-enh-fg" not in enh_rel, "boost must not pin -webkit-text-fill-color (leaks onto descendants)"
+assert "crossOrigin" not in enh_rel, "Background cutout sampler must never set crossOrigin (no CORS re-fetch)"
+assert 'data-noir-timg-bg=\\"studio-gray\\"' in prep_rel, "Stage-0 prepaint missing background-image cutout mats"
 for leak in ("__noirDevHooks", "devPassLog", "data-noir-dev-watch"):
     assert leak not in enh_rel and leak not in standalone_rel, f"Dev-only hook leaked into release: {leak}"
 assert "queueMicrotask(applyLater)" in bridge_src, "Bridge must defer closed-root sheet past root.innerHTML templates"

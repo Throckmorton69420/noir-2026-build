@@ -19,6 +19,9 @@
     "data-noir-svg-icon",
     "data-noir-timg",
     "data-noir-timg-kind",
+    "data-noir-timg-bg",
+    "data-noir-timg-bg-kind",
+    "data-noir-timg-bg-restore",
     "data-noir-timg-slot",
     "data-noir-bg-grad",
     "data-noir-grad-text",
@@ -86,6 +89,19 @@
   var LIGHT_PSEUDO_LUMINANCE = 0.55;
   var MIN_WCAG_NORMAL = 4.5;
   var MIN_WCAG_LARGE = 3.0;
+  // OS "Increase Contrast" (Safari: prefers-contrast: more) raises the floor to WCAG AAA.
+  var prefersMoreContrast = false;
+  try {
+    var pcMql = window.matchMedia ? window.matchMedia("(prefers-contrast: more)") : null;
+    prefersMoreContrast = !!(pcMql && pcMql.matches);
+    if (pcMql) {
+      var onPc = function () {
+        prefersMoreContrast = !!pcMql.matches;
+        if (active) { nodeAuditSig = new WeakMap(); fullScanNeeded = true; scheduleRepair(true); }
+      };
+      if (pcMql.addEventListener) pcMql.addEventListener("change", onPc); else if (pcMql.addListener) pcMql.addListener(onPc);
+    }
+  } catch (_) {}
   var ACHROMATIC_SAT_LIMIT = 0.22;
   var RELATIONAL_MIN_SEP = 1.25;
   var TRANSPARENT_MIN_RATIO = 0.08;
@@ -143,6 +159,9 @@
   var cssomDebounceTimer = null;
   var active = false;
   var nativeDarkFloorOnly = false;
+  // Light Noir themes (Sepia, custom light): Core owns the palette; noir-enhance runs ONLY the text-contrast
+  // floor (no surfaces, mats, overlays or image classification) so no element ends up less legible.
+  var textFloorOnly = false;
   // WebKit suspends requestAnimationFrame in iframes scrolled outside the viewport (measured: 0 callbacks
   // per 500 ms vs 31 in the top frame). A rAF-only pipeline would leave such frames unrepaired — prepaint
   // shield up, light surfaces untouched — until the user scrolls them into view, i.e. a scroll-time pop-in.
@@ -511,27 +530,43 @@
     return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
   }
 
-  function boostChromaticOklch(fg, bg, minRatio) {
+  // --- Legibility floor helpers (all themes) ---
+  function blendOver(fg, alpha, bg) {
+    var a = clamp01(alpha);
+    return { r: Math.round(fg.r * a + bg.r * (1 - a)), g: Math.round(fg.g * a + bg.g * (1 - a)), b: Math.round(fg.b * a + bg.b * (1 - a)), a: 1 };
+  }
+  // Worst-case contrast of `fg` rendered at `alpha` over every candidate background (gradient stops included).
+  function minContrastOver(fg, alpha, bgs) {
+    var worst = 99;
+    for (var i = 0; i < bgs.length; i++) {
+      var r = contrastRatio(blendOver(fg, alpha, bgs[i]), bgs[i]);
+      if (r < worst) worst = r;
+    }
+    return worst;
+  }
+  // Closest colour to `fg` (same OKLCH hue, chroma capped) whose rendering at `alpha` reaches `target` against
+  // ALL `bgs`. Searches lighter and darker; picks the smaller lightness change (theme polarity breaks ties).
+  // Falls back to white/black, whichever is more legible, when no hue-preserving colour can reach the target.
+  function adaptiveContrastColor(fg, alpha, bgs, target, preferLight) {
     var ok = rgbToOklch(fg.r, fg.g, fg.b);
-    var bgLum = relativeLuminance(bg);
-    var safeC = Math.min(ok.C, bgLum < 0.02 ? 0.21 : 0.26);
-    if (bgLum < 0.35) {
-      var lo = Math.max(ok.L, 0.50), hi = 0.96;
-      var best = oklchToRgb(hi, safeC * 0.7, ok.H, 1);
-      for (var i = 0; i < 8; i++) {
-        var mid = (lo + hi) / 2;
-        var cand = oklchToRgb(mid, safeC, ok.H, 1);
-        if (contrastRatio(cand, bg) >= minRatio) { best = cand; hi = mid; } else lo = mid;
+    var C = Math.min(ok.C, 0.2);
+    function at(L) { var c = oklchToRgb(L, C, ok.H, 1); return { c: c, s: minContrastOver(c, alpha, bgs) }; }
+    function search(toL) {
+      var end = at(toL);
+      if (end.s < target) return null;
+      var lo = ok.L, hi = toL, best = end;
+      for (var i = 0; i < 10; i++) {
+        var mid = (lo + hi) / 2, m = at(mid);
+        if (m.s >= target) { best = m; hi = mid; } else lo = mid;
       }
-      return "rgb(" + best.r + ", " + best.g + ", " + best.b + ")";
+      return { c: best.c, d: Math.abs(hi - ok.L) };
     }
-    var loD = 0.08, hiD = Math.min(ok.L, 0.45), bestD = { r: 10, g: 10, b: 10, a: 1 };
-    for (var j = 0; j < 8; j++) {
-      var midD = (loD + hiD) / 2;
-      var candD = oklchToRgb(midD, safeC * 0.85, ok.H, 1);
-      if (contrastRatio(candD, bg) >= minRatio) { bestD = candD; loD = midD; } else hiD = midD;
-    }
-    return "rgb(" + bestD.r + ", " + bestD.g + ", " + bestD.b + ")";
+    var up = search(1), down = search(0), pick = null;
+    if (up && down) pick = Math.abs(up.d - down.d) < 0.04 ? (preferLight ? up : down) : (up.d < down.d ? up : down);
+    else pick = up || down;
+    if (pick) return pick.c;
+    var w = { r: 255, g: 255, b: 255, a: 1 }, k = { r: 0, g: 0, b: 0, a: 1 };
+    return minContrastOver(w, alpha, bgs) >= minContrastOver(k, alpha, bgs) ? w : k;
   }
 
   // Classifier (E): L' = 0.68 + 0.27 * L in OKLCH for background-clip: text gradients (never shorthand `background`)
@@ -600,6 +635,8 @@
       try {
         var slots = roots[r].querySelectorAll("[data-noir-timg-slot]");
         for (var s = 0; s < slots.length; s++) staleSlots.push(slots[s]);
+        var bgCuts = roots[r].querySelectorAll("[data-noir-timg-bg-kind]");
+        for (var bc = 0; bc < bgCuts.length; bc++) writes.push({ el: bgCuts[bc], bgKind: bgCuts[bc].getAttribute("data-noir-timg-bg-kind") });
         var imgs = roots[r].querySelectorAll("[data-noir-timg-kind]");
         for (var i = 0; i < imgs.length; i++) {
           var kind = imgs[i].getAttribute("data-noir-timg-kind");
@@ -618,6 +655,7 @@
           for (var j = 0; j < writes.length; j++) {
             var w = writes[j];
             if (!w.el || !w.el.isConnected) continue;
+            if (w.bgKind !== undefined) { applyBgCutoutKind(w.el, w.bgKind || null); continue; }
             if (w.slot && w.slot.isConnected && w.val) {
               activeSlots.add(w.slot);
               if (w.slot.getAttribute("data-noir-timg-slot") !== w.val) w.slot.setAttribute("data-noir-timg-slot", w.val);
@@ -834,7 +872,16 @@
 
   function buildEnhanceCSS(isShadow, vars) {
     if (vars && vars.isLightTheme) {
-      return prefs.hdrLimit ? "@media screen { img, video, picture, canvas { dynamic-range-limit: standard !important; } }\n" : "";
+      // Light themes: Core owns the palette. Ship only the legibility floor (+ HDR limit), and — for closed
+      // shadow roots Core cannot reach — map the bridge's surface/text tags onto the light theme's poles.
+      var lsel = isShadow ? ":host " : ":root:not(#_):not(#_) ";
+      return "@media screen {\n" +
+        lsel + "[data-noir-text=\"boost\"], [data-noir-text=\"boost\"][data-noir-text=\"boost\"] { color: var(--noir-enh-fg, " + vars.text + ") !important; -webkit-text-fill-color: currentColor !important; }\n" +
+        lsel + "text[data-noir-text=\"boost\"], tspan[data-noir-text=\"boost\"] { fill: var(--noir-enh-fg, " + vars.text + ") !important; }\n" +
+        lsel + "[data-noir-text-opacity=\"1\"], [data-noir-text-opacity=\"1\"][data-noir-text-opacity=\"1\"] { opacity: 0.88 !important; }\n" +
+        (isShadow ? "[data-noir-surface=\"card\"] { background-color: " + vars.bg + " !important; }\n[data-noir-text=\"base\"] { color: " + vars.text + " !important; -webkit-text-fill-color: " + vars.text + " !important; }\n" : "") +
+        (prefs.hdrLimit ? "img, video, picture, canvas { dynamic-range-limit: standard !important; }\n" : "") +
+        "}\n";
     }
     var rootSel = isShadow ? ":host" : ":root";
     var varPrefix = "";
@@ -956,12 +1003,15 @@
       "[data-noir-skeleton=\"1\"] { background-image: linear-gradient(90deg, " + skelA + " 0%, " + skelB + " 50%, " + skelA + " 100%) !important; background-color: " + surf1 + " !important; }\n" +
       (isShadow ? rootSel + " " : ":root:not(#_):not(#_) ") + "[data-noir-text=\"base\"], [data-noir-text=\"base\"][data-noir-text=\"base\"] { color: " + vars.text + " !important; -webkit-text-fill-color: " + vars.text + " !important; }\n" +
       (isShadow ? rootSel + " " : ":root:not(#_):not(#_) ") + "[data-noir-text=\"heading\"], [data-noir-text=\"heading\"][data-noir-text=\"heading\"] { color: " + vars.headingText + " !important; -webkit-text-fill-color: " + vars.headingText + " !important; }\n" +
-      (isShadow ? rootSel + " " : ":root:not(#_):not(#_) ") + "[data-noir-text=\"ink\"], [data-noir-text=\"ink\"][data-noir-text=\"ink\"] { color: #0a0a0a !important; -webkit-text-fill-color: #0a0a0a !important; }\n" +
-      (isShadow ? rootSel + " " : ":root:not(#_):not(#_) ") + "[data-noir-text=\"boost\"], [data-noir-text=\"boost\"][data-noir-text=\"boost\"] { color: var(--noir-enh-fg, " + vars.text + ") !important; -webkit-text-fill-color: var(--noir-enh-fg, " + vars.text + ") !important; }\n" +
-      (isShadow ? rootSel + " " : ":root:not(#_):not(#_) ") + "[data-noir-text=\"boost\"][data-noir-fg=\"white\"] { color: #ffffff !important; -webkit-text-fill-color: #ffffff !important; }\n" +
-      (isShadow ? rootSel + " " : ":root:not(#_):not(#_) ") + "[data-noir-text=\"boost\"][data-noir-fg=\"hi\"] { color: #e8e8e8 !important; -webkit-text-fill-color: #e8e8e8 !important; }\n" +
-      (isShadow ? rootSel + " " : ":root:not(#_):not(#_) ") + "[data-noir-text=\"boost\"][data-noir-fg=\"mid\"] { color: #cfcfcf !important; -webkit-text-fill-color: #cfcfcf !important; }\n" +
-      (isShadow ? rootSel + " " : ":root:not(#_):not(#_) ") + "[data-noir-text=\"boost\"][data-noir-fg=\"lo\"] { color: #a8a8a8 !important; -webkit-text-fill-color: #a8a8a8 !important; }\n" +
+      // -webkit-text-fill-color: currentColor inherits as a KEYWORD, so descendants with their own colour keep
+      // painting their own colour (a fixed fill would leak the parent's boost onto e.g. inline <code> chips).
+      (isShadow ? rootSel + " " : ":root:not(#_):not(#_) ") + "[data-noir-text=\"ink\"], [data-noir-text=\"ink\"][data-noir-text=\"ink\"] { color: #0a0a0a !important; -webkit-text-fill-color: currentColor !important; }\n" +
+      (isShadow ? rootSel + " " : ":root:not(#_):not(#_) ") + "[data-noir-text=\"boost\"], [data-noir-text=\"boost\"][data-noir-text=\"boost\"] { color: var(--noir-enh-fg, " + vars.text + ") !important; -webkit-text-fill-color: currentColor !important; }\n" +
+      (isShadow ? rootSel + " " : ":root:not(#_):not(#_) ") + "text[data-noir-text=\"boost\"], tspan[data-noir-text=\"boost\"] { fill: var(--noir-enh-fg, " + vars.text + ") !important; }\n" +
+      (isShadow ? rootSel + " " : ":root:not(#_):not(#_) ") + "[data-noir-text=\"boost\"][data-noir-fg=\"white\"] { color: #ffffff !important; -webkit-text-fill-color: currentColor !important; }\n" +
+      (isShadow ? rootSel + " " : ":root:not(#_):not(#_) ") + "[data-noir-text=\"boost\"][data-noir-fg=\"hi\"] { color: #e8e8e8 !important; -webkit-text-fill-color: currentColor !important; }\n" +
+      (isShadow ? rootSel + " " : ":root:not(#_):not(#_) ") + "[data-noir-text=\"boost\"][data-noir-fg=\"mid\"] { color: #cfcfcf !important; -webkit-text-fill-color: currentColor !important; }\n" +
+      (isShadow ? rootSel + " " : ":root:not(#_):not(#_) ") + "[data-noir-text=\"boost\"][data-noir-fg=\"lo\"] { color: #a8a8a8 !important; -webkit-text-fill-color: currentColor !important; }\n" +
       (isShadow ? rootSel + " " : ":root:not(#_):not(#_) ") + "[data-noir-text-opacity=\"1\"], [data-noir-text-opacity=\"1\"][data-noir-text-opacity=\"1\"] { opacity: 0.88 !important; }\n" +
       "[data-noir-svg-icon=\"1\"] { filter: invert(1) hue-rotate(180deg) brightness(1.12) !important; }\n" +
       "[data-noir-mask-invert=\"1\"] { background-color: #e5e5e5 !important; }\n" +
@@ -984,6 +1034,14 @@
       rootSel + " [data-noir-timg=\"light-pill\"], html body img[data-noir-timg=\"light-pill\"] { background-color: #e6e8ec !important; background-image: none !important; border-radius: 10px !important; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08) !important; padding: 4px 6px !important; box-sizing: border-box !important; filter: none !important; mix-blend-mode: normal !important; }\n" +
       rootSel + " [data-noir-timg=\"white-mat\"], html body img[data-noir-timg=\"white-mat\"] { background-color: #ffffff !important; background-image: none !important; border-radius: 10px !important; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08) !important; padding: 4px 6px !important; box-sizing: border-box !important; filter: none !important; mix-blend-mode: normal !important; }\n" +
       rootSel + " [data-noir-timg=\"smart-cutout\"], " + rootSel + " [data-noir-timg=\"neutral-pad\"], html body img[data-noir-timg=\"neutral-pad\"] { background-color: #2c2f36 !important; background-image: none !important; border-radius: 10px !important; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16) !important; box-sizing: border-box !important; filter: none !important; mix-blend-mode: normal !important; }\n" +
+      // CSS background-image cutouts: the mat is the element's OWN background-color, painted beneath its image
+      (isShadow ? rootSel + " " : "html body ") + "[data-noir-timg-bg-restore=\"1\"] { background-image: var(--noir-enh-bg-orig) !important; }\n" +
+      (isShadow ? rootSel + " " : "html body ") + "[data-noir-timg-bg=\"studio-gray\"] { background-color: #d8dce2 !important; border-radius: 10px !important; }\n" +
+      (isShadow ? rootSel + " " : "html body ") + "[data-noir-timg-bg=\"light-pill\"] { background-color: #e6e8ec !important; border-radius: 10px !important; }\n" +
+      (isShadow ? rootSel + " " : "html body ") + "[data-noir-timg-bg=\"white-mat\"] { background-color: #ffffff !important; border-radius: 10px !important; }\n" +
+      (isShadow ? rootSel + " " : "html body ") + "[data-noir-timg-bg=\"neutral-pad\"], " + (isShadow ? rootSel + " " : "html body ") + "[data-noir-timg-bg=\"smart-cutout\"] { background-color: #2c2f36 !important; border-radius: 10px !important; }\n" +
+      (isShadow ? rootSel + " " : "html body ") + "[data-noir-timg-bg=\"smart-invert\"] { filter: invert(1) hue-rotate(180deg) brightness(1.12) !important; }\n" +
+      (isShadow ? rootSel + " " : "html body ") + "[data-noir-timg-bg=\"halo\"], " + (isShadow ? rootSel + " " : "html body ") + "[data-noir-timg-bg=\"smart-halo\"] { filter: drop-shadow(0 0 0.65px rgba(255, 255, 255, 0.92)) !important; }\n" +
       "[data-noir-qr=\"1\"] { background-color: #ffffff !important; padding: 8px !important; border: 2px solid #ffffff !important; border-radius: 6px !important; filter: none !important; box-sizing: content-box !important; }\n" +
       rootSel + " canvas[data-noir-canvas-adapt=\"1\"], canvas[data-noir-canvas-adapt=\"1\"] { filter: invert(0.92) hue-rotate(180deg) brightness(0.94) contrast(1.06) !important; }\n" +
       "input[type=\"checkbox\"]:not(:checked), input[type=\"radio\"]:not(:checked) { background-color: var(--noir-enh-control-fill) !important; border: 1.5px solid var(--noir-enh-control-border) !important; outline: 1px solid var(--noir-enh-control-border); outline-offset: -1px; }\n" +
@@ -1266,6 +1324,90 @@
     }
     return found;
   }
+  // Painted background candidates beneath `el`: solid layers composited, gradient layers expanded per stop.
+  // A preceding absolutely/fixed-positioned sibling with an opaque fill that covers the text's first line
+  // box paints BENEATH it (progress-bar fills, image-overlay scrims, badge plates). Ancestors can't see it.
+  var RASTER_TAGS = { img: 1, video: 1, canvas: 1, picture: 1, iframe: 1, embed: 1, object: 1 };
+  var UNKNOWN_BG = { unknown: true };
+  // Returns the sibling's colour, UNKNOWN_BG when a raster (media element / url() background) covers the
+  // point, or null. Ancestors can't see either.
+  function coveringPositionedSibling(node, px, py, win, ctx) {
+    var n = 0;
+    for (var s = node.previousElementSibling; s && n < 8; s = s.previousElementSibling, n++) {
+      var scs = getPassCS(s, win, ctx);
+      if (!scs || (scs.position !== "absolute" && scs.position !== "fixed") || scs.display === "none" || scs.visibility === "hidden") continue;
+      var stag = s.tagName ? s.tagName.toLowerCase() : "";
+      var isRaster = !!RASTER_TAGS[stag] || String(scs.backgroundImage || "").indexOf("url(") !== -1;
+      var sc = parseColor(scs.backgroundColor);
+      if (!isRaster && (!sc || sc.a < 0.72)) continue;
+      var r = s.getBoundingClientRect();
+      if (r && px >= r.left && px <= r.right && py >= r.top && py <= r.bottom) return isRaster ? UNKNOWN_BG : sc;
+    }
+    return null;
+  }
+
+  // Does this url() background plausibly sit under the element's text? Covering/percent sizes, tiles, or an
+  // auto-sized image on a large block do; a small explicitly-sized no-repeat icon beside a label does not.
+  function rasterCoversText(node, cs) {
+    var size = String(cs.backgroundSize || "auto").toLowerCase();
+    var rep = String(cs.backgroundRepeat || "repeat").toLowerCase();
+    if (size.indexOf("cover") !== -1 || size.indexOf("contain") !== -1 || size.indexOf("%") !== -1) return true;
+    if (rep.indexOf("no-repeat") === -1) return true;
+    if (size.indexOf("auto") !== -1) { var h = node.getBoundingClientRect ? node.getBoundingClientRect().height : 0; return h >= 96; }
+    return false;
+  }
+
+  function getEffectiveBackgroundCandidates(el, win, fallbackBg, ctx) {
+    if (ctx && ctx.effBgC && ctx.effBgC.has(el)) return ctx.effBgC.get(el);
+    var cur = el, depth = 0, layers = [], base = fallbackBg;
+    var px = null, py = null;
+    try {
+      var crs = el.getClientRects ? el.getClientRects() : null;
+      var fr = crs && crs.length ? crs[0] : (el.getBoundingClientRect ? el.getBoundingClientRect() : null);
+      if (fr && fr.width > 0) { px = fr.left + Math.min(fr.width / 2, 12); py = fr.top + fr.height / 2; }
+    } catch (_) {}
+    while (cur && cur.nodeType === 1 && depth < 12) {
+      var cs = getPassCS(cur, win, ctx);
+      // Own background first; only a transparent node can show a covering positioned sibling beneath it.
+      var ownBg = cs ? parseColor(cs.backgroundColor) : null;
+      if (px !== null && depth <= 3 && !(ownBg && ownBg.a >= 0.72) && cur.previousElementSibling) {
+        var sib = coveringPositionedSibling(cur, px, py, win, ctx);
+        if (sib === UNKNOWN_BG) { if (ctx) { if (!ctx.effBgC) ctx.effBgC = new WeakMap(); ctx.effBgC.set(el, null); } return null; }
+        if (sib) { base = sib.a >= 0.99 ? sib : blendOver(sib, sib.a, fallbackBg); break; }
+      }
+      // Raster background directly beneath the text (before any opaque colour): the painted colour is unknowable
+      // without pixel access we deliberately don't take — never "fix" text against a guessed background.
+      if (cs && String(cs.backgroundImage || "").indexOf("url(") !== -1 && !cur.hasAttribute("data-noir-timg-bg") && rasterCoversText(cur, cs)) {
+        if (ctx) { if (!ctx.effBgC) ctx.effBgC = new WeakMap(); ctx.effBgC.set(el, null); }
+        return null;
+      }
+      if (cs) {
+        var bi = cs.backgroundImage;
+        if (bi && bi !== "none" && bi.indexOf("gradient(") !== -1 && bi.indexOf("url(") === -1) {
+          var stops = extractGradientColors(bi);
+          if (stops && stops.length) layers.push({ stops: stops.slice(0, 6) });
+        }
+        var c = parseColor(cs.backgroundColor);
+        if (c && c.a >= 0.72) { base = c.a >= 0.99 ? c : blendOver(c, c.a, fallbackBg); break; }
+        if (c && c.a > 0.02) layers.push({ color: c });
+      }
+      cur = cur.parentElement || (cur.getRootNode && cur.getRootNode().host) || null;
+      depth++;
+    }
+    var cands = [base];
+    for (var i = layers.length - 1; i >= 0; i--) {
+      var L = layers[i];
+      if (L.color) cands = cands.map(function (b) { return blendOver(L.color, L.color.a, b); });
+      else {
+        var next = [];
+        for (var si = 0; si < L.stops.length; si++) for (var ci = 0; ci < cands.length; ci++) next.push(blendOver(L.stops[si], L.stops[si].a === undefined ? 1 : L.stops[si].a, cands[ci]));
+        cands = next.slice(0, 12);
+      }
+    }
+    if (ctx) { if (!ctx.effBgC) ctx.effBgC = new WeakMap(); ctx.effBgC.set(el, cands); }
+    return cands;
+  }
+
   function hasDirectText(el) {
     for (var n = el.firstChild; n; n = n.nextSibling) {
       if (n.nodeType === 3 && n.nodeValue && n.nodeValue.trim().length > 0) return true;
@@ -1557,7 +1699,7 @@
   }
 
   function enqueueImageJob(img, win, themeVars, fromPreview) {
-    if (!img || !img.isConnected || img.tagName !== "IMG") return;
+    if (textFloorOnly || !img || !img.isConnected || img.tagName !== "IMG") return;
     if (queuedImages.has(img)) return;
     queuedImages.add(img);
     imageQueue.push({ img: img, win: win, themeVars: themeVars, fromPreview: !!fromPreview });
@@ -1565,7 +1707,7 @@
   }
 
   function applyImgClassification(img, kind, immediate) {
-    if (!img || !img.isConnected) return;
+    if (textFloorOnly || !img || !img.isConnected) return;
     if (!kind || kind === "opaque") return;
     var mode = getActiveTransparentMode();
     var attr = resolveTimgAttr(mode, kind);
@@ -1973,6 +2115,225 @@
     return lastThemeKey + "|" + clsStr + "|" + (el.getAttribute("style") || "") + imgSrcSig + stateSig;
   }
 
+  // --- CSS background-image cutouts: the 7 transparent-image modes for `background-image` products ---
+  // Core inverts any non-saturated, non-white background image (photo-negativing dark product shots). Its
+  // inverted value is an SVG data URL that EMBEDS the original as a data URL, so we can classify the original
+  // locally (same 64x32 sampler as <img>; data:/same-origin only — never a CORS re-fetch; cross-origin plain
+  // URLs fall back to a structural heuristic) and either keep Core's inversion (smart -> mono-dark logos) or
+  // restore the original under the user's mode (mat painted BENEATH the image / halo / original).
+  var BG_CUTOUT_MIN_PX = 80;
+  var BG_MAX_URLS = 64;
+  var bgKindByUrl = new Map();      // url -> kind string | null (not a cutout / unknown)
+  var bgWaiters = new Map();        // url -> [elements] while the image decodes
+  var bgOrigByEl = new WeakMap();   // element -> original image URL we pin (see applyBgCutoutKind)
+  var bgSampledUrls = new Set();    // URLs whose pixels we classified ourselves
+  function firstBackgroundUrl(bgImg) {
+    if (!bgImg || bgImg.indexOf("url(") === -1) return null;
+    if (bgImg.indexOf("gradient(") !== -1 || bgImg.split("url(").length > 2) return null; // layered backgrounds: not a plain cutout
+    var m = /url\(\s*(["']?)(.*?)\1\s*\)/i.exec(bgImg);
+    return m ? m[2] : null;
+  }
+  var coreOrigCache = new Map();
+  // Original image URL embedded in Core's inverted background (null when `url` is not Core's inversion).
+  function coreOriginalFromInverted(url) {
+    if (url.indexOf("data:image/svg+xml;base64,") !== 0 || url.length > 6000000) return null;
+    if (coreOrigCache.has(url)) return coreOrigCache.get(url);
+    var orig = null;
+    try {
+      var head = atob(url.slice(26, 26 + 1600));
+      if (head.indexOf("noir-inverted-image-filter") !== -1) {
+        var m = /xlink:href="([^"]+)"/.exec(atob(url.slice(26)));
+        orig = m ? m[1] : null;
+      }
+    } catch (_) { orig = null; }
+    if (coreOrigCache.size < BG_MAX_URLS) coreOrigCache.set(url, orig);
+    return orig;
+  }
+  function isCoreInvertedBackground(url) {
+    if (url.indexOf("data:image/svg+xml;base64,") !== 0) return false;
+    try { return atob(url.slice(26, 26 + 1600)).indexOf("noir-inverted-image-filter") !== -1; } catch (_) { return false; }
+  }
+  function isSameOriginOrDataUrl(url) {
+    if (/^data:image\//i.test(url)) return true;
+    try { return new URL(url, location.href).origin === location.origin; } catch (_) { return false; }
+  }
+  function looksAlphaCapable(url) {
+    return /^data:image\/(png|webp|gif|avif|svg)/i.test(url) || /\.(png|webp|gif|avif|svg)(?:[?#]|$)/i.test(url);
+  }
+  // Apply the active mode to a classified background. `bgOrigByEl` holds the ORIGINAL image URL once we own the
+  // element (pixel-sampled, or a structurally identified product): it is pinned with !important so Core's
+  // asynchronous inversion can never land on top of our treatment (no double inversion, no photo negatives).
+  function applyBgCutoutKind(el, kind) {
+    var attr = kind ? resolveTimgAttr(getActiveTransparentMode(), kind) : null;
+    var pin = bgOrigByEl.get(el) || null;
+    if (pin && el.style) {
+      var v = 'url("' + pin.replace(/"/g, "%22") + '")';
+      if ((el.style.getPropertyValue ? el.style.getPropertyValue("--noir-enh-bg-orig") : "") !== v) el.style.setProperty("--noir-enh-bg-orig", v);
+      if (el.getAttribute("data-noir-timg-bg-restore") !== "1") el.setAttribute("data-noir-timg-bg-restore", "1");
+    }
+    if (attr) {
+      if (el.getAttribute("data-noir-timg-bg") !== attr) el.setAttribute("data-noir-timg-bg", attr);
+    } else if (el.hasAttribute("data-noir-timg-bg")) el.removeAttribute("data-noir-timg-bg");
+    if (kind) { if (el.getAttribute("data-noir-timg-bg-kind") !== kind) el.setAttribute("data-noir-timg-bg-kind", kind); }
+    else if (el.hasAttribute("data-noir-timg-bg-kind")) el.removeAttribute("data-noir-timg-bg-kind");
+  }
+  function flushBgWaiters(url, kind) {
+    var els = bgWaiters.get(url) || [];
+    bgWaiters.delete(url);
+    nextFrame(function () {
+      if (!active || textFloorOnly) return;
+      var prev = isFlushingWrites; isFlushingWrites = true;
+      var touchedMat = false;
+      try {
+        for (var i = 0; i < els.length; i++) {
+          if (!els[i].isConnected) continue;
+          applyBgCutoutKind(els[i], kind);
+          if (els[i].hasAttribute("data-noir-timg-bg")) touchedMat = true;
+        }
+      } finally { isFlushingWrites = prev; }
+      if (touchedMat) scheduleLightMatOverlaySync(document, window);
+    });
+  }
+  // Returns true when `el` is a background-image cutout candidate (handled here; skip surface classifiers).
+  function planBackgroundCutout(el, tag, cs, win, writeQueue, passCtx) {
+    if (textFloorOnly || nativeDarkFloorOnly) return false;
+    var shown = firstBackgroundUrl(cs.backgroundImage);
+    if (!shown) return false;
+    var url = shown;
+    if (el.hasAttribute("data-noir-timg-bg-restore") && bgOrigByEl.get(el)) {
+      url = bgOrigByEl.get(el);                     // our pinned original is what's showing
+    } else if (isCoreInvertedBackground(shown)) {
+      var orig = coreOriginalFromInverted(shown);
+      if (!orig) return false;                      // Core inversion we cannot unwrap: leave Core's result
+      url = orig;
+    }
+    if (String(cs.backgroundRepeat || "").indexOf("no-repeat") === -1) return false; // tiled textures/patterns
+    var r = el.getBoundingClientRect();
+    var vw = win.innerWidth || 1024, vh = win.innerHeight || 768;
+    if (r.width < BG_CUTOUT_MIN_PX || r.height < BG_CUTOUT_MIN_PX || r.width * r.height > vw * vh * 0.6) return false;
+    if (hasDirectText(el) || (el.textContent && el.textContent.trim().length > 0)) return false;          // text cards / heroes
+    var inProduct = !!(el.closest && el.closest(PRODUCT_CONTAINER_SELECTOR)) || el.getAttribute("role") === "img";
+    if (bgKindByUrl.has(url)) {
+      var knownKind = bgKindByUrl.get(url);
+      if (bgSampledUrls.has(url) || knownKind) bgOrigByEl.set(el, url);
+      writeQueue.push({ el: el, bgCutoutKind: knownKind });   // idempotent write
+      return true;
+    }
+    if (!isSameOriginOrDataUrl(url)) {
+      var structural = (inProduct && looksAlphaCapable(url)) ? "product-cutout" : null;
+      bgKindByUrl.set(url, structural);
+      if (structural) bgOrigByEl.set(el, url);
+      writeQueue.push({ el: el, bgCutoutKind: structural });
+      return true;
+    }
+    if (bgWaiters.has(url)) { bgWaiters.get(url).push(el); return true; }
+    if (bgKindByUrl.size + bgWaiters.size >= BG_MAX_URLS || typeof Image === "undefined") return false;
+    bgWaiters.set(url, [el]);
+    var probe = new Image();
+    probe.decoding = "async";
+    var w = r.width, h = r.height;
+    probe.onload = function () {
+      var kind = null;
+      try {
+        var k = sampleDrawable(probe, document, false, w, h, inProduct);
+        kind = (k && k !== "opaque") ? k : null;
+      } catch (_) { kind = null; }
+      probe.onload = probe.onerror = null;
+      bgKindByUrl.set(url, kind);
+      bgSampledUrls.add(url);
+      (bgWaiters.get(url) || []).forEach(function (wel) { bgOrigByEl.set(wel, url); });
+      flushBgWaiters(url, kind);
+    };
+    probe.onerror = function () { probe.onload = probe.onerror = null; bgKindByUrl.set(url, null); flushBgWaiters(url, null); };
+    probe.src = url;
+    return true;
+  }
+
+  // --- Legibility floor: Noir must never leave text less legible than the page itself ---
+  // Every theme (Black, Dark, Gray, custom; light themes via textFloorOnly). The contrast is measured for the
+  // colour as it will actually RENDER: element/ancestor opacity, translucent layers and every gradient stop of
+  // the painted background. Black theme keeps its tuned achromatic ramp only when it provably meets target.
+  var INK_RGB = { r: 10, g: 10, b: 10, a: 1 };
+  var RAMP_RGB = { white: { r: 255, g: 255, b: 255, a: 1 }, hi: { r: 232, g: 232, b: 232, a: 1 }, mid: { r: 207, g: 207, b: 207, a: 1 }, lo: { r: 168, g: 168, b: 168, a: 1 } };
+  function planTextContrast(el, tag, cs, win, themeVars, plannedSurfaceBg, attrs, removeAttrs, props, writeQueue, passCtx) {
+    if (el.getAttribute("data-noir-on-light-mat") === "1" || (el.closest && el.closest('[data-noir-on-light-mat="1"]'))) return false;
+    if (!(hasDirectText(el) || tag === "input" || tag === "textarea" || tag === "select" || tag === "button" || tag === "a")) return false;
+    // SVG <text>/<tspan> paint with `fill`, not `color`
+    var isSvgText = el.namespaceURI === "http://www.w3.org/2000/svg" && (tag === "text" || tag === "tspan" || tag === "textpath");
+    var fg = isSvgText ? parseColor(cs.fill) : (parseColor(cs.webkitTextFillColor || cs.color) || parseColor(cs.color));
+    var elOp = cs.opacity !== undefined && cs.opacity !== "" ? parseFloat(cs.opacity) : 1;
+    if (isNaN(elOp)) elOp = 1;
+    var compOp = elOp;
+    var lowOpTarget = (elOp >= 0.18 && elOp < 0.72) ? el : null;
+    var lowOpValue = lowOpTarget ? elOp : 1;
+    var lowOpTrans = lowOpTarget ? String(cs.transitionProperty || "").toLowerCase() : "";
+    var lowOpAnim = lowOpTarget ? String(cs.animationName || "").toLowerCase() : "";
+    var opCur = el.parentElement;
+    for (var opD = 0; opCur && opCur.nodeType === 1 && opD < 8; opD++) {
+      var opTag = opCur.tagName ? opCur.tagName.toLowerCase() : "";
+      if (opTag === "body" || opTag === "html") break;
+      var opCs = getPassCS(opCur, win, passCtx);
+      if (opCs && opCs.opacity !== undefined && opCs.opacity !== "") {
+        var aOp = parseFloat(opCs.opacity);
+        if (!isNaN(aOp) && aOp < 0.99) {
+          compOp *= aOp;
+          if (!lowOpTarget && aOp >= 0.18 && aOp < 0.72) {
+            lowOpTarget = opCur; lowOpValue = aOp;
+            lowOpTrans = String(opCs.transitionProperty || "").toLowerCase();
+            lowOpAnim = String(opCs.animationName || "").toLowerCase();
+          }
+        }
+      }
+      opCur = opCur.parentElement;
+    }
+    if (!fg || fg.a < 0.08 || compOp < 0.05) return false;
+    var bgs = (plannedSurfaceBg && plannedSurfaceBg.a >= 0.72) ? [plannedSurfaceBg] : getEffectiveBackgroundCandidates(el, win, themeVars.bgRgb, passCtx);
+    if (!bgs || !bgs.length) return false;           // text over raster content: leave it exactly as rendered
+    var effBg = bgs[0];
+    var effAlpha = clamp01(fg.a * compOp);
+    var fontSize = parseFloat(cs.fontSize) || 16;
+    var fontWeight = parseInt(cs.fontWeight, 10) || 400;
+    var isLargeText = fontSize >= 24 || (fontSize >= 18.66 && fontWeight >= 700);
+    var minRatio = prefersMoreContrast ? (isLargeText ? 4.5 : 7.0) : (isLargeText ? MIN_WCAG_LARGE : MIN_WCAG_NORMAL);
+    var ratio = minContrastOver(fg, effAlpha, bgs);
+    var compFg = blendOver(fg, effAlpha, effBg);
+    var effBgLum = relativeLuminance(effBg);
+    var fgLum = relativeLuminance(compFg);
+    var hsl = rgbToHsl(compFg.r, compFg.g, compFg.b);
+    var isMuddyMidGrayOnBlack = !themeVars.isLightTheme && effBgLum < 0.08 && hsl.s < ACHROMATIC_SAT_LIMIT && fgLum < 0.22;
+    if (ratio >= minRatio && !isMuddyMidGrayOnBlack) return false;
+
+    var isLowOpDisabled = !!(lowOpTarget && (lowOpTarget.disabled || (lowOpTarget.getAttribute && lowOpTarget.getAttribute("aria-disabled") === "true") || (lowOpTarget.closest && lowOpTarget.closest('[disabled], [aria-disabled="true"], [inert]'))));
+    var liftOpacity = !!(lowOpTarget && !isLowOpDisabled && lowOpTrans.indexOf("opacity") === -1 && (!lowOpAnim || lowOpAnim === "none"));
+    // Explicit colours are opaque; only (possibly lifted to 0.88) element opacity still fades them.
+    var renderAlpha = liftOpacity ? clamp01(compOp / Math.max(lowOpValue, 0.01) * 0.88) : compOp;
+    var target = minRatio + 0.15;
+
+    if (!themeVars.isLightTheme && effBgLum >= 0.35 && minContrastOver(INK_RGB, renderAlpha, bgs) >= target) {
+      attrs["data-noir-text"] = "ink";
+      removeAttrs.push("data-noir-fg");
+    } else {
+      attrs["data-noir-text"] = "boost";
+      var ramp = null;
+      if (themeVars.isTrueBlack && hsl.s < ACHROMATIC_SAT_LIMIT && effBgLum < 0.35) {
+        ramp = /^h[1-6]$/.test(tag) ? "white" : (fgLum < 0.04 ? "hi" : (fgLum < 0.11 ? "mid" : "lo"));
+        if (minContrastOver(RAMP_RGB[ramp], renderAlpha, bgs) < target) ramp = null;
+      }
+      if (ramp) {
+        attrs["data-noir-fg"] = ramp;
+      } else {
+        var adj = adaptiveContrastColor(fg, renderAlpha, bgs, target, !themeVars.isLightTheme);
+        props["--noir-enh-fg"] = "rgb(" + adj.r + ", " + adj.g + ", " + adj.b + ")";
+        removeAttrs.push("data-noir-fg");
+      }
+    }
+    if (liftOpacity) {
+      if (lowOpTarget === el) attrs["data-noir-text-opacity"] = "1";
+      else writeQueue.push({ el: lowOpTarget, attrs: { "data-noir-text-opacity": "1" } });
+    }
+    return true;
+  }
+
   function readElementPlan(el, win, themeVars, vw, vh, writeQueue, passCtx) {
     if (!el || el.nodeType !== 1) return false;
     var tag = el.tagName ? el.tagName.toLowerCase() : "";
@@ -1996,6 +2357,17 @@
           writeQueue.push({ el: el, attrs: { "data-noir-surface": "base" } });
         }
       }
+      return true;
+    }
+
+    // Light Noir theme: text-contrast floor only (Core owns surfaces; no mats/overlays/image work)
+    if (textFloorOnly) {
+      if (tag === "iframe" || tag === "img" || tag === "svg" || tag === "video" || tag === "canvas" || tag === "picture") return false;
+      if (isInsideProtectedZone(el, passCtx)) return false;
+      var lcs = getPassCS(el, win, passCtx);
+      if (!lcs || lcs.display === "none" || lcs.visibility === "hidden") { nodeAuditSig.delete(el); return false; }
+      var la = {}, lr = [], lp = {};
+      if (planTextContrast(el, tag, lcs, win, themeVars, null, la, lr, lp, writeQueue, passCtx)) writeQueue.push({ el: el, attrs: la, removeAttrs: lr, props: lp });
       return true;
     }
 
@@ -2143,6 +2515,8 @@
       if (hasWrite || removeAttrs.length) writeQueue.push({ el: el, attrs: attrs, removeAttrs: removeAttrs, props: props });
       return true;
     }
+
+    if (planBackgroundCutout(el, tag, cs, win, writeQueue, passCtx)) return true;
 
     var bg = parseColor(cs.backgroundColor);
     var bgLum = bg ? relativeLuminance(bg) : 0;
@@ -2355,70 +2729,8 @@
       } catch (_) {}
     }
 
-    // WCAG 2.1 AA Text Contrast & Dark/Mid-Gray Ramp (with alpha + opacity compositing; skips elements managed by Light-Mat Overlay pass)
-    if (!(el.getAttribute("data-noir-on-light-mat") === "1" || (el.closest && el.closest('[data-noir-on-light-mat="1"]'))) && (hasDirectText(el) || tag === "input" || tag === "textarea" || tag === "select" || tag === "button" || tag === "a")) {
-      var fg = parseColor(cs.webkitTextFillColor || cs.color) || parseColor(cs.color);
-      var elOp = cs.opacity !== undefined && cs.opacity !== "" ? parseFloat(cs.opacity) : 1;
-      if (isNaN(elOp)) elOp = 1;
-      var compOp = elOp;
-      var lowOpTarget = (elOp >= 0.18 && elOp < 0.72) ? el : null;
-      var lowOpTrans = lowOpTarget ? String(cs.transitionProperty || "").toLowerCase() : "";
-      var lowOpAnim = lowOpTarget ? String(cs.animationName || "").toLowerCase() : "";
-      var opCur = el.parentElement;
-      for (var opD = 0; opCur && opCur.nodeType === 1 && opD < 8; opD++) {
-        var opTag = opCur.tagName ? opCur.tagName.toLowerCase() : "";
-        if (opTag === "body" || opTag === "html") break;
-        var opCs = getPassCS(opCur, win, passCtx);
-        if (opCs && opCs.opacity !== undefined && opCs.opacity !== "") {
-          var aOp = parseFloat(opCs.opacity);
-          if (!isNaN(aOp) && aOp < 0.99) {
-            compOp *= aOp;
-            if (!lowOpTarget && aOp >= 0.18 && aOp < 0.72) {
-              lowOpTarget = opCur;
-              lowOpTrans = String(opCs.transitionProperty || "").toLowerCase();
-              lowOpAnim = String(opCs.animationName || "").toLowerCase();
-            }
-          }
-        }
-        opCur = opCur.parentElement;
-      }
-      if (fg && fg.a >= 0.08 && compOp >= 0.05) {
-        var effBg = (plannedSurfaceBg && plannedSurfaceBg.a >= 0.72) ? plannedSurfaceBg : getEffectiveBackground(el, win, themeVars.bgRgb, passCtx);
-        var effAlpha = clamp01(fg.a * compOp);
-        var compFg = effAlpha < 0.99 ? {
-          r: Math.round(fg.r * effAlpha + effBg.r * (1 - effAlpha)),
-          g: Math.round(fg.g * effAlpha + effBg.g * (1 - effAlpha)),
-          b: Math.round(fg.b * effAlpha + effBg.b * (1 - effAlpha)),
-          a: 1
-        } : fg;
-        var fontSize = parseFloat(cs.fontSize) || 16;
-        var fontWeight = parseInt(cs.fontWeight, 10) || 400;
-        var minRatio = (fontSize >= 24 || (fontSize >= 18.66 && fontWeight >= 700)) ? MIN_WCAG_LARGE : MIN_WCAG_NORMAL;
-        var ratio = contrastRatio(compFg, effBg);
-        var effBgLum = relativeLuminance(effBg);
-        var fgLum = relativeLuminance(compFg);
-        var hsl = rgbToHsl(compFg.r, compFg.g, compFg.b);
-        var isMuddyMidGrayOnBlack = effBgLum < 0.08 && hsl.s < ACHROMATIC_SAT_LIMIT && fgLum < 0.22;
-        if (ratio < minRatio || isMuddyMidGrayOnBlack) {
-          if (effBgLum >= 0.35) {
-            attrs["data-noir-text"] = "ink"; hasWrite = true;
-          } else {
-            attrs["data-noir-text"] = "boost"; hasWrite = true;
-            if (hsl.s < ACHROMATIC_SAT_LIMIT) {
-              attrs["data-noir-fg"] = /^h[1-6]$/.test(tag) ? "white" : (fgLum < 0.04 ? "hi" : (fgLum < 0.11 ? "mid" : "lo"));
-            } else {
-              props["--noir-enh-fg"] = boostChromaticOklch(compFg, effBg, minRatio + 0.15);
-              removeAttrs.push("data-noir-fg");
-            }
-            var isLowOpDisabled = !!(lowOpTarget && (lowOpTarget.disabled || (lowOpTarget.getAttribute && lowOpTarget.getAttribute("aria-disabled") === "true") || (lowOpTarget.closest && lowOpTarget.closest('[disabled], [aria-disabled="true"], [inert]'))));
-            if (lowOpTarget && !isLowOpDisabled && lowOpTrans.indexOf("opacity") === -1 && (!lowOpAnim || lowOpAnim === "none")) {
-              if (lowOpTarget === el) attrs["data-noir-text-opacity"] = "1";
-              else writeQueue.push({ el: lowOpTarget, attrs: { "data-noir-text-opacity": "1" } });
-            }
-          }
-        }
-      }
-    }
+    // WCAG 2.1 AA text floor (alpha-, opacity- and gradient-aware; skips Light-Mat Overlay-managed nodes)
+    if (planTextContrast(el, tag, cs, win, themeVars, plannedSurfaceBg, attrs, removeAttrs, props, writeQueue, passCtx)) hasWrite = true;
 
     if (hasWrite || removeAttrs.length) {
       writeQueue.push({ el: el, attrs: attrs, removeAttrs: removeAttrs, props: props });
@@ -2453,6 +2765,8 @@
     if (!writeQueue.length) return;
     if (passId && passId !== activePassId) { if (active) requeueSupersededWrites(writeQueue); return; }
     isFlushingWrites = true;
+    var textRecheck = false;
+    var bgMatTouched = false;
     /*__NOIR_DEV_FORENSICS_START__*/
     devPerfStats.writesFlushed += writeQueue.length;
     /*__NOIR_DEV_FORENSICS_END__*/
@@ -2490,6 +2804,16 @@
           nodeAuditSig.set(el, computeNodeAuditSig(el, elTag, cStr));
         }
         if (item.releaseCoreInline) releaseCoreInlineOverrides(el);
+        if (item.bgCutoutKind !== undefined) {
+          try { applyBgCutoutKind(el, item.bgCutoutKind); if (el.hasAttribute("data-noir-timg-bg")) bgMatTouched = true; } catch (_) {}
+        }
+        if (item.attrs && item.attrs["data-noir-text"] && el.querySelectorAll) {
+          // Descendants inherit the new colour but were read before it landed: invalidate and re-check them.
+          var tkids = el.querySelectorAll("*");
+          for (var tk = 0, tq = 0; tk < tkids.length && tq < 40; tk++) {
+            if (hasDirectText(tkids[tk])) { nodeAuditSig.delete(tkids[tk]); dirtyAttrNodes.add(tkids[tk]); tq++; textRecheck = true; }
+          }
+        }
         if (item.syncSwatchCohort) { scheduleSwatchCohortSync(el, item.syncSwatchCohort); }
         if (item.frameDoc && item.frameWin) {
           var fs = item.frameDoc.documentElement && item.frameDoc.documentElement.style;
@@ -2506,8 +2830,9 @@
         var wa = writeQueue[m].attrs;
         if (wa && (wa["data-noir-timg"] || wa["data-noir-timg-slot"])) { touchedMat = true; break; }
       }
-      if (touchedMat) scheduleLightMatOverlaySync(document, window);
+      if (touchedMat || bgMatTouched) scheduleLightMatOverlaySync(document, window);
     } finally { isFlushingWrites = false; }
+    if (textRecheck && active) scheduleRepair(false);
   }
 
   var hasActiveLightMats = false;
@@ -2621,7 +2946,7 @@
 
   function syncLightMatOverlays(root, win) {
     if (!root || !root.querySelectorAll || !win) return;
-    var LIGHT_MAT_SEL = '[data-noir-timg-slot="studio-gray"], [data-noir-timg-slot="light-pill"], [data-noir-timg-slot="white-mat"], img[data-noir-timg="studio-gray"], img[data-noir-timg="light-pill"], img[data-noir-timg="white-mat"]';
+    var LIGHT_MAT_SEL = '[data-noir-timg-slot="studio-gray"], [data-noir-timg-slot="light-pill"], [data-noir-timg-slot="white-mat"], img[data-noir-timg="studio-gray"], img[data-noir-timg="light-pill"], img[data-noir-timg="white-mat"], [data-noir-timg-bg="studio-gray"], [data-noir-timg-bg="light-pill"], [data-noir-timg-bg="white-mat"]';
     var keepOverlays = new Set();
     var keepDarkBtns = new Set();
     var ovCache = { cs: new WeakMap(), rect: new WeakMap(), clipped: new WeakMap() };
@@ -2880,7 +3205,8 @@
     'header, nav, aside, footer, main, pre, table, h1, h2, h3, ' +
     '[style*="background"], [style*="color"], [style*="gradient"], [class*="modal" i], ' +
     '[class*="drawer" i], [class*="overlay" i], [class*="popover" i], [class*="menu" i], [class*="callout" i], ' +
-    '[class*="skeleton" i], [class*="pill" i], [class*="chip" i], [class*="filter" i], [class*="sort" i], [class*="swatch" i]';
+    '[class*="skeleton" i], [class*="pill" i], [class*="chip" i], [class*="filter" i], [class*="sort" i], [class*="swatch" i], ' +
+    '[role="img"], [class*="image" i], [class*="thumb" i], [class*="photo" i], [class*="media" i]';
 
   function repairRoot(root, win, themeVars, isShadow, targetSubtrees, targetAttrs, passId) {
     ensureStyleInRoot(root, isShadow, themeVars);
@@ -3033,6 +3359,7 @@
           el.style.removeProperty("--noir-enh-fade-before");
           el.style.removeProperty("--noir-enh-fade-after");
           el.style.removeProperty("--noir-enh-grad-text");
+          el.style.removeProperty("--noir-enh-bg-orig");
         }
       }
     } catch (_) {}
@@ -3043,6 +3370,7 @@
     activePassId++;
     cancelScheduledPassRafs();
     nativeDarkFloorOnly = false;
+    textFloorOnly = false;
     if (repairTimer) { clearTimeout(repairTimer); repairTimer = null; }
     if (idleDivSweepTimer) { clearTimeout(idleDivSweepTimer); idleDivSweepTimer = null; }
     repairTimerIsFast = false;
@@ -3116,22 +3444,42 @@
     persistPrefsCache(themeVars);
 
     if (themeVars.isLightTheme) {
-      // Light Noir theme (e.g., Sepia #F6F0E4): clean all dark-mode tags/styles and only keep optional HDR media limit
-      activePassId++;
-      cancelScheduledPassRafs();
-      removeCspFallbackCss();
-      cleanRoot(document);
-      trackedShadowRoots.forEach(function (sr) { cleanRoot(sr); });
+      // Light Noir theme (e.g., Sepia #F6F0E4, custom light): Core owns surfaces; run the text-contrast floor only.
+      var lightKey = themeVars.bg + "|" + themeVars.text + "|light|" + prefs.hdrLimit;
+      var lightChanged = lightKey !== lastThemeKey;
+      if (lightChanged) {
+        activePassId++;
+        cancelScheduledPassRafs();
+        removeCspFallbackCss();
+        cleanRoot(document);
+        trackedShadowRoots.forEach(function (sr) { cleanRoot(sr); });
+        nodeAuditSig = new WeakMap();
+        fullScanNeeded = true;
+      }
       active = true;
-      lastThemeKey = themeVars.bg + "|light|" + prefs.hdrLimit;
-      if (prefs.hdrLimit) ensureStyleInRoot(document, false, themeVars);
-      try { document.dispatchEvent(new CustomEvent("__noir_shadow_css_sync", { detail: { teardown: true, nonce: window.__noirPrepaint ? window.__noirPrepaint.bridgeNonce : "" } })); } catch (_) {}
+      textFloorOnly = true;
+      nativeDarkFloorOnly = false;
+      lastThemeKey = lightKey;
+      ensureStyleInRoot(document, false, themeVars);
       if (window.__noirPrepaint) {
         window.__noirPrepaint.removeShield();
         window.__noirPrepaint.restoreMeta();
       }
+      var lightPassId = ++activePassId;
+      cancelScheduledPassRafs();
+      var lightFull = fullScanNeeded;
+      var lightSubtrees = (!lightFull && dirtyNodes.size > 0) ? Array.from(dirtyNodes) : null;
+      var lightAttrs = (!lightFull && dirtyAttrNodes.size > 0) ? Array.from(dirtyAttrNodes) : null;
+      dirtyNodes.clear();
+      dirtyAttrNodes.clear();
+      dirtyHasImages = false;
+      repairRoot(document, window, themeVars, false, lightSubtrees, lightAttrs, lightPassId);
+      if (lightChanged || lightFull) {
+        try { document.dispatchEvent(new CustomEvent("__noir_shadow_css_sync", { detail: { css: getCachedEnhanceCSS(true, themeVars), nonce: window.__noirPrepaint ? window.__noirPrepaint.bridgeNonce : "" } })); } catch (_) {}
+      }
       return;
     }
+    textFloorOnly = false;
 
     nativeDarkFloorOnly = detectNativeDarkMode(document, window);
     /*__NOIR_DEV_FORENSICS_START__*/
@@ -3207,7 +3555,7 @@
 
   // Pure DOM/attribute-only Frame-0 cutout candidate check (ZERO layout reads/getComputedStyle inside MutationObserver!)
   function collectFastCutoutCandidate(img, batch, allowReeval) { 
-    if (!img || img.nodeType !== 1 || img.tagName !== "IMG" || nativeDarkFloorOnly) return;
+    if (!img || img.nodeType !== 1 || img.tagName !== "IMG" || nativeDarkFloorOnly || textFloorOnly) return;
     if (!active && !isNoirActiveInDoc(document) && !(document.getElementById && document.getElementById("noir-prepaint-shield"))) return;
     if ((!allowReeval && img.hasAttribute("data-noir-timg-kind")) || isQrOrBarcode(img)) return;
     try {
@@ -3272,7 +3620,7 @@
   }
 
   function inspectPreviewContainer(container) {
-    if (!active || nativeDarkFloorOnly || !container || !container.isConnected) return;
+    if (!active || nativeDarkFloorOnly || textFloorOnly || !container || !container.isConnected) return;
     try {
       var imgs = container.tagName === "IMG" ? [container] : (container.querySelectorAll ? container.querySelectorAll("img") : []);
       if (!imgs || !imgs.length) return;
@@ -3422,7 +3770,7 @@
       window.__noirInputChangeHooked = true;
       // Capture-phase IMG load listener catches responsive <picture>/<source srcset> swaps (e.g. iPad rotation/zoom) with zero per-node leaks
       document.addEventListener("load", function (ev) {
-        if (!active || nativeDarkFloorOnly || !ev || !ev.target || ev.target.tagName !== "IMG") return;
+        if (!active || nativeDarkFloorOnly || textFloorOnly || !ev || !ev.target || ev.target.tagName !== "IMG") return;
         var img = ev.target;
         var curSrc = img.currentSrc || img.getAttribute("src") || "";
         if (!curSrc) return;

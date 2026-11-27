@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Fixture: web components + CSS-in-JS + SPA</title>
+<style>
+  body { margin: 0; font: 15px/1.5 -apple-system, sans-serif; background: #fafafa; color: #18181b; }
+  .shell { max-width: 960px; margin: 20px auto; }
+  .route { background: #fff; border-radius: 12px; padding: 18px; border: 1px solid #e4e4e7; }
+</style></head>
+<body>
+  <div class="shell">
+    <x-banner></x-banner>
+    <div id="root" class="route"><p class="css-in-js-1">Loading…</p></div>
+    <x-card id="closed-card"></x-card>
+    <x-card id="closed-card-2"></x-card>
+  </div>
+<script>
+(function(){
+  window.__fixtureClosedRoots = [];
+  // CSS-in-JS (emotion/styled-components style): rules inserted at runtime into an empty <style>
+  var st = document.createElement('style'); st.setAttribute('data-emotion', 'css'); document.head.appendChild(st);
+  function css(rule) { st.sheet.insertRule(rule, st.sheet.cssRules.length); }
+  css('.css-in-js-1 { color: #3f3f46; }');
+  css('.css-hero { background: #ffffff; color: #111827; padding: 14px; border-radius: 10px; border: 1px solid #e5e7eb; }');
+  css('.css-muted { color: #71717a; font-size: 13px; }');
+  css('.css-accent { color: #7c3aed; font-weight: 600; }');
+  css('.css-pill { display:inline-block; background:#f4f4f5; color:#27272a; border-radius:999px; padding:2px 10px; font-size:12px; margin-right:6px; }');
+  // Constructable stylesheet adopted at runtime
+  var adopted = new CSSStyleSheet();
+  adopted.replaceSync('.adopted-panel { background: #f0fdf4; color: #14532d; padding: 12px; border-radius: 10px; margin-top: 12px; }');
+  document.adoptedStyleSheets = [].concat(document.adoptedStyleSheets, [adopted]);
+
+  customElements.define('x-banner', class extends HTMLElement {
+    constructor() { super(); var r = this.attachShadow({ mode: 'open' });
+      r.innerHTML = '<style>.b{background:#fff7ed;color:#9a3412;padding:10px 14px;border-radius:10px;margin-bottom:12px;border:1px solid #fed7aa}.b a{color:#c2410c}</style><div class="b">Scheduled maintenance Sunday 02:00 UTC · <a href="#">Status page</a></div>'; }
+  });
+  customElements.define('x-card', class extends HTMLElement {
+    constructor() { super(); var r = this.attachShadow({ mode: 'closed' }); window.__fixtureClosedRoots.push(r);
+      r.innerHTML = '<style>.c{background:#ffffff;color:#1f2937;border:1px solid #e5e7eb;border-radius:12px;padding:14px;margin-top:12px}.c small{color:#6b7280}</style><div class="c"><strong>Closed shadow card</strong><br><small>Rendered by a closed web component.</small></div>'; }
+  });
+  // SPA route render after hydration delay, then a client-side navigation that replaces content
+  setTimeout(function () {
+    document.getElementById('root').innerHTML = '<div class="css-hero"><h2 style="margin:0">Projects</h2><p class="css-muted">3 active · updated just now</p><span class="css-pill">Design</span><span class="css-pill">Frontend</span><p class="css-accent">You have 2 pending invites</p></div><div class="adopted-panel">All systems operational.</div>';
+  }, 250);
+  setTimeout(function () {
+    css('.css-late { background: #eff6ff; color: #1e3a8a; padding: 10px; border-radius: 8px; margin-top: 12px; }');
+    history.pushState({}, '', '#/settings');
+    var p = document.createElement('div'); p.className = 'css-late'; p.textContent = 'Settings saved · lazily styled after navigation';
+    document.getElementById('root').appendChild(p);
+  }, 700);
+})();
+</script>
+</body></html>

@@ -103,9 +103,163 @@ final class Harness {
 
     // MARK: - Config helpers (shape consumed by WNConfigManager.assignConfig)
 
-    func config(theme: String, enabled: String = "on", sites: [String: Any] = [:], updatedAt: Int = 1) -> [String: Any] {
+    func config(theme: String, enabled: String = "on", sites: [String: Any] = [:], updatedAt: Int = 1,
+                settings: [String: Any] = [:]) -> [String: Any] {
         return ["global": ["enabled": enabled, "theme": theme, "ignoreBuiltInDarkMode": false],
-                "sites": sites, "settings": [:], "updatedAt": updatedAt]
+                "sites": sites, "settings": settings, "updatedAt": updatedAt]
+    }
+
+    // MARK: - Legibility invariant (with Noir must never be less legible than without it)
+
+    static let builtInThemes: [[String: Any]] = [
+        ["textColor": "E8E6E3", "id": "defaultTheme", "backgroundColor": "111517", "name": "Dark", "imageStyle": ["brightness": 1, "grayscale": 0], "invertIcons": true],
+        ["textColor": "FFFFFF", "id": "black", "backgroundColor": "000000", "name": "Black", "imageStyle": ["brightness": 1, "grayscale": 0], "invertIcons": true],
+        ["textColor": "E1E0E1", "id": "gray", "backgroundColor": "494D4A", "name": "Gray", "imageStyle": ["brightness": 1, "grayscale": 0], "invertIcons": true],
+        ["textColor": "4B321F", "id": "sepia", "backgroundColor": "F6F0E4", "name": "Sepia", "imageStyle": ["brightness": 1, "grayscale": 0], "invertIcons": false],
+        // Custom dark theme with native "Dim Images" (brightness/grayscale image filter)
+        ["textColor": "D6E2F5", "id": "custom-navy", "backgroundColor": "0B1426", "name": "Navy", "imageStyle": ["brightness": 0.8, "grayscale": 0.2], "invertIcons": true],
+        // Custom light theme
+        ["textColor": "2B2B2B", "id": "custom-paper", "backgroundColor": "FFFDF7", "name": "Paper", "imageStyle": ["brightness": 1, "grayscale": 0], "invertIcons": false]
+    ]
+    static let modes = ["smart", "studio-gray", "light-pill", "white-mat", "neutral-pad", "halo", "original"]
+
+    struct Combo { let theme: String; let mode: String; let antiSmear: Bool; let hdr: Bool
+        var label: String { "\(theme)/\(mode)\(antiSmear ? "/antiSmear" : "")\(hdr ? "" : "/noHDR")" } }
+
+    func legibilityCombos(full: Bool) -> [Combo] {
+        let themes = Harness.builtInThemes.map { $0["id"] as! String }
+        var out: [Combo] = []
+        var i = 0
+        for t in themes {
+            let ms = full ? Harness.modes : [Harness.modes[i % Harness.modes.count]]
+            for m in ms { out.append(Combo(theme: t, mode: m, antiSmear: i % 2 == 0, hdr: i % 3 != 0)); i += 1 }
+            if !full { i += 1 }
+        }
+        return out
+    }
+
+    func comboConfig(_ c: Combo) -> [String: Any] {
+        return config(theme: c.theme, settings: ["themes": Harness.builtInThemes,
+            "noirEnhancePrefs": ["defaultMode": c.mode, "perSite": [:], "antiSmear": c.antiSmear, "hdrLimit": c.hdr]])
+    }
+
+    func fixtureList(filter: String?) -> [(String, String)] {
+        let fdir = (buildDir as NSString).appendingPathComponent("fixtures")
+        var list: [(String, String)] = []
+        let names = ((try? FileManager.default.contentsOfDirectory(atPath: fdir)) ?? []).filter { $0.hasSuffix(".html") }.sorted()
+        for n in names { list.append((String(n.dropLast(5)), (fdir as NSString).appendingPathComponent(n))) }
+        list.append(("torture", (suiteDir as NSString).appendingPathComponent("torture-test.html")))
+        if let f = filter { list = list.filter { $0.0.contains(f) } }
+        return list
+    }
+
+    func measure(path: String, noir: Bool, config cfg: [String: Any]) async throws -> [String: [String: Any]] {
+        let html = try read(path)
+        _ = try newWebView(noir: noir, config: cfg, width: 1280, height: 3200)
+        try await load(html: html, base: "http://\(siteHost)/\((path as NSString).lastPathComponent)")
+        await sleep(1800)
+        let probe = try read((buildDir as NSString).appendingPathComponent("legibility-probe.js"))
+        let r = try await call(probe, world: .page)
+        var byKey: [String: [String: Any]] = [:]
+        for rec in (r["recs"] as? [[String: Any]]) ?? [] { if let k = rec["k"] as? String { byKey[k] = rec } }
+        return byKey
+    }
+
+    func measureURL(_ url: URL, noir: Bool, config cfg: [String: Any]) async throws -> [String: [String: Any]] {
+        _ = try newWebView(noir: noir, config: cfg, width: 1280, height: 3200)
+        guard let wv = webView, let n = nav else { return [:] }
+        wv.load(URLRequest(url: url, timeoutInterval: 25))
+        let loaded = Task { @MainActor in try await n.wait() }
+        let watchdog = Task { @MainActor in try await Task.sleep(nanoseconds: 25_000_000_000); loaded.cancel() }
+        _ = try? await loaded.value
+        watchdog.cancel()
+        await sleep(3000)
+        let probe = try read((buildDir as NSString).appendingPathComponent("legibility-probe.js"))
+        let r = try await call(probe, world: .page)
+        var byKey: [String: [String: Any]] = [:]
+        for rec in (r["recs"] as? [[String: Any]]) ?? [] { if let k = rec["k"] as? String { byKey[k] = rec } }
+        return byKey
+    }
+
+    /// Report-only live-site pass: same invariant, keyed by DOM path + identical text (live pages drift).
+    func runLive(listFile: String) async throws -> [String: Any] {
+        let urls = try read(listFile).split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { $0.hasPrefix("http") }
+        let combos = [Combo(theme: "black", mode: "smart", antiSmear: false, hdr: true),
+                      Combo(theme: "defaultTheme", mode: "studio-gray", antiSmear: false, hdr: true),
+                      Combo(theme: "sepia", mode: "smart", antiSmear: false, hdr: true)]
+        var out: [String: Any] = [:]
+        for u in urls {
+            guard let url = URL(string: u) else { continue }
+            let base = try await measureURL(url, noir: false, config: [:])
+            var fails: [[String: Any]] = []
+            var compared = 0
+            for c in combos {
+                let got = try await measureURL(url, noir: true, config: comboConfig(c))
+                for (k, b) in base {
+                    guard let br = b["r"] as? Double, let g = got[k], let nr = g["r"] as? Double,
+                          (b["t"] as? String) == (g["t"] as? String) else { continue }
+                    compared += 1
+                    let req = min(br, (b["L"] as? Int ?? 0) == 1 ? 3.0 : 4.5)
+                    if nr < req * 0.98 { fails.append(["combo": c.label, "text": b["t"] ?? "", "without": br, "with": nr, "fgWith": g["fg"] ?? "", "bgWith": g["bg"] ?? "", "fgWithout": b["fg"] ?? "", "bgWithout": b["bg"] ?? "", "key": k]) }
+                }
+            }
+            print("== live \(u): \(base.count) text elements, \(compared) comparisons → \(fails.count) regressions")
+            for f in fails.prefix(10) { print("     \(f["combo"]!) \"\(f["text"]!)\" \(f["without"]!)→\(f["with"]!) with: \(f["fgWith"]!) on \(f["bgWith"]!) | without: \(f["fgWithout"]!) on \(f["bgWithout"]!)") }
+            out[u] = ["elements": base.count, "compared": compared, "regressions": fails.count, "sample": Array(fails.prefix(40))]
+        }
+        return out
+    }
+
+    /// Returns (failures, report) for one fixture across the combo matrix.
+    func legibilityFixture(name: String, path: String, combos: [Combo]) async throws -> (Int, [String: Any]) {
+        let base = try await measure(path: path, noir: false, config: [:])
+        let measured = base.values.filter { $0["r"] != nil }.count
+        let skipped = base.values.filter { $0["skip"] != nil }.count
+        let coverage = Double(measured) / Double(max(1, measured + skipped))
+        var fails: [[String: Any]] = []
+        var worstByCombo: [String: Double] = [:]
+        for c in combos {
+            let got = try await measure(path: path, noir: true, config: comboConfig(c))
+            var minMargin = 99.0
+            for (k, b) in base {
+                guard let br = b["r"] as? Double, let n = got[k], let nr = n["r"] as? Double else { continue }
+                let large = (b["L"] as? Int ?? 0) == 1
+                let req = min(br, large ? 3.0 : 4.5)
+                minMargin = min(minMargin, nr - req)
+                if nr < req * 0.98 {
+                    fails.append(["combo": c.label, "key": k, "text": b["t"] ?? "", "without": br, "with": nr, "required": req,
+                                  "fgWith": n["fg"] ?? "", "bgWith": n["bg"] ?? "", "fgWithout": b["fg"] ?? "", "bgWithout": b["bg"] ?? ""])
+                }
+            }
+            worstByCombo[c.label] = minMargin
+        }
+        let rep: [String: Any] = ["textElements": base.count, "measured": measured, "excludedOverMediaOrClip": skipped,
+                                  "coverage": coverage, "combos": combos.count, "failures": fails.count,
+                                  "failureSample": Array(fails.prefix(60)), "minMarginByCombo": worstByCombo]
+        print("== legibility \(name): \(measured) measured (\(Int(coverage * 100))% coverage) × \(combos.count) combos → \(fails.count) regressions")
+        var seenKeys = Set<String>()
+        for f in fails {
+            let k = "\(f["key"]!)"
+            if seenKeys.contains(k) || seenKeys.count >= 12 { continue }
+            seenKeys.insert(k)
+            let n = fails.filter { "\($0["key"]!)" == k }.count
+            print("     \(f["combo"]!) ×\(n)  \"\(f["text"]!)\"  \(f["without"]!)→\(f["with"]!) (need \(f["required"]!))  with: \(f["fgWith"]!) on \(f["bgWith"]!)  | without: \(f["fgWithout"]!) on \(f["bgWithout"]!)")
+        }
+        return (fails.count, rep)
+    }
+
+    func runLegibility(full: Bool, filter: String?, gate gating: Bool) async throws -> [String: Any] {
+        var out: [String: Any] = [:]
+        let combos = legibilityCombos(full: full)
+        for (name, path) in fixtureList(filter: filter) {
+            let (nf, rep) = try await legibilityFixture(name: name, path: path, combos: combos)
+            out[name] = rep
+            if gating {
+                gate("legibility/\(name)-never-worse-\(full ? "full" : "quick")", nf == 0, ["regressions": nf, "combos": combos.count])
+                gate("legibility/\(name)-coverage>=75%", ((rep["coverage"] as? Double) ?? 0) >= 0.75, rep["coverage"] ?? 0)
+            }
+        }
+        return out
     }
 
     func json(_ obj: Any) -> String {
@@ -328,6 +482,38 @@ final class Harness {
         return out
     }
 
+    /// CSS background-image product cutouts honour the transparent-image mode and are never photo-negatived.
+    func runBgCutouts() async throws -> [String: Any] {
+        print("== background-image cutouts (ecommerce fixture): smart / studio-gray / original")
+        let path = (buildDir as NSString).appendingPathComponent("fixtures/ecommerce.html")
+        let html = try read(path)
+        let js = #"""
+        var els = Array.prototype.slice.call(document.querySelectorAll(".bgcut"));
+        return JSON.stringify({ n: els.length, items: els.map(function (e) { var c = getComputedStyle(e);
+          return { mat: e.getAttribute("data-noir-timg-bg"), kind: e.getAttribute("data-noir-timg-bg-kind"), pinned: e.getAttribute("data-noir-timg-bg-restore"),
+                   coreInvertedShowing: c.backgroundImage.indexOf("data:image/svg+xml;base64") !== -1, bg: c.backgroundColor }; }) });
+        """#
+        var out: [String: Any] = [:]
+        for mode in ["smart", "studio-gray", "original"] {
+            let cfg = config(theme: "black", settings: ["themes": Harness.builtInThemes,
+                "noirEnhancePrefs": ["defaultMode": mode, "perSite": [:], "antiSmear": false, "hdrLimit": true]])
+            _ = try newWebView(noir: true, config: cfg, width: 1280, height: 3200)
+            try await load(html: html, base: "http://\(siteHost)/ecommerce.html")
+            await sleep(2200)
+            let r = try await call(js, world: .page)
+            out[mode] = r
+            let items = (r["items"] as? [[String: Any]]) ?? []
+            let noNegative = !items.isEmpty && items.allSatisfy { ($0["coreInvertedShowing"] as? Bool) == false }
+            if mode == "original" {
+                gate("bg-cutout/original-mode-no-mat-no-negative", noNegative && items.allSatisfy { $0["mat"] is NSNull || $0["mat"] == nil }, r)
+            } else {
+                gate("bg-cutout/\(mode)-mat-on-original-image", noNegative && items.count == 4 &&
+                     items.allSatisfy { ($0["mat"] as? String) == "studio-gray" && ($0["bg"] as? String) == "rgb(216, 220, 226)" }, r)
+            }
+        }
+        return out
+    }
+
     func runLifecycle() async throws -> [String: Any] {
         print("== lifecycle (black theme): enable → disable → enable → theme reload → per-site disable")
         let html = try read((suiteDir as NSString).appendingPathComponent("torture-test.html"))
@@ -432,7 +618,8 @@ final class Harness {
     /// function body (which must return a JSON string) in the Noir world and in the page world.
     func runProbe(file: String, theme: String) async -> Int32 {
         do {
-            let html = try read((suiteDir as NSString).appendingPathComponent("torture-test.html"))
+            let page = ProcessInfo.processInfo.environment["NOIR_PROBE_PAGE"] ?? (suiteDir as NSString).appendingPathComponent("torture-test.html")
+            let html = try read(page)
             let repeats = Int(ProcessInfo.processInfo.environment["NOIR_PROBE_REPEAT"] ?? "1") ?? 1
             for _ in 0..<max(1, repeats) {
                 _ = try newWebView(noir: true, config: config(theme: theme))
@@ -468,6 +655,18 @@ final class Harness {
                 gate("theme=sepia/light-canvas-no-dark-surfaces", lum > 0.7 && (si["surfaceTagged"] as? Int ?? -1) == 0,
                      ["bodyBg": si["bodyBg"] ?? NSNull(), "surfaceTagged": si["surfaceTagged"] ?? NSNull()])
             }
+            // Light themes now theme closed shadow roots too (bridge tags → light-theme poles).
+            do {
+                let html = try read((suiteDir as NSString).appendingPathComponent("torture-test.html"))
+                _ = try newWebView(noir: true, config: config(theme: "sepia"))
+                try await load(html: html, base: "http://\(siteHost)/torture-test.html")
+                await sleep(2200)
+                let r = try await call(#"""
+                  var cr = window.__noirTortureRefs && window.__noirTortureRefs.closedRoot; var b = cr && cr.querySelector(".box");
+                  return JSON.stringify({ bg: b ? getComputedStyle(b).backgroundColor : null, color: b ? getComputedStyle(b).color : null });
+                """#, world: .page)
+                gate("theme=sepia/closed-shadow-themed", (r["bg"] as? String) == "rgb(246, 240, 228)", r)
+            }
             // Race/flake detector: repeat the primary themes; every repetition must be all-pass.
             var stability: [String: Any] = [:]
             for id in ["black", "defaultTheme", "gray"] {
@@ -489,6 +688,8 @@ final class Harness {
                 let n = f["frames"] as? Int ?? 0
                 gate("perf/raf-fires-in-window", n >= 60, n)
             }
+            report["bgCutouts"] = try await runBgCutouts()
+            report["legibilityQuick"] = try await runLegibility(full: false, filter: nil, gate: true)
             report["lifecycle"] = try await runLifecycle()
             report["popup"] = try await runPopup()
         } catch {
@@ -507,10 +708,10 @@ final class Harness {
         return failed == 0 ? 0 : 1
     }
 
-    func writeReport() {
+    func writeReport(name: String = "webkit_scorecard.json") {
         let dir = (buildDir as NSString).appendingPathComponent(".build")
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
-        let path = (dir as NSString).appendingPathComponent("webkit_scorecard.json")
+        let path = (dir as NSString).appendingPathComponent(name)
         if let d = try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]) {
             try? d.write(to: URL(fileURLWithPath: path))
             print("report: \(path)")
@@ -526,18 +727,45 @@ if let i = args.firstIndex(of: "--probe"), i + 1 < args.count {
     if i + 2 < args.count, !args[i + 2].hasPrefix("/") { probeTheme = args[i + 2]; args.remove(at: i + 2) }
     args.removeSubrange(i...(i + 1))
 }
+var liveList: String? = nil
+if let i = args.firstIndex(of: "--live"), i + 1 < args.count { liveList = args[i + 1]; args.removeSubrange(i...(i + 1)) }
+var legibilityMode: String? = nil
+var legibilityFilter: String? = nil
+if let i = args.firstIndex(of: "--legibility") {
+    legibilityMode = (i + 1 < args.count && !args[i + 1].hasPrefix("/")) ? args[i + 1] : "full"
+    var drop = [i]
+    if i + 1 < args.count, !args[i + 1].hasPrefix("/") { drop.append(i + 1)
+        if i + 2 < args.count, !args[i + 2].hasPrefix("/") { legibilityFilter = args[i + 2]; drop.append(i + 2) } }
+    for d in drop.sorted(by: >) { args.remove(at: d) }
+}
 let buildDir = args.count > 1 ? args[1] : FileManager.default.currentDirectoryPath
 let suiteDir = args.count > 2 ? args[2] : ((buildDir as NSString).deletingLastPathComponent as NSString).appendingPathComponent("Noir and Dark Reader")
 
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
-DispatchQueue.main.asyncAfter(deadline: .now() + 300) {
-    print("HARNESS ERROR: global timeout (300 s)")
+let globalTimeout: Double = (legibilityMode == "full" || liveList != nil) ? 3600 : 900
+DispatchQueue.main.asyncAfter(deadline: .now() + globalTimeout) {
+    print("HARNESS ERROR: global timeout (\(Int(globalTimeout)) s)")
     exit(2)
 }
 Task { @MainActor in
     let h = Harness(buildDir: buildDir, suiteDir: suiteDir)
-    let code = probeFile != nil ? await h.runProbe(file: probeFile!, theme: probeTheme) : await h.runAll()
+    let code: Int32
+    if let pf = probeFile { code = await h.runProbe(file: pf, theme: probeTheme) }
+    else if let ll = liveList {
+        do { h.report["live"] = try await h.runLive(listFile: ll); h.writeReport(name: "live_report.json"); code = 0 }
+        catch { print("HARNESS ERROR: \(error)"); code = 2 }
+    }
+    else if let lm = legibilityMode {
+        do {
+            h.report["legibility"] = try await h.runLegibility(full: lm == "full", filter: legibilityFilter, gate: true)
+            let failed = h.checks.filter { ($0["status"] as? String) != "PASS" }.count
+            h.report["gates"] = h.checks
+            h.writeReport(name: "legibility_report.json")
+            print("LEGIBILITY: \(h.checks.count - failed)/\(h.checks.count) gates passed")
+            code = failed == 0 ? 0 : 1
+        } catch { print("HARNESS ERROR: \(error)"); code = 2 }
+    } else { code = await h.runAll() }
     exit(code)
 }
 app.run()

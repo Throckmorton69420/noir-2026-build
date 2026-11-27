@@ -15,12 +15,18 @@ unsigned iOS .ipa, with one owner pipeline (Core Noir + prepaint/bridge/enhance)
 - New regression tests were mutation-checked (each fix reverted → its test fails).
 - Rollback backup: `../backups/Patched-Noir.app.bak` (signature verified).
 
-## In progress / next
-- Nothing blocked. Optional: user-facing live Safari spot-check on macOS/iOS.
-- Uploaded (user-approved) 2026-11-27 to My Drive root, SHA-256 matched: `Noir-2026.2.4-Fixed-macOS-2026-11-27-c9d528d.zip`,
-  `Noir-2026.2.4-Fixed-iOS-2026-11-27-c9d528d.ipa`. Older canonical-name builds left untouched.
-- Feature gap (not regression): CSS background-image product cutouts use Core's legacy invert, not the
-  7 transparent-image modes (enhance mats only cover <img>).
+## In progress / next  (legibility round, 2026-11-27 afternoon — uncommitted until final verify)
+- New: fixtures/*.html (8 pages) + legibility-probe.js + `test_webkit --legibility quick|full` invariant gate
+  (with Noir ≥ min(without, 4.5|3.0) per text element, 6 themes × 7 modes × antiSmear/hdr). `--live urls.txt` = report-only.
+- Baseline quick matrix: 453 regressions → after fixes 0 (all 9 pages). Full matrix run pending re-verify.
+- Engine changes: planTextContrast (all themes, alpha/opacity/gradient-aware, bidirectional OKLCH search),
+  light themes run text-only floor (textFloorOnly) + closed-shadow light mapping, SVG text fill, positioned
+  overlay siblings, raster-beneath-text = unknown (no guessing), -webkit-text-fill-color: currentColor,
+  descendant re-check after boosts, prefers-contrast: more → AAA, CSS background-image cutouts with 7 modes
+  (unwrap Core's inverted SVG data-URL to classify original; pin original; mats beneath image).
+- Rejected: Core "Patch 13" (skip inverting large bg images) — would leave large cross-origin black logos
+  black-on-black; replaced by the unwrap/pin design above.
+- Next: full build → verify_all → test_webkit (incl. bg-cutout gates) → full legibility → live report → commit.
 
 ## Known limits (not defects)
 - Sepia is a light theme: dark-mode grader thresholds don't apply (gated separately).

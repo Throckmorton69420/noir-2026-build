@@ -37,7 +37,7 @@ function makeMockEl(tag, cls, text, bg, w, h, prevSib) {
     firstChild: text ? { nodeType: 3, nodeValue: text } : null,
     parentElement: mockRoot,
     children: [],
-    style: { _p: {}, setProperty: function(k,v){ this._p[k]=v; }, removeProperty: function(k){ delete this._p[k]; } },
+    style: { _p: {}, setProperty: function(k,v){ this._p[k]=v; }, removeProperty: function(k){ delete this._p[k]; }, getPropertyValue: function(k){ return this._p[k] || ""; } },
     getAttribute: function(k){ return this.attrs[k] || null; },
     setAttribute: function(k,v){ phaseLog.push("WRITE"); this.attrs[k]=String(v); },
     removeAttribute: function(k){ delete this.attrs[k]; },
@@ -111,7 +111,8 @@ window.getComputedStyle = function(el) {
   return {
     display: (el && el._display) || "block", visibility: "visible", backgroundColor: (el && el._bg) || "rgba(0, 0, 0, 0)", color: (el && el._fg) || "rgb(85, 85, 85)",
     webkitMaskImage: (el && el._mask) || "none",
-    position: "static", zIndex: "auto", boxShadow: "none", backgroundImage: (el && el._bgImg) || "none", filter: "none",
+    opacity: (el && el._op) || "1", fill: (el && el._fillC) || "rgb(0, 0, 0)", backgroundRepeat: (el && el._rep) || "repeat",
+    position: (el && el._pos) || "static", zIndex: "auto", boxShadow: "none", backgroundImage: (el && el._bgImg) || "none", filter: "none",
     backgroundClip: (el && el._bgClip) || "border-box",
     borderTopWidth: "0px", borderLeftWidth: "0px", borderTopStyle: "none", borderLeftStyle: "none",
     borderTopColor: "rgba(0, 0, 0, 0)",
@@ -491,6 +492,118 @@ print("PASS 6-8: Modern CSS color spaces, mid-gray ramp, and clean teardown veri
   assert(H.isImageQueued(swapImg), "srcset/currentSrc swap must re-queue the image for classification");
   rafQueue.length = 0;
   print("PASS 16: responsive srcset swap re-queue verified");
+})();
+
+// ============================================================================
+// 17-22. Legibility floor (all themes) + CSS background-image cutouts (2026-11-27 legibility round)
+// ============================================================================
+(function legibilityRound() {
+  var H = window.__noirDevHooks, E = window.__noirEnhance;
+  var rafSeq2 = 0, rafMap2 = {};
+  window.requestAnimationFrame = function (fn) { var id = ++rafSeq2; rafMap2[id] = fn; rafQueue.push(id); return id; };
+  window.cancelAnimationFrame = function (id) { delete rafMap2[id]; };
+  function drain() { var g = 0; while (rafQueue.length && g++ < 500) { var id = rafQueue.shift(); var fn = typeof id === "function" ? id : rafMap2[id]; delete rafMap2[id]; if (fn) fn(performance.now()); } }
+  var origQsa3 = document.querySelectorAll;
+  function only(nodes) { document.querySelectorAll = function (sel) { return sel === "*" ? nodes : origQsa3(sel); }; }
+  function restore() { document.querySelectorAll = origQsa3; }
+  function fgOf(el) { return E.parseColor(el.style._p["--noir-enh-fg"] || ""); }
+  function onTheme(t, fn) { mockTheme = t; try { fn(); } finally { mockTheme = { bg: "#000000", text: "#e8e8e8", border: "#262626" }; restore(); E.repairNow(); drain(); } }
+
+  // 17. Light theme (Sepia): text-only floor rescues Core's brown-on-blue button text; no surfaces/mats.
+  onTheme({ bg: "#f6f0e4", text: "#4b321f", border: "#c8b9a0" }, function () {
+    var btn = makeMockEl("BUTTON", "btn primary", "Continue", "rgb(19, 76, 203)", 120, 40);
+    btn._fg = "rgb(75, 50, 31)";
+    var card = makeMockEl("DIV", "card", "Plain card", "rgb(255, 255, 255)", 300, 100);
+    only([btn, card]); E.repairNow(); drain();
+    assert(btn.attrs["data-noir-text"] === "boost", "Sepia: low-contrast button text must be boosted");
+    assert(E.contrastRatio(fgOf(btn), { r: 19, g: 76, b: 203 }) >= 4.5, "Sepia boost below AA: " + btn.style._p["--noir-enh-fg"]);
+    assert(!btn.attrs["data-noir-surface"] && !card.attrs["data-noir-surface"], "Light theme must never tag dark surfaces");
+  });
+  print("PASS 17: light-theme (Sepia) text-only legibility floor verified");
+
+  // 18. Gray theme: achromatic text gets a theme-adaptive colour (Black's #a8a8a8 ramp fails on #494d4a).
+  onTheme({ bg: "#494d4a", text: "#e1e0e1", border: "#6b6b6b" }, function () {
+    var muted = makeMockEl("P", "muted", "Updated 2 hours ago", "rgb(73, 77, 74)", 300, 20);
+    muted._fg = "rgb(168, 168, 168)";
+    only([muted]); E.repairNow(); drain();
+    assert(muted.attrs["data-noir-text"] === "boost" && !muted.attrs["data-noir-fg"], "Gray theme must not use Black-tuned fg ramp");
+    assert(E.contrastRatio(fgOf(muted), { r: 73, g: 77, b: 74 }) >= 4.5, "Gray-theme boost below AA: " + muted.style._p["--noir-enh-fg"]);
+  });
+  print("PASS 18: Gray-theme adaptive achromatic floor verified");
+
+  // 19. Opacity-aware boost: a disabled 50%-opacity button still reaches AA as RENDERED.
+  var dis = makeMockEl("BUTTON", "btn", "Archive", "rgb(29, 22, 154)", 120, 40);
+  dis._fg = "rgb(153, 149, 216)"; dis._op = "0.5"; dis.disabled = true;
+  only([dis]); E.repairNow(); drain();
+  var dfg = fgOf(dis);
+  var rendered = { r: Math.round(dfg.r * 0.5 + 29 * 0.5), g: Math.round(dfg.g * 0.5 + 22 * 0.5), b: Math.round(dfg.b * 0.5 + 154 * 0.5) };
+  // AA is unreachable at 50% opacity on this indigo; the floor must pick the best achievable colour (white,
+  // 4.07:1 rendered) — never worse than the page's own 2.73:1 for the original white-on-#4f46e5 at 50%.
+  assert(E.contrastRatio(rendered, { r: 29, g: 22, b: 154 }) >= 4.0, "opacity-aware boost: rendered contrast too low (" + dis.style._p["--noir-enh-fg"] + ")");
+  assert(!dis.attrs["data-noir-text-opacity"], "disabled controls keep their faded opacity");
+  restore();
+  print("PASS 19: opacity-aware (disabled) boost verified");
+
+  // 20. Covering positioned sibling (progress-bar fill) is the real background.
+  var bar = makeMockEl("DIV", "bar", "", "rgb(229, 231, 235)", 200, 18);
+  var fill = makeMockEl("I", "", "", "rgb(13, 101, 244)", 128, 18); fill._pos = "absolute"; fill.parentElement = bar;
+  fill.getBoundingClientRect = function () { return { left: 0, top: 20, width: 128, height: 18, right: 128, bottom: 38 }; };
+  var label = makeMockEl("B", "", "64%", "rgba(0, 0, 0, 0)", 30, 18, fill); label._fg = "rgb(10, 10, 10)"; label.parentElement = bar;
+  label.getClientRects = function () { return [{ left: 8, top: 20, width: 30, height: 18, right: 38, bottom: 38 }]; };
+  only([label]); E.repairNow(); drain();
+  assert(label.attrs["data-noir-text"], "text over a positioned fill sibling must be re-evaluated against that fill");
+  assert(E.contrastRatio(fgOf(label) || { r: 10, g: 10, b: 10 }, { r: 13, g: 101, b: 244 }) >= 4.5, "label vs bar fill below AA: " + label.style._p["--noir-enh-fg"]);
+  restore();
+  print("PASS 20: positioned-sibling background verified");
+
+  // 21. SVG <text> uses fill; boost CSS keeps fill per element (currentColor) and paints SVG fill.
+  var svgT = makeMockEl("text", "", "Jan", "rgba(0, 0, 0, 0)", 30, 14); svgT.namespaceURI = "http://www.w3.org/2000/svg";
+  svgT._fillC = "rgb(40, 40, 40)";
+  only([svgT]); E.repairNow(); drain();
+  assert(svgT.attrs["data-noir-text"] === "boost", "dark SVG text fill on black must be boosted");
+  var css2 = mockHead.querySelector("style[data-noir-enhance]").textContent;
+  assert(css2.indexOf('text[data-noir-text="boost"], tspan[data-noir-text="boost"] { fill: var(--noir-enh-fg') !== -1, "SVG text fill rule missing");
+  assert(css2.indexOf("-webkit-text-fill-color: var(--noir-enh-fg") === -1, "boost must not pin -webkit-text-fill-color (leaks onto descendants)");
+  restore();
+  print("PASS 21: SVG text fill + non-leaking text-fill verified");
+
+  // 22. CSS background-image cutouts honour the transparent-image mode; Core-inverted & tiled backgrounds skipped.
+  var cut = makeMockEl("DIV", "bgcut product-image", "", "rgba(0, 0, 0, 0)", 220, 150);
+  cut.attrs["role"] = "img"; cut.textContent = ""; cut._rep = "no-repeat"; cut._bgImg = 'url("https://cdn.example-assets.com/frames/round.png")';
+  var tiled = makeMockEl("DIV", "texture", "", "rgba(0, 0, 0, 0)", 400, 300);
+  tiled.textContent = ""; tiled._bgImg = 'url("https://cdn.example-assets.com/noise.png")';
+  var coreInv = makeMockEl("DIV", "icon-bg", "", "rgba(0, 0, 0, 0)", 200, 200);
+  coreInv.attrs["role"] = "img"; coreInv.textContent = ""; coreInv._rep = "no-repeat";
+  coreInv._bgImg = 'url("data:image/svg+xml;base64,' + btoa('<svg xmlns="http://www.w3.org/2000/svg"><defs><filter id="noir-inverted-image-filter"></filter></defs></svg>') + '")';
+  only([cut, tiled, coreInv]);
+  E.setTransparentMode("smart", "site"); E.repairNow(); drain();
+  assert(cut.attrs["data-noir-timg-bg"] === "studio-gray" && cut.attrs["data-noir-timg-bg-kind"] === "product-cutout", "bg product cutout must get the smart mat, got " + cut.attrs["data-noir-timg-bg"]);
+  assert(cut.attrs["data-noir-timg-bg-restore"] === "1" && cut.style._p["--noir-enh-bg-orig"] === 'url("https://cdn.example-assets.com/frames/round.png")', "owned bg cutout must pin its original image against Core's async inversion");
+  assert(!tiled.attrs["data-noir-timg-bg"] && !coreInv.attrs["data-noir-timg-bg"], "tiled textures and Core-inverted icons must be left alone");
+  var qsaMode = document.querySelectorAll;
+  document.querySelectorAll = function (sel) { if (sel === "[data-noir-timg-bg-kind]") return [cut]; return sel === "*" ? [cut, tiled, coreInv] : origQsa3(sel); };
+  E.setTransparentMode("original", "site"); drain();
+  assert(!cut.attrs["data-noir-timg-bg"], "mode=original must remove the bg mat");
+  E.setTransparentMode("neutral-pad", "site"); drain();
+  assert(cut.attrs["data-noir-timg-bg"] === "neutral-pad", "mode=neutral-pad must apply to bg cutouts, got " + cut.attrs["data-noir-timg-bg"]);
+  E.setTransparentMode("smart", "site"); drain();
+  document.querySelectorAll = qsaMode; restore();
+  var css3 = mockHead.querySelector("style[data-noir-enhance]").textContent;
+  assert(css3.indexOf('[data-noir-timg-bg="studio-gray"] { background-color: #d8dce2 !important;') !== -1 && css3.indexOf('[data-noir-timg-bg="studio-gray"] { background-color: #d8dce2 !important; background-image: none') === -1, "bg mat must paint beneath (never remove) the background image");
+  print("PASS 22: CSS background-image cutout modes verified");
+
+  // 23. Text directly over raster content is never "fixed" against a guessed colour; small icon backgrounds
+  //     beside a label don't disable the floor.
+  var hero = makeMockEl("SECTION", "hero", "", "rgba(0, 0, 0, 0)", 1200, 420);
+  hero._bgImg = 'url("https://cdn.example.com/hero.jpg")'; hero._rep = "no-repeat";
+  var heroH = makeMockEl("H2", "hero-title", "Summer collection", "rgba(0, 0, 0, 0)", 600, 40); heroH._fg = "rgb(30, 30, 30)"; heroH.parentElement = hero;
+  var iconLink = makeMockEl("A", "nav-link", "Settings", "rgba(0, 0, 0, 0)", 120, 32); iconLink._fg = "rgb(30, 30, 30)";
+  iconLink._bgImg = 'url("https://cdn.example.com/gear.svg")'; iconLink._rep = "no-repeat";
+  only([heroH, iconLink]); E.repairNow(); drain();
+  assert(!heroH.attrs["data-noir-text"], "text over a cover photo must be left exactly as rendered");
+  assert(iconLink.attrs["data-noir-text"] === "boost", "a link with a small no-repeat icon background must still get the floor");
+  restore();
+  print("PASS 23: raster-backed text untouched, icon-background labels still floored");
 })();
 
 print("ALL V3 TIER-1 JSC TESTS PASSED");

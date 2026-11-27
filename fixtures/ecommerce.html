@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Fixture: e-commerce PLP/PDP</title>
+<style>
+  body { margin: 0; font-family: -apple-system, Helvetica, sans-serif; background: #fff; color: #111; }
+  .promo { background: #000; color: #fff; text-align: center; font-size: 13px; padding: 6px; }
+  .nav { display: flex; gap: 16px; padding: 12px 20px; border-bottom: 1px solid #eee; position: sticky; top: 0; background: rgba(255,255,255,.95); }
+  .nav a { color: #222; text-decoration: none; font-size: 14px; }
+  .filters { display: flex; gap: 8px; padding: 12px 20px; }
+  .pill { border: 1px solid #d4d4d4; border-radius: 999px; padding: 6px 12px; font-size: 13px; color: #333; background: #fff; }
+  .pill.on { background: #111; color: #fff; border-color: #111; }
+  .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; padding: 0 20px 20px; }
+  .card { position: relative; background: #f5f5f5; border-radius: 12px; padding: 12px; }
+  .card .media { height: 150px; display: flex; align-items: center; justify-content: center; }
+  .card .media img { max-width: 100%; max-height: 140px; }
+  .bgcut { height: 150px; background-repeat: no-repeat; background-position: center; background-size: contain; }
+  .badge-new { position: absolute; top: 10px; left: 10px; background: #fff; color: #111; font-size: 11px; font-weight: 700; padding: 2px 6px; border-radius: 4px; }
+  .badge-sale { position: absolute; top: 10px; right: 10px; background: #dc2626; color: #fff; font-size: 11px; font-weight: 700; padding: 2px 6px; border-radius: 4px; }
+  .name { font-size: 14px; font-weight: 600; margin-top: 8px; color: #111; }
+  .colors { font-size: 12px; color: #666; }
+  .price { font-size: 15px; font-weight: 700; color: #111; }
+  .was { font-size: 13px; color: #9ca3af; text-decoration: line-through; margin-left: 6px; }
+  .stars { color: #f59e0b; font-size: 13px; }
+  .stars span { color: #6b7280; }
+  .stock { color: #c2410c; font-size: 12px; font-weight: 600; }
+  .pdp { display: grid; grid-template-columns: 1.2fr 1fr; gap: 32px; padding: 20px; }
+  .gallery { position: relative; background: #f2f2f2; border-radius: 16px; height: 360px; display: flex; align-items: center; justify-content: center; }
+  .gallery .counter { position: absolute; bottom: 12px; right: 12px; color: #111; font-size: 13px; background: transparent; }
+  .gallery .zoom { position: absolute; top: 12px; right: 12px; background: #111; color: #fff; font-size: 12px; padding: 6px 10px; border-radius: 6px; }
+  .opts .opt { display: inline-block; border: 1px solid #ccc; border-radius: 8px; padding: 6px 10px; margin: 0 6px 6px 0; font-size: 13px; color: #222; }
+  .opts .opt.sel { border-color: #111; box-shadow: inset 0 0 0 1px #111; }
+  .cta { display: block; width: 100%; background: #111; color: #fff; border: none; border-radius: 999px; padding: 14px; font-size: 15px; font-weight: 600; }
+  .cta.alt { background: #fff; color: #111; border: 1px solid #111; margin-top: 8px; }
+  .ship { background: #ecfdf5; color: #065f46; padding: 10px; border-radius: 8px; font-size: 13px; margin-top: 12px; }
+  .klarna { background: #ffb3c7; color: #17120f; padding: 8px; border-radius: 6px; font-size: 12px; display: inline-block; }
+  .reviews { padding: 0 20px 40px; }
+  .review { border-top: 1px solid #eee; padding: 12px 0; }
+  .review .who { font-weight: 600; font-size: 13px; }
+  .review .when { color: #888; font-size: 12px; }
+  .sticky-atc { position: sticky; bottom: 0; background: #fff; border-top: 1px solid #e5e5e5; padding: 10px 20px; display: flex; justify-content: space-between; }
+</style></head>
+<body>
+  <div class="promo">Free shipping over $75 · Extended returns through January</div>
+  <div class="nav"><a href="#">Eyeglasses</a><a href="#">Sunglasses</a><a href="#">Contacts</a><a href="#">Sale</a></div>
+  <div class="filters"><span class="pill on">Polarized</span><span class="pill">Round</span><span class="pill">Acetate</span><span class="pill">Under $200</span></div>
+  <section class="grid" id="grid"></section>
+  <section class="pdp">
+    <div class="gallery"><img id="pdp-img" alt="Acetate frame PO3410V" style="max-height:300px"><span class="counter">1 / 6</span><span class="zoom">3D VIEW</span></div>
+    <div>
+      <div class="name" style="font-size:22px">PO3410V Acetate Frame</div>
+      <div class="stars">★★★★☆ <span>(214 reviews)</span></div>
+      <div class="price" style="font-size:22px">$270.50 <span class="was">$318.00</span></div>
+      <div class="colors">Color: Terra di Siena</div>
+      <div class="opts"><span class="opt sel">Size 52</span><span class="opt">Size 54</span><span class="opt">Size 56</span></div>
+      <button class="cta">Add to bag</button><button class="cta alt">Try at home</button>
+      <div class="ship">In stock — ships in 1-2 business days</div>
+      <div class="klarna">4 interest-free payments of $67.63</div>
+      <p class="stock">Only 2 left in this color</p>
+    </div>
+  </section>
+  <section class="reviews">
+    <div class="review"><div class="who">Alex R.</div><div class="when">Verified buyer · 3 weeks ago</div><p>Lightweight and sturdy; the hinge feels premium.</p></div>
+    <div class="review"><div class="who">Sam K.</div><div class="when">Verified buyer · 1 month ago</div><p>Color is warmer in person than in the photos.</p></div>
+  </section>
+  <div class="sticky-atc"><span class="name">PO3410V · $270.50</span><span class="price">Add to bag →</span></div>
+<script>
+(function(){
+  function cutout(shape, hue) {
+    var c = document.createElement('canvas'); c.width = 240; c.height = 120; var x = c.getContext('2d');
+    x.clearRect(0, 0, 240, 120); x.lineWidth = 10; x.strokeStyle = hue; x.fillStyle = hue;
+    if (shape === 'round') { x.beginPath(); x.arc(70, 60, 38, 0, 6.29); x.stroke(); x.beginPath(); x.arc(170, 60, 38, 0, 6.29); x.stroke(); }
+    else { x.strokeRect(28, 28, 80, 62); x.strokeRect(132, 28, 80, 62); }
+    x.fillRect(106, 52, 28, 8);
+    return c.toDataURL('image/png');
+  }
+  var items = [
+    ['round', '#1b1b1b', 'Round Acetate', '5 colors', '$198', 'img'], ['square', '#2b1d14', 'Square Havana', '3 colors', '$232', 'bg'],
+    ['round', '#3a2a1a', 'Pilot Metal', '4 colors', '$254', 'img'], ['square', '#111111', 'Bold Rectangle', '6 colors', '$176', 'bg'],
+    ['round', '#26323d', 'Keyhole Bridge', '2 colors', '$210', 'bg'], ['square', '#141414', 'Wayfarer Classic', '8 colors', '$163', 'img'],
+    ['round', '#2e2018', 'Cat-eye Soft', '3 colors', '$221', 'img'], ['square', '#1e2430', 'Navigator', '4 colors', '$287', 'bg']];
+  var grid = document.getElementById('grid');
+  items.forEach(function (it, i) {
+    var url = cutout(it[0], it[1]);
+    var card = document.createElement('div'); card.className = 'card product-card';
+    var media = it[5] === 'img' ? '<div class="media"><img alt="' + it[2] + ' frame" src="' + url + '"></div>' : '<div class="bgcut product-image" role="img" aria-label="' + it[2] + ' frame" style="background-image:url(' + url + ')"></div>';
+    card.innerHTML = (i % 3 === 0 ? '<span class="badge-new">NEW</span>' : '') + (i % 4 === 1 ? '<span class="badge-sale">-20%</span>' : '') + media +
+      '<div class="name">' + it[2] + '</div><div class="colors">' + it[3] + '</div><div class="price">' + it[4] + (i % 4 === 1 ? '<span class="was">$290</span>' : '') + '</div>' +
+      '<div class="stars">★★★★★ <span>(' + (40 + i * 7) + ')</span></div>';
+    grid.appendChild(card);
+  });
+  document.getElementById('pdp-img').src = cutout('square', '#3b2416');
+})();
+</script>
+</body></html>

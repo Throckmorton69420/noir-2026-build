@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Fixture: SaaS dashboard</title>
+<style>
+  body { margin: 0; font: 14px/1.5 Inter, -apple-system, sans-serif; background: #f3f4f6; color: #111827; display: grid; grid-template-columns: 220px 1fr; }
+  .sb { background: #1f2937; color: #9ca3af; min-height: 100vh; padding: 16px; }
+  .sb a { display: block; color: #d1d5db; text-decoration: none; padding: 6px 10px; border-radius: 6px; }
+  .sb a.on { background: #374151; color: #fff; }
+  .sb .sec { color: #6b7280; font-size: 11px; text-transform: uppercase; margin-top: 14px; }
+  .wrap { padding: 20px; }
+  .top { display: flex; justify-content: space-between; align-items: center; background: #fff; padding: 12px 16px; border-radius: 10px; box-shadow: 0 1px 2px rgba(0,0,0,.06); }
+  .avatar { width: 32px; height: 32px; border-radius: 50%; background: #6366f1; color: #fff; display: inline-flex; align-items: center; justify-content: center; font-weight: 700; font-size: 13px; }
+  .notif { background: #ef4444; color: #fff; font-size: 10px; font-weight: 700; border-radius: 999px; padding: 0 5px; }
+  .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin: 16px 0; }
+  .kpi { background: #fff; border-radius: 10px; padding: 14px; box-shadow: 0 1px 2px rgba(0,0,0,.06); }
+  .kpi .l { color: #6b7280; font-size: 12px; }
+  .kpi .v { font-size: 26px; font-weight: 700; color: #111827; }
+  .up { color: #16a34a; font-size: 12px; font-weight: 600; } .down { color: #dc2626; font-size: 12px; font-weight: 600; }
+  .chip { display: inline-block; font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 999px; }
+  .chip.g { background: #dcfce7; color: #166534; } .chip.r { background: #fee2e2; color: #991b1b; } .chip.y { background: #fef3c7; color: #92400e; } .chip.b { background: #dbeafe; color: #1e40af; } .chip.gr { background: #f3f4f6; color: #374151; }
+  table { width: 100%; background: #fff; border-radius: 10px; border-collapse: separate; border-spacing: 0; box-shadow: 0 1px 2px rgba(0,0,0,.06); }
+  th { text-align: left; font-size: 12px; color: #6b7280; font-weight: 600; padding: 10px 12px; border-bottom: 1px solid #e5e7eb; }
+  td { padding: 10px 12px; border-bottom: 1px solid #f3f4f6; }
+  td.num { font-variant-numeric: tabular-nums; color: #374151; }
+  .bar { height: 18px; background: #e5e7eb; border-radius: 9px; position: relative; overflow: hidden; }
+  .bar i { position: absolute; left: 0; top: 0; bottom: 0; width: 64%; background: #3b82f6; }
+  .bar b { position: relative; font-size: 11px; color: #fff; padding-left: 8px; line-height: 18px; }
+  .legend span { margin-right: 14px; font-size: 12px; color: #4b5563; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 4px; }
+  .btn { border: none; border-radius: 8px; padding: 8px 14px; font-weight: 600; font-size: 13px; }
+  .btn.p { background: #4f46e5; color: #fff; } .btn.s { background: #fff; color: #374151; border: 1px solid #d1d5db; } .btn.d { background: #4f46e5; color: #fff; opacity: .5; }
+  .toast { position: fixed; right: 16px; bottom: 16px; background: #111827; color: #f9fafb; padding: 10px 14px; border-radius: 8px; font-size: 13px; }
+  .tip { display: inline-block; background: #374151; color: #fff; font-size: 11px; padding: 3px 7px; border-radius: 4px; }
+  .empty { color: #9ca3af; font-style: italic; }
+  .accent-card { background: #eef2ff; color: #3730a3; border-radius: 10px; padding: 14px; margin-top: 14px; }
+  .accent-card .sub { color: #6366f1; }
+  .chart { position: relative; height: 140px; background: #fff; border-radius: 10px; margin-top: 14px; }
+  .chart svg text { font-size: 11px; }
+</style></head>
+<body>
+  <aside class="sb"><div class="sec">Workspace</div><a href="#" class="on">Overview</a><a href="#">Customers</a><a href="#">Billing</a><div class="sec">Settings</div><a href="#">Team</a><a href="#">API keys</a></aside>
+  <div class="wrap">
+    <div class="top"><strong>Overview</strong><span><span class="notif">3</span> <span class="avatar">JA</span></span></div>
+    <div class="kpis">
+      <div class="kpi"><div class="l">MRR</div><div class="v">$48,210</div><span class="up">▲ 8.2%</span></div>
+      <div class="kpi"><div class="l">Active users</div><div class="v">12,904</div><span class="up">▲ 3.1%</span></div>
+      <div class="kpi"><div class="l">Churn</div><div class="v">2.4%</div><span class="down">▼ 0.3%</span></div>
+      <div class="kpi"><div class="l">Tickets</div><div class="v">37</div><span class="chip y">Needs review</span></div>
+    </div>
+    <table><tr><th>Customer</th><th>Plan</th><th>Status</th><th>Usage</th><th>MRR</th></tr>
+      <tr><td>Acme Corp</td><td>Enterprise</td><td><span class="chip g">Active</span></td><td><div class="bar"><i></i><b>64%</b></div></td><td class="num">$12,400</td></tr>
+      <tr><td>Globex</td><td>Pro</td><td><span class="chip r">Past due</span></td><td><div class="bar"><i style="width:30%"></i><b>30%</b></div></td><td class="num">$1,980</td></tr>
+      <tr><td>Initech</td><td>Starter</td><td><span class="chip b">Trial</span></td><td><div class="bar"><i style="width:12%"></i><b>12%</b></div></td><td class="num">$0</td></tr>
+      <tr><td>Umbrella</td><td>Pro</td><td><span class="chip gr">Paused</span></td><td class="empty">No usage yet</td><td class="num">$790</td></tr></table>
+    <div class="legend" style="margin-top:12px"><span><i class="dot" style="background:#3b82f6"></i>Signups</span><span><i class="dot" style="background:#f59e0b"></i>Upgrades</span><span><i class="dot" style="background:#ef4444"></i>Cancellations</span></div>
+    <div class="chart"><svg width="600" height="140"><rect x="0" y="0" width="600" height="140" fill="#ffffff"/><polyline points="20,110 120,80 220,90 320,50 420,60 520,30" fill="none" stroke="#3b82f6" stroke-width="3"/><text x="20" y="130" fill="#6b7280">Jan</text><text x="220" y="130" fill="#6b7280">Mar</text><text x="420" y="130" fill="#6b7280">May</text><text x="470" y="24" fill="#111827" font-weight="700">Peak 1,204</text></svg></div>
+    <div class="accent-card"><strong>Upgrade to Scale</strong><div class="sub">Unlock SSO, audit logs and 99.99% SLA.</div></div>
+    <p><button class="btn p">Invite teammate</button> <button class="btn s">Export CSV</button> <button class="btn d" disabled>Archive</button> <span class="tip">Shortcut: E</span></p>
+  </div>
+  <div class="toast">Saved changes to “Billing settings”.</div>
+</body></html>
