@@ -76,6 +76,7 @@ mockTabActive.attrs["role"] = "tab";
 mockTabActive.attrs["aria-selected"] = "true";
 mockTabActive._rad = "0px";
 var docListeners = {};
+var mockTheme = { bg: "#000000", text: "#e8e8e8", border: "#262626" };
 var mockHead = {
   appendChild: function(n){ styleTags.push(n); return n; },
   querySelector: function(sel){
@@ -99,16 +100,17 @@ window.getComputedStyle = function(el) {
     return {
       backgroundColor: "rgb(0, 0, 0)",
       getPropertyValue: function(p) {
-        if (p === "--noir-base-bg") return "#000000";
-        if (p === "--noir-base-text") return "#e8e8e8";
-        if (p === "--noir-base-border") return "#262626";
+        if (p === "--noir-base-bg") return mockTheme.bg;
+        if (p === "--noir-base-text") return mockTheme.text;
+        if (p === "--noir-base-border") return mockTheme.border;
         return "";
       }
     };
   }
   phaseLog.push("READ");
   return {
-    display: "block", visibility: "visible", backgroundColor: (el && el._bg) || "rgba(0, 0, 0, 0)", color: "rgb(85, 85, 85)",
+    display: (el && el._display) || "block", visibility: "visible", backgroundColor: (el && el._bg) || "rgba(0, 0, 0, 0)", color: (el && el._fg) || "rgb(85, 85, 85)",
+    webkitMaskImage: (el && el._mask) || "none",
     position: "static", zIndex: "auto", boxShadow: "none", backgroundImage: (el && el._bgImg) || "none", filter: "none",
     backgroundClip: (el && el._bgClip) || "border-box",
     borderTopWidth: "0px", borderLeftWidth: "0px", borderTopStyle: "none", borderLeftStyle: "none",
@@ -376,6 +378,119 @@ print("PASS 6-8: Modern CSS color spaces, mid-gray ramp, and clean teardown veri
   assert(darkBtn.getAttribute("data-noir-dark-btn") === "1", "Opaque dark button 3D VIEW must be tagged data-noir-dark-btn=1");
   assert(price.getAttribute("data-noir-on-light-mat") === null, "Sibling-column $393.00 overlapped ONLY by overflow-clipped Slide 2 MUST NOT be tagged data-noir-on-light-mat!");
   print("PASS 9: Overflow-clipped carousel slide bleed regression verified");
+})();
+
+// ============================================================================
+// 10-16. Permanent regressions for the 2026-11-27 real-WebKit root-cause fixes + lifecycle bridge.
+// ============================================================================
+(function regressionSuite() {
+  var H = window.__noirDevHooks;
+  assert(H && typeof H.runIncrementalPass === "function", "dev hooks missing (tests must load the UNSTRIPPED noir-enhance.js)");
+  assert(H.isSubframe() === false, "top-frame mock must not be treated as a subframe");
+  // Cancel-capable rAF so cancelScheduledPassRafs() really cancels (WebKit semantics)
+  var rafSeq = 0, rafMap = {};
+  window.requestAnimationFrame = function (fn) { var id = ++rafSeq; rafMap[id] = fn; rafQueue.push(id); return id; };
+  window.cancelAnimationFrame = function (id) { delete rafMap[id]; };
+  function drain() { var guard = 0; while (rafQueue.length && guard++ < 500) { var id = rafQueue.shift(); var fn = rafMap[id]; delete rafMap[id]; if (fn) fn(performance.now()); } }
+  var origQsa2 = document.querySelectorAll;
+  function only(nodes) { document.querySelectorAll = function (sel) { return sel === "*" ? nodes : origQsa2(sel); }; }
+  function restore() { document.querySelectorAll = origQsa2; }
+
+  // 10. __noirCoreLifecycle: enable / disable / reload / destroy drive noir-enhance (Patch 8 contract)
+  assert(window.__noirCoreLifecycle && typeof window.__noirCoreLifecycle.onState === "function", "__noirCoreLifecycle.onState missing");
+  only([]);
+  window.__noirCoreLifecycle.onState("enable"); drain();
+  assert(window.__noirEnhance.isActive() === true, "lifecycle enable must activate noir-enhance");
+  window.__noirCoreLifecycle.onState("disable");
+  assert(window.__noirEnhance.isActive() === false, "lifecycle disable must tear down noir-enhance");
+  window.__noirCoreLifecycle.onState("enable"); drain();
+  window.__noirCoreLifecycle.onState("reload"); drain();
+  assert(window.__noirEnhance.isActive() === true, "lifecycle reload must keep noir-enhance active");
+  window.__noirCoreLifecycle.onState("destroy");
+  assert(window.__noirEnhance.isActive() === false, "lifecycle destroy must tear down noir-enhance");
+  window.__noirCoreLifecycle.onState("enable"); drain();
+  restore();
+  print("PASS 10: __noirCoreLifecycle enable/disable/reload/destroy verified");
+
+  // 11. Planned writes cancelled by a superseding pass are re-queued, never lost (WebKit: search input left untagged)
+  var reqCard = makeMockEl("DIV", "requeue-card", "Requeue me", "rgb(255, 255, 255)", 300, 120);
+  only([reqCard]);
+  window.__noirEnhance.repairNow();            // full pass: reads + schedules the deferred write flush
+  assert(!reqCard.attrs["data-noir-surface"], "write must still be pending before the frame");
+  H.runIncrementalPass([]);                    // superseding incremental pass cancels the pending flush
+  drain();
+  assert(reqCard.attrs["data-noir-surface"] === "card", "cancelled write was lost instead of re-queued (got " + reqCard.attrs["data-noir-surface"] + ")");
+  restore();
+  print("PASS 11: superseded/cancelled Phase-B writes re-queued (zero lost classifications)");
+
+  // 12. Hidden-element reveal: display:none nodes are not audit-stamped and get classified once revealed
+  var hidden = makeMockEl("DIV", "reveal-card", "Revealed text", "rgb(255, 255, 255)", 300, 120);
+  hidden._display = "none";
+  only([hidden]);
+  window.__noirEnhance.repairNow(); drain();
+  assert(!hidden.attrs["data-noir-surface"], "display:none element must not be classified");
+  hidden._display = "block";
+  H.runIncrementalPass([hidden]); drain();
+  assert(hidden.attrs["data-noir-surface"] === "card", "revealed element must be classified on the next incremental pass");
+  restore();
+  print("PASS 12: hidden-element reveal verified");
+
+  // 13. mask-image backgrounds are icon INK, never surfaces (WebKit: star mask icon painted black-on-black)
+  var maskLight = makeMockEl("SPAN", "star-icon", "", "rgb(232, 232, 232)", 32, 32);
+  maskLight._mask = 'url("data:image/svg+xml,%3Csvg%3E%3C/svg%3E")';
+  var maskDark = makeMockEl("SPAN", "star-icon-dark", "", "rgb(17, 24, 39)", 32, 32);
+  maskDark._mask = 'url("data:image/svg+xml,%3Csvg%3E%3C/svg%3E")';
+  only([maskLight, maskDark]);
+  window.__noirEnhance.repairNow(); drain();
+  assert(!maskLight.attrs["data-noir-surface"] && !maskLight.attrs["data-noir-callout"], "light mask ink must not become a surface/callout");
+  assert(maskDark.attrs["data-noir-mask-invert"] === "1", "dark mask ink must still get data-noir-mask-invert");
+  restore();
+  print("PASS 13: mask-image ink guard verified");
+
+  // 14. Non-Black theme: contrast boost is computed against the surface the CSS actually paints
+  mockTheme = { bg: "#111517", text: "#e8e6e3", border: "#6b6358" };
+  var dkCard = makeMockEl("DIV", "dark-theme-card", "Dark theme contrast", "rgb(255, 255, 255)", 320, 80);
+  dkCard._fg = "rgb(17, 24, 39)";
+  only([dkCard]);
+  window.__noirEnhance.repairNow(); drain();
+  var tvDark = { isTrueBlack: false, bgRgb: { r: 17, g: 21, b: 23, a: 1 }, textRgb: { r: 232, g: 230, b: 227, a: 1 } };
+  var cardRgb = H.plannedSurfaceRgb("card", tvDark);
+  assert(cardRgb.r === 32 && cardRgb.g === 36 && cardRgb.b === 37, "card token must equal color-mix(bg 93%, text) = rgb(32,36,37), got " + JSON.stringify(cardRgb));
+  assert(dkCard.attrs["data-noir-surface"] === "card", "light card on Dark theme must be a card surface");
+  var fgBoost = window.__noirEnhance.parseColor(dkCard.style._p["--noir-enh-fg"] || "");
+  assert(fgBoost && window.__noirEnhance.contrastRatio(fgBoost, cardRgb) >= 4.5, "Dark-theme boost below WCAG AA on the painted card: " + dkCard.style._p["--noir-enh-fg"]);
+  mockTheme = { bg: "#000000", text: "#e8e8e8", border: "#262626" };
+  restore();
+  window.__noirEnhance.repairNow(); drain();
+  print("PASS 14: non-Black theme surface tokens + WCAG AA boost verified");
+
+  // 15. onSubContainer hand-off (Patch 10 contract): shadow roots from Core get tracked by noir-enhance
+  globalThis.ShadowRoot = function () {};
+  var subRoot = new ShadowRoot();
+  subRoot.host = { isConnected: true, tagName: "DIV" };
+  subRoot.nodeType = 11; subRoot.children = [];
+  subRoot.querySelector = function () { return null; };
+  subRoot.querySelectorAll = function () { return []; };
+  subRoot.appendChild = function (n) { this.children.push(n); return n; };
+  var before = window.__noirEnhance.trackedCounts().shadows;
+  window.__noirCoreLifecycle.onSubContainer(subRoot);
+  assert(window.__noirEnhance.trackedCounts().shadows === before + 1, "onSubContainer must track Core's shadow sub-container");
+  print("PASS 15: WNContainer onSubContainer hand-off verified");
+
+  // 16. Capture-phase load listener re-queues responsive <picture>/srcset swaps
+  var swapImg = { tagName: "IMG", nodeType: 1, isConnected: true, currentSrc: "https://cdn.example.com/a-640.jpg", naturalWidth: 640, naturalHeight: 480,
+    attrs: {}, className: "", alt: "", parentElement: mockRoot,
+    getAttribute: function (k) { return this.attrs[k] || null; }, hasAttribute: function (k) { return k in this.attrs; },
+    setAttribute: function (k, v) { this.attrs[k] = v; }, removeAttribute: function (k) { delete this.attrs[k]; },
+    closest: function () { return null; }, getBoundingClientRect: function () { return { width: 320, height: 240, top: 0, left: 0 }; } };
+  var loadFns = docListeners.load || [];
+  assert(loadFns.length > 0, "capture-phase document load listener missing");
+  loadFns.forEach(function (fn) { fn({ target: swapImg }); });
+  swapImg.currentSrc = "https://cdn.example.com/a-1280.jpg";
+  loadFns.forEach(function (fn) { fn({ target: swapImg }); });
+  assert(H.isImageQueued(swapImg), "srcset/currentSrc swap must re-queue the image for classification");
+  rafQueue.length = 0;
+  print("PASS 16: responsive srcset swap re-queue verified");
 })();
 
 print("ALL V3 TIER-1 JSC TESTS PASSED");

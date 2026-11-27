@@ -29,6 +29,7 @@ for f in js_files:
 
 # 2. Tier 1 (v3 unit/state-machine) + Tier 2 (100-fixture torture suite) + PDP/host checks
 subprocess.run([jsc, f"{bdir}/run_jsc_v2_tests.js", "--", bdir], check=True)
+subprocess.run([jsc, f"{bdir}/run_jsc_v3_regressions.js", "--", bdir], check=True)
 subprocess.run([jsc, f"{bdir}/grade_torture_suite.js", "--", bdir], check=True)
 
 pdp_check = (
@@ -133,7 +134,40 @@ assert "FRAMEBUFFER_BINDING" in bridge_src, "WebGL FBO guard missing from noir-m
 assert "isNoirOwnedSheet" in bridge_src, "System 1 stylesheet exclusion missing from noir-main-bridge.js!"
 assert 'VALID_MODES = ["smart", "studio-gray", "light-pill", "white-mat", "neutral-pad", "halo", "original"]' in enh_rel
 assert 'VALID_MODES = ["smart", "studio-gray", "light-pill", "white-mat", "neutral-pad", "halo", "original"]' in bar
+# 3a. Core Noir patch contracts (both bundles) — Patches 4c, 8, 9, 10, 11, 12 + QR guard
+import re
+for label, core in (("shared.js", shared_rel), ("standalone.js", standalone_rel)):
+    assert "svg:not([data-noir-qr]):not([data-noir-on-light-mat]):not([data-noir-on-light-mat] *) text:not([data-noir-on-light-mat])" in core, f"Patch 4c svg-text scoping missing from {label}"
+    assert "svg text { fill: rgb(232, 230, 227); }" not in core, f"Unpatched global svg text fill still in {label}"
+    # Patch 8: lifecycle bridge on all four transitions; prepaint release ONLY on disable/destroy (zero-gap handoff)
+    for ev in ("enable", "disable", "reload", "destroy"):
+        assert f'window.__noirCoreLifecycle?.onState?.("{ev}"' in core, f"Patch 8 onState({ev}) missing from {label}"
+    m_en = re.search(r'this\.rootContainer\.enable\(\),window\.__noirCoreState=\{active:!0.*?\}\}disable\(\)\{', core)
+    assert m_en and "__noirPrepaintRelease" not in m_en.group(0), f"Patch 8: __noirPrepaintRelease must never run in WNHost.enable() ({label})"
+    assert core.count("window.__noirPrepaintRelease?.()") == 2, f"Patch 8: prepaint release must be exactly disable+destroy ({label})"
+    assert 'static DefaultIgnoredSelectors=["[data-noir-timg]","[data-noir-timg-slot]","[data-noir-on-light-mat]","[data-noir-on-light-mat] *","[data-noir-qr]","[data-noir-qr] *","[data-noir-swatch]",' in core, f"Patch 9 ignored selectors missing from {label}"
+    assert "window.__noirCoreLifecycle?.onSubContainer?.(" in core, f"Patch 10 sub-container hand-off missing from {label}"
+    assert re.search(r'_makeCanvasIfNeeded\(\)\{if\(this\.canvasElement\)return;const \w+=256,\w+=256,', core), f"Patch 11 256x256 canvas cap missing from {label}"
+    assert "_sc=Math.min(1,256/Math.max(_rw,_rh,1))" in core, f"Patch 11 aspect-preserving scale missing from {label}"
+    assert re.search(r'performance\.now\(\)-\w+>=3\)', core) and "performance.now()-a>=1e3/60" not in core, f"Patch 11 3ms rAF budget missing from {label}"
+    assert 'DOMContentLoaded",()=>{try{this.mutationObserver&&this._styleAllInlineStyledElements(e)}' in core, f"Patch 12 late inline scan missing from {label}"
+    assert core.count("__noirIsProtectedSvg") >= 3, f"Patches 2/3 QR/protected-SVG guard not wired in {label}"
+# noir-enhance / bridge root-cause fixes (2026-11-27 real-WebKit audit) + dev-hook strip
+for needle, why in (
+    ("pendingWriteFlushes", "cancelled Phase-B writes must be tracked & re-queued"),
+    ("invalidatePlannedWrites", "superseded writes must invalidate audit sigs"),
+    ("var IS_SUBFRAME", "subframe rAF/timeout scheduler (offscreen iframe pop-in)"),
+    ("function plannedSurfaceRgb", "theme-accurate planned surface tokens"),
+    ("var isMaskedInk", "mask-image ink guard"),
+    ("releaseCoreInlineOverrides", "QR subtree Core-override release"),
+):
+    assert needle in enh_rel, f"noir-enhance release missing: {why}"
+for leak in ("__noirDevHooks", "devPassLog", "data-noir-dev-watch"):
+    assert leak not in enh_rel and leak not in standalone_rel, f"Dev-only hook leaked into release: {leak}"
+assert "queueMicrotask(applyLater)" in bridge_src, "Bridge must defer closed-root sheet past root.innerHTML templates"
+assert 'if (currentShadowCss && !sr.querySelector("style[data-noir-enhance]"))' in bridge_src, "Bridge must re-ensure closed-root sheet after re-renders"
 print("STATIC CONTRACT, DELETION LEDGER & TELEMETRY STRIP OK")
+print("CORE PATCH CONTRACTS 4c/8/9/10/11/12 + QR GUARD OK")
 
 # 3b. Manifest, background.js CSP handler, popup.html wiring & standalone.js fault-injection checks
 import json

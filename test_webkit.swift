@@ -252,6 +252,11 @@ final class Harness {
       bodyBg: bodyBg, rootBg: rootBg, bodyLum: lum(bodyBg), rootLum: lum(rootBg),
       bridgeMessages: window.__noirHarness ? window.__noirHarness.sent.slice(0, 40) : [],
       surfaceTagged: document.querySelectorAll("[data-noir-surface]").length,
+      offscreenFrame: (function(){ try {
+        var f = document.querySelector("#case-forms-iframe iframe"); if (!f) return null;
+        var w = f.contentWindow, d = f.contentDocument, r = f.getBoundingClientRect();
+        return { belowFold: r.top >= innerHeight, enhActive: !!(w.__noirEnhance && w.__noirEnhance.isActive()), shield: !!d.getElementById("noir-prepaint-shield") };
+      } catch (_) { return null; } })(),
       helperScript: !!document.getElementById("noir-helper")
     });
     """#
@@ -475,6 +480,11 @@ final class Harness {
                 gate("stability/\(id)-3x-all-pass", scores.allSatisfy { $0 == "11/11" }, scores)
             }
             report["stability"] = stability
+            if let blk = themes["black"] as? [String: Any], let bi = blk["internals"] as? [String: Any],
+               let of = bi["offscreenFrame"] as? [String: Any] {
+                gate("subframe/offscreen-iframe-repaired-without-scroll",
+                     of["belowFold"] as? Bool == true && of["enhActive"] as? Bool == true && of["shield"] as? Bool == false, of)
+            }
             if let blk = themes["black"] as? [String: Any], let f = blk["frames"] as? [String: Any] {
                 let n = f["frames"] as? Int ?? 0
                 gate("perf/raf-fires-in-window", n >= 60, n)

@@ -12,11 +12,12 @@ Patched **Noir 2026.2.4** Safari dark-mode extension unifying Core Noir (`WNHost
 
 ## Source vs. Generated Files
 - **Edit only source files:**
-  - `tools/patch_core_engine.py` — 11 surgical Core Noir webpack patches applied cleanly to `base_core/shared.core.js` and `base_core/standalone.core.js`.
+  - `tools/patch_core_engine.py` — 12 surgical Core Noir webpack patches (+ QR/protected-SVG guard) applied cleanly to `base_core/shared.core.js` and `base_core/standalone.core.js`.
   - `noir-prepaint.js` — `document_start` FOUC shield, Stage 0 cutout mat CSS, inline `noir-main-bridge.js` loader, `window.__noirPrepaintRelease`.
   - `noir-main-bridge.js` — MAIN-world bridge (closed Shadow DOM, throttled incremental `__noir_cssom_mutated`, non-Noir `adoptedStyleSheets` identity diff, pastel WebGL canvas adaptation).
   - `noir-enhance.js` — Unified perceptual OLED & transparent-image engine (3-stage cutout pipeline, 5-signal 64×32 pixel classifier, light-mat overlay LCA contrast pass, OKLab/OKLCH + WCAG 2.1 classifiers, `window.__noirCoreLifecycle`).
-  - `noir-diag-bar.js`, `SafariExtensionViewUserScript.js`, `patch_noir_all.py`, `verify_all.py`, `test_webkit.swift`.
+  - `noir-diag-bar.js`, `SafariExtensionViewUserScript.js`, `patch_noir_all.py`, `verify_all.py`, `run_jsc_v2_tests.js`, `run_jsc_v3_regressions.js`, `test_webkit.swift`.
+- **Continuity tracker:** `STATE.md` (verified state, next steps, debug aids) + local git history. Read it before starting work.
 - **Read-only baselines (keep untouched):** `base_core/shared.core.js`, `base_core/standalone.core.js`, `Noir-iOS-base.ipa`.
 - **Generated artifacts (do not hand-edit; rebuilt by `patch_noir_all.py`):** `shared.js`, `standalone.core.patched.js`, `standalone.js`, `noir-prepaint.built.js`, `noir-enhance.release.js`, `Noir-2026.2.4-Fixed-macOS.zip`, `Noir-2026.2.4-Fixed-iOS.ipa`.
 
@@ -27,7 +28,9 @@ python3 patch_noir_all.py && python3 verify_all.py
 ```
 - Always run `patch_noir_all.py` before `verify_all.py` if `.zip`/`.ipa` archives are absent (`verify_all.py` checks 3-way SHA-256 parity against the `.ipa` and `.zip`).
 - Apple JavaScriptCore CLI: `/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Helpers/jsc`.
-- Expanded 40+ edge-case torture suite (sibling folder on external SSD, quote path): `"/Volumes/Samsung PSSD T9 Media/Noir/Noir and Dark Reader/torture-test.html"` and `"/Volumes/Samsung PSSD T9 Media/Noir/Noir and Dark Reader/noir-audit-grader.js"`.
+- Real-WebKit gate (after the build, which syncs `/Applications/Patched-Noir.app`):
+  `mkdir -p .build && swiftc -O test_webkit.swift -o .build/test_webkit && ./.build/test_webkit "$PWD"` → exit 0 = all gates pass; report in `.build/webkit_scorecard.json`.
+- Edge-case torture suite (11 graded cards, driven by `test_webkit`) (sibling folder on external SSD, quote path): `"/Volumes/Samsung PSSD T9 Media/Noir/Noir and Dark Reader/torture-test.html"` and `"/Volumes/Samsung PSSD T9 Media/Noir/Noir and Dark Reader/noir-audit-grader.js"`.
 
 ## Non-Negotiable Architecture Rules
 - **Zero hostname hacks:** `location.hostname.includes(...)` or site-specific branching fails `verify_all.py` static contracts and breaks generalizability.

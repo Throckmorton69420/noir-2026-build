@@ -3721,6 +3721,13 @@
   };
 
   /*__NOIR_DEV_FORENSICS_START__*/
+  // Dev/test-only hooks (stripped from release with the forensics block) used by run_jsc_v2_tests.js.
+  window.__noirDevHooks = {
+    runIncrementalPass: function (nodes) { (nodes || []).forEach(function (n) { dirtyAttrNodes.add(n); }); runRepair(); },
+    isImageQueued: function (img) { return queuedImages.has(img); },
+    isSubframe: function () { return IS_SUBFRAME; },
+    plannedSurfaceRgb: plannedSurfaceRgb
+  };
   window.__noirDumpForensics = function (reset) {
     if (reset) { devPerfStats.slices = 0; devPerfStats.maxSliceMs = 0; devPerfStats.totalSliceMs = 0; devPerfStats.writesFlushed = 0; }
     return {
