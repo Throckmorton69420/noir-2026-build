@@ -63,7 +63,8 @@
   var SWATCH_SELECTOR = '[class*="swatch" i], [class*="color-option" i], [class*="color_option" i], [class*="colorpicker" i], [data-color], [aria-label*="color" i]';
   var PRODUCT_CONTAINER_SELECTOR = '[class*="product" i], [class*="card" i], [class*="tile" i], [class*="item" i], [class*="grid" i], [class*="gallery" i], [class*="catalog" i], [class*="plp" i], [class*="pdp" i], [class*="media" i], [class*="carousel" i], [class*="slider" i], [class*="swiper" i], [class*="detail" i], [class*="zoom" i], [class*="stage" i], [class*="eyewear" i], [class*="frame" i], [class*="merch" i], [class*="shop" i], [class*="listing" i], [data-product], [data-sku], [data-media-id], figure, article, li';
   var ECOMM_CDN_PATTERN = /\/is\/image\/|\/cdn\/shop\/|cdn-record-files|impolicy=|imwidth=|scene7|shopify|catalog|merch|sku/i;
-  var QR_PATTERN = /qr[-_]?code|barcode|authenticator|2fa|totp|datamatrix/i;
+  // "QR code" (spaced), "qr-code", "qrcode", "qr_code", standalone "QR" tokens, barcodes & 2FA artwork
+  var QR_PATTERN = /qr[-_\s]?code|(?:^|[^a-z0-9])qr(?:$|[^a-z0-9])|barcode|authenticator|2fa|totp|datamatrix/i;
 
   // Hard 120Hz ProMotion Performance Budgets
   var MAX_ELEMENTS_PER_PASS = 4000;
@@ -142,6 +143,43 @@
   var cssomDebounceTimer = null;
   var active = false;
   var nativeDarkFloorOnly = false;
+  // WebKit suspends requestAnimationFrame in iframes scrolled outside the viewport (measured: 0 callbacks
+  // per 500 ms vs 31 in the top frame). A rAF-only pipeline would leave such frames unrepaired — prepaint
+  // shield up, light surfaces untouched — until the user scrolls them into view, i.e. a scroll-time pop-in.
+  // In subframes, race rAF against a short timeout; when the frame is visible rAF wins (<= 1 frame), when
+  // it is offscreen the work completes invisibly. The top frame keeps pure rAF-aligned writes.
+  var IS_SUBFRAME = (function () { try { return window !== window.top; } catch (_) { return true; } })();
+  var SUBFRAME_FRAME_FALLBACK_MS = 50;
+  var frameTaskSeq = 0;
+  var frameTasks = {};
+  function nextFrame(fn) {
+    if (!IS_SUBFRAME || typeof setTimeout !== "function") return requestAnimationFrame(fn);
+    var id = ++frameTaskSeq;
+    var task = { raf: 0, to: 0 };
+    var run = function (ts) {
+      if (frameTasks[id] !== task) return;
+      delete frameTasks[id];
+      if (task.raf && typeof cancelAnimationFrame === "function") { try { cancelAnimationFrame(task.raf); } catch (_) {} }
+      if (task.to) clearTimeout(task.to);
+      fn(typeof ts === "number" ? ts : (typeof performance !== "undefined" ? performance.now() : Date.now()));
+    };
+    frameTasks[id] = task;
+    task.raf = requestAnimationFrame(run);
+    task.to = setTimeout(run, SUBFRAME_FRAME_FALLBACK_MS);
+    return -id;
+  }
+  function cancelFrame(h) {
+    if (!h) return;
+    if (h < 0) {
+      var t = frameTasks[-h];
+      if (!t) return;
+      delete frameTasks[-h];
+      if (t.raf && typeof cancelAnimationFrame === "function") { try { cancelAnimationFrame(t.raf); } catch (_) {} }
+      if (t.to) clearTimeout(t.to);
+      return;
+    }
+    if (typeof cancelAnimationFrame === "function") { try { cancelAnimationFrame(h); } catch (_) {} }
+  }
   var subframeActiveFallback = false;
   var lastThemeKey = "";
   var fullScanNeeded = true;
@@ -168,6 +206,8 @@
   var activePassId = 0;
   var chunkRafId = 0;
   var writeRafId = 0;
+  // Every deferred Phase-B flush still waiting for its frame ({ h: frame handle, q: planned writes }).
+  var pendingWriteFlushes = [];
   var swatchSyncRafId = 0;
   var pendingSwatchSyncs = [];
   var queuedImages = new WeakSet();
@@ -175,15 +215,17 @@
   var imgLastCurrentSrc = new WeakMap();
   var lightMatScrollTimer = null;
   function cancelScheduledPassRafs() {
-    if (typeof cancelAnimationFrame === "function") {
-      if (chunkRafId) { try { cancelAnimationFrame(chunkRafId); } catch (_) {} chunkRafId = 0; }
-      if (writeRafId) { try { cancelAnimationFrame(writeRafId); } catch (_) {} writeRafId = 0; }
-      if (swatchSyncRafId) { try { cancelAnimationFrame(swatchSyncRafId); } catch (_) {} swatchSyncRafId = 0; }
-    } else {
-      chunkRafId = 0;
-      writeRafId = 0;
-      swatchSyncRafId = 0;
+    cancelFrame(chunkRafId); chunkRafId = 0;
+    // Pending WRITE flushes are cancelled but never dropped: their nodes were already audit-stamped at read
+    // time, so discarding them would strand those nodes until the next full scan. Invalidate + mark dirty;
+    // runRepair() calls this BEFORE collecting dirtyAttrNodes, so the superseding pass re-reads them.
+    for (var pw = 0; pw < pendingWriteFlushes.length; pw++) {
+      cancelFrame(pendingWriteFlushes[pw].h);
+      if (active) invalidatePlannedWrites(pendingWriteFlushes[pw].q);
     }
+    pendingWriteFlushes.length = 0;
+    writeRafId = 0;
+    cancelFrame(swatchSyncRafId); swatchSyncRafId = 0;
     pendingSwatchSyncs.length = 0;
   }
   function removeCspFallbackCss() {
@@ -565,7 +607,7 @@
       } catch (_) {}
     }
     if (writes.length || staleSlots.length) {
-      requestAnimationFrame(function () {
+      nextFrame(function () {
         var prevFlushing = isFlushingWrites;
         isFlushingWrites = true;
         try {
@@ -769,6 +811,24 @@
   }
 
   // --- Unlayered !important OLED Stylesheet Builder (3 Control Archetypes + Slot Backdrop + Zero opacity:1 on img) ---
+  // Surface tokens painted by buildEnhanceCSS, as { black-theme hex, non-black mix % of --noir-base-bg into
+  // --noir-base-text }. readElementPlan's contrast math MUST model the colour the CSS actually paints, or
+  // text boosts are computed against the wrong background on Dark/Gray/custom themes.
+  var SURFACE_TOKENS = {
+    base: { black: null, mix: 100 },
+    card: { black: null, mix: 93 },
+    overlay: { black: "#101010", mix: 88 },
+    input: { black: "#0a0a0a", mix: 94 },
+    button: { black: "#121212", mix: 90 },
+    drawer: { black: "#060606", mix: 96 }
+  };
+  function plannedSurfaceRgb(kind, vars) {
+    var t = SURFACE_TOKENS[kind] || SURFACE_TOKENS.card;
+    if (vars.isTrueBlack) return t.black ? parseColor(t.black) : vars.bgRgb;
+    var w = t.mix / 100, b = vars.bgRgb, x = vars.textRgb;
+    return { r: Math.round(b.r * w + x.r * (1 - w)), g: Math.round(b.g * w + x.g * (1 - w)), b: Math.round(b.b * w + x.b * (1 - w)), a: 1 };
+  }
+
   function buildEnhanceCSS(isShadow, vars) {
     if (vars && vars.isLightTheme) {
       return prefs.hdrLimit ? "@media screen { img, video, picture, canvas { dynamic-range-limit: standard !important; } }\n" : "";
@@ -1211,8 +1271,12 @@
   }
   function isQrOrBarcode(el) {
     if (!el) return false;
-    var meta = (el.getAttribute("alt") || "") + " " + (el.getAttribute("src") || "") + " " + (el.className || "") + " " + (el.id || "") + " " + (el.getAttribute("aria-label") || "");
-    return QR_PATTERN.test(meta);
+    // getAttribute("class") (not className): SVG className is an SVGAnimatedString, not the class list
+    var meta = (el.getAttribute("alt") || "") + " " + (el.getAttribute("src") || "") + " " + (el.getAttribute("class") || "") + " " + (el.id || "") + " " + (el.getAttribute("aria-label") || "");
+    if (QR_PATTERN.test(meta)) return true;
+    // Structural black/white module-grid detection shared with Core Noir (Patch 3 guard), so both engines agree
+    var tg = el.tagName ? el.tagName.toLowerCase() : "";
+    return tg === "svg" && typeof window.__noirIsQrSvg === "function" && window.__noirIsQrSvg(el) === true;
   }
 
   // --- Classifier (D) / Deletion Ledger #6: 5-Signal 64x32 Pixel + Structural Classifier ---
@@ -1480,7 +1544,7 @@
     if (!img || !attr) return;
     pendingSwatchSyncs.push({ img: img, attr: attr });
     if (swatchSyncRafId) return;
-    swatchSyncRafId = requestAnimationFrame(function () {
+    swatchSyncRafId = nextFrame(function () {
       swatchSyncRafId = 0;
       var jobs = pendingSwatchSyncs.splice(0, pendingSwatchSyncs.length);
       for (var i = 0; i < jobs.length; i++) {
@@ -1520,7 +1584,7 @@
       scheduleLightMatOverlaySync(docRef, (docRef && docRef.defaultView) || window);
     };
     if (immediate) apply();
-    else requestAnimationFrame(apply);
+    else nextFrame(apply);
   }
 
   // Deletion Ledger #8: Single reusable 64x32 canvas (8 KB total memory footprint, 0 CORS fetches)
@@ -1557,7 +1621,7 @@
   function scheduleImageQueue() {
     if (imageQueueRunning) return;
     imageQueueRunning = true;
-    requestAnimationFrame(processNextImages);
+    nextFrame(processNextImages);
   }
 
   // Stage 2: Post-decode 64x32 self-correction (0 CORS re-fetches!)
@@ -1569,7 +1633,7 @@
         img.removeAttribute("data-noir-timg-kind");
         img.setAttribute("data-noir-qr", "1");
       };
-      if (inRaf) setQr(); else requestAnimationFrame(setQr);
+      if (inRaf) setQr(); else nextFrame(setQr);
       return;
     }
     if (img.classList && (img.classList.contains("mwe-math-fallback-image-inline") || img.classList.contains("mwe-math-fallback-image-display"))) {
@@ -1635,7 +1699,7 @@
             scheduleLightMatOverlaySync(img.ownerDocument || document, win || window);
           }
         };
-        if (inRaf) clearOpt(); else requestAnimationFrame(clearOpt);
+        if (inRaf) clearOpt(); else nextFrame(clearOpt);
       } else {
         applyImgClassification(img, kind, inRaf);
       }
@@ -1795,7 +1859,7 @@
   }
 
   function readSvgPlan(svg, win, themeVars, writeQueue, passCtx) {
-    if (isQrOrBarcode(svg)) { writeQueue.push({ el: svg, attrs: { "data-noir-qr": "1" } }); return; }
+    if (isQrOrBarcode(svg)) { writeQueue.push({ el: svg, attrs: { "data-noir-qr": "1" }, releaseCoreInline: true }); return; }
     if (svg.getAttribute("data-noir-on-light-mat") === "1" || (svg.closest && svg.closest('[data-noir-on-light-mat="1"]'))) return;
     // Exempt multi-chroma brand marks (>= 2 hues with C > 0.05, Δh >= 25°)
     if (isMultiChromaSvg(svg, win, passCtx)) return;
@@ -2143,6 +2207,7 @@
     var hasOwnBorder = (bwTop0 >= 0.5 && cs.borderTopStyle !== "none") || (bwLeft0 >= 0.5 && cs.borderLeftStyle !== "none");
     var compositeShell = (isTextInputLike && !hasOwnBorder) ? findCompositeControlShell(el, win, passCtx) : null;
     var isNestedPillInput = !!compositeShell;
+    
     if (isNestedPillInput) {
       attrs["data-noir-input-transparent"] = "1";
       removeAttrs.push("data-noir-surface", "data-noir-rel-surface");
@@ -2161,10 +2226,13 @@
     }
 
     // Classifier (A) & (B): Escaped light surfaces & directional fade masks
-    var isFadeMask = isGradientFadeOut(cs.backgroundImage);
-    var lightGrad = !isFadeMask && hasLightGradient(cs.backgroundImage);
+    // A background painted through mask-image is icon/glyph INK (Core Noir Patch 2 already gives it text
+    // polarity), never a surface: classifying it as a light surface would paint the icon black-on-black.
+    var isMaskedInk = !!(maskImg && maskImg !== "none");
+    var isFadeMask = !isMaskedInk && isGradientFadeOut(cs.backgroundImage);
+    var lightGrad = !isFadeMask && !isMaskedInk && hasLightGradient(cs.backgroundImage);
     var lightInset = hasLightInsetShadow(cs.boxShadow);
-    var isLightBg = !!(bg && bg.a >= 0.45 && bgLum > LIGHT_BG_LUMINANCE);
+    var isLightBg = !isMaskedInk && !!(bg && bg.a >= 0.45 && bgLum > LIGHT_BG_LUMINANCE);
     var isSkeleton = lightGrad && /skeleton|shimmer|placeholder|loading/i.test(clsStr + " " + (el.getAttribute("aria-label") || ""));
     var isTintedCallout = !!(isLightBg && bgSat > 0.15 && bgLum > 0.72 && getRect().width >= 120 && getRect().height >= 28);
     var plannedSurfaceBg = isNestedPillInput ? getEffectiveBackground(compositeShell, win, themeVars.bgRgb, passCtx) : bg;
@@ -2192,14 +2260,14 @@
       var isCompactOverlay = isOverlayRole && !isFullVpDrawer && !isPartialSlideOver;
       if (isPartialSlideOver) {
         attrs["data-noir-drawer"] = "partial"; hasWrite = true;
-        plannedSurfaceBg = { r: 10, g: 11, b: 14, a: 1 };
+        plannedSurfaceBg = plannedSurfaceRgb("drawer", themeVars);
       } else {
         var surf = (tag === "html" || tag === "body" || tag === "main") ? "base" :
           isCompactOverlay ? "overlay" :
           (isTextInputLike || tag === "select") ? "input" :
           (tag === "button" || roleLow === "button") ? "button" : "card";
         attrs["data-noir-surface"] = surf; hasWrite = true;
-        plannedSurfaceBg = (surf === "base" || surf === "card") ? themeVars.bgRgb : (surf === "overlay" ? { r: 20, g: 22, b: 27, a: 1 } : (surf === "input" ? { r: 14, g: 16, b: 20, a: 1 } : { r: 22, g: 25, b: 32, a: 1 }));
+        plannedSurfaceBg = plannedSurfaceRgb(surf, themeVars);
       }
       if (lightGrad) attrs["data-noir-bg-grad"] = "1";
       if (lightInset) attrs["data-noir-inset-shadow"] = "1";
@@ -2346,9 +2414,31 @@
   }
 
   // --- Phase B (WRITE-ONLY): Flush planned mutations (sync inside current rAF when read phase is done, zero layout thrash) ---
+  // Safety net for protected subtrees (QR codes) that Core Noir's inline manager styled before they were
+  // classified: drop its [data-noir-inline-*] markers so the `[data-noir-inline-X] { X: var(...) !important }`
+  // rules stop matching and the original presentation attributes paint again. Only data attributes are
+  // removed (never `style`), so Core's inline MutationObserver is not re-triggered.
+  function releaseCoreInlineOverrides(rootEl) {
+    try {
+      var nodes = [rootEl];
+      if (rootEl.querySelectorAll) {
+        var sub = rootEl.querySelectorAll("*");
+        for (var s = 0; s < sub.length && s < 800; s++) nodes.push(sub[s]);
+      }
+      for (var n = 0; n < nodes.length; n++) {
+        var at = nodes[n].attributes;
+        if (!at) continue;
+        for (var a = at.length - 1; a >= 0; a--) {
+          var nm = at[a].name;
+          if (nm.indexOf("data-noir-inline-") === 0) nodes[n].removeAttribute(nm);
+        }
+      }
+    } catch (_) {}
+  }
+
   function applyWriteQueueNow(writeQueue, themeVars, passId) {
     if (!writeQueue.length) return;
-    if (passId && passId !== activePassId) return;
+    if (passId && passId !== activePassId) { if (active) requeueSupersededWrites(writeQueue); return; }
     isFlushingWrites = true;
     
     try {
@@ -2367,6 +2457,7 @@
             el.removeAttribute(item.removeAttrs[r]);
           }
         }
+        
         if (item.attrs) {
           var keys = Object.keys(item.attrs);
           for (var k = 0; k < keys.length; k++) {
@@ -2381,6 +2472,7 @@
           var elTag = el.tagName ? el.tagName.toLowerCase() : "";
           nodeAuditSig.set(el, computeNodeAuditSig(el, elTag, cStr));
         }
+        if (item.releaseCoreInline) releaseCoreInlineOverrides(el);
         if (item.syncSwatchCohort) { scheduleSwatchCohortSync(el, item.syncSwatchCohort); }
         if (item.frameDoc && item.frameWin) {
           var fs = item.frameDoc.documentElement && item.frameDoc.documentElement.style;
@@ -2652,7 +2744,7 @@
       lightMatOverlayTimer = null;
       if (lightMatOverlayRafPending) return;
       lightMatOverlayRafPending = true;
-      requestAnimationFrame(function () {
+      nextFrame(function () {
         lightMatOverlayRafPending = false;
         if (active || (document.getElementById && document.getElementById("noir-prepaint-shield"))) {
           syncLightMatOverlays(pendingOverlayRoot || document, pendingOverlayWin || window);
@@ -2661,20 +2753,46 @@
     }, 32);
   }
 
+  // A newer pass superseded this one between its READ slice and its deferred WRITE flush. The planned writes
+  // may be stale, so they are not applied — but they must not be LOST: readElementPlan already stamped
+  // nodeAuditSig at read time, so incremental passes would skip these nodes forever (observed in WebKit:
+  // a nested search input left untagged until a forced full pass). Invalidate and re-queue them instead.
+  function invalidatePlannedWrites(writeQueue) {
+    for (var i = 0; i < writeQueue.length; i++) {
+      var qel = writeQueue[i] && writeQueue[i].el;
+      if (qel && qel.nodeType === 1 && qel.isConnected !== false) { nodeAuditSig.delete(qel); dirtyAttrNodes.add(qel); }
+    }
+  }
+  function requeueSupersededWrites(writeQueue) {
+    invalidatePlannedWrites(writeQueue);
+    if (active) scheduleRepair(false);
+  }
+
   function flushWriteQueue(writeQueue, themeVars, immediate, passId) {
     if (!writeQueue.length) return;
     if (immediate) { applyWriteQueueNow(writeQueue, themeVars, passId); return; }
-    writeRafId = requestAnimationFrame(function () {
-      writeRafId = 0;
-      if (!active || (passId && passId !== activePassId)) return;
+    var pending = { h: 0, q: writeQueue };
+    pending.h = writeRafId = nextFrame(function () {
+      var pIdx = pendingWriteFlushes.indexOf(pending);
+      if (pIdx !== -1) pendingWriteFlushes.splice(pIdx, 1);
+      if (writeRafId === pending.h) writeRafId = 0;
+      if (!active) return;
+      if (passId && passId !== activePassId) {
+        
+        requeueSupersededWrites(writeQueue); return;
+      }
       applyWriteQueueNow(writeQueue, themeVars, passId);
     });
+    pendingWriteFlushes.push(pending);
   }
 
   // Strict Two-Phase Chunked Runner (<= 2.8-3.2ms read slices -> immediate post-read write flush)
   function processElementChunks(list, win, themeVars, startIdx, totalScanned, passFlags) {
     var passId = passFlags && passFlags.passId ? passFlags.passId : activePassId;
-    if (!active || (passId && passId !== activePassId)) return;
+    if (!active || (passId && passId !== activePassId)) {
+      
+      return;
+    }
     var t0 = performance.now ? performance.now() : Date.now();
     var vw = win.innerWidth || 1024, vh = win.innerHeight || 768;
     var writeQueue = [];
@@ -2694,7 +2812,7 @@
         flushWriteQueue(writeQueue, themeVars, false, passId);
         var nextIdx = i + 1;
         var nextTotal = scanned;
-        chunkRafId = requestAnimationFrame(function () {
+        chunkRafId = nextFrame(function () {
           chunkRafId = 0;
           if (active && (!passId || passId === activePassId)) processElementChunks(list, win, themeVars, nextIdx, nextTotal, passFlags);
         });
@@ -2703,6 +2821,7 @@
     }
     
     if (passFlags && passFlags.isFullScan && passFlags.isMainDoc && (!passId || passId === activePassId)) fullScanNeeded = false;
+    
     flushWriteQueue(writeQueue, themeVars, false, passId);
   }
 
@@ -2830,6 +2949,7 @@
       return;
     }
     var passCtx = { hasProtected: true, hasMath: true, isFullScan: !!fullScanNeeded, isMainDoc: (!isShadow && root === document), passId: passId || activePassId };
+    
     try {
       if (root && root.querySelector) {
         passCtx.hasProtected = !!(root.querySelector(CODE_EDITOR_SELECTOR) || root.querySelector(PROTECTED_WIDGET_SELECTOR) || root.querySelector(MAP_SELECTOR));
@@ -2857,6 +2977,7 @@
 
   function cleanRoot(root) {
     if (!root) return;
+    
     try {
       var st = root.querySelectorAll("style[" + STYLE_ATTR + "], style[" + VAR_STYLE_ATTR + "]");
       for (var s = 0; s < st.length; s++) if (st[s].parentNode) st[s].parentNode.removeChild(st[s]);
@@ -3021,7 +3142,7 @@
     if (!active && isNoirActiveInDoc(document)) {
       if (!initialRafPending) {
         initialRafPending = true;
-        requestAnimationFrame(runRepair);
+        nextFrame(runRepair);
       }
       return;
     }
@@ -3038,7 +3159,7 @@
     repairTimer = setTimeout(function () {
       repairTimer = null;
       repairTimerIsFast = false;
-      requestAnimationFrame(runRepair);
+      nextFrame(runRepair);
     }, wantFast ? FAST_IMG_DEBOUNCE_MS : DEBOUNCE_MS);
   }
 
@@ -3322,7 +3443,7 @@
         document.addEventListener(evtName, function (ev) {
           if (!active || !ev || !ev.target || ev.target.nodeType !== 1) return;
           queueFullPeerGroup(ev.target);
-          requestAnimationFrame(runRepair);
+          nextFrame(runRepair);
         }, { capture: true, passive: true });
       });
       var PREVIEW_CONTAINER_SEL = PRODUCT_CONTAINER_SELECTOR + ', [class*="preview" i], [class*="popover" i], [class*="tooltip" i], [class*="dropdown" i], [class*="menu" i], [class*="hover" i], [role="menu"], [role="tooltip"], [role="dialog"], dialog, [popover], details, tr';
@@ -3349,7 +3470,7 @@
         }
         if (ctrl || portalTrig) {
           // Inspect action-opened dialogs, popovers, controlled portals, and quick-view previews on the next animation frame
-          requestAnimationFrame(function () {
+          nextFrame(function () {
             if (!active) return;
             try {
               var opened = document.querySelectorAll('dialog[open], [popover]:popover-open, [role="dialog"]:not([aria-hidden="true"])');
@@ -3363,7 +3484,7 @@
       }, { capture: true, passive: true });
       document.addEventListener("toggle", function (ev) {
         if (active && ev && ev.target && ev.target.nodeType === 1) {
-          requestAnimationFrame(function () { inspectPreviewContainer(ev.target); });
+          nextFrame(function () { inspectPreviewContainer(ev.target); });
         }
       }, { capture: true, passive: true });
       document.addEventListener("focusin", function (ev) {

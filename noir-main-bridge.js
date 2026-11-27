@@ -120,6 +120,18 @@
       if (typeof MutationObserver !== "undefined" && !closedObservers.has(sr)) {
         var obs = new MutationObserver(function (muts) {
           if (!bridgeActive) return;
+          // Re-ensure our sheet: `shadowRoot.innerHTML = template` (Lit/vanilla web components) and
+          // framework re-renders replace ALL children, silently deleting style[data-noir-enhance].
+          try {
+            if (currentShadowCss && !sr.querySelector("style[data-noir-enhance]")) {
+              var rst = document.createElement("style");
+              rst.className = "stylus";
+              rst.setAttribute("data-noir-enhance", "1");
+              rst.setAttribute("media", "screen");
+              rst.textContent = currentShadowCss;
+              sr.appendChild(rst);
+            }
+          } catch (_) {}
           var dirty = [];
           for (var i = 0; i < muts.length; i++) {
             var m = muts[i];
@@ -205,7 +217,14 @@
         if (sr && init && init.mode === "closed") {
           pruneClosedRoots();
           if (closedShadowRoots.length < 40) closedShadowRoots.push(sr);
-          if (currentShadowCss) applyCssToClosedRoot(sr, currentShadowCss);
+          // Defer to a microtask: callers almost always populate the root right after attachShadow()
+          // (`root.innerHTML = ...` in the same script), which would wipe a synchronously appended sheet.
+          // A microtask still runs before the next rendering update, so there is no unstyled frame.
+          if (currentShadowCss) {
+            var applyLater = function () { if (bridgeActive && currentShadowCss) applyCssToClosedRoot(sr, currentShadowCss); };
+            if (typeof queueMicrotask === "function") queueMicrotask(applyLater);
+            else Promise.resolve().then(applyLater);
+          }
         }
         notifyCssomMutated();
         return sr;

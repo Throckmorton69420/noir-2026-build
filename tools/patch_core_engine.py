@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Unified Core Engine Patcher for Noir 2026.2.4.
-Applies 11 surgical root-cause & integration patches directly to Noir's core engine in BOTH:
+Applies 12 surgical root-cause & integration patches directly to Noir's core engine in BOTH:
   - standalone.js (used by macOS Mac Extension.appex)
   - shared.js     (used by macOS Extension.appex and iOS/iPadOS Extension.appex)
 
@@ -17,6 +17,8 @@ Patches:
   9. WNInlineStyleManager DefaultIgnoredSelectors exemption for transparent-image, light-mat, QR, and swatch nodes
  10. WNContainer sub-container handoff bridge (Shadow DOM & srcdoc iframes -> __noirCoreLifecycle.onSubContainer)
  11. WNImageManager 120Hz ProMotion frame budget (3.0ms) & aspect-preserving 256x256 (256KB) iOS scratch canvas cap
+ 12. WNInlineStyleManager late-parse DOMContentLoaded inline scan (srcdoc iframes & frames enabled before <body>)
+ (+) Patches 2/3 also exempt QR / 2D-barcode SVGs via window.__noirIsQrSvg (metadata + structural detector)
 """
 import os
 import re
@@ -54,6 +56,27 @@ MULTI_COLOR_SVG_HELPER = (
     + "for(let k=0;k<hues.length;k++){let d=Math.abs(hues[k]-ok.H);if(d>180)d=360-d;if(d<25){dup=true;break;}}"
     + "if(!dup){hues.push(ok.H);if(hues.length>=2){_c.set(svg,true);return true;}}}}}"
     + "_c.set(svg,false);return false;}catch(_){return false;}};"
+    # QR / 2D-barcode SVG guard. Metadata ("QR code", qr-code, barcode, 2fa...) OR structure: square viewBox,
+    # every filled shape pure black/white, >= 6 black modules (or one dense module path over a white field).
+    # Negative results are re-evaluated only when the child count changes (streaming parse), so the cost
+    # stays bounded and a half-parsed QR is never permanently misclassified.
+    + "const _q=new WeakMap();const _qre=/qr[-_\\s]?code|(?:^|[^a-z0-9])qr(?:$|[^a-z0-9])|barcode|authenticator|2fa|totp|datamatrix/i;"
+    + "function _bw(v){if(!v)return'';v=String(v).trim().toLowerCase().replace(/\\s+/g,'');"
+    + "if(v==='#fff'||v==='#ffffff'||v==='white'||v==='rgb(255,255,255)')return'w';"
+    + "if(v==='#000'||v==='#000000'||v==='black'||v==='rgb(0,0,0)')return'b';"
+    + "if(v==='none'||v==='transparent')return'n';return'x';}"
+    + "window.__noirIsQrSvg=function(el){try{if(!el||typeof SVGElement==='undefined')return false;"
+    + "const svg=el.tagName&&el.tagName.toLowerCase()==='svg'?el:(el.ownerSVGElement||(el.closest&&el.closest('svg')));"
+    + "if(!svg)return false;const cnt=svg.getElementsByTagName('*').length;const hit=_q.get(svg);"
+    + "if(hit&&(hit.r||hit.n===cnt))return hit.r;"
+    + "let r=_qre.test((svg.getAttribute('aria-label')||'')+' '+(svg.getAttribute('class')||'')+' '+(svg.id||'')+' '+(svg.getAttribute('data-testid')||''));"
+    + "if(!r){const vb=svg.viewBox&&svg.viewBox.baseVal;const w=(vb&&vb.width)||parseFloat(svg.getAttribute('width'))||0,h=(vb&&vb.height)||parseFloat(svg.getAttribute('height'))||0;"
+    + "if(w>0&&h>0&&Math.abs(w-h)<=0.1*Math.max(w,h)){const sh=svg.querySelectorAll('rect,path,polygon');let b=0,wh=0,bad=0,dense=0;"
+    + "for(let i=0;i<sh.length&&i<400;i++){const n=sh[i];const f=_bw(n.getAttribute('fill')||(n.style&&n.style.fill));"
+    + "if(f==='x'){bad++;break;}if(f==='b'){b++;if(n.tagName.toLowerCase()==='path'&&(n.getAttribute('d')||'').length>600)dense++;}else if(f==='w')wh++;}"
+    + "r=bad===0&&(b>=6&&wh>=1||dense>=1&&wh>=1);}}"
+    + "_q.set(svg,{r:r,n:cnt});return r;}catch(_){return false;}};"
+    + "window.__noirIsProtectedSvg=function(el){return window.__noirIsMultiColorSvg(el)||window.__noirIsQrSvg(el);};"
     + "};"
 )
 
@@ -127,7 +150,7 @@ def patch_core_js(src, label):
         f'const _nc=(({e_arg}.getPropertyValue("-webkit-background-clip")||{e_arg}.getPropertyValue("background-clip")||"").trim().toLowerCase()==="text");'
         f'const _nm=(({e_arg}.getPropertyValue("-webkit-mask-image")||{e_arg}.getPropertyValue("mask-image")||"").trim().toLowerCase());'
         f'const _nbp=(_nc||(_nm&&_nm!=="none"))?"text":"bg";'
-        f'const _nSvgM=(this.context&&this.context.origin==="inline"&&this.context.element&&typeof window!=="undefined"&&window.__noirIsMultiColorSvg&&window.__noirIsMultiColorSvg(this.context.element));'
+        f'const _nSvgM=(this.context&&this.context.origin==="inline"&&this.context.element&&typeof window!=="undefined"&&window.__noirIsProtectedSvg&&window.__noirIsProtectedSvg(this.context.element));'
         f'if({iter_fn}({e_arg},{prop_v}=>{{const {val_v}={e_arg}.getPropertyValue({prop_v}).trim();var {out_v};'
         f'if({val_v}){{if({prop_v}.startsWith("--")){{if({prop_v}.startsWith("--noir-"))return;'
         f'const _pr={e_arg}.getPropertyPriority({prop_v});return void this._addVariableProperties({prop_v},{val_v},_pr)}}'
@@ -164,7 +187,7 @@ def patch_core_js(src, label):
         raise RuntimeError(f"[{label}] Patch 3 failed: WNInlineStyleManager SVG attribute pattern not found")
     el_v, st_prop, st_pol, fl_pol, w_v, h_v = m_svg.groups()
     new_svg = (
-        f'const _nMulti=typeof window!=="undefined"&&window.__noirIsMultiColorSvg&&window.__noirIsMultiColorSvg({el_v});'
+        f'const _nMulti=typeof window!=="undefined"&&window.__noirIsProtectedSvg&&window.__noirIsProtectedSvg({el_v});'
         f'const _nSkipAttr=a=>{{const v=({el_v}.getAttribute(a)||"").trim().toLowerCase();return _nMulti||!v||v==="none"||v==="currentcolor"||v==="transparent"||v.startsWith("url(");}};'
         f'if({el_v}.hasAttribute("color")&&"mask-icon"!=={el_v}.rel&&this._updateAttributeIntoStyle({el_v},"color","color","text"),'
         f'{el_v}.hasAttribute("stroke")&&!_nSkipAttr("stroke")){{var {st_prop}={el_v} instanceof SVGLineElement||{el_v} instanceof SVGTextElement?"border-color":"color";'
@@ -396,13 +419,31 @@ def patch_core_js(src, label):
         + patched[m_img_raf.end():]
     )
 
+    # --- PATCH 12: WNInlineStyleManager late-parse inline scan (srcdoc iframes & early-enabled frames) ---
+    # A manager constructed while its document is still parsing (WNContainer._makeContainerForSrcDocIFrame
+    # only awaits <head>; a frame's own WNHost can enable before <body> exists) scans a partial tree. Its
+    # later `onload` re-entry is skipped because subContainers.has(doc) is already true, so inline-styled
+    # nodes parsed afterwards (e.g. <body style="background:#fff">) were never rewritten. One extra scan at
+    # DOMContentLoaded closes the gap; Core's styleAttributeCache hash makes it idempotent and cheap.
+    inl_old = 'this._createManagedElement("inline"),this._loadManagedStyle(),this._styleAllInlineStyledElements(e),this._startObserving()}'
+    if patched.count(inl_old) != 1:
+        raise RuntimeError(f"[{label}] Patch 12 failed: WNInlineStyleManager constructor tail not found exactly once")
+    inl_new = (
+        'this._createManagedElement("inline"),this._loadManagedStyle(),this._styleAllInlineStyledElements(e),this._startObserving();'
+        'try{const _nd=e&&e.nodeType===9?e:e&&e.ownerDocument;'
+        'if(_nd&&_nd.readyState==="loading")_nd.addEventListener("DOMContentLoaded",()=>{try{this.mutationObserver&&this._styleAllInlineStyledElements(e)}catch(_){}},{once:!0,passive:!0})}catch(_){}}'
+    )
+    patched = patched.replace(inl_old, inl_new, 1)
+
     # Prepend the WeakMap-cached multi-color brand SVG helper
     patched = MULTI_COLOR_SVG_HELPER + "\n" + patched
     return patched
 
 
 def verify_syntax(js_text, name):
-    tmp = f"/tmp/noir_check_{name}.js"
+    scratch = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".build")
+    os.makedirs(scratch, exist_ok=True)
+    tmp = os.path.join(scratch, f"noir_check_{name}.js")
     with open(tmp, "w", encoding="utf-8") as f:
         f.write(js_text)
     subprocess.run([JSC, "-e", "checkSyntax(arguments[0]);", "--", tmp], check=True)
