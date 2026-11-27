@@ -16,7 +16,9 @@ unsigned iOS .ipa, with one owner pipeline (Core Noir + prepaint/bridge/enhance)
 - Rollback backup: `../backups/Patched-Noir.app.bak` (signature verified).
 
 ## In progress / next
-- Nothing blocked. Optional: user-facing live Safari spot-check on macOS/iOS; Drive upload only on request.
+- Nothing blocked. Optional: user-facing live Safari spot-check on macOS/iOS.
+- Uploaded (user-approved) 2026-11-27 to My Drive root, SHA-256 matched: `Noir-2026.2.4-Fixed-macOS-2026-11-27-c9d528d.zip`,
+  `Noir-2026.2.4-Fixed-iOS-2026-11-27-c9d528d.ipa`. Older canonical-name builds left untouched.
 - Feature gap (not regression): CSS background-image product cutouts use Core's legacy invert, not the
   7 transparent-image modes (enhance mats only cover <img>).
 
