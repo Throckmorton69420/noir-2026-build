@@ -1,0 +1,98 @@
+{
+    "manifest_version": 2,
+    "default_locale": "en",
+    "name": "__MSG_extension_name__",
+    "description": "__MSG_extension_description__",
+    "version": "2026.2.4",
+    "icons": {
+        "48": "dist/images/icon-docked-48.png",
+        "64": "dist/images/icon-docked-64.png",
+        "96": "dist/images/icon-docked-96.png",
+        "128": "dist/images/icon-docked-128.png",
+        "256": "dist/images/icon-docked-256.png",
+        "512": "dist/images/icon-docked-512.png"
+    },
+    "background": {
+        "page": "dist/bg.html",
+        "persistent": false
+    },
+    "content_scripts": [
+        {
+            "matches": [
+                "<all_urls>"
+            ],
+            "js": [
+                "dist/content/noir-prepaint.js"
+            ],
+            "all_frames": true,
+            "match_about_blank": true,
+            "run_at": "document_start"
+        },
+        {
+            "matches": [
+                "<all_urls>"
+            ],
+            "js": [
+                "dist/content/shared.js"
+            ],
+            "all_frames": false,
+            "run_at": "document_start"
+        },
+        {
+            "matches": [
+                "<all_urls>"
+            ],
+            "js": [
+                "dist/content/main.js"
+            ],
+            "all_frames": false,
+            "run_at": "document_start"
+        },
+        {
+            "matches": [
+                "<all_urls>"
+            ],
+            "js": [
+                "dist/content/frame.js"
+            ],
+            "all_frames": true,
+            "match_about_blank": true,
+            "run_at": "document_start"
+        },
+        {
+            "matches": [
+                "<all_urls>"
+            ],
+            "js": [
+                "dist/content/noir-enhance.js"
+            ],
+            "all_frames": true,
+            "match_about_blank": true,
+            "run_at": "document_start"
+        }
+    ],
+    "browser_action": {
+        "default_popup": "dist/popup/popup.html",
+        "default_icon": {
+            "16": "dist/images/toolbar-icon-16.png",
+            "19": "dist/images/toolbar-icon-19.png",
+            "32": "dist/images/toolbar-icon-32.png",
+            "38": "dist/images/toolbar-icon-38.png",
+            "100": "dist/images/toolbar-icon-100.png"
+        }
+    },
+    "permissions": [
+        "<all_urls>",
+        "storage",
+        "nativeMessaging",
+        "alarms",
+        "contextMenus",
+        "webNavigation",
+        "scripting"
+    ],
+    "web_accessible_resources": [
+        "dist/noirhelper.js",
+        "dist/images/toolbar-icon.svg",
+        "dist/content/noir-main-bridge.js"
+    ]
+}

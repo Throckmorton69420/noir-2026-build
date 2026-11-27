@@ -1,0 +1,6 @@
+# Build artifacts & large binaries (kept on SSD, not in history)
+*.zip
+*.ipa
+.build/
+ios_unpack/
+.DS_Store

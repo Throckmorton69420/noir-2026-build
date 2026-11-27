@@ -1,0 +1,238 @@
+/* Noir Pre-Paint FOUC Shield, Stage 0 Cutout Slot Guard & Early Document Guard (document_start)
+ * Offline, zero-telemetry, Safari WebKit MV2/AppExt safe. Target <= 0.4ms macOS / 0.8ms iOS.
+ */
+(function noirPrepaintBootstrap() {
+  "use strict";
+  if (typeof window === "undefined" || typeof document === "undefined") return;
+  if (window.__noirPrepaintLoaded) return;
+  window.__noirPrepaintLoaded = true;
+
+  var ct = "";
+  try { ct = String(document.contentType || "").toLowerCase(); } catch (_) {}
+  if (ct === "application/pdf") { window.__noirSkipDocument = "pdf"; return; }
+  if (ct === "image/svg+xml") { window.__noirSkipDocument = "svg"; return; }
+
+  var PREPAINT_ID = "noir-prepaint-shield";
+  var isPlainText = ct === "text/plain" || ct === "application/json" || ct === "application/xml" || ct === "text/xml";
+
+  var cachedAntiSmear = false;
+  var cachedIsLightTheme = false;
+  var cachedThemeBg = "";
+  try {
+    var rawCache = window.localStorage && window.localStorage.getItem("__noirPrefsCacheV1");
+    if (rawCache) {
+      var parsedCache = JSON.parse(rawCache);
+      if (parsedCache) {
+        if (parsedCache.antiSmear) cachedAntiSmear = true;
+        if (parsedCache.isLightTheme) cachedIsLightTheme = true;
+        if (typeof parsedCache.themeBg === "string") {
+          var tb = parsedCache.themeBg.trim();
+          var rgbM = tb.match(/^rgb\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*\)$/);
+          if (/^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(tb) || (rgbM && +rgbM[1] <= 255 && +rgbM[2] <= 255 && +rgbM[3] <= 255)) {
+            cachedThemeBg = tb;
+          }
+        }
+      }
+    }
+  } catch (_) {}
+  var canvasHex = cachedThemeBg || (cachedAntiSmear ? "#010101" : "#000000");
+
+  function injectPrepaintStyle() {
+    if (cachedIsLightTheme) return;
+    if (document.getElementById(PREPAINT_ID)) return;
+    var root = document.documentElement;
+    if (!root) return;
+    var style = document.createElement("style");
+    style.id = PREPAINT_ID;
+    style.className = "stylus";
+    style.setAttribute("data-noir-prepaint", "1");
+    style.setAttribute("media", "screen");
+    if (isPlainText) {
+      style.textContent =
+        "@media screen{" +
+        ":root,html,body{background-color:" + canvasHex + "!important;color:#e5e5e5!important;color-scheme:dark!important}" +
+        "pre{background-color:" + canvasHex + "!important;color:#e5e5e5!important}" +
+        "}";
+    } else {
+      // Stage 0 Zero-Pop-In: OLED canvas + high-specificity studio cutout slot/img mats & light-mat overlay contrast ready before first paint
+      style.textContent =
+        "@media screen{" +
+        ":root{background-color:" + canvasHex + "!important;color-scheme:dark!important;--noir-surface-0:" + canvasHex + ";--noir-surface-1:color-mix(in srgb," + canvasHex + " 94%,#ffffff);--noir-surface-2:color-mix(in srgb," + canvasHex + " 89%,#ffffff)}" +
+        "::view-transition-old(root),::view-transition-new(root),::view-transition-group(root){background-color:" + canvasHex + "!important}" +
+        "html body [data-noir-timg-slot=\"studio-gray\"],html body img[data-noir-timg=\"studio-gray\"]{background-color:#d8dce2!important;background-image:none!important;border-radius:10px!important;box-shadow:inset 0 0 0 1px rgba(0,0,0,0.08)!important}" +
+        "html body [data-noir-timg-slot=\"light-pill\"],html body img[data-noir-timg=\"light-pill\"]{background-color:#e6e8ec!important;background-image:none!important;border-radius:10px!important;box-shadow:inset 0 0 0 1px rgba(0,0,0,0.08)!important}" +
+        "html body [data-noir-timg-slot=\"white-mat\"],html body img[data-noir-timg=\"white-mat\"]{background-color:#ffffff!important;background-image:none!important;border-radius:10px!important;box-shadow:inset 0 0 0 1px rgba(0,0,0,0.08)!important}" +
+        "html body [data-noir-timg-slot=\"neutral-pad\"],html body img[data-noir-timg=\"neutral-pad\"]{background-color:#2c2f36!important;background-image:none!important;border-radius:10px!important;box-shadow:inset 0 0 0 1px rgba(255,255,255,0.14)!important}" +
+        ":root:not(#_):not(#_):not(#_) [data-noir-on-light-mat=\"1\"],:root:not(#_):not(#_):not(#_) [data-noir-on-light-mat=\"1\"] *:not([data-noir-dark-btn=\"1\"]):not([data-noir-dark-btn=\"1\"] *){color:#111111!important;-webkit-text-fill-color:#111111!important}" +
+        ":root:not(#_):not(#_):not(#_) [data-noir-on-light-mat=\"1\"]{border-color:rgba(0,0,0,0.32)!important}" +
+        ":root:not(#_):not(#_):not(#_) [data-noir-on-light-mat=\"1\"]::before,:root:not(#_):not(#_):not(#_) [data-noir-on-light-mat=\"1\"]::after,:root:not(#_):not(#_):not(#_) [data-noir-on-light-mat=\"1\"] *:not([data-noir-dark-btn=\"1\"]):not([data-noir-dark-btn=\"1\"] *)::before,:root:not(#_):not(#_):not(#_) [data-noir-on-light-mat=\"1\"] *:not([data-noir-dark-btn=\"1\"]):not([data-noir-dark-btn=\"1\"] *)::after{color:#111111!important;-webkit-text-fill-color:#111111!important}" +
+        ":root:not(#_):not(#_):not(#_) [data-noir-on-light-mat=\"1\"] svg:not([data-noir-dark-btn=\"1\"] *),:root:not(#_):not(#_):not(#_) svg[data-noir-on-light-mat=\"1\"]{color:#111111!important;filter:brightness(0)!important}" +
+        ":root:not(#_):not(#_):not(#_) [data-noir-on-light-mat=\"1\"] svg:not([data-noir-dark-btn=\"1\"] *) [fill]:not([fill=\"none\"]):not([fill=\"transparent\"]):not([fill^=\"url(\"]),:root:not(#_):not(#_):not(#_) svg[data-noir-on-light-mat=\"1\"] [fill]:not([fill=\"none\"]):not([fill=\"transparent\"]):not([fill^=\"url(\"]){fill:#111111!important}" +
+        ":root:not(#_):not(#_):not(#_) [data-noir-on-light-mat=\"1\"] svg:not([data-noir-dark-btn=\"1\"] *) [stroke]:not([stroke=\"none\"]):not([stroke=\"transparent\"]):not([stroke^=\"url(\"]),:root:not(#_):not(#_):not(#_) svg[data-noir-on-light-mat=\"1\"] [stroke]:not([stroke=\"none\"]):not([stroke=\"transparent\"]):not([stroke^=\"url(\"]){stroke:#111111!important}" +
+        "}";
+    }
+    try { (document.head || root).appendChild(style); } catch (_) {}
+  }
+
+  function ensureMetaTag(name, content) {
+    if (window !== window.top) return;
+    var head = document.head;
+    if (!head) return;
+    try {
+      var metas = head.querySelectorAll('meta[name="' + name + '"]');
+      var own = head.querySelector('meta[data-noir-meta="' + name + '"]');
+      for (var i = 0; i < metas.length; i++) {
+        if (metas[i] !== own) {
+          if (!metas[i].hasAttribute("data-noir-orig-content")) {
+            metas[i].setAttribute("data-noir-orig-content", metas[i].getAttribute("content") || "");
+          }
+          metas[i].setAttribute("content", content);
+        }
+      }
+      if (!own && metas.length === 0) {
+        own = document.createElement("meta");
+        own.setAttribute("name", name);
+        own.setAttribute("content", content);
+        own.setAttribute("data-noir-meta", name);
+        head.appendChild(own);
+      } else if (own) {
+        own.setAttribute("content", content);
+      }
+    } catch (_) {}
+  }
+
+  function removePrepaintShield() {
+    try {
+      var el = document.getElementById(PREPAINT_ID);
+      if (el && el.parentNode) el.parentNode.removeChild(el);
+    } catch (_) {}
+  }
+
+  function restoreMetaTags() {
+    if (window !== window.top) return;
+    try {
+      var own = document.querySelectorAll("meta[data-noir-meta]");
+      for (var i = 0; i < own.length; i++) {
+        if (own[i].parentNode) own[i].parentNode.removeChild(own[i]);
+      }
+      var orig = document.querySelectorAll("meta[data-noir-orig-content]");
+      for (var j = 0; j < orig.length; j++) {
+        orig[j].setAttribute("content", orig[j].getAttribute("data-noir-orig-content") || "");
+        orig[j].removeAttribute("data-noir-orig-content");
+      }
+    } catch (_) {}
+  }
+
+  var hostDisabled = false;
+  try {
+    hostDisabled = window.sessionStorage && window.sessionStorage.getItem("__noirHostDisabled") === "1";
+  } catch (_) {}
+
+  if (!hostDisabled && !cachedIsLightTheme) {
+    injectPrepaintStyle();
+    if (document.head) {
+      ensureMetaTag("theme-color", canvasHex);
+      ensureMetaTag("color-scheme", "dark");
+    } else if (typeof MutationObserver !== "undefined" && document.documentElement) {
+      var headWaiter = new MutationObserver(function () {
+        if (document.head) {
+          headWaiter.disconnect();
+          if (document.getElementById(PREPAINT_ID)) {
+            ensureMetaTag("theme-color", canvasHex);
+            ensureMetaTag("color-scheme", "dark");
+          }
+        }
+      });
+      headWaiter.observe(document.documentElement, { childList: true });
+      setTimeout(function () { try { headWaiter.disconnect(); } catch (_) {} }, 2500);
+    }
+  }
+
+  function verifyNoirOrRelease() {
+    var hasNoir = false;
+    try {
+      var styles = document.querySelectorAll("style.noir");
+      for (var i = 0; i < styles.length; i++) {
+        if (!styles[i].disabled && (!styles[i].sheet || !styles[i].sheet.disabled) && styles[i].textContent && styles[i].textContent.trim().length > 0) {
+          hasNoir = true;
+          break;
+        }
+      }
+    } catch (_) {}
+    var enhActive = !!(window.__noirEnhance && window.__noirEnhance.isActive && window.__noirEnhance.isActive());
+    if (!hasNoir && !enhActive && !isPlainText) {
+      removePrepaintShield();
+      restoreMetaTags();
+      try { window.sessionStorage && window.sessionStorage.setItem("__noirHostDisabled", "1"); } catch (_) {}
+    } else if (hasNoir || enhActive) {
+      try { window.sessionStorage && window.sessionStorage.removeItem("__noirHostDisabled"); } catch (_) {}
+    }
+  }
+
+  var BRIDGE_NONCE = "";
+  try {
+    if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
+      var arr = new Uint32Array(4);
+      crypto.getRandomValues(arr);
+      BRIDGE_NONCE = "nb-" + arr[0].toString(36) + "-" + arr[1].toString(36) + "-" + arr[2].toString(36) + "-" + arr[3].toString(36);
+    }
+  } catch (_) {}
+  if (!BRIDGE_NONCE) BRIDGE_NONCE = "nb-" + Math.random().toString(36).slice(2) + "-" + Date.now().toString(36);
+
+  try {
+    var bridgeUrl = "";
+    if (typeof chrome !== "undefined" && chrome.runtime && typeof chrome.runtime.getURL === "function") {
+      bridgeUrl = chrome.runtime.getURL("dist/content/noir-main-bridge.js");
+    } else if (typeof safari !== "undefined" && safari.extension && safari.extension.baseURI) {
+      bridgeUrl = safari.extension.baseURI + "dist/content/noir-main-bridge.js";
+    }
+    var inlineBridge = "/* Noir MAIN-World Bridge: Closed Shadow DOM, Per-rAF Throttled CSSOM Bridge, & Pastel WebGL Shader Adaptation\n * Loaded synchronously inline at document_start when CSP permits, or via web_accessible_resources fallback.\n */\n(function noirMainWorldBridge() {\n  \"use strict\";\n  if (typeof window === \"undefined\" || typeof document === \"undefined\") return;\n  if (window.__noirMainBridgeLoaded) return;\n  window.__noirMainBridgeLoaded = true;\n\n  var BRIDGE_NONCE = \"\";\n  try {\n    var curSc = document.currentScript || document.querySelector(\"script[data-noir-bridge]\");\n    if (curSc && curSc.getAttribute) {\n      BRIDGE_NONCE = curSc.getAttribute(\"data-noir-nonce\") || \"\";\n      curSc.removeAttribute(\"data-noir-nonce\");\n    }\n  } catch (_) {}\n\n  var closedShadowRoots = [];\n  var closedObservers = new WeakMap();\n  var pastelWebGLCanvases = new Set();\n  var currentShadowCss = \"\";\n  var bridgeActive = false;\n  var cssomRafPending = false;\n\n  function pruneClosedRoots() {\n    for (var i = closedShadowRoots.length - 1; i >= 0; i--) {\n      var sr = closedShadowRoots[i];\n      if (!sr || !sr.host || !sr.host.isConnected) {\n        var obs = sr ? closedObservers.get(sr) : null;\n        if (obs) { try { obs.disconnect(); } catch (_) {} closedObservers.delete(sr); }\n        closedShadowRoots.splice(i, 1);\n      }\n    }\n  }\n\n  function srgbLin(c) {\n    var v = c / 255;\n    return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);\n  }\n  function parseRgbSimple(str) {\n    if (!str || str === \"transparent\" || str === \"none\") return null;\n    var m = String(str).match(/^rgba?\\(\\s*([\\d.]+)[,\\s]+([\\d.]+)[,\\s]+([\\d.]+)(?:[,\\/\\s]+([\\d.]+))?\\s*\\)$/i);\n    if (!m) return null;\n    return { r: parseFloat(m[1]), g: parseFloat(m[2]), b: parseFloat(m[3]), a: m[4] !== undefined ? parseFloat(m[4]) : 1 };\n  }\n  function relLum(c) {\n    return 0.2126 * srgbLin(c.r) + 0.7152 * srgbLin(c.g) + 0.0722 * srgbLin(c.b);\n  }\n\n  function scanClosedNodes(nodes) {\n    if (!nodes || !nodes.length || !bridgeActive) return;\n    var reads = [];\n    var lim = Math.min(nodes.length, 200);\n    for (var i = 0; i < lim; i++) {\n      var el = nodes[i];\n      if (!el || el.nodeType !== 1) continue;\n      var tag = el.tagName ? el.tagName.toLowerCase() : \"\";\n      if (tag === \"style\" || tag === \"script\" || tag === \"img\" || tag === \"video\" || tag === \"canvas\" || tag === \"svg\") continue;\n      var cs = null;\n      try { cs = window.getComputedStyle(el); } catch (_) {}\n      if (!cs || cs.display === \"none\") continue;\n      var bg = parseRgbSimple(cs.backgroundColor);\n      var fg = parseRgbSimple(cs.color);\n      var needSurf = !!(bg && bg.a >= 0.45 && relLum(bg) > 0.45);\n      var needText = !!(fg && fg.a >= 0.5 && relLum(fg) < 0.25);\n      if (needSurf || needText) reads.push({ el: el, surf: needSurf, text: needText });\n    }\n    if (!reads.length) return;\n    var flush = function () {\n      for (var j = 0; j < reads.length; j++) {\n        var r = reads[j];\n        if (!r.el.isConnected) continue;\n        if (r.surf && r.el.getAttribute(\"data-noir-surface\") !== \"card\") r.el.setAttribute(\"data-noir-surface\", \"card\");\n        if (r.text && r.el.getAttribute(\"data-noir-text\") !== \"base\") r.el.setAttribute(\"data-noir-text\", \"base\");\n      }\n    };\n    if (typeof requestAnimationFrame === \"function\") requestAnimationFrame(flush);\n    else flush();\n  }\n\n  // Per-rAF throttled CSSOM notification (advisory only \u2014 NEVER echoes BRIDGE_NONCE to MAIN world!)\n  var lastCssomEmitMs = 0;\n  function notifyCssomMutated(isStructural) {\n    if (!bridgeActive || cssomRafPending) return;\n    var now = typeof performance !== \"undefined\" ? performance.now() : Date.now();\n    if (!isStructural && now - lastCssomEmitMs < 180) return;\n    cssomRafPending = true;\n    var emit = function () {\n      cssomRafPending = false;\n      lastCssomEmitMs = typeof performance !== \"undefined\" ? performance.now() : Date.now();\n      try {\n        document.dispatchEvent(new CustomEvent(\"__noir_cssom_mutated\", { detail: { incremental: !isStructural } }));\n      } catch (_) {}\n    };\n    if (typeof requestAnimationFrame === \"function\") requestAnimationFrame(emit);\n    else setTimeout(emit, 16);\n  }\n\n  function applyCssToClosedRoot(sr, cssText) {\n    if (!sr || !cssText) return;\n    try {\n      var st = sr.querySelector(\"style[data-noir-enhance]\");\n      if (!st) {\n        st = document.createElement(\"style\");\n        st.className = \"stylus\";\n        st.setAttribute(\"data-noir-enhance\", \"1\");\n        st.setAttribute(\"media\", \"screen\");\n        st.textContent = cssText;\n        sr.appendChild(st);\n      } else {\n        if (st.className !== \"stylus\") st.className = \"stylus\";\n        if (st.textContent !== cssText) st.textContent = cssText;\n      }\n      if (sr.children && sr.children.length) {\n        var initList = [];\n        for (var c = 0; c < Math.min(sr.children.length, 60); c++) initList.push(sr.children[c]);\n        scanClosedNodes(initList);\n      }\n      if (typeof MutationObserver !== \"undefined\" && !closedObservers.has(sr)) {\n        var obs = new MutationObserver(function (muts) {\n          if (!bridgeActive) return;\n          var dirty = [];\n          for (var i = 0; i < muts.length; i++) {\n            var m = muts[i];\n            if (m.type === \"attributes\") {\n              if (m.attributeName && m.attributeName.indexOf(\"data-noir-\") === 0) continue;\n              if (m.target && m.target.nodeType === 1) dirty.push(m.target);\n            } else if (m.type === \"childList\" && m.addedNodes) {\n              for (var k = 0; k < m.addedNodes.length; k++) {\n                if (m.addedNodes[k].nodeType === 1) dirty.push(m.addedNodes[k]);\n              }\n            }\n          }\n          if (dirty.length) scanClosedNodes(dirty);\n        });\n        obs.observe(sr, { childList: true, subtree: true, attributes: true, attributeFilter: [\"style\", \"class\"] });\n        closedObservers.set(sr, obs);\n      }\n    } catch (_) {}\n  }\n\n  function removeCssFromClosedRoots() {\n    for (var i = closedShadowRoots.length - 1; i >= 0; i--) {\n      var sr = closedShadowRoots[i];\n      if (!sr || !sr.host || !sr.host.isConnected) {\n        closedShadowRoots.splice(i, 1);\n        continue;\n      }\n      try {\n        var st = sr.querySelector(\"style[data-noir-enhance]\");\n        if (st && st.parentNode) st.parentNode.removeChild(st);\n        var els = sr.querySelectorAll(\"[data-noir-surface], [data-noir-text]\");\n        for (var j = 0; j < els.length; j++) {\n          els[j].removeAttribute(\"data-noir-surface\");\n          els[j].removeAttribute(\"data-noir-text\");\n        }\n      } catch (_) {}\n    }\n    pastelWebGLCanvases.forEach(function (c) {\n      if (c && c.isConnected) c.removeAttribute(\"data-noir-canvas-adapt\");\n      else pastelWebGLCanvases.delete(c);\n    });\n  }\n\n  function syncPastelWebGLCanvases() {\n    pastelWebGLCanvases.forEach(function (c) {\n      if (!c || !c.isConnected) { pastelWebGLCanvases.delete(c); return; }\n      if (bridgeActive) {\n        if (c.getAttribute(\"data-noir-canvas-adapt\") !== \"1\") c.setAttribute(\"data-noir-canvas-adapt\", \"1\");\n      } else if (c.hasAttribute(\"data-noir-canvas-adapt\")) {\n        c.removeAttribute(\"data-noir-canvas-adapt\");\n      }\n    });\n  }\n\n  document.addEventListener(\"__noir_shadow_css_sync\", function (ev) {\n    try {\n      var detail = ev && ev.detail;\n      if (!detail || typeof detail !== \"object\") return;\n      if (!BRIDGE_NONCE || detail.nonce !== BRIDGE_NONCE) return;\n      if (detail.teardown) {\n        bridgeActive = false;\n        currentShadowCss = \"\";\n        removeCssFromClosedRoots();\n        return;\n      }\n      if (typeof detail.css === \"string\" && detail.css.length <= 65536) {\n        bridgeActive = true;\n        currentShadowCss = detail.css;\n        pruneClosedRoots();\n        for (var i = closedShadowRoots.length - 1; i >= 0; i--) {\n          applyCssToClosedRoot(closedShadowRoots[i], currentShadowCss);\n        }\n        syncPastelWebGLCanvases();\n      }\n    } catch (_) {}\n  });\n\n  try {\n    if (Element.prototype.attachShadow && !Element.prototype.attachShadow.__noirMainPatched) {\n      var origAttach = Element.prototype.attachShadow;\n      var wrappedAttach = function (init) {\n        var sr = origAttach.call(this, init);\n        if (sr && init && init.mode === \"closed\") {\n          pruneClosedRoots();\n          if (closedShadowRoots.length < 40) closedShadowRoots.push(sr);\n          if (currentShadowCss) applyCssToClosedRoot(sr, currentShadowCss);\n        }\n        notifyCssomMutated();\n        return sr;\n      };\n      wrappedAttach.__noirMainPatched = true;\n      Element.prototype.attachShadow = wrappedAttach;\n    }\n  } catch (_) {}\n\n  function isNoirOwnedSheet(sheet) {\n    try {\n      if (!sheet) return false;\n      if (sheet.__noir__) return true;\n      var owner = sheet.ownerNode;\n      if (owner && owner.nodeType === 1) {\n        if (owner.classList && owner.classList.contains(\"noir\")) return true;\n        if (owner.hasAttribute && (owner.hasAttribute(\"data-noir-enhance\") || owner.hasAttribute(\"data-noir-var-override\") || owner.hasAttribute(\"data-noir-prepaint\"))) return true;\n      }\n    } catch (_) {}\n    return false;\n  }\n\n  try {\n    if (typeof CSSStyleSheet !== \"undefined\" && CSSStyleSheet.prototype) {\n      [\"insertRule\", \"deleteRule\", \"replace\", \"replaceSync\"].forEach(function (method) {\n        var orig = CSSStyleSheet.prototype[method];\n        if (typeof orig === \"function\" && !orig.__noirMainPatched) {\n          var wrapped = function () {\n            var res = orig.apply(this, arguments);\n            if (!isNoirOwnedSheet(this)) notifyCssomMutated();\n            return res;\n          };\n          wrapped.__noirMainPatched = true;\n          CSSStyleSheet.prototype[method] = wrapped;\n        }\n      });\n    }\n  } catch (_) {}\n\n  try {\n    [typeof Document !== \"undefined\" ? Document.prototype : null, typeof ShadowRoot !== \"undefined\" ? ShadowRoot.prototype : null].forEach(function (proto) {\n      if (!proto) return;\n      var desc = Object.getOwnPropertyDescriptor(proto, \"adoptedStyleSheets\");\n      if (desc && typeof desc.set === \"function\" && !desc.set.__noirMainPatched) {\n        var origSet = desc.set;\n        var origGet = desc.get;\n        var wrappedSet = function (sheets) {\n          var prevNonNoir = [];\n          try {\n            var cur = origGet ? origGet.call(this) : null;\n            if (cur) for (var i = 0; i < cur.length; i++) if (!isNoirOwnedSheet(cur[i])) prevNonNoir.push(cur[i]);\n          } catch (_) {}\n          var res = origSet.call(this, sheets);\n          var hasNewPageSheet = false;\n          try {\n            if (sheets) {\n              var nextNonNoir = [];\n              for (var j = 0; j < sheets.length; j++) {\n                if (!isNoirOwnedSheet(sheets[j])) nextNonNoir.push(sheets[j]);\n              }\n              if (nextNonNoir.length !== prevNonNoir.length) {\n                hasNewPageSheet = true;\n              } else {\n                for (var k = 0; k < nextNonNoir.length; k++) {\n                  if (nextNonNoir[k] !== prevNonNoir[k]) { hasNewPageSheet = true; break; }\n                }\n              }\n            }\n          } catch (_) { hasNewPageSheet = true; }\n          if (hasNewPageSheet) notifyCssomMutated(false);\n          return res;\n        };\n        wrappedSet.__noirMainPatched = true;\n        Object.defineProperty(proto, \"adoptedStyleSheets\", {\n          configurable: true,\n          enumerable: desc.enumerable,\n          get: desc.get,\n          set: wrappedSet\n        });\n      }\n    });\n  } catch (_) {}\n\n  try {\n    [\n      typeof WebGLRenderingContext !== \"undefined\" ? WebGLRenderingContext.prototype : null,\n      typeof WebGL2RenderingContext !== \"undefined\" ? WebGL2RenderingContext.prototype : null\n    ].forEach(function (proto) {\n      if (!proto || typeof proto.clearColor !== \"function\" || proto.clearColor.__noirMainPatched) return;\n      var origClear = proto.clearColor;\n      var wrappedClear = function (r, g, b, a) {\n        try {\n          var cv = this && this.canvas;\n          if (cv && cv.tagName === \"CANVAS\" && typeof cv.setAttribute === \"function\") {\n            var isDefaultFbo = true;\n            try { if (typeof this.getParameter === \"function\" && this.FRAMEBUFFER_BINDING !== undefined && this.getParameter(this.FRAMEBUFFER_BINDING) !== null) isDefaultFbo = false; } catch (_) {}\n            if (isDefaultFbo) {\n              var cr = Math.max(0, Math.min(1, Number(r) || 0));\n              var cg = Math.max(0, Math.min(1, Number(g) || 0));\n              var cb = Math.max(0, Math.min(1, Number(b) || 0));\n              var ca = a === undefined ? 1 : Math.max(0, Math.min(1, Number(a)));\n              var lum = 0.2126 * cr + 0.7152 * cg + 0.0722 * cb;\n              var sat = Math.max(cr, cg, cb) - Math.min(cr, cg, cb);\n              var wantPastel = (ca >= 0.8 && lum > 0.72 && sat < 0.18);\n              var wasPastel = pastelWebGLCanvases.has(cv);\n              if (wantPastel !== wasPastel) {\n                if (wantPastel) {\n                  pastelWebGLCanvases.add(cv);\n                  if (bridgeActive && cv.getAttribute(\"data-noir-canvas-adapt\") !== \"1\") cv.setAttribute(\"data-noir-canvas-adapt\", \"1\");\n                } else {\n                  pastelWebGLCanvases.delete(cv);\n                  if (cv.hasAttribute(\"data-noir-canvas-adapt\")) cv.removeAttribute(\"data-noir-canvas-adapt\");\n                }\n              }\n            }\n          }\n        } catch (_) {}\n        return origClear.apply(this, arguments);\n      };\n      wrappedClear.__noirMainPatched = true;\n      proto.clearColor = wrappedClear;\n    });\n  } catch (_) {}\n})();\n";
+    var inlineRan = false;
+    if (!hostDisabled && inlineBridge && document.documentElement) {
+      var inlineScript = document.createElement("script");
+      inlineScript.setAttribute("data-noir-bridge", "1");
+      inlineScript.setAttribute("data-noir-nonce", BRIDGE_NONCE);
+      inlineScript.textContent = inlineBridge;
+      (document.head || document.documentElement).appendChild(inlineScript);
+      inlineRan = !inlineScript.hasAttribute("data-noir-nonce");
+      if (inlineScript.parentNode) inlineScript.parentNode.removeChild(inlineScript);
+    }
+    if (!hostDisabled && !inlineRan && bridgeUrl && document.documentElement) {
+      var bridgeScript = document.createElement("script");
+      bridgeScript.src = bridgeUrl;
+      bridgeScript.setAttribute("data-noir-bridge", "1");
+      bridgeScript.setAttribute("data-noir-nonce", BRIDGE_NONCE);
+      bridgeScript.onload = bridgeScript.onerror = function () {
+        if (bridgeScript.parentNode) bridgeScript.parentNode.removeChild(bridgeScript);
+      };
+      (document.head || document.documentElement).appendChild(bridgeScript);
+    }
+  } catch (_) {}
+
+  window.__noirPrepaintRelease = function () {
+    removePrepaintShield();
+    if (window.__noirCoreState && window.__noirCoreState.active === false) {
+      restoreMetaTags();
+      try { window.sessionStorage && window.sessionStorage.setItem("__noirHostDisabled", "1"); } catch (_) {}
+    } else if (window.__noirCoreState && window.__noirCoreState.active === true) {
+      try { window.sessionStorage && window.sessionStorage.removeItem("__noirHostDisabled"); } catch (_) {}
+    }
+  };
+
+  window.__noirPrepaint = {
+    ensureMeta: ensureMetaTag,
+    restoreMeta: restoreMetaTags,
+    removeShield: removePrepaintShield,
+    applyShield: injectPrepaintStyle,
+    isPlainText: isPlainText,
+    bridgeNonce: BRIDGE_NONCE
+  };
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", function () {
+      setTimeout(verifyNoirOrRelease, 1200);
+    }, { once: true, passive: true });
+  } else {
+    setTimeout(verifyNoirOrRelease, 1200);
+  }
+})();

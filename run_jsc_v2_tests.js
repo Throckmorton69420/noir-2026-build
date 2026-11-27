@@ -1,0 +1,381 @@
+var BUILD = arguments[0];
+function assert(cond, msg) {
+  if (!cond) throw new Error("ASSERT FAILED: " + msg);
+}
+
+// 1. Multi-listener SafariExtensionViewUserScript
+load(BUILD + "/SafariExtensionViewUserScript.js");
+var calls = [];
+safari.self.addEventListener("message", function(e) { calls.push("popup:" + e.name); });
+safari.self.addEventListener("message", function(e) { calls.push("diag:" + e.name); });
+safari.self._eventListeners.get("message")({ name: "ping" });
+assert(calls.length === 2, "SafariExtensionViewUserScript multi-listener failed");
+print("PASS 1: SafariExtensionViewUserScript multi-listener verified");
+
+// Setup deterministic DOM mock with Read/Write phase ordering tracker
+var styleTags = [];
+var rafQueue = [];
+var phaseLog = [];
+var mockRoot = {
+  tagName: "HTML", nodeType: 1, className: "",
+  style: { _p: {}, setProperty: function(k,v){ this._p[k]=v; }, removeProperty: function(k){ delete this._p[k]; }, getPropertyValue: function(k){ return this._p[k] || ""; } },
+  getAttribute: function(){ return ""; },
+  appendChild: function(n){ styleTags.push(n); return n; },
+  querySelector: function(){ return null; },
+  querySelectorAll: function(){ return []; }
+};
+var noirStyleEl = {
+  tagName: "STYLE", disabled: false, sheet: { disabled: false },
+  textContent: ":root { --noir-base-bg: #000000; --noir-base-text: #e8e8e8; }",
+  classList: { contains: function(c){ return c === "noir"; } },
+  hasAttribute: function(){ return false; }
+};
+function makeMockEl(tag, cls, text, bg, w, h, prevSib) {
+  return {
+    tagName: tag, nodeType: 1, className: cls, textContent: text, isConnected: true, attrs: {},
+    _bg: bg, _w: w, _h: h, previousElementSibling: prevSib || null,
+    firstChild: text ? { nodeType: 3, nodeValue: text } : null,
+    parentElement: mockRoot,
+    children: [],
+    style: { _p: {}, setProperty: function(k,v){ this._p[k]=v; }, removeProperty: function(k){ delete this._p[k]; } },
+    getAttribute: function(k){ return this.attrs[k] || null; },
+    setAttribute: function(k,v){ phaseLog.push("WRITE"); this.attrs[k]=String(v); },
+    removeAttribute: function(k){ delete this.attrs[k]; },
+    hasAttribute: function(k){ return Object.prototype.hasOwnProperty.call(this.attrs, k); },
+    getBoundingClientRect: function(){ phaseLog.push("READ"); return { width: this._w, height: this._h, top: 20 }; },
+    matches: function(){ return false; },
+    closest: function(){ return null; },
+    querySelectorAll: function(){ return []; }
+  };
+}
+var mockBtn = makeMockEl("BUTTON", "btn active:bg-black peer-checked:bg-black data-[selected=true]:bg-black", "RESET ALL", "rgba(0, 0, 0, 0)", 100, 36);
+var mockCtaBtn = makeMockEl("BUTTON", "cta-btn", "(84) RESULTS", "rgb(5, 5, 5)", 260, 44);
+var peerInput = { tagName: "INPUT", type: "checkbox", checked: false };
+var mockPeerPill = makeMockEl("LABEL", "rounded-full peer-checked:bg-black active:opacity-80", "Polarized", "rgba(0, 0, 0, 0)", 120, 36, peerInput);
+var radioRel = { tagName: "INPUT", type: "radio", name: "sort", checked: true, nodeType: 1 };
+var radioHi = { tagName: "INPUT", type: "radio", name: "sort", checked: false, nodeType: 1 };
+var mockSortRel = makeMockEl("LABEL", "rounded-full active:bg-black", "Relevance", "rgba(0, 0, 0, 0)", 110, 36, radioRel);
+var mockSortHi = makeMockEl("LABEL", "rounded-full active:bg-black", "Price High-Low", "rgba(0, 0, 0, 0)", 130, 36, radioHi);
+radioRel.nextElementSibling = mockSortRel;
+radioHi.nextElementSibling = mockSortHi;
+var mockDrawer = makeMockEl("DIV", "drawer", "", "rgb(255, 255, 255)", 1440, 900);
+mockDrawer.attrs["role"] = "dialog";
+var mockPartialDrawer = makeMockEl("DIV", "side-drawer", "", "rgb(255, 255, 255)", 380, 860);
+mockPartialDrawer.attrs["role"] = "dialog";
+var mockSearchPill = makeMockEl("DIV", "search-pill RNNXgb", "", "rgb(48, 49, 52)", 520, 48);
+mockSearchPill.attrs["role"] = "search";
+mockSearchPill._rad = "24px";
+var mockSearchInput = makeMockEl("TEXTAREA", "gLFyf", "new claude model release", "rgb(13, 13, 13)", 400, 34);
+mockSearchInput.attrs["role"] = "combobox";
+mockSearchInput.parentElement = mockSearchPill;
+mockSearchInput._rad = "0px";
+var mockFadeOverlay = makeMockEl("DIV", "fade-mask", "", "rgba(0, 0, 0, 0)", 300, 40);
+mockFadeOverlay._bgImg = "linear-gradient(to right, rgba(255, 255, 255, 0), rgb(255, 255, 255))";
+var mockTabActive = makeMockEl("BUTTON", "tab-btn", "Overview", "rgba(0, 0, 0, 0)", 100, 36);
+mockTabActive.attrs["role"] = "tab";
+mockTabActive.attrs["aria-selected"] = "true";
+mockTabActive._rad = "0px";
+var docListeners = {};
+var mockHead = {
+  appendChild: function(n){ styleTags.push(n); return n; },
+  querySelector: function(sel){
+    for (var i = 0; i < styleTags.length; i++) {
+      if (sel.indexOf("data-noir-enhance") !== -1 && styleTags[i].attrs["data-noir-enhance"]) return styleTags[i];
+    }
+    return null;
+  },
+  querySelectorAll: function(){ return []; }
+};
+globalThis.window = globalThis;
+window.top = window;
+window.innerWidth = 1440;
+window.innerHeight = 900;
+window.location = { hostname: "www.example.com" };
+window.performance = { now: function(){ return Date.now(); } };
+window.requestAnimationFrame = function(fn){ rafQueue.push(fn); };
+window.addEventListener = function(){};
+window.getComputedStyle = function(el) {
+  if (el === mockRoot) {
+    return {
+      backgroundColor: "rgb(0, 0, 0)",
+      getPropertyValue: function(p) {
+        if (p === "--noir-base-bg") return "#000000";
+        if (p === "--noir-base-text") return "#e8e8e8";
+        if (p === "--noir-base-border") return "#262626";
+        return "";
+      }
+    };
+  }
+  phaseLog.push("READ");
+  return {
+    display: "block", visibility: "visible", backgroundColor: (el && el._bg) || "rgba(0, 0, 0, 0)", color: "rgb(85, 85, 85)",
+    position: "static", zIndex: "auto", boxShadow: "none", backgroundImage: (el && el._bgImg) || "none", filter: "none",
+    backgroundClip: (el && el._bgClip) || "border-box",
+    borderTopWidth: "0px", borderLeftWidth: "0px", borderTopStyle: "none", borderLeftStyle: "none",
+    borderTopColor: "rgba(0, 0, 0, 0)",
+    borderTopLeftRadius: (el && el._rad) || "18px", fontSize: "14px", fontWeight: "400"
+  };
+};
+globalThis.document = {
+  contentType: "text/html", readyState: "complete",
+  documentElement: mockRoot, head: mockHead,
+  body: { tagName: "BODY", nodeType: 1, className: "", querySelectorAll: function(){ return []; } },
+  defaultView: window, styleSheets: [], adoptedStyleSheets: [],
+  addEventListener: function(type, fn){ docListeners[type] = docListeners[type] || []; docListeners[type].push(fn); },
+  dispatchEvent: function(){},
+  createElement: function(tag) {
+    return {
+      tagName: tag.toUpperCase(), attrs: {}, textContent: "",
+      setAttribute: function(k,v){ this.attrs[k]=String(v); },
+      getAttribute: function(k){ return this.attrs[k] || null; },
+      hasAttribute: function(k){ return Object.prototype.hasOwnProperty.call(this.attrs, k); },
+      removeAttribute: function(k){ delete this.attrs[k]; }
+    };
+  },
+  getElementById: function(){ return null; },
+  querySelector: function(sel){ if (sel.indexOf("data-noir-enhance") !== -1) return mockHead.querySelector(sel); return null; },
+  querySelectorAll: function(sel){
+    if (sel === "style.noir") return [noirStyleEl];
+    if (sel === "*") return [mockDrawer, mockPartialDrawer, mockSearchPill, mockSearchInput, mockFadeOverlay, mockBtn, mockCtaBtn, mockPeerPill, mockSortRel, mockSortHi, mockTabActive];
+    if (sel.indexOf('input[type="radio"]') !== -1) return [radioRel, radioHi];
+    return [];
+  }
+};
+globalThis.Element = function(){};
+Element.prototype = {};
+globalThis.CustomEvent = function(type, init){ this.type = type; this.detail = init && init.detail; };
+
+load(BUILD + "/noir-prepaint.js");
+load(BUILD + "/noir-enhance.js");
+
+// 2. Verify Strict Read-Before-Write Batching + 3 Control Archetypes + Drawer Guard + Zero-Height-Cap Composite Shell
+phaseLog = [];
+rafQueue = [];
+window.__noirEnhance.repairNow();
+assert(phaseLog.indexOf("WRITE") === -1, "DOM WRITE occurred during READ phase! Log: " + phaseLog.join(","));
+assert(phaseLog.indexOf("READ") !== -1, "No READ recorded");
+while (rafQueue.length) { rafQueue.shift()(); }
+assert(phaseLog.indexOf("WRITE") !== -1, "No WRITE occurred in rAF flush");
+assert(!mockBtn.attrs["data-noir-rel-surface"], "Transparent borderless button must NOT get a fake gray box/border");
+assert(!mockBtn.attrs["data-noir-selected"], "Tailwind active:/peer-checked: utility classes must NEVER trigger data-noir-selected");
+assert(mockCtaBtn.attrs["data-noir-rel-surface"] === "1", "Opaque dark-filled CTA button on #000 must receive subtle elevation");
+assert(!mockPeerPill.attrs["data-noir-selected"], "Unchecked Tailwind peer pill must NOT trigger data-noir-selected");
+assert(mockTabActive.attrs["data-noir-selected"] === "tab-indicator", "Collapsed active tab must get tab-indicator archetype, got: " + mockTabActive.attrs["data-noir-selected"]);
+peerInput.checked = true;
+rafQueue = [];
+window.__noirEnhance.repairNow();
+while (rafQueue.length) { rafQueue.shift()(); }
+assert(mockPeerPill.attrs["data-noir-selected"] === "pill-chip", "Checked Tailwind peer pill must receive pill-chip archetype, got: " + mockPeerPill.attrs["data-noir-selected"]);
+peerInput.checked = false;
+mockBtn.attrs["aria-pressed"] = "true";
+rafQueue = [];
+window.__noirEnhance.repairNow();
+while (rafQueue.length) { rafQueue.shift()(); }
+assert(mockBtn.attrs["data-noir-selected"] === "pill-chip", "Selected filter/sort pill must receive pill-chip archetype");
+assert(!mockPeerPill.attrs["data-noir-selected"], "Unchecked Tailwind peer pill must clear data-noir-selected");
+mockBtn.className = "btn active";
+mockBtn.attrs["aria-pressed"] = "false";
+rafQueue = [];
+window.__noirEnhance.repairNow();
+while (rafQueue.length) { rafQueue.shift()(); }
+assert(!mockBtn.attrs["data-noir-selected"], "Explicit aria-pressed=false must override even whole-token active class");
+// Full-viewport drawer (>=95vw x 90vh) stays #000000; partial slide-over gets data-noir-drawer="partial"
+assert(mockDrawer.attrs["data-noir-surface"] === "card", "Full-viewport dialog drawer must stay #000000 card surface, got: " + mockDrawer.attrs["data-noir-surface"]);
+assert(!mockDrawer.attrs["data-noir-drawer"], "Full-viewport drawer must NOT get partial drawer styling");
+assert(mockPartialDrawer.attrs["data-noir-drawer"] === "partial", "Partial slide-over drawer must get data-noir-drawer=partial, got: " + mockPartialDrawer.attrs["data-noir-drawer"]);
+// Radio peer-group switching
+assert(mockSortRel.attrs["data-noir-selected"] === "pill-chip" && !mockSortHi.attrs["data-noir-selected"], "Initial radio sort state mismatch");
+radioRel.checked = false;
+radioHi.checked = true;
+if (docListeners.change) docListeners.change.forEach(function(fn){ fn({ target: radioHi }); });
+while (rafQueue.length) { rafQueue.shift()(); }
+assert(!mockSortRel.attrs["data-noir-selected"], "Prior radio sort pill (Relevance) MUST unfill when Price High-Low is selected!");
+assert(mockSortHi.attrs["data-noir-selected"] === "pill-chip", "Newly selected radio sort pill (Price High-Low) MUST highlight with pill-chip!");
+// Nested search textarea & 750px tall multi-line AI composer (depth 8, zero height cap!)
+assert(mockSearchInput.attrs["data-noir-input-transparent"] === "1", "Nested search textarea must get data-noir-input-transparent=1");
+var mockComposerShell = makeMockEl("DIV", "ai-composer-shell", "", "rgb(40, 41, 44)", 640, 750);
+mockComposerShell._rad = "24px";
+var curWrap = mockComposerShell;
+var wrappers = [];
+for (var d = 0; d < 7; d++) {
+  var wDiv = makeMockEl("DIV", "wrap-" + d, "", "rgb(0, 0, 0)", 600, 700);
+  wDiv.parentElement = curWrap;
+  wDiv._rad = "0px";
+  wrappers.push(wDiv);
+  curWrap = wDiv;
+}
+var mockComposerTa = makeMockEl("TEXTAREA", "prompt-input", "Very tall 750px prompt", "rgb(0, 0, 0)", 580, 680);
+mockComposerTa.parentElement = curWrap;
+mockComposerTa._rad = "0px";
+var mockComposerFade = makeMockEl("DIV", "composer-fade", "", "rgba(0, 0, 0, 0)", 580, 24);
+mockComposerFade.parentElement = curWrap;
+mockComposerFade._rad = "0px";
+mockComposerFade._bgImg = "linear-gradient(to bottom, rgba(255, 255, 255, 0), rgb(255, 255, 255))";
+var mockSidebarItemTonal = makeMockEl("BUTTON", "thread-row", "Noir Overhaul", "rgb(43, 45, 48)", 240, 40);
+mockSidebarItemTonal.attrs["aria-current"] = "true";
+mockSidebarItemTonal._rad = "18px";
+var mockGradText = makeMockEl("H1", "hero-greeting", "Shashank,", "rgba(0, 0, 0, 0)", 220, 44);
+mockGradText._bgClip = "text";
+mockGradText._bgImg = "linear-gradient(90deg, rgb(30, 60, 120), rgb(80, 30, 110))";
+var origQsa = document.querySelectorAll;
+document.querySelectorAll = function(sel) {
+  if (sel === "*") return [mockComposerShell].concat(wrappers, [mockComposerTa, mockComposerFade, mockSidebarItemTonal, mockGradText]);
+  return origQsa(sel);
+};
+rafQueue = [];
+window.__noirEnhance.repairNow();
+while (rafQueue.length) { rafQueue.shift()(); }
+document.querySelectorAll = origQsa;
+assert(mockComposerTa.attrs["data-noir-input-transparent"] === "1", "750px depth-8 multi-line AI composer MUST get data-noir-input-transparent=1");
+assert(wrappers[0].attrs["data-noir-input-transparent"] === "1", "Intermediate opaque wrappers inside depth-8 composer MUST get data-noir-input-transparent=1");
+assert(!mockSidebarItemTonal.attrs["data-noir-selected"], "Sidebar active item with AlreadyDistinct tonal fill must NEVER be overridden");
+assert(mockGradText.attrs["data-noir-grad-text"] === "lifted", "Dark gradient hero text must be OKLCH-lifted, got: " + mockGradText.attrs["data-noir-grad-text"]);
+assert(mockGradText.style._p["--noir-enh-grad-text"] && mockGradText.style._p["--noir-enh-grad-text"].indexOf("linear-gradient") === 0, "OKLCH-lifted gradient CSS var missing");
+assert(mockFadeOverlay.attrs["data-noir-fade-mask"] === "1", "Fade-out gradient overlay must get data-noir-fade-mask=1");
+print("PASS 2: Read/Write + 3 control archetypes + depth-8 750px composer + partial/full drawer + OKLCH grad text + fade mask verified");
+
+// 3. Verify CSS Rules (3 archetypes, slot wrapper, NO global white outline, NO opacity:1 on img)
+var enhStyle = mockHead.querySelector("style[data-noir-enhance]");
+assert(enhStyle && enhStyle.className === "stylus", "data-noir-enhance style tag missing stylus className");
+var css = enhStyle.textContent;
+[
+  "[data-noir-selected=\"pill-chip\"]",
+  "[data-noir-selected=\"nav-row\"]",
+  "[data-noir-selected=\"tab-indicator\"]",
+  "[data-noir-drawer=\"partial\"]",
+  "[data-noir-timg-slot=\"studio-gray\"]",
+  "[data-noir-grad-text=\"lifted\"]",
+  "::selection, *::selection { background-color: rgba(59, 130, 246, 0.48) !important;"
+].forEach(function(needle) {
+  assert(css.indexOf(needle) !== -1, "Missing critical CSS rule: " + needle);
+});
+assert(css.indexOf('[data-noir-selected="1"]') === -1, "Deleted global [data-noir-selected=\"1\"] white outline must NOT exist!");
+var studioIdx = css.indexOf('img[data-noir-timg="studio-gray"]');
+var studioLine = css.slice(studioIdx, css.indexOf("\n", studioIdx));
+assert(studioLine.indexOf("opacity:") === -1, "studio-gray must NEVER touch opacity on <img>");
+print("PASS 3: v3 CSS rules (3 archetypes, slot wrapper, zero white-outline, zero img opacity override) verified");
+
+// 4. Verify All 7 Transparent Image Modes + Legacy Mapping
+assert(window.__noirEnhance.getTransparentMode() === "smart", "Default mode should be smart");
+["studio-gray", "light-pill", "white-mat", "neutral-pad", "halo", "original", "smart"].forEach(function(m) {
+  window.__noirEnhance.setTransparentMode(m, "site");
+  assert(window.__noirEnhance.getTransparentMode() === m, "Failed switching to mode: " + m);
+});
+window.__noirEnhance.setTransparentMode("muted", "default");
+assert(window.__noirEnhance.getPrefs().defaultMode === "studio-gray", "Legacy muted -> studio-gray failed");
+assert(window.__noirEnhance.resolveTimgAttr("smart", "mono-dark") === "smart-invert", "smart+mono-dark mismatch");
+assert(window.__noirEnhance.resolveTimgAttr("smart", "mixed-dark") === "light-pill", "smart+mixed-dark mismatch");
+assert(window.__noirEnhance.resolveTimgAttr("smart", "product-cutout") === "studio-gray", "smart+product-cutout mismatch");
+assert(window.__noirEnhance.resolveTimgAttr("smart", "colorful-art") === "halo", "smart+colorful-art mismatch");
+print("PASS 4: All 7 transparent-image display modes + legacy migration verified");
+
+// 5. Verify 5-Signal 64x32 Pixel Classifier (Logitech mixed-dark, Google Doodle colorful-art, Dark Acetate Cutout -> studio-gray)
+var sw = 64, sh = 32;
+var px = new Uint8ClampedArray(sw * sh * 4);
+for (var y = 0; y < sh; y++) {
+  for (var x = 0; x < sw; x++) {
+    var i = (y * sw + x) * 4;
+    if (y < 6 || y >= 26) px[i+3] = 0;
+    else if (x < 32) { px[i] = 0; px[i+1] = 200; px[i+2] = 230; px[i+3] = 255; }
+    else if (x < 56) { px[i] = 35; px[i+1] = 35; px[i+2] = 35; px[i+3] = 255; }
+    else px[i+3] = 0;
+  }
+}
+assert(window.__noirEnhance.classifyPixelsByClusters(px, sw, sh, true, 160, 48, false) === "mixed-dark", "Mixed cyan+dark logo missed");
+var prodPx = new Uint8ClampedArray(sw * sh * 4);
+for (var py = 0; py < sh; py++) {
+  for (var px2 = 0; px2 < sw; px2++) {
+    var pi2 = (py * sw + px2) * 4;
+    if (py < 6 || py >= 26 || px2 < 6 || px2 >= 58) prodPx[pi2 + 3] = 0;
+    else { prodPx[pi2] = 20; prodPx[pi2 + 1] = 20; prodPx[pi2 + 2] = 20; prodPx[pi2 + 3] = 255; }
+  }
+}
+assert(window.__noirEnhance.classifyPixelsByClusters(prodPx, sw, sh, false, 240, 95, true) === "product-cutout", "Dark acetate cutout must classify as product-cutout");
+assert(window.__noirEnhance.classifyPixelsByClusters(prodPx, sw, sh, false, 32, 24, false) === "mono-dark", "Tiny dark icon must classify as mono-dark");
+print("PASS 5: 5-signal 64x32 classifier (mixed-dark logo, dark acetate cutout -> studio-gray, tiny mono icon) verified");
+
+// 6. Verify Smooth Dark/Mid-Gray Ramp + Modern CSS Color Spaces + Teardown
+assert(window.__noirEnhance.remapDarkMidGray({ r: 0, g: 0, b: 0 }, false) === "#e8e8e8", "Black text ramp mismatch");
+assert(window.__noirEnhance.remapDarkMidGray({ r: 68, g: 68, b: 68 }, false) === "#cfcfcf", "Dark gray ramp mismatch");
+assert(window.__noirEnhance.remapDarkMidGray({ r: 102, g: 102, b: 102 }, false) === "#a8a8a8", "Mid gray ramp mismatch");
+assert(window.__noirEnhance.parseColor("lab(54 80 67)").r > 180, "lab() failed");
+assert(window.__noirEnhance.parseColor("light-dark(#fff, #111)").r === 17, "light-dark() failed");
+assert(window.__noirEnhance.parseColor("color-mix(in srgb, #fff 50%, #000 50%)").r >= 127, "color-mix() failed");
+window.__noirEnhance.teardown();
+assert(window.__noirEnhance.isActive() === false, "Teardown failed");
+print("PASS 6-8: Modern CSS color spaces, mid-gray ramp, and clean teardown verified");
+
+// 9. Regression: Overflow-clipped off-screen carousel slide MUST NOT bleed data-noir-on-light-mat onto sibling column
+(function testCarouselClipNoBleed() {
+  function mkNode(tag, rect, csProps) {
+    var attrs = {};
+    var node = {
+      nodeType: 1, tagName: tag.toUpperCase(), isConnected: true, children: [], parentElement: null,
+      firstChild: null, nextSibling: null, childElementCount: 0,
+      getAttribute: function(k) { return attrs[k] !== undefined ? attrs[k] : null; },
+      setAttribute: function(k, v) { attrs[k] = String(v); },
+      removeAttribute: function(k) { delete attrs[k]; },
+      hasAttribute: function(k) { return attrs[k] !== undefined; },
+      getBoundingClientRect: function() { return rect; },
+      contains: function(other) { var c = other; while (c) { if (c === node) return true; c = c.parentElement; } return false; },
+      closest: function() { return null; },
+      _cs: Object.assign({ display: "block", visibility: "visible", opacity: "1", overflow: "visible", overflowX: "visible", overflowY: "visible", position: "static", backgroundColor: "rgba(0, 0, 0, 0)", borderTopWidth: "0px", borderTopStyle: "none" }, csProps || {}),
+      appendChild: function(ch) {
+        ch.parentElement = node;
+        if (node.children.length) node.children[node.children.length - 1].nextSibling = ch;
+        else node.firstChild = ch;
+        node.children.push(ch);
+        node.childElementCount = node.children.length;
+        return ch;
+      },
+      querySelectorAll: function(sel) {
+        var out = [];
+        function walk(n) {
+          for (var i = 0; i < n.children.length; i++) {
+            var ch = n.children[i];
+            var t = ch.tagName.toLowerCase();
+            var match = false;
+            if (sel.indexOf("data-noir-timg") !== -1 && ch.getAttribute("data-noir-timg") === "studio-gray") match = true;
+            else if (sel.indexOf("data-noir-on-light-mat") !== -1 && ch.hasAttribute("data-noir-on-light-mat")) match = true;
+            else if (sel.indexOf("data-noir-dark-btn") !== -1 && ch.hasAttribute("data-noir-dark-btn")) match = true;
+            else if (sel.indexOf("button") !== -1 && (t === "button" || t === "a" || t === "svg")) match = true;
+            else if (sel.indexOf("span") !== -1 && (t === "span" || t === "p" || t === "div" || t === "li")) match = true;
+            if (match) out.push(ch);
+            walk(ch);
+          }
+        }
+        walk(node);
+        return out;
+      }
+    };
+    return node;
+  }
+  var grid = mkNode("div", { left: 0, top: 200, right: 1200, bottom: 800, width: 1200, height: 600 });
+  var swiper = mkNode("div", { left: 0, top: 200, right: 600, bottom: 750, width: 600, height: 550 }, { overflow: "hidden", position: "relative" });
+  var slide1 = mkNode("img", { left: 0, top: 200, right: 600, bottom: 750, width: 600, height: 550 });
+  slide1.setAttribute("data-noir-timg", "studio-gray");
+  var slide2 = mkNode("img", { left: 600, top: 200, right: 1200, bottom: 750, width: 600, height: 550 });
+  slide2.setAttribute("data-noir-timg", "studio-gray");
+  var counter = mkNode("span", { left: 510, top: 700, right: 570, bottom: 730, width: 60, height: 30 }, { position: "absolute" });
+  counter.firstChild = { nodeType: 3, nodeValue: "1 / 6", nextSibling: null };
+  var darkBtn = mkNode("button", { left: 320, top: 220, right: 440, bottom: 260, width: 120, height: 40 }, { position: "absolute", backgroundColor: "rgb(18, 18, 18)" });
+  darkBtn.firstChild = { nodeType: 3, nodeValue: "3D VIEW", nextSibling: null };
+  swiper.appendChild(slide1);
+  swiper.appendChild(slide2);
+  swiper.appendChild(counter);
+  swiper.appendChild(darkBtn);
+  var sidebar = mkNode("div", { left: 620, top: 200, right: 1180, bottom: 800, width: 560, height: 600 });
+  var price = mkNode("div", { left: 640, top: 380, right: 740, bottom: 410, width: 100, height: 30 });
+  price.firstChild = { nodeType: 3, nodeValue: "$393.00", nextSibling: null };
+  sidebar.appendChild(price);
+  grid.appendChild(swiper);
+  grid.appendChild(sidebar);
+  var mockWin = { getComputedStyle: function(el) { return el._cs; } };
+  window.__noirEnhance.syncLightMatOverlays(grid, mockWin);
+  assert(counter.getAttribute("data-noir-on-light-mat") === "1", "Visible Slide 1 overlay 1/6 must be tagged data-noir-on-light-mat=1");
+  assert(darkBtn.getAttribute("data-noir-dark-btn") === "1", "Opaque dark button 3D VIEW must be tagged data-noir-dark-btn=1");
+  assert(price.getAttribute("data-noir-on-light-mat") === null, "Sibling-column $393.00 overlapped ONLY by overflow-clipped Slide 2 MUST NOT be tagged data-noir-on-light-mat!");
+  print("PASS 9: Overflow-clipped carousel slide bleed regression verified");
+})();
+
+print("ALL V3 TIER-1 JSC TESTS PASSED");

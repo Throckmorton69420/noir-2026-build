@@ -1,0 +1,39 @@
+# Noir 2026.2.4 Patched Build — Project Invariants
+
+## Storage & Workspace Rule (Internal SSD Space Preservation)
+- **Primary workspace:** Work off Google Drive first if a local Google Drive mount or Drive MCP is configured; otherwise work directly off the external SSD at `"/Volumes/Samsung PSSD T9 Media/Noir/noir-2026-build"` (1.3 TiB free vs. ~25 GiB free on the internal MacBook SSD).
+- **Keep builds, archives, scratch files, and git history on the external SSD** (avoid writing build caches or archives to `/Users/shashankpandya/Downloads`). The only internal-SSD target is `/Applications/Patched-Noir.app`, which macOS Safari requires in `/Applications` to load the extensions.
+
+## What This Repo Builds
+Patched **Noir 2026.2.4** Safari dark-mode extension unifying Core Noir (`WNHost`/`WNContainer`/`WNColor`/`WNImageManager`) with a zero-thrash 120Hz OLED & transparent-image engine across three targets:
+1. macOS WebExtension: `/Applications/Patched-Noir.app/Contents/PlugIns/Extension.appex` (`shared.js`)
+2. macOS App Extension: `/Applications/Patched-Noir.app/Contents/PlugIns/Mac Extension.appex` (`standalone.js`)
+3. iOS/iPadOS unsigned `.ipa` (for Feather sideloading): `Noir-2026.2.4-Fixed-iOS.ipa` (`shared.js`)
+
+## Source vs. Generated Files
+- **Edit only source files:**
+  - `tools/patch_core_engine.py` — 11 surgical Core Noir webpack patches applied cleanly to `base_core/shared.core.js` and `base_core/standalone.core.js`.
+  - `noir-prepaint.js` — `document_start` FOUC shield, Stage 0 cutout mat CSS, inline `noir-main-bridge.js` loader, `window.__noirPrepaintRelease`.
+  - `noir-main-bridge.js` — MAIN-world bridge (closed Shadow DOM, throttled incremental `__noir_cssom_mutated`, non-Noir `adoptedStyleSheets` identity diff, pastel WebGL canvas adaptation).
+  - `noir-enhance.js` — Unified perceptual OLED & transparent-image engine (3-stage cutout pipeline, 5-signal 64×32 pixel classifier, light-mat overlay LCA contrast pass, OKLab/OKLCH + WCAG 2.1 classifiers, `window.__noirCoreLifecycle`).
+  - `noir-diag-bar.js`, `SafariExtensionViewUserScript.js`, `patch_noir_all.py`, `verify_all.py`, `test_webkit.swift`.
+- **Read-only baselines (keep untouched):** `base_core/shared.core.js`, `base_core/standalone.core.js`, `Noir-iOS-base.ipa`.
+- **Generated artifacts (do not hand-edit; rebuilt by `patch_noir_all.py`):** `shared.js`, `standalone.core.patched.js`, `standalone.js`, `noir-prepaint.built.js`, `noir-enhance.release.js`, `Noir-2026.2.4-Fixed-macOS.zip`, `Noir-2026.2.4-Fixed-iOS.ipa`.
+
+## Exact Build & Verification Commands
+Run sequentially from `"/Volumes/Samsung PSSD T9 Media/Noir/noir-2026-build"` (always quote paths containing spaces):
+```bash
+python3 patch_noir_all.py && python3 verify_all.py
+```
+- Always run `patch_noir_all.py` before `verify_all.py` if `.zip`/`.ipa` archives are absent (`verify_all.py` checks 3-way SHA-256 parity against the `.ipa` and `.zip`).
+- Apple JavaScriptCore CLI: `/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Helpers/jsc`.
+- Expanded 40+ edge-case torture suite (sibling folder on external SSD, quote path): `"/Volumes/Samsung PSSD T9 Media/Noir/Noir and Dark Reader/torture-test.html"` and `"/Volumes/Samsung PSSD T9 Media/Noir/Noir and Dark Reader/noir-audit-grader.js"`.
+
+## Non-Negotiable Architecture Rules
+- **Zero hostname hacks:** `location.hostname.includes(...)` or site-specific branching fails `verify_all.py` static contracts and breaks generalizability.
+- **Zero CORS image re-fetches:** Never set `crossOrigin="anonymous"` to re-fetch tainted images; rely on the single reusable 64×32 canvas plus structural fallback.
+- **Zero telemetry in release:** `patch_noir_all.py` strips `/*__NOIR_DEV_FORENSICS_START__*/.../*__NOIR_DEV_FORENSICS_END__*/` into `noir-enhance.release.js`.
+- **120Hz ProMotion & iOS memory budgets:** Keep rAF slices `<= 3.2ms` (both `noir-enhance.js` at `2.8ms` and Core Noir `WNImageManager` at `3ms`), `CutoutPopInFrames = 0`, Core Noir scratch canvas capped at aspect-preserving `256×256` (256 KB), and free `sharedSampleCanvas` on `teardownAll`/`pagehide`.
+- **Zero-gap prepaint handoff:** Release `#noir-prepaint-shield` in `WNHost.disable()`/`destroy()` only; on `enable()`, let `noir-enhance.js` inject `style[data-noir-enhance]` first and then remove the shield so cutouts never flash black for 1 frame.
+- **Theme & mode fidelity:** Support all Noir themes (`Black`, `Dark`, `Sepia`, `Gray`, custom), all 7 transparent-image modes (`smart`, `studio-gray`, `light-pill`, `white-mat`, `neutral-pad`, `halo`, `original`), `antiSmear` (`#010101`), `hdrLimit`, native `Dim Images`, and per-site disable.
+- **Confirmation boundary:** Ask before uploading builds to external services or deleting non-temporary user files.

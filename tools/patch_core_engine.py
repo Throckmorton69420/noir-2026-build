@@ -1,0 +1,460 @@
+#!/usr/bin/env python3
+"""
+Unified Core Engine Patcher for Noir 2026.2.4.
+Applies 11 surgical root-cause & integration patches directly to Noir's core engine in BOTH:
+  - standalone.js (used by macOS Mac Extension.appex)
+  - shared.js     (used by macOS Extension.appex and iOS/iPadOS Extension.appex)
+
+Patches:
+  1. OLED surface tiers (#000000 / #0e1014 / #161920) in WNColor._modifyBGHSL
+  2. background-clip: text & -webkit-mask-image foreground polarity + currentColor/multi-color SVG guard in WNStyleDeclaration._parseDeclaration
+  3. Multi-color brand SVG & currentColor exemption in WNInlineStyleManager._styleInlineStyledElement (WeakMap-cached OKLCH classifier)
+  4. Borderless <textarea>/<input> transparency, OLED surface tokens, imageFilter & light-mat svg text scoping in WNRootStyleManager
+  5. Native dark-mode bailout (G_native_dark) in WNHost.pageHasActiveDarkMode (ignoring Noir's own prepaint tags)
+  6. WNInitStyleManager exclusion for transparent-image slots/mats & light-mat overlays
+  7. WNColor._modifyTextHSL dark-theme WCAG AA floor & low-alpha text rescue (preserving Sepia)
+  8. WNHost single-owner unified lifecycle bridge (enable/disable/reload/destroy -> __noirCoreState + __noirCoreLifecycle)
+  9. WNInlineStyleManager DefaultIgnoredSelectors exemption for transparent-image, light-mat, QR, and swatch nodes
+ 10. WNContainer sub-container handoff bridge (Shadow DOM & srcdoc iframes -> __noirCoreLifecycle.onSubContainer)
+ 11. WNImageManager 120Hz ProMotion frame budget (3.0ms) & aspect-preserving 256x256 (256KB) iOS scratch canvas cap
+"""
+import os
+import re
+import subprocess
+
+JSC = "/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Helpers/jsc"
+PATCH_MARKER = "/*__NOIR_OLED_CORE_V3__*/"
+
+MULTI_COLOR_SVG_HELPER = (
+    PATCH_MARKER
+    + "if(typeof window!=='undefined'&&!window.__noirIsMultiColorSvg){"
+    + "const _c=new WeakMap();"
+    + "function _p(s){if(!s)return null;s=String(s).trim().toLowerCase();"
+    + "if(s==='none'||s==='transparent'||s==='currentcolor'||s==='inherit'||s.startsWith('url('))return null;"
+    + "let r,g,b;if(s[0]==='#'){let h=s.slice(1);if(h.length===3||h.length===4)h=h[0]+h[0]+h[1]+h[1]+h[2]+h[2];"
+    + "if(h.length>=6){r=parseInt(h.slice(0,2),16);g=parseInt(h.slice(2,4),16);b=parseInt(h.slice(4,6),16);}else return null;}"
+    + "else{const m=s.match(/^rgba?\\(\\s*([\\d.]+)[,\\s]+([\\d.]+)[,\\s]+([\\d.]+)/);if(!m)return null;r=+m[1];g=+m[2];b=+m[3];}"
+    + "if(isNaN(r)||isNaN(g)||isNaN(b))return null;"
+    + "const f=v=>{v/=255;return v<=0.04045?v/12.92:Math.pow((v+0.055)/1.055,2.4);};"
+    + "const lr=f(r),lg=f(g),lb=f(b);"
+    + "const l=Math.cbrt(0.4122214708*lr+0.5363325363*lg+0.0514459929*lb);"
+    + "const m2=Math.cbrt(0.2119034982*lr+0.6806995451*lg+0.1073969566*lb);"
+    + "const s2=Math.cbrt(0.0883024619*lr+0.2817188376*lg+0.6299787005*lb);"
+    + "const A=1.9779984951*l-2.428592205*m2+0.4505937099*s2;"
+    + "const B=0.0259040371*l+0.7827717662*m2-0.808675766*s2;"
+    + "const C=Math.hypot(A,B);const H=(Math.atan2(B,A)*180/Math.PI+360)%360;return{C,H};}"
+    + "window.__noirIsMultiColorSvg=function(el){try{if(!el||typeof SVGElement==='undefined')return false;"
+    + "const svg=el.tagName&&el.tagName.toLowerCase()==='svg'?el:(el.ownerSVGElement||(el.closest&&el.closest('svg')));"
+    + "if(!svg)return false;if(_c.has(svg))return _c.get(svg);"
+    + "const nodes=svg.querySelectorAll('[fill],[stroke],[stop-color],[style]');"
+    + "const hues=[];const lim=Math.min(nodes.length,64);"
+    + "for(let i=0;i<lim;i++){const n=nodes[i];"
+    + "const vals=[n.getAttribute('fill'),n.getAttribute('stroke'),n.getAttribute('stop-color'),n.style&&n.style.fill,n.style&&n.style.stroke];"
+    + "for(let j=0;j<vals.length;j++){const ok=_p(vals[j]);if(ok&&ok.C>0.05){let dup=false;"
+    + "for(let k=0;k<hues.length;k++){let d=Math.abs(hues[k]-ok.H);if(d>180)d=360-d;if(d<25){dup=true;break;}}"
+    + "if(!dup){hues.push(ok.H);if(hues.length>=2){_c.set(svg,true);return true;}}}}}"
+    + "_c.set(svg,false);return false;}catch(_){return false;}};"
+    + "};"
+)
+
+
+def patch_core_js(src, label):
+    """Apply all 5 surgical patches to a core Noir JS bundle (standalone.js core or shared.js)."""
+    if PATCH_MARKER in src:
+        raise RuntimeError(f"{label} already contains {PATCH_MARKER}; patch from clean base_core instead")
+
+    patched = src
+
+    # --- PATCH 1: WNColor._modifyBGHSL OLED Surface Tiers (#000000 / #0e1014 / #161920) ---
+    # Matches both standalone.js ({h:e,s:a,l:o,a:t},i) and shared.js ({h:e,s:t,l:a,a:s},i)
+    m_bg = re.search(
+        r'_modifyBGHSL\(\{h:(\w+),s:(\w+),l:(\w+),a:(\w+)\},(\w+)\)\{'
+        r'const (\w+)=\2<\.12\|\|\3>\.8&&\(\1>200&&\1<280\);'
+        r'if\(\3<\.5\)\{if\(\5\.l<=\.02&&\6&&\3<=\.16\)\{return\{h:\5\.h,s:\5\.s,l:\3<=\.145\?\5\.l:this\._scale\(\3,\.145,\.5,\.05,\.32\),a:\4\}\}'
+        r'const (\w+)=this\._scale\(\3,0,\.5,0,\.4\);if\(\6\)\{return\{h:\5\.h,s:\5\.s,l:\7,a:\4\}\}return\{h:\1,s:\2,l:\7,a:\4\}\}'
+        r'const \7=this\._scale\(\3,\.5,1,\.4,\5\.l\);if\(\6\)\{return\{h:\5\.h,s:\5\.s,l:\7,a:\4\}\}',
+        patched,
+    )
+    if not m_bg:
+        raise RuntimeError(f"[{label}] Patch 1 failed: _modifyBGHSL pattern not found")
+    h, s, l, a, i, r_neu, n_var = m_bg.groups()
+    new_bg = (
+        f'_modifyBGHSL({{h:{h},s:{s},l:{l},a:{a}}},{i}){{'
+        f'const {r_neu}={s}<.12||{l}>.8&&({h}>200&&{h}<280);'
+        f'if({l}<.5){{'
+        f'if({i}.l<=.02&&{r_neu}){{'
+        f'if({l}<=.15)return{{h:0,s:0,l:0,a:{a}}};'
+        f'if({l}<=.24)return{{h:0,s:0,l:this._scale({l},.15,.24,.025,.075),a:{a}}};'
+        f'return{{h:0,s:0,l:this._scale({l},.24,.5,.075,.24),a:{a}}}}}'
+        f'const {n_var}=this._scale({l},0,.5,0,.4);'
+        f'if({r_neu}){{return{{h:{i}.h,s:{i}.s,l:{n_var},a:{a}}}}}'
+        f'return{{h:{h},s:{s},l:{n_var},a:{a}}}}}'
+        f'if({i}.l<=.02&&{r_neu}){{'
+        f'if({l}>=.935)return{{h:0,s:0,l:0,a:{a}}};'
+        f'if({l}>=.84)return{{h:0,s:0,l:this._scale({l},.84,.935,.065,.02),a:{a}}};'
+        f'return{{h:0,s:0,l:this._scale({l},.5,.84,.24,.065),a:{a}}}}}'
+        f'const {n_var}=this._scale({l},.5,1,.4,{i}.l);'
+        f'if({r_neu}){{return{{h:{i}.h,s:{i}.s,l:{n_var},a:{a}}}}}'
+    )
+    patched = patched[:m_bg.start()] + new_bg + patched[m_bg.end():]
+
+    # --- PATCH 2: WNStyleDeclaration._parseDeclaration ---
+    # background-clip: text & -webkit-mask-image foreground polarity + currentColor & multi-color SVG exemption
+    m_decl = re.search(
+        r'_parseDeclaration\((\w+)\)\{var (\w+)=0,(\w+)=0,(\w+)=0;'
+        r'if\((\w+)\(\1,(\w+)=>\{const (\w+)=\1\.getPropertyValue\(\6\)\.trim\(\);var (\w+);'
+        r'if\(\7\)\{if\(\6\.startsWith\("--"\)\)\{if\(\6\.startsWith\("--noir-"\)\)return;'
+        r'const \w+=\1\.getPropertyPriority\(\6\);return void this\._addVariableProperties\(\6,\7,\w+\)\}'
+        r'if\("color-scheme"===\6\)\8="only dark";'
+        r'else if\(\6\.includes\("color"\)&&"-webkit-print-color-adjust"!==\6\|\|"fill"===\6\|\|"stroke"===\6\|\|"stop-color"===\6\)\{'
+        r'if\(\("fill"===\6\|\|"stroke"===\6\)&&\7\.startsWith\("url\("\)\)return;'
+        r'let (\w+);\9=\6\.includes\("background"\)\?"bg":\6\.includes\("border"\)\|\|\6\.includes\("outline"\)\|\|\6\.includes\("text-decoration"\)\?"border":"text",'
+        r'\8=this\._getModifiedColorString\(\7,\9\)\}'
+        r'else if\(\6\.includes\("shadow"\)\)\8=this\._getModifiedDirtyString\(\7,"bg"\);'
+        r'else if\("background-image"===\6\|\|"list-style-image"===\6\)'
+        r'if\(\7\.includes\("gradient\("\)\|\|\7\.includes\("url\("\)\)\8=this\._getModifiedDirtyString\(\7,"bg"\);'
+        r'else\{if\(!(\w+)\.unparsableColors\.has\(\7\.toLowerCase\(\)\)\)return;\8=\7\}'
+        r'else if\("mix-blend-mode"==\6\)\8="normal";'
+        r'else if\(\6\.includes\("border"\)&&"inline"!=this\.context\.origin\)\8=\7;'
+        r'else\{if\("background"!==\6\)return;\8=this\._getModifiedDirtyString\(\7,"bg"\)\}\}',
+        patched,
+    )
+    if not m_decl:
+        raise RuntimeError(f"[{label}] Patch 2 failed: _parseDeclaration pattern not found")
+    e_arg, a_cnt, o_cnt, i_cnt, iter_fn, prop_v, val_v, out_v, pol_v, color_cls = m_decl.groups()
+    new_decl = (
+        f'_parseDeclaration({e_arg}){{var {a_cnt}=0,{o_cnt}=0,{i_cnt}=0;'
+        f'const _nc=(({e_arg}.getPropertyValue("-webkit-background-clip")||{e_arg}.getPropertyValue("background-clip")||"").trim().toLowerCase()==="text");'
+        f'const _nm=(({e_arg}.getPropertyValue("-webkit-mask-image")||{e_arg}.getPropertyValue("mask-image")||"").trim().toLowerCase());'
+        f'const _nbp=(_nc||(_nm&&_nm!=="none"))?"text":"bg";'
+        f'const _nSvgM=(this.context&&this.context.origin==="inline"&&this.context.element&&typeof window!=="undefined"&&window.__noirIsMultiColorSvg&&window.__noirIsMultiColorSvg(this.context.element));'
+        f'if({iter_fn}({e_arg},{prop_v}=>{{const {val_v}={e_arg}.getPropertyValue({prop_v}).trim();var {out_v};'
+        f'if({val_v}){{if({prop_v}.startsWith("--")){{if({prop_v}.startsWith("--noir-"))return;'
+        f'const _pr={e_arg}.getPropertyPriority({prop_v});return void this._addVariableProperties({prop_v},{val_v},_pr)}}'
+        f'if("color-scheme"==={prop_v}){out_v}="only dark";'
+        f'else if({prop_v}.includes("color")&&"-webkit-print-color-adjust"!=={prop_v}||"fill"==={prop_v}||"stroke"==={prop_v}||"stop-color"==={prop_v}){{'
+        f'if(("fill"==={prop_v}||"stroke"==={prop_v}||"stop-color"==={prop_v})&&(_nSvgM||{val_v}.startsWith("url(")||"currentcolor"==={val_v}.toLowerCase()||"none"==={val_v}.toLowerCase()))return;'
+        f'let {pol_v};{pol_v}={prop_v}.includes("background")?_nbp:{prop_v}.includes("border")||{prop_v}.includes("outline")||{prop_v}.includes("text-decoration")?"border":"text",'
+        f'{out_v}=this._getModifiedColorString({val_v},{pol_v})}}'
+        f'else if({prop_v}.includes("shadow")){out_v}=this._getModifiedDirtyString({val_v},"bg");'
+        f'else if("background-image"==={prop_v}||"list-style-image"==={prop_v})'
+        f'if({val_v}.includes("gradient(")||{val_v}.includes("url(")){out_v}=this._getModifiedDirtyString({val_v},_nbp);'
+        f'else{{if(!{color_cls}.unparsableColors.has({val_v}.toLowerCase()))return;{out_v}={val_v}}}'
+        f'else if("mix-blend-mode"=={prop_v}){out_v}="normal";'
+        f'else if({prop_v}.includes("border")&&"inline"!=this.context.origin){out_v}={val_v};'
+        f'else{{if("background"!=={prop_v})return;{out_v}=this._getModifiedDirtyString({val_v},_nbp)}}}}'
+    )
+    patched = patched[:m_decl.start()] + new_decl + patched[m_decl.end():]
+
+    # --- PATCH 3: WNInlineStyleManager SVG attribute fill/stroke/stop-color exemption ---
+    m_svg = re.search(
+        r'if\((\w+)\.hasAttribute\("color"\)&&"mask-icon"!==\1\.rel&&this\._updateAttributeIntoStyle\(\1,"color","color","text"\),'
+        r'\1\.hasAttribute\("stroke"\)\)\{var (\w+)=\1 instanceof SVGLineElement\|\|\1 instanceof SVGTextElement\?"border-color":"color";'
+        r'\(\1 instanceof SVGPolygonElement\|\|\1 instanceof SVGPathElement\)&&\(\2="stroke"\);'
+        r'const (\w+)=\1 instanceof SVGLineElement\|\|\1 instanceof SVGTextElement\?"border":"text";'
+        r'this\._updateAttributeIntoStyle\(\1,"stroke",\2,\3\)\}'
+        r'if\(\1\.hasAttribute\("fill"\)\)if\(\1 instanceof SVGTextElement\)this\._updateAttributeIntoStyle\(\1,"fill","fill","text"\);'
+        r'else\{let (\w+)="text";if\(\1 instanceof SVGRectElement\)\{const (\w+)=\1\.hasAttribute\("width"\)&&\1\.getAttribute\("width"\)<32,'
+        r'(\w+)=\1\.hasAttribute\("height"\)&&\1\.getAttribute\("height"\)<32;\5\|\|\6\|\|\(\4="bg"\)\}'
+        r'this\._updateAttributeIntoStyle\(\1,"fill","fill",\4\)\}'
+        r'\1\.hasAttribute\("stop-color"\)&&this\._updateAttributeIntoStyle\(\1,"stop-color","background-color","bg"\)',
+        patched,
+    )
+    if not m_svg:
+        raise RuntimeError(f"[{label}] Patch 3 failed: WNInlineStyleManager SVG attribute pattern not found")
+    el_v, st_prop, st_pol, fl_pol, w_v, h_v = m_svg.groups()
+    new_svg = (
+        f'const _nMulti=typeof window!=="undefined"&&window.__noirIsMultiColorSvg&&window.__noirIsMultiColorSvg({el_v});'
+        f'const _nSkipAttr=a=>{{const v=({el_v}.getAttribute(a)||"").trim().toLowerCase();return _nMulti||!v||v==="none"||v==="currentcolor"||v==="transparent"||v.startsWith("url(");}};'
+        f'if({el_v}.hasAttribute("color")&&"mask-icon"!=={el_v}.rel&&this._updateAttributeIntoStyle({el_v},"color","color","text"),'
+        f'{el_v}.hasAttribute("stroke")&&!_nSkipAttr("stroke")){{var {st_prop}={el_v} instanceof SVGLineElement||{el_v} instanceof SVGTextElement?"border-color":"color";'
+        f'({el_v} instanceof SVGPolygonElement||{el_v} instanceof SVGPathElement)&&({st_prop}="stroke");'
+        f'const {st_pol}={el_v} instanceof SVGLineElement||{el_v} instanceof SVGTextElement?"border":"text";'
+        f'this._updateAttributeIntoStyle({el_v},"stroke",{st_prop},{st_pol})}}'
+        f'if({el_v}.hasAttribute("fill")&&!_nSkipAttr("fill"))if({el_v} instanceof SVGTextElement)this._updateAttributeIntoStyle({el_v},"fill","fill","text");'
+        f'else{{let {fl_pol}="text";if({el_v} instanceof SVGRectElement){{const {w_v}={el_v}.hasAttribute("width")&&{el_v}.getAttribute("width")<32,'
+        f'{h_v}={el_v}.hasAttribute("height")&&{el_v}.getAttribute("height")<32;{w_v}||{h_v}||({fl_pol}="bg")}}'
+        f'this._updateAttributeIntoStyle({el_v},"fill","fill",{fl_pol})}}'
+        f'{el_v}.hasAttribute("stop-color")&&!_nSkipAttr("stop-color")&&this._updateAttributeIntoStyle({el_v},"stop-color","background-color","bg")'
+    )
+    patched = patched[:m_svg.start()] + new_svg + patched[m_svg.end():]
+
+    # --- PATCH 4: WNRootStyleManager OLED Surface Tokens, Borderless Input Transparency & Image Filter Guard ---
+    m_root = re.search(
+        r'--noir-base-selection-text: #e8e6e3;\\n\\t\\t\\t\}\\n\\t\\t\\t\$\{(\w+)\?"":"html,"\} input, textarea, select, button \{ background-color: \$\{(\w+)\}; \}',
+        patched,
+    )
+    if not m_root:
+        raise RuntimeError(f"[{label}] Patch 4 failed: WNRootStyleManager input/textarea rule not found")
+    is_iframe_v, bg_str_v = m_root.groups()
+    new_root = (
+        f'--noir-base-selection-text: #e8e6e3;\\n\\t\\t\\t\\t'
+        f'--noir-surface-0: ${{{bg_str_v}}};\\n\\t\\t\\t\\t'
+        f'--noir-surface-1: color-mix(in srgb, ${{{bg_str_v}}} 94%, var(--noir-base-text));\\n\\t\\t\\t\\t'
+        f'--noir-surface-2: color-mix(in srgb, ${{{bg_str_v}}} 89%, var(--noir-base-text));\\n\\t\\t\\t}}\\n\\t\\t\\t'
+        f'${{{is_iframe_v}?"":"html {{ background-color: "+{bg_str_v}+"; }}"}} '
+        f'select {{ background-color: ${{{bg_str_v}}}; }} '
+        f'textarea, input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]) {{ background-color: transparent; }}'
+    )
+    patched = patched[:m_root.start()] + new_root + patched[m_root.end():]
+
+    # Patch 4b: Prevent Noir's built-in image dimming filter from clashing with managed transparent-image mats/inversions/QRs
+    m_imgf = re.search(
+        r'\$\{this\.imageFilter\?`img \{ filter: \$\{this\.imageFilter\}; \}`:""\}',
+        patched,
+    )
+    if not m_imgf:
+        raise RuntimeError(f"[{label}] Patch 4b failed: WNRootStyleManager imageFilter rule not found")
+    patched = (
+        patched[:m_imgf.start()]
+        + '${this.imageFilter?`img:not([data-noir-timg]):not([data-noir-timg-kind]):not([data-noir-qr]) { filter: ${this.imageFilter}; }`:""}'
+        + patched[m_imgf.end():]
+    )
+
+    # Patch 4c: Scope WNRootStyleManager `svg text` fill to theme text token & exclude light-mat overlays and QR codes
+    m_svgt = re.search(r'svg text \{ fill: rgb\(232, 230, 227\); \}', patched)
+    if not m_svgt:
+        raise RuntimeError(f"[{label}] Patch 4c failed: WNRootStyleManager svg text rule not found")
+    patched = (
+        patched[:m_svgt.start()]
+        + 'svg:not([data-noir-qr]):not([data-noir-on-light-mat]):not([data-noir-on-light-mat] *) text:not([data-noir-on-light-mat]) { fill: var(--noir-base-text, rgb(232, 230, 227)); }'
+        + patched[m_svgt.end():]
+    )
+
+    # --- PATCH 6: WNInitStyleManager Exclusion for Transparent-Image Slots/Mats & Light-Mat Overlays ---
+    # Prevents original Noir's loading-phase `body :not(iframe) { background-color: #000 !important }` from flashing transparent cutouts black!
+    m_init = re.search(
+        r'html, body, body :not\(iframe\) \{',
+        patched,
+    )
+    if not m_init:
+        raise RuntimeError(f"[{label}] Patch 6 failed: WNInitStyleManager selector not found")
+    patched = (
+        patched[:m_init.start()]
+        + 'html, body, body :where(:not(iframe):not([data-noir-timg-slot]):not([data-noir-timg]):not([data-noir-on-light-mat]):not([data-noir-on-light-mat] *)) {'
+        + patched[m_init.end():]
+    )
+
+    # --- PATCH 7: WNColor._modifyTextHSL Dark-Theme WCAG AA Floor & Low-Alpha Text Rescue ---
+    # Raises dark-theme mid-gray text floor from L=0.55 to L=0.62 and lifts low-alpha (0.15..0.72) text on dark themes so captions/prices never collapse on #000000 OLED. Preserves Sepia (i.l < 0.5) verbatim.
+    m_txt = re.search(
+        r'_modifyTextHSL\(\{h:(\w+),s:(\w+),l:(\w+),a:(\w+)\},(\w+)\)\{'
+        r'const (\w+)=\.55,(\w+)=this;'
+        r'function (\w+)\(\1\)\{return \7\._scale\(\1,205,245,205,220\)\}'
+        r'const (\w+)=\3<\.2\|\|\2<\.24,(\w+)=!\9&&\1>205&&\1<245;'
+        r'if\(\3>\.5\)\{const (\w+)=this\._scale\(\3,\.5,1,\6,\5\.l\);if\(\9\)\{return\{h:\5\.h,s:\5\.s,l:\11,a:\4\}\}let (\w+)=\1;return \10&&\(\12=\8\(\1\)\),\{(?:h:)?\12,s:\2,l:\11,a:\4\}\}'
+        r'if\(\9\)\{return\{h:\5\.h,s:\5\.s,l:this\._scale\(\3,0,\.5,\5\.l,\6\),a:\4\}\}'
+        r'let (\w+),(\w+)=\1;return \10\?\(\14=\8\(\1\),\13=this\._scale\(\3,0,\.5,\5\.l,Math\.min\(1,\.6000000000000001\)\)\):\13=this\._scale\(\3,0,\.5,\5\.l,\6\),\{h:\14,s:\2,l:\13,a:\4\}\}',
+        patched,
+    )
+    if not m_txt:
+        raise RuntimeError(f"[{label}] Patch 7 failed: _modifyTextHSL pattern not found")
+    th, ts, tl, ta, ti, tn, to, tr, tlf, tdf, to2, th2, th3, tc3 = m_txt.groups()
+    new_txt = (
+        f'_modifyTextHSL({{h:{th},s:{ts},l:{tl},a:{ta}}},{ti}){{'
+        f'const _isDark={ti}.l>=.7;'
+        f'const {tn}=_isDark?.62:.55,{to}=this;'
+        f'const _a=(_isDark&&typeof {ta}==="number"&&{ta}>=.15&&{ta}<.72)?.72:{ta};'
+        f'function {tr}({th}){{return {to}._scale({th},205,245,205,220)}}'
+        f'const {tlf}={tl}<.2||{ts}<.24,{tdf}=!{tlf}&&{th}>205&&{th}<245;'
+        f'if({tl}>.5){{const {to2}=this._scale({tl},.5,1,{tn},{ti}.l);if({tlf}){{return{{h:{ti}.h,s:{ti}.s,l:{to2},a:_a}}}}let {th2}={th};return {tdf}&&({th2}={tr}({th})),{{h:{th2},s:{ts},l:{to2},a:_a}}}}'
+        f'if({tlf}){{return{{h:{ti}.h,s:{ti}.s,l:this._scale({tl},0,.5,{ti}.l,{tn}),a:_a}}}}'
+        f'let {th3},{tc3}={th};return {tdf}?({tc3}={tr}({th}),{th3}=this._scale({tl},0,.5,{ti}.l,Math.min(1,_isDark?.65:.6000000000000001))):{th3}=this._scale({tl},0,.5,{ti}.l,{tn}),{{h:{tc3},s:{ts},l:{th3},a:_a}}}}'
+    )
+    patched = patched[:m_txt.start()] + new_txt + patched[m_txt.end():]
+
+    # --- PATCH 5: WNHost.pageHasActiveDarkMode Native Dark-Mode Bailout ---
+    m_dark = re.search(
+        r'pageHasActiveDarkMode\(\)\{var (\w+)=!1,(\w+)=!1;'
+        r'if\("never"==this\.siteAssist\.builtInDarkModeType\?\2=!1:'
+        r'"dynamic"==this\.siteAssist\.builtInDarkModeType\?\1=!0:'
+        r'"static"==this\.siteAssist\.builtInDarkModeType\?\2=!0:'
+        r'this\.siteAssist\.builtInDarkModeSelector\?\(\(document\.documentElement\?\.matches\(this\.siteAssist\.builtInDarkModeSelector\)\|\|document\.body\?\.matches\(this\.siteAssist\.builtInDarkModeSelector\)\)&&\(\2=!0\),this\.registerDarkModeSelectorObservers\(\)\):'
+        r'this\.status\.wnStyleContainsDarkModeStyling&&\(\1=!0\),\2\)return this\.status\.pageContainsDarkMode=!0,!0;'
+        r'if\(\1\)\{const (\w+)=window\.matchMedia\("\(prefers-color-scheme: dark\)"\)\.matches;return this\.status\.pageContainsDarkMode=\3,\3\}'
+        r'return this\.status\.pageContainsDarkMode=!1,!1\}',
+        patched,
+    )
+    if not m_dark:
+        raise RuntimeError(f"[{label}] Patch 5 failed: pageHasActiveDarkMode pattern not found")
+    dyn_v, stat_v, mm_v = m_dark.groups()
+    new_dark = (
+        f'pageHasActiveDarkMode(){{var {dyn_v}=!1,{stat_v}=!1;'
+        f'if("never"==this.siteAssist.builtInDarkModeType){stat_v}=!1;'
+        f'else if("dynamic"==this.siteAssist.builtInDarkModeType){dyn_v}=!0;'
+        f'else if("static"==this.siteAssist.builtInDarkModeType){stat_v}=!0;'
+        f'else if(this.siteAssist.builtInDarkModeSelector){{'
+        f'(document.documentElement?.matches(this.siteAssist.builtInDarkModeSelector)||document.body?.matches(this.siteAssist.builtInDarkModeSelector))&&({stat_v}=!0);'
+        f'this.registerDarkModeSelectorObservers()}}'
+        f'else if(this.status.wnStyleContainsDarkModeStyling){dyn_v}=!0;'
+        f'else{{try{{'
+        f'const _m=document.querySelector(\'meta[name="color-scheme"]:not([data-noir-meta])\');'
+        f'const _mc=(_m?(_m.getAttribute("data-noir-orig-content")||_m.getAttribute("content")||""):"").toLowerCase().trim();'
+        f'if(_mc==="dark"||_mc==="only dark"){{{stat_v}=!0;}}'
+        f'else if((_mc.includes("dark")&&window.matchMedia("(prefers-color-scheme: dark)").matches)||'
+        f'(document.documentElement&&/^(dark|night|dim)$/i.test(document.documentElement.getAttribute("data-color-mode")||document.documentElement.getAttribute("data-theme")||document.documentElement.getAttribute("data-bs-theme")||""))){{'
+        f'const _b=document.body;const _hasNoir=!!document.querySelector("style.noir:not([disabled])");'
+        f'if(_b&&!_hasNoir){{const _ps=document.getElementById("noir-prepaint-shield");const _pDis=_ps?_ps.disabled:false;if(_ps)_ps.disabled=!0;const _bg=window.getComputedStyle(_b).backgroundColor;if(_ps)_ps.disabled=_pDis;'
+        f'const _bm=_bg&&_bg.match(/^rgba?\\(\\s*([\\d.]+)[,\\s]+([\\d.]+)[,\\s]+([\\d.]+)(?:[,\\/\\s]+([\\d.]+))?/);'
+        f'if(_bm){{const _a=_bm[4]!==undefined?+_bm[4]:1;'
+        f'const _lum=(0.2126*Math.pow(+_bm[1]/255,2.2)+0.7152*Math.pow(+_bm[2]/255,2.2)+0.0722*Math.pow(+_bm[3]/255,2.2));'
+        f'if(_a>=0.85&&_lum<0.08){stat_v}=!0;}}}}'
+        f'}}}}catch(_){{}}}}'
+        f'if({stat_v}){{try{{document.documentElement&&document.documentElement.setAttribute("data-noir-native-dark","1");}}catch(_){{}}return this.status.pageContainsDarkMode=!0,!0;}}'
+        f'if({dyn_v}){{const {mm_v}=window.matchMedia("(prefers-color-scheme: dark)").matches;'
+        f'if({mm_v}){{try{{document.documentElement&&document.documentElement.setAttribute("data-noir-native-dark","1");}}catch(_){{}}}}'
+        f'return this.status.pageContainsDarkMode={mm_v},{mm_v}}}'
+        f'return this.status.pageContainsDarkMode=!1,!1}}'
+    )
+    patched = patched[:m_dark.start()] + new_dark + patched[m_dark.end():]
+
+    # --- PATCH 8: WNHost Single-Owner Unified Lifecycle Bridge ---
+    # Synchronizes Core Noir enable/disable/reload/destroy directly with the unified transparent-image & perceptual engine (zero polling, instant prepaint release, zero race conditions).
+    host_lifecycle_old = (
+        'this.rootContainer.enable()}}disable(){this.enabled=!1,this.rootContainer?.disable()}'
+        'reload(){if(this.destroyed)return!1;this.colorCache.clear(),this.rootContainer&&(this.rootContainer.theme=this.pageConfig.theme,this.rootContainer.reload())}'
+        'destroy(){this.destroyed=!0,this.colorCache.clear(),this.rootContainer&&(this.rootContainer.destroy(),this.rootContainer=null),this.keyboardShortcutsManager&&this.keyboardShortcutsManager.disable()}'
+    )
+    if host_lifecycle_old not in patched:
+        raise RuntimeError(f"[{label}] Patch 8 failed: WNHost lifecycle block not found")
+    host_lifecycle_new = (
+        'this.rootContainer.enable(),'
+        'window.__noirCoreState={active:!0,theme:this.pageConfig?.theme?._primitive||null},'
+        'window.__noirCoreLifecycle?.onState?.("enable",window.__noirCoreState.theme)}}'
+        'disable(){this.enabled=!1,this.rootContainer?.disable(),'
+        'window.__noirCoreState={active:!1,theme:null},'
+        'window.__noirPrepaintRelease?.(),'
+        'window.__noirCoreLifecycle?.onState?.("disable",null)}'
+        'reload(){if(this.destroyed)return!1;this.colorCache.clear(),this.rootContainer&&(this.rootContainer.theme=this.pageConfig.theme,this.rootContainer.reload()),'
+        'window.__noirCoreState={active:!!this.enabled,theme:this.pageConfig?.theme?._primitive||null},'
+        'window.__noirCoreLifecycle?.onState?.("reload",window.__noirCoreState.theme)}'
+        'destroy(){this.destroyed=!0,this.colorCache.clear(),this.rootContainer&&(this.rootContainer.destroy(),this.rootContainer=null),this.keyboardShortcutsManager&&this.keyboardShortcutsManager.disable(),'
+        'window.__noirCoreState={active:!1,theme:null},'
+        'window.__noirPrepaintRelease?.(),'
+        'window.__noirCoreLifecycle?.onState?.("destroy",null)}'
+    )
+    patched = patched.replace(host_lifecycle_old, host_lifecycle_new, 1)
+
+    # --- PATCH 9: WNInlineStyleManager Transparent-Image, Light-Mat, QR & Swatch Exemption ---
+    # Prevents Core Noir's inline style rewriter from fighting [data-noir-timg], [data-noir-timg-slot], [data-noir-on-light-mat], [data-noir-qr], or [data-noir-swatch].
+    inline_ign_old = 'static DefaultIgnoredSelectors=['
+    if inline_ign_old not in patched:
+        raise RuntimeError(f"[{label}] Patch 9 failed: WNInlineStyleManager.DefaultIgnoredSelectors not found")
+    inline_ign_new = (
+        'static DefaultIgnoredSelectors=['
+        '"[data-noir-timg]","[data-noir-timg-slot]","[data-noir-on-light-mat]","[data-noir-on-light-mat] *",'
+        '"[data-noir-qr]","[data-noir-qr] *","[data-noir-swatch]",'
+    )
+    patched = patched.replace(inline_ign_old, inline_ign_new, 1)
+
+    # --- PATCH 10: WNContainer Sub-Container Handoff Bridge (Shadow DOM & srcdoc iframes) ---
+    m_sub = re.search(r'this\.enabled&&(\w+)\.enable\(\),this\.subContainers\.set\((\w+),\1\)\}', patched)
+    if not m_sub:
+        raise RuntimeError(f"[{label}] Patch 10 failed: WNContainer._makeContainer tail not found")
+    sub_inst, sub_root = m_sub.groups()
+    sub_new = (
+        f'this.enabled&&{sub_inst}.enable(),this.subContainers.set({sub_root},{sub_inst}),'
+        f'window.__noirCoreLifecycle?.onSubContainer?.({sub_root})}}'
+    )
+    patched = patched[:m_sub.start()] + sub_new + patched[m_sub.end():]
+
+    # --- PATCH 11: WNImageManager 120Hz ProMotion Frame Budget (3.0ms) & 256KB iOS Canvas Cap ---
+    # Shrinks Core Noir's scratch canvas from 1024x1024 (4MB!) to 256x256 (256KB, 16x smaller on iOS) and aligns its rAF slice to 3.0ms (120Hz safe).
+    m_img_canvas = re.search(
+        r'_makeCanvasIfNeeded\(\)\{if\(this\.canvasElement\)return;const (\w+)=(\w+)\.MAX_ANALYZE_PIXELS_COUNT,(\w+)=\2\.MAX_ANALYZE_PIXELS_COUNT,',
+        patched,
+    )
+    if not m_img_canvas:
+        raise RuntimeError(f"[{label}] Patch 11a failed: WNImageManager._makeCanvasIfNeeded not found")
+    cw_v, cls_v, ch_v = m_img_canvas.groups()
+    patched = (
+        patched[:m_img_canvas.start()]
+        + f'_makeCanvasIfNeeded(){{if(this.canvasElement)return;const {cw_v}=256,{ch_v}=256,'
+        + patched[m_img_canvas.end():]
+    )
+
+    m_img_dim = re.search(
+        r'(\w+)=Math\.ceil\((\w+)\*(\w+)\),(\w+)=Math\.ceil\((\w+)\*\3\);this\.canvasContext\.clearRect\(0,0,\1,\4\)',
+        patched,
+    )
+    if not m_img_dim:
+        raise RuntimeError(f"[{label}] Patch 11b failed: WNImageManager._getImageData dimensions not found")
+    o_v, t_v, i_v, r_v, a_v = m_img_dim.groups()
+    patched = (
+        patched[:m_img_dim.start()]
+        + f'_rw=Math.ceil({t_v}*{i_v}),_rh=Math.ceil({a_v}*{i_v}),_sc=Math.min(1,256/Math.max(_rw,_rh,1)),{o_v}=Math.max(1,Math.floor(_rw*_sc)),{r_v}=Math.max(1,Math.floor(_rh*_sc));this.canvasContext.clearRect(0,0,{o_v},{r_v})'
+        + patched[m_img_dim.end():]
+    )
+
+    m_img_raf = re.search(r'performance\.now\(\)-(\w+)>=1e3/60', patched)
+    if not m_img_raf:
+        raise RuntimeError(f"[{label}] Patch 11c failed: WNImageManager rAF budget not found")
+    raf_t = m_img_raf.group(1)
+    patched = (
+        patched[:m_img_raf.start()]
+        + f'performance.now()-{raf_t}>=3'
+        + patched[m_img_raf.end():]
+    )
+
+    # Prepend the WeakMap-cached multi-color brand SVG helper
+    patched = MULTI_COLOR_SVG_HELPER + "\n" + patched
+    return patched
+
+
+def verify_syntax(js_text, name):
+    tmp = f"/tmp/noir_check_{name}.js"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(js_text)
+    subprocess.run([JSC, "-e", "checkSyntax(arguments[0]);", "--", tmp], check=True)
+    os.remove(tmp)
+
+
+def main():
+    bdir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    base_dir = os.path.join(bdir, "base_core")
+    os.makedirs(base_dir, exist_ok=True)
+
+    ext_content = "/Applications/Patched-Noir.app/Contents/PlugIns/Extension.appex/Contents/Resources/dist/content"
+
+    # Snapshot clean unpatched cores once if not already saved
+    base_standalone = os.path.join(base_dir, "standalone.core.js")
+    base_shared = os.path.join(base_dir, "shared.core.js")
+
+    if not os.path.exists(base_standalone):
+        raw = open(os.path.join(bdir, "standalone.js"), "r", encoding="utf-8").read()
+        pre_end = "/* END NOIR PREPAINT */\n"
+        if pre_end in raw:
+            raw = raw[raw.index(pre_end) + len(pre_end):]
+        for marker in ["/* Noir Pre-Paint FOUC Shield", "/* Noir Theme-Faithful"]:
+            idx = raw.find(marker)
+            if idx != -1:
+                raw = raw[:idx].rstrip()
+        if PATCH_MARKER in raw:
+            raise RuntimeError("standalone.js already patched before base_core snapshot!")
+        open(base_standalone, "w", encoding="utf-8").write(raw)
+        print(f"Saved clean base snapshot: {base_standalone} ({len(raw):,} bytes)")
+
+    if not os.path.exists(base_shared):
+        raw_sh = open(os.path.join(ext_content, "shared.js"), "r", encoding="utf-8").read()
+        if PATCH_MARKER in raw_sh:
+            raise RuntimeError("shared.js already patched before base_core snapshot!")
+        open(base_shared, "w", encoding="utf-8").write(raw_sh)
+        print(f"Saved clean base snapshot: {base_shared} ({len(raw_sh):,} bytes)")
+
+    # Patch both cores and verify JSC syntax
+    st_core = patch_core_js(open(base_standalone, "r", encoding="utf-8").read(), "standalone.core.js")
+    sh_core = patch_core_js(open(base_shared, "r", encoding="utf-8").read(), "shared.core.js")
+
+    verify_syntax(st_core, "standalone_core")
+    verify_syntax(sh_core, "shared_core")
+
+    out_st = os.path.join(bdir, "standalone.core.patched.js")
+    out_sh = os.path.join(bdir, "shared.js")
+    open(out_st, "w", encoding="utf-8").write(st_core)
+    open(out_sh, "w", encoding="utf-8").write(sh_core)
+    print(f"OK: Patched & JSC-verified standalone.core.patched.js ({len(st_core):,} bytes)")
+    print(f"OK: Patched & JSC-verified shared.js ({len(sh_core):,} bytes)")
+
+
+if __name__ == "__main__":
+    main()
