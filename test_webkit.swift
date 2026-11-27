@@ -173,7 +173,7 @@ final class Harness {
         let watchdog = Task { @MainActor in try await Task.sleep(nanoseconds: 25_000_000_000); loaded.cancel() }
         _ = try? await loaded.value
         watchdog.cancel()
-        await sleep(3000)
+        await sleep(UInt64(ProcessInfo.processInfo.environment["NOIR_LIVE_SETTLE_MS"] ?? "3000") ?? 3000)
         let probe = try read((buildDir as NSString).appendingPathComponent("legibility-probe.js"))
         let r = try await call(probe, world: .page)
         var byKey: [String: [String: Any]] = [:]
@@ -622,9 +622,14 @@ final class Harness {
             let html = try read(page)
             let repeats = Int(ProcessInfo.processInfo.environment["NOIR_PROBE_REPEAT"] ?? "1") ?? 1
             for _ in 0..<max(1, repeats) {
-                _ = try newWebView(noir: true, config: config(theme: theme))
-                try await load(html: html, base: "http://\(siteHost)/torture-test.html")
-                await sleep(2200)
+                let tall = ProcessInfo.processInfo.environment["NOIR_PROBE_TALL"] != nil
+                _ = try newWebView(noir: true, config: config(theme: theme), width: 1280, height: tall ? 3200 : 900)
+                if let pu = ProcessInfo.processInfo.environment["NOIR_PROBE_URL"], let u = URL(string: pu), let wv = webView, let n = nav {
+                    wv.load(URLRequest(url: u, timeoutInterval: 25)); _ = try? await n.wait(); await sleep(3000)
+                } else {
+                    try await load(html: html, base: "http://\(siteHost)/torture-test.html")
+                    await sleep(2200)
+                }
                 let body = try read(file)
                 for (label, world) in [("noirWorld", noirWorld), ("pageWorld", WKContentWorld.page)] {
                     let r = try await call(body, world: world)

@@ -15,22 +15,18 @@ unsigned iOS .ipa, with one owner pipeline (Core Noir + prepaint/bridge/enhance)
 - New regression tests were mutation-checked (each fix reverted → its test fails).
 - Rollback backup: `../backups/Patched-Noir.app.bak` (signature verified).
 
-## In progress / next  (legibility round, 2026-11-27 afternoon — uncommitted until final verify)
-- New: fixtures/*.html (8 pages) + legibility-probe.js + `test_webkit --legibility quick|full` invariant gate
-  (with Noir ≥ min(without, 4.5|3.0) per text element, 6 themes × 7 modes × antiSmear/hdr). `--live urls.txt` = report-only.
-- Baseline quick matrix: 453 regressions → after fixes 0 (all 9 pages). Full matrix run pending re-verify.
-- Engine changes: planTextContrast (all themes, alpha/opacity/gradient-aware, bidirectional OKLCH search),
-  light themes run text-only floor (textFloorOnly) + closed-shadow light mapping, SVG text fill, positioned
-  overlay siblings, raster-beneath-text = unknown (no guessing), -webkit-text-fill-color: currentColor,
-  descendant re-check after boosts, prefers-contrast: more → AAA, CSS background-image cutouts with 7 modes
-  (unwrap Core's inverted SVG data-URL to classify original; pin original; mats beneath image).
-- Rejected: Core "Patch 13" (skip inverting large bg images) — would leave large cross-origin black logos
-  black-on-black; replaced by the unwrap/pin design above.
-- Next: full build → verify_all → test_webkit (incl. bg-cutout gates) → full legibility → live report → commit.
+## In progress / next  (updated 2026-11-27 evening)
+- Committed: legibility floor (all themes), bg-image cutout modes, Increase Contrast AAA, Core Patch 14
+  (onStyleDidComplete -> re-audit), raster layers transparent to the floor, invisible/stagger text judged as
+  revealed, script-filled text re-audited (childList text + characterData), canvas-bg fallback, full-depth walk.
+- Verified after LAST edit: verify_all.py exit 0 (TP=59 TN=41, maxSlice 0.49 ms, parity, codesign).
+- NOT re-run after the last 4 fixes: test_webkit default run (48/48 before), full 42-combo matrix (0 before),
+  live report (Black/Dark 0 on 8 sites; Sepia: GitHub/Python 0, Apple 74→6 → last fix targets those 6;
+  final Apple check was a network failure, 0 elements loaded). Next: rerun those three, then commit STATE.
+- Real Safari (macOS/iOS) spot-check not done. No Drive upload of this build (ask first).
 
 ## Known limits (not defects)
 - Sepia is a light theme: dark-mode grader thresholds don't apply (gated separately).
-- Closed shadow roots under Sepia stay unthemed (bridge only ships dark CSS).
 - Harness page uses http:// origin: WebKit blocks custom-scheme scripts on https pages as mixed
   content, whereas Safari exempts its extension scheme (needed for Noir's own dist/noirhelper.js).
 

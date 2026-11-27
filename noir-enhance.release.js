@@ -157,6 +157,7 @@
   var idleDivSweepTimer = null;
   var varRescanTimer = null;
   var cssomDebounceTimer = null;
+  var stylesRescanTimer = null, lastStylesRescanAt = -1e9, stylesRescanCount = 0;
   var active = false;
   var nativeDarkFloorOnly = false;
   // Light Noir themes (Sepia, custom light): Core owns the palette; noir-enhance runs ONLY the text-contrast
@@ -1324,38 +1325,45 @@
   // Painted background candidates beneath `el`: solid layers composited, gradient layers expanded per stop.
   // A preceding absolutely/fixed-positioned sibling with an opaque fill that covers the text's first line
   // box paints BENEATH it (progress-bar fills, image-overlay scrims, badge plates). Ancestors can't see it.
-  var RASTER_TAGS = { img: 1, video: 1, canvas: 1, picture: 1, iframe: 1, embed: 1, object: 1 };
-  var UNKNOWN_BG = { unknown: true };
-  // Returns the sibling's colour, UNKNOWN_BG when a raster (media element / url() background) covers the
-  // point, or null. Ancestors can't see either.
+  // Raster layers (media siblings, url() backgrounds) are treated as transparent: their pixels are unknowable
+  // without the CORS access we never take, and the floor only ever moves text AWAY from the solid surface it
+  // nearly matches — which can't be worse than leaving Core's mapping (live: Apple's black sections with lazy
+  // background images kept Sepia-brown text at 1.97:1 when rasters were treated as "unknown, skip").
+  // Returns the covering sibling's opaque colour, or null.
   function coveringPositionedSibling(node, px, py, win, ctx) {
     var n = 0;
     for (var s = node.previousElementSibling; s && n < 8; s = s.previousElementSibling, n++) {
       var scs = getPassCS(s, win, ctx);
       if (!scs || (scs.position !== "absolute" && scs.position !== "fixed") || scs.display === "none" || scs.visibility === "hidden") continue;
-      var stag = s.tagName ? s.tagName.toLowerCase() : "";
-      var isRaster = !!RASTER_TAGS[stag] || String(scs.backgroundImage || "").indexOf("url(") !== -1;
       var sc = parseColor(scs.backgroundColor);
-      if (!isRaster && (!sc || sc.a < 0.72)) continue;
+      if (!sc || sc.a < 0.72) continue;
       var r = s.getBoundingClientRect();
-      if (r && px >= r.left && px <= r.right && py >= r.top && py <= r.bottom) return isRaster ? UNKNOWN_BG : sc;
+      if (r && px >= r.left && px <= r.right && py >= r.top && py <= r.bottom) return sc;
     }
     return null;
   }
 
-  // Does this url() background plausibly sit under the element's text? Covering/percent sizes, tiles, or an
-  // auto-sized image on a large block do; a small explicitly-sized no-repeat icon beside a label does not.
-  function rasterCoversText(node, cs) {
-    var size = String(cs.backgroundSize || "auto").toLowerCase();
-    var rep = String(cs.backgroundRepeat || "repeat").toLowerCase();
-    if (size.indexOf("cover") !== -1 || size.indexOf("contain") !== -1 || size.indexOf("%") !== -1) return true;
-    if (rep.indexOf("no-repeat") === -1) return true;
-    if (size.indexOf("auto") !== -1) { var h = node.getBoundingClientRect ? node.getBoundingClientRect().height : 0; return h >= 96; }
-    return false;
+  // The colour actually painted behind everything: body, then html, then the theme. A light Noir theme on a
+  // natively dark page leaves the page canvas dark — assuming the theme colour there would hide real failures.
+  function getCanvasBackground(win, themeBg, ctx) {
+    if (ctx && ctx.canvasBg) return ctx.canvasBg;
+    var doc = win.document || document, found = themeBg;
+    try {
+      var cands = [doc.body, doc.documentElement];
+      for (var i = 0; i < cands.length; i++) {
+        if (!cands[i]) continue;
+        var cs = getPassCS(cands[i], win, ctx);
+        var c = cs ? parseColor(cs.backgroundColor) : null;
+        if (c && c.a >= 0.72) { found = c.a >= 0.99 ? c : blendOver(c, c.a, themeBg); break; }
+      }
+    } catch (_) {}
+    if (ctx) ctx.canvasBg = found;
+    return found;
   }
 
   function getEffectiveBackgroundCandidates(el, win, fallbackBg, ctx) {
     if (ctx && ctx.effBgC && ctx.effBgC.has(el)) return ctx.effBgC.get(el);
+    fallbackBg = getCanvasBackground(win, fallbackBg, ctx);
     var cur = el, depth = 0, layers = [], base = fallbackBg;
     var px = null, py = null;
     try {
@@ -1363,20 +1371,14 @@
       var fr = crs && crs.length ? crs[0] : (el.getBoundingClientRect ? el.getBoundingClientRect() : null);
       if (fr && fr.width > 0) { px = fr.left + Math.min(fr.width / 2, 12); py = fr.top + fr.height / 2; }
     } catch (_) {}
-    while (cur && cur.nodeType === 1 && depth < 12) {
+    // Whole ancestor chain (deep framework trees routinely nest text 15-40 levels below the painted surface).
+    while (cur && cur.nodeType === 1 && depth < 64) {
       var cs = getPassCS(cur, win, ctx);
       // Own background first; only a transparent node can show a covering positioned sibling beneath it.
       var ownBg = cs ? parseColor(cs.backgroundColor) : null;
       if (px !== null && depth <= 3 && !(ownBg && ownBg.a >= 0.72) && cur.previousElementSibling) {
         var sib = coveringPositionedSibling(cur, px, py, win, ctx);
-        if (sib === UNKNOWN_BG) { if (ctx) { if (!ctx.effBgC) ctx.effBgC = new WeakMap(); ctx.effBgC.set(el, null); } return null; }
         if (sib) { base = sib.a >= 0.99 ? sib : blendOver(sib, sib.a, fallbackBg); break; }
-      }
-      // Raster background directly beneath the text (before any opaque colour): the painted colour is unknowable
-      // without pixel access we deliberately don't take — never "fix" text against a guessed background.
-      if (cs && String(cs.backgroundImage || "").indexOf("url(") !== -1 && !cur.hasAttribute("data-noir-timg-bg") && rasterCoversText(cur, cs)) {
-        if (ctx) { if (!ctx.effBgC) ctx.effBgC = new WeakMap(); ctx.effBgC.set(el, null); }
-        return null;
       }
       if (cs) {
         var bi = cs.backgroundImage;
@@ -2283,7 +2285,12 @@
       }
       opCur = opCur.parentElement;
     }
-    if (!fg || fg.a < 0.08 || compOp < 0.05) return false;
+    if (!fg || fg.a < 0.08) return false;
+    // Text that is (still) invisible — opacity ~0 or visibility:hidden, typically a scroll-reveal / stagger
+    // animation that has not started — is judged as it will look once revealed (opacity 1). The reveal is a
+    // transition on an ANCESTOR that never re-triggers the descendants, and fixing the colour beforehand means it
+    // fades in correct instead of flipping at the end (observed live: Apple product tiles, opacity 0 -> 1).
+    if (compOp < 0.05) { compOp = 1; lowOpTarget = null; }
     var bgs = (plannedSurfaceBg && plannedSurfaceBg.a >= 0.72) ? [plannedSurfaceBg] : getEffectiveBackgroundCandidates(el, win, themeVars.bgRgb, passCtx);
     if (!bgs || !bgs.length) return false;           // text over raster content: leave it exactly as rendered
     var effBg = bgs[0];
@@ -2298,6 +2305,7 @@
     var fgLum = relativeLuminance(compFg);
     var hsl = rgbToHsl(compFg.r, compFg.g, compFg.b);
     var isMuddyMidGrayOnBlack = !themeVars.isLightTheme && effBgLum < 0.08 && hsl.s < ACHROMATIC_SAT_LIMIT && fgLum < 0.22;
+    
     if (ratio >= minRatio && !isMuddyMidGrayOnBlack) return false;
 
     var isLowOpDisabled = !!(lowOpTarget && (lowOpTarget.disabled || (lowOpTarget.getAttribute && lowOpTarget.getAttribute("aria-disabled") === "true") || (lowOpTarget.closest && lowOpTarget.closest('[disabled], [aria-disabled="true"], [inert]'))));
@@ -2362,7 +2370,7 @@
       if (tag === "iframe" || tag === "img" || tag === "svg" || tag === "video" || tag === "canvas" || tag === "picture") return false;
       if (isInsideProtectedZone(el, passCtx)) return false;
       var lcs = getPassCS(el, win, passCtx);
-      if (!lcs || lcs.display === "none" || lcs.visibility === "hidden") { nodeAuditSig.delete(el); return false; }
+      if (!lcs || lcs.display === "none") { nodeAuditSig.delete(el); return false; }
       var la = {}, lr = [], lp = {};
       if (planTextContrast(el, tag, lcs, win, themeVars, null, la, lr, lp, writeQueue, passCtx)) writeQueue.push({ el: el, attrs: la, removeAttrs: lr, props: lp });
       return true;
@@ -2464,7 +2472,15 @@
     if (isInsideProtectedZone(el, passCtx)) return false;
 
     var cs = getPassCS(el, win, passCtx);
-    if (!cs || cs.display === "none" || cs.visibility === "hidden") { nodeAuditSig.delete(el); return false; }
+    if (!cs || cs.display === "none") { nodeAuditSig.delete(el); return false; }
+    if (cs.visibility === "hidden") {
+      // Hidden (not display:none): only the text floor applies now (colour ready before any reveal); every other
+      // classifier waits until it is visible, so keep it un-stamped.
+      var ha = {}, hr = [], hp = {};
+      if (planTextContrast(el, tag, cs, win, themeVars, null, ha, hr, hp, writeQueue, passCtx)) writeQueue.push({ el: el, attrs: ha, removeAttrs: hr, props: hp });
+      nodeAuditSig.delete(el);
+      return false;
+    }
 
     var attrs = {};
     var removeAttrs = [];
@@ -3131,7 +3147,12 @@
       isFullScan: !!(passFlags && passFlags.isFullScan)
     };
     for (var i = startIdx; i < list.length && scanned < MAX_ELEMENTS_PER_PASS; i++) {
-      if (readElementPlan(list[i], win, themeVars, vw, vh, writeQueue, sliceCtx)) { scanned++; sliceCount++; }
+      // One malformed/exotic element must never abort the whole pass (it would retry and die forever).
+      try {
+        if (readElementPlan(list[i], win, themeVars, vw, vh, writeQueue, sliceCtx)) { scanned++; sliceCount++; }
+      } catch (planErr) {
+        
+      }
       if ((sliceCount & 3) === 0 && sliceCount > 0 && (performance.now ? performance.now() : Date.now()) - t0 >= CHUNK_BUDGET_MS) {
         
         flushWriteQueue(writeQueue, themeVars, false, passId);
@@ -3164,7 +3185,7 @@
             }
           }
         });
-        sObs.observe(sr, { childList: true, subtree: true, attributes: true, attributeFilter: ["style"] });
+        sObs.observe(sr, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["style"] });
         shadowObservers.set(sr, sObs);
       }
     }
@@ -3344,6 +3365,7 @@
     initialRafPending = false;
     if (varRescanTimer) { clearTimeout(varRescanTimer); varRescanTimer = null; }
     if (cssomDebounceTimer) { clearTimeout(cssomDebounceTimer); cssomDebounceTimer = null; }
+    if (stylesRescanTimer) { clearTimeout(stylesRescanTimer); stylesRescanTimer = null; }
     if (lightMatOverlayTimer) { clearTimeout(lightMatOverlayTimer); lightMatOverlayTimer = null; }
     if (lightMatScrollTimer) { clearTimeout(lightMatScrollTimer); lightMatScrollTimer = null; }
     lightMatOverlayRafPending = false;
@@ -3606,11 +3628,24 @@
     } catch (_) {}
   }
 
+  // An element that GAINS or changes text (script-filled prices, counters, SPA templates) must be re-audited:
+  // its audit signature ignores text, and it may have had no text at all when first seen (floor skipped it).
+  function markTextDirty(el) {
+    if (!el || el.nodeType !== 1) return;
+    nodeAuditSig.delete(el);
+    dirtyAttrNodes.add(el);
+  }
   function collectDirtyFromMutation(m, cutoutBatch) {
     if (dirtyNodes.size + dirtyAttrNodes.size >= 600) { fullScanNeeded = true; return; }
+    if (m.type === "characterData") {
+      var cdp = m.target && m.target.parentElement;
+      if (cdp && m.target.nodeValue && m.target.nodeValue.trim()) markTextDirty(cdp);
+      return;
+    }
     if (m.type === "childList" && m.addedNodes && m.addedNodes.length) {
       for (var j = 0; j < m.addedNodes.length; j++) {
         var added = m.addedNodes[j];
+        if (added && added.nodeType === 3 && added.nodeValue && added.nodeValue.trim()) { markTextDirty(m.target); continue; }
         if (added && added.nodeType === 1) {
           dirtyNodes.add(added);
           if (added.tagName === "IMG") {
@@ -3727,7 +3762,7 @@
         if (found && (active || isNoirActiveInDoc(document))) scheduleRepair(false);
       });
       // Do NOT observe "style" or "class" across the entire body (prevents animation/hover/Noir-inline-style mutation storms!)
-      bodyObserver.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["open", "hidden", "aria-hidden", "aria-expanded", "data-open", "src", "srcset", "data-src", "data-lazy-src", "aria-selected", "aria-pressed", "aria-checked", "aria-current", "data-selected", "data-active", "data-checked", "data-state"] });
+      bodyObserver.observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["open", "hidden", "aria-hidden", "aria-expanded", "data-open", "src", "srcset", "data-src", "data-lazy-src", "aria-selected", "aria-pressed", "aria-checked", "aria-current", "data-selected", "data-active", "data-checked", "data-state"] });
     }
 
     // Deletion Ledger #4: Full peer-group re-sync on change / input / click for radios, tabs, options, and filter pills
@@ -3957,6 +3992,26 @@
           fullScanNeeded = true;
           scheduleRepair(true);
         }
+      } catch (_) {}
+    },
+    // Core finished (re)writing a stylesheet: computed colours changed without any element mutation, so earlier
+    // audit verdicts may be stale. Trailing 120 ms debounce, >= 300 ms between forced re-audits, backing off to 2 s
+    // only after 30 of them (CSS-in-JS pages can complete styles continuously). Passes are chunked (<= 2.8 ms).
+    onStylesUpdated: function () {
+      try {
+        if (!active || stylesRescanTimer) return;
+        var now = performance.now ? performance.now() : Date.now();
+        var minGap = stylesRescanCount >= 30 ? 2000 : 300;
+        var wait = Math.max(120, minGap - (now - lastStylesRescanAt));
+        stylesRescanTimer = setTimeout(function () {
+          stylesRescanTimer = null;
+          if (!active) return;
+          lastStylesRescanAt = performance.now ? performance.now() : Date.now();
+          stylesRescanCount++;
+          nodeAuditSig = new WeakMap();
+          fullScanNeeded = true;
+          scheduleRepair(true);
+        }, wait);
       } catch (_) {}
     },
     onSubContainer: function (subRoot) {

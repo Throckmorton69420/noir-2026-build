@@ -592,18 +592,46 @@ print("PASS 6-8: Modern CSS color spaces, mid-gray ramp, and clean teardown veri
   assert(css3.indexOf('[data-noir-timg-bg="studio-gray"] { background-color: #d8dce2 !important;') !== -1 && css3.indexOf('[data-noir-timg-bg="studio-gray"] { background-color: #d8dce2 !important; background-image: none') === -1, "bg mat must paint beneath (never remove) the background image");
   print("PASS 22: CSS background-image cutout modes verified");
 
-  // 23. Text directly over raster content is never "fixed" against a guessed colour; small icon backgrounds
-  //     beside a label don't disable the floor.
-  var hero = makeMockEl("SECTION", "hero", "", "rgba(0, 0, 0, 0)", 1200, 420);
-  hero._bgImg = 'url("https://cdn.example.com/hero.jpg")'; hero._rep = "no-repeat";
-  var heroH = makeMockEl("H2", "hero-title", "Summer collection", "rgba(0, 0, 0, 0)", 600, 40); heroH._fg = "rgb(30, 30, 30)"; heroH.parentElement = hero;
+  // 23. Raster layers are transparent to the floor: text inside a section with a url() background (e.g. a lazily
+  //     applied hero image) is compared with the solid surface beneath — Apple-style brown-on-black is fixed.
+  onTheme({ bg: "#f6f0e4", text: "#4b321f", border: "#c8b9a0" }, function () {
+    var darkSec = makeMockEl("SECTION", "section-contrast", "", "rgb(0, 0, 0)", 1200, 900);
+    var lazy = makeMockEl("DIV", "tout-group", "", "rgba(0, 0, 0, 0)", 1100, 800); lazy.parentElement = darkSec;
+    lazy._bgImg = 'url("https://cdn.example.com/section-art.jpg")'; lazy._rep = "no-repeat";
+    var spec = makeMockEl("STRONG", "", "1000 nits", "rgba(0, 0, 0, 0)", 80, 20); spec._fg = "rgb(84, 56, 35)"; spec.parentElement = lazy;
+    only([spec]); E.repairNow(); drain();
+    assert(spec.attrs["data-noir-text"] === "boost" && E.contrastRatio(fgOf(spec), { r: 0, g: 0, b: 0 }) >= 4.5, "brown text on a black section with a raster layer must be floored: " + spec.style._p["--noir-enh-fg"]);
+  });
   var iconLink = makeMockEl("A", "nav-link", "Settings", "rgba(0, 0, 0, 0)", 120, 32); iconLink._fg = "rgb(30, 30, 30)";
   iconLink._bgImg = 'url("https://cdn.example.com/gear.svg")'; iconLink._rep = "no-repeat";
-  only([heroH, iconLink]); E.repairNow(); drain();
-  assert(!heroH.attrs["data-noir-text"], "text over a cover photo must be left exactly as rendered");
-  assert(iconLink.attrs["data-noir-text"] === "boost", "a link with a small no-repeat icon background must still get the floor");
+  only([iconLink]); E.repairNow(); drain();
+  assert(iconLink.attrs["data-noir-text"] === "boost", "a link with an icon background must still get the floor");
   restore();
-  print("PASS 23: raster-backed text untouched, icon-background labels still floored");
+  print("PASS 23: raster layers transparent to the floor (dark-section text fixed; icon labels floored)");
+
+  // 25. Script-filled text (prices, counters, SPA templates): an element that GAINS text after the first pass is
+  //     re-audited from the childList (text node) / characterData mutation (observed live: Apple pricing spans).
+  onTheme({ bg: "#f6f0e4", text: "#4b321f", border: "#c8b9a0" }, function () {
+    var sec = makeMockEl("SECTION", "dark-section", "", "rgb(0, 0, 0)", 1200, 400);
+    var price = makeMockEl("SPAN", "", "", "rgba(0, 0, 0, 0)", 90, 20); price._fg = "rgb(84, 56, 35)"; price.parentElement = sec;
+    only([price]); E.repairNow(); drain();
+    assert(!price.attrs["data-noir-text"], "empty span has nothing to floor yet");
+    price.firstChild = { nodeType: 3, nodeValue: "From $1999" }; price.textContent = "From $1999";
+    H.collectMutation({ type: "childList", target: price, addedNodes: [price.firstChild], removedNodes: [] });
+    H.runIncrementalPass([]); drain();
+    assert(price.attrs["data-noir-text"] === "boost", "span that gained text (childList) must be re-audited");
+    delete price.attrs["data-noir-text"]; price.style._p = {};
+    H.collectMutation({ type: "characterData", target: price.firstChild });
+    price.firstChild.parentElement = price;
+    H.collectMutation({ type: "characterData", target: price.firstChild });
+    H.runIncrementalPass([]); drain();
+    assert(price.attrs["data-noir-text"] === "boost", "span whose text node changed (characterData) must be re-audited");
+  });
+  print("PASS 25: script-filled text re-audited (childList text nodes + characterData)");
 })();
 
+// Guard: the per-element try/catch in processElementChunks must never be hiding a real bug.
+var swallowed = window.__noirDumpForensics().perf.elementErrors || 0;
+assert(swallowed === 0, swallowed + " element plan exception(s) were swallowed: " + JSON.stringify(window.__noirDumpForensics().perf.passLog.filter(function (e) { return e.ev === "elementError"; }).slice(0, 2)));
+print("PASS 24: zero swallowed per-element exceptions across the whole suite");
 print("ALL V3 TIER-1 JSC TESTS PASSED");
