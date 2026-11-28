@@ -32,6 +32,7 @@
     "data-noir-glass",
     "data-noir-header-opaque",
     "data-noir-swatch",
+    "data-noir-swatch-bg",
     "data-noir-switch-thumb",
     "data-noir-callout",
     "data-noir-skeleton",
@@ -70,7 +71,9 @@
   var PRODUCT_CONTAINER_SELECTOR = '[class*="product" i], [class*="card" i], [class*="tile" i], [class*="item" i], [class*="grid" i], [class*="gallery" i], [class*="catalog" i], [class*="plp" i], [class*="pdp" i], [class*="media" i], [class*="carousel" i], [class*="slider" i], [class*="swiper" i], [class*="detail" i], [class*="zoom" i], [class*="stage" i], [class*="eyewear" i], [class*="frame" i], [class*="merch" i], [class*="shop" i], [class*="listing" i], [data-product], [data-sku], [data-media-id], figure, article, li';
   var ECOMM_CDN_PATTERN = /\/is\/image\/|\/cdn\/shop\/|cdn-record-files|impolicy=|imwidth=|scene7|shopify|catalog|merch|sku/i;
   // "QR code" (spaced), "qr-code", "qrcode", "qr_code", standalone "QR" tokens, barcodes & 2FA artwork
-  var QR_PATTERN = /qr[-_\s]?code|(?:^|[^a-z0-9])qr(?:$|[^a-z0-9])|barcode|authenticator|2fa|totp|datamatrix/i;
+  // Whole tokens only: "2fa" / "totp" also occur inside hex content hashes in image URLs (live: persol product photo
+  // ".../4057...b2faf771....png" became a "QR code" with a white quiet-zone mat).
+  var QR_PATTERN = /qr[-_\s]?code|(?:^|[^a-z0-9])(?:qr|2fa|totp|mfa)(?:$|[^a-z0-9])|barcode|authenticator|datamatrix/i;
 
   // Hard 120Hz ProMotion Performance Budgets
   var MAX_ELEMENTS_PER_PASS = 12000;
@@ -225,6 +228,9 @@
   var fullScanNeeded = true;
   var dirtyHasImages = false;
   var trackedShadowRoots = new Set();
+  // Shadow roots that got our sheet only because the floor wrote a verdict on a <slot> in them (past the tracking cap).
+  var slotStyledRoots = new Set();
+  var slotRetarget = false;
   var shadowObservers = new WeakMap();
   var trackedFrameDocs = new Set();
   var sheetRuleCounts = new WeakMap();
@@ -902,9 +908,10 @@
   // Legibility-floor rules duplicated into @layer noir-floor (declared first by noir-prepaint): an author's layered
   // !important (Tailwind v4 "!text-*", "!bg-*") outranks every unlayered !important, so the floor could not correct
   // text it measured as unreadable. Same values as the unlayered copies — this only changes who wins a conflict.
-  // Document only: a shadow tree's layer order is its own, and our sheet there is not first.
+  // Shadow trees: our sheet is appended (prepending would let a component's later unlayered !important win ties), so
+  // noir-floor is a LATE layer there: it beats the component's unlayered !important, not its own earlier layers. Core
+  // rewrites a component's layered colour rules itself (probed: layered white card + ink -> black/light, 17-21:1).
   function floorLayerCSS(isShadow, vars) {
-    if (isShadow) return "";
     var t = vars.text;
     return "@layer noir-floor {\n" +
       "[data-noir-text=\"ink\"] { color: #0a0a0a !important; -webkit-text-fill-color: currentColor !important; }\n" +
@@ -1018,6 +1025,7 @@
       ".shiki, .shiki span { color: var(--shiki-dark, inherit) !important; background-color: var(--shiki-dark-bg, transparent) !important; }\n" +
       "apple-pay-button, [style*=\"-apple-pay-button\"], .apple-pay-button { -apple-pay-button-style: white-outline !important; }\n" +
       "input[type=\"color\"], [data-noir-swatch=\"1\"] { box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.28) !important; filter: none !important; }\n" +
+      "[data-noir-swatch-bg=\"1\"] { background-color: var(--noir-enh-swatch-bg) !important; background-image: none !important; }\n" +
       // Switch thumbs Core darkened onto an equally dark track: the on/off state must stay visible.
       "[data-noir-switch-thumb=\"1\"] { background-image: none !important; background-color: #d9d9d9 !important; }\n" +
       "body[bgcolor], table[bgcolor], tr[bgcolor], td[bgcolor], th[bgcolor] { background-color: var(--noir-enh-surface-base); }\n" +
@@ -1390,6 +1398,59 @@
   // nearly matches — which can't be worse than leaving Core's mapping (live: Apple's black sections with lazy
   // background images kept Sepia-brown text at 1.97:1 when rasters were treated as "unknown, skip").
   // Returns the covering sibling's opaque colour, or null.
+  // Is a raster (photo/video/canvas or url() background) painted behind the point? Walks ancestors until the first
+  // opaque colour; checks url() backgrounds and covering positioned media siblings of the nearest ancestors.
+  function rasterBehind(el, px, py, win, ctx) {
+    var cur = el, depth = 0;
+    while (cur && cur.nodeType === 1 && depth < 16) {
+      var cs = getPassCS(cur, win, ctx);
+      if (!cs) break;
+      if (cs.backgroundImage && cs.backgroundImage.indexOf("url(") !== -1) return true;
+      var c = parseColor(cs.backgroundColor);
+      // Any real own surface (chips, badges, glass pills — even translucent) means the text sits on THAT, not on the
+      // raster (live: yahoo store-name badges on product photos were inked onto their Core-darkened pill).
+      if (c && c.a >= 0.3) return false;
+      if (depth <= 5) {
+        var n = 0;
+        for (var s = cur.previousElementSibling; s && n < 8; s = s.previousElementSibling, n++) {
+          var st = s.tagName ? s.tagName.toLowerCase() : "";
+          var media = (st === "img" || st === "picture" || st === "video" || st === "canvas") ? s : (s.querySelector ? s.querySelector("img, picture, video") : null);
+          if (!media) continue;
+          var scs = getPassCS(s, win, ctx);
+          if (!scs || (scs.position !== "absolute" && scs.position !== "fixed" && scs.position !== "relative") || scs.display === "none") continue;
+          var r = media.getBoundingClientRect();
+          if (r && r.width >= 120 && r.height >= 60 && px >= r.left && px <= r.right && py >= r.top && py <= r.bottom) return true;
+        }
+      }
+      cur = cur.parentElement;
+      depth++;
+    }
+    return false;
+  }
+
+  // Author-dark text Core lightened over a raster (photo heroes: "Ergo Series" dark on a light photo -> white, 15.5 ->
+  // 1.1:1). The raster is unchanged by Noir, so the author's own dark colour is the legible one. Batched author read.
+  var rasterInkVerdict = new WeakMap(), pendingRasterText = [];
+  function queueRasterTextCheck(el) {
+    if (rasterInkVerdict.has(el)) return;
+    rasterInkVerdict.set(el, null);           // pending
+    pendingRasterText.push(el);
+    if (pendingRasterText.length === 1) setTimeout(flushRasterTextChecks, 0);
+  }
+  function flushRasterTextChecks() {
+    var els = pendingRasterText.splice(0).filter(function (e) { return e.isConnected; });
+    if (!els.length || !active) return;
+    var dark = authorTextIsDark(els, window);
+    var prevFlush = isFlushingWrites;
+    isFlushingWrites = true;
+    try {
+      for (var i = 0; i < els.length; i++) {
+        rasterInkVerdict.set(els[i], !!dark[i]);
+        if (dark[i]) { els[i].setAttribute("data-noir-text", "ink"); els[i].removeAttribute("data-noir-fg"); }
+      }
+    } finally { isFlushingWrites = prevFlush; }
+  }
+
   function coveringPositionedSibling(node, px, py, win, ctx) {
     var n = 0;
     for (var s = node.previousElementSibling; s && n < 8; s = s.previousElementSibling, n++) {
@@ -2429,7 +2490,26 @@
 
   function planTextContrast(el, tag, cs, win, themeVars, plannedSurfaceBg, attrs, removeAttrs, props, writeQueue, passCtx) {
     if (el.getAttribute("data-noir-on-light-mat") === "1" || (el.closest && el.closest('[data-noir-on-light-mat="1"]'))) return false;
-    if (!(hasDirectText(el) || tag === "input" || tag === "textarea" || tag === "select" || tag === "button" || tag === "a")) return false;
+    // Slotted text (text nodes that are direct children of a shadow host) is painted with its SLOT's inherited colour
+    // on the shadow tree's backgrounds — not the host's (live: shoelace button label, dark on a Core-darkened orange
+    // part, 3.8 -> 2.6:1, while the host computed light-on-black). Plan against the slot, write the verdict there.
+    if (!slotRetarget && el.shadowRoot && hasDirectText(el)) {
+      var slot = null;
+      for (var cn = el.firstChild; cn && !slot; cn = cn.nextSibling) if (cn.nodeType === 3 && cn.nodeValue && cn.nodeValue.trim() && cn.assignedSlot) slot = cn.assignedSlot;
+      if (slot) {
+        var sa = {}, sr = [], sp = {}, sWrite = false;
+        var sCs = getPassCS(slot, win, passCtx);
+        slotRetarget = true;
+        try { sWrite = !!(sCs && planTextContrast(slot, "slot", sCs, win, themeVars, null, sa, sr, sp, writeQueue, passCtx)); } finally { slotRetarget = false; }
+        if (sWrite) {
+          var sRoot = slot.getRootNode ? slot.getRootNode() : null;
+          if (sRoot && sRoot !== document && !trackedShadowRoots.has(sRoot) && !slotStyledRoots.has(sRoot)) { slotStyledRoots.add(sRoot); ensureStyleInRoot(sRoot, true, themeVars); }
+          writeQueue.push({ el: slot, attrs: sa, removeAttrs: sr, props: sp });
+        }
+        return false;
+      }
+    }
+    if (!(slotRetarget || hasDirectText(el) || tag === "input" || tag === "textarea" || tag === "select" || tag === "button" || tag === "a")) return false;
     // SVG <text>/<tspan> paint with `fill`, not `color`
     var isSvgText = el.namespaceURI === "http://www.w3.org/2000/svg" && (tag === "text" || tag === "tspan" || tag === "textpath");
     var fg = isSvgText ? parseColor(cs.fill) : (parseColor(cs.webkitTextFillColor || cs.color) || parseColor(cs.color));
@@ -2459,6 +2539,16 @@
       opCur = opCur.parentElement;
     }
     if (!fg || fg.a < 0.08) return false;
+    // Over a raster: the background walk can't see photos, so it would judge light text "fine on black". Keep a
+    // known ink verdict; otherwise queue light text over a raster for the batched author-colour check.
+    var rv = rasterInkVerdict.get(el);
+    if (rv === true) { attrs["data-noir-text"] = "ink"; removeAttrs.push("data-noir-fg"); return true; }
+    if (rv === undefined && !slotRetarget && !themeVars.isLightTheme && relativeLuminance(fg) > 0.45) {
+      try {
+        var rr0 = el.getClientRects ? el.getClientRects()[0] : null;
+        if (rr0 && rr0.width > 0 && rasterBehind(el, rr0.left + Math.min(rr0.width / 2, 12), rr0.top + rr0.height / 2, win, passCtx)) queueRasterTextCheck(el);
+      } catch (_) {}
+    }
     // Text that is (still) invisible — opacity ~0 or visibility:hidden, typically a scroll-reveal / stagger
     // animation that has not started — is judged as it will look once revealed (opacity 1). The reveal is a
     // transition on an ANCESTOR that never re-triggers the descendants, and fixing the colour beforehand means it
@@ -2702,6 +2792,7 @@
         if (swRect.width >= 10 && swRect.width <= 68 && swRect.height >= 10 && swRect.height <= 68) {
           attrs["data-noir-swatch"] = "1";
           writeQueue.push({ el: el, attrs: attrs });
+          queueSwatchAuthorColour(el);
           return true;
         }
       }
@@ -3182,6 +3273,49 @@
   // Author (pre-Noir) colour of text over editorial photos: Noir's own sheets are disabled and re-enabled in the same
   // synchronous task (no paint in between, so no flash) and verdicts are cached per element, so this costs two style
   // recalcs once per batch of new candidates. Core's inline-attribute rewrites are not undone (rare on such text).
+  // Runs fn with every Noir stylesheet disabled, in one synchronous task (no paint in between, no flash): reads the
+  // AUTHOR's computed values. Two style recalcs per call, so callers batch and cache.
+  function withNoirSheetsOff(doc, fn) {
+    var sheets = doc.querySelectorAll("style.noir, style[data-noir-enhance], style[data-noir-prepaint], style[data-noir-layer-order]");
+    var prev = [];
+    try {
+      for (var s0 = 0; s0 < sheets.length; s0++) { prev.push(sheets[s0].disabled); sheets[s0].disabled = true; }
+      return fn();
+    } finally {
+      for (var s1 = 0; s1 < prev.length; s1++) { try { sheets[s1].disabled = prev[s1]; } catch (_) {} }
+    }
+  }
+
+  // Colour swatches must show the product's real colour (Core darkened stylesheet-coloured ones: red 220 -> 174,
+  // white -> black). The author colour is read once per swatch (batched) and pinned via a custom property.
+  var swatchAuthorDone = new WeakSet(), pendingSwatchAuthor = [];
+  function queueSwatchAuthorColour(el) {
+    if (swatchAuthorDone.has(el)) return;
+    swatchAuthorDone.add(el);
+    pendingSwatchAuthor.push(el);
+    if (pendingSwatchAuthor.length === 1) setTimeout(flushSwatchAuthorColours, 0);
+  }
+  function flushSwatchAuthorColours() {
+    var els = pendingSwatchAuthor.splice(0);
+    if (!els.length || !active) return;
+    var cols = [];
+    try {
+      withNoirSheetsOff(els[0].ownerDocument || document, function () {
+        for (var i = 0; i < els.length; i++) cols.push(els[i].isConnected ? window.getComputedStyle(els[i]).backgroundColor : null);
+      });
+    } catch (_) { return; }
+    var prevFlush = isFlushingWrites;
+    isFlushingWrites = true;
+    try {
+      for (var k = 0; k < els.length; k++) {
+        var c = parseColor(cols[k]);
+        if (!c || c.a < 0.6 || !els[k].isConnected) continue;
+        els[k].style.setProperty("--noir-enh-swatch-bg", cols[k]);
+        els[k].setAttribute("data-noir-swatch-bg", "1");
+      }
+    } finally { isFlushingWrites = prevFlush; }
+  }
+
   var authorDarkCache = new WeakMap();
   function authorTextIsDark(els, win) {
     var out = new Array(els.length), need = [];
@@ -3190,10 +3324,7 @@
     }
     if (!need.length) return out;
     var doc = els[need[0]].ownerDocument || document;
-    var sheets = doc.querySelectorAll("style.noir, style[data-noir-enhance], style[data-noir-prepaint], style[data-noir-layer-order]");
-    var prev = [];
-    try {
-      for (var s0 = 0; s0 < sheets.length; s0++) { prev.push(sheets[s0].disabled); sheets[s0].disabled = true; }
+    try { withNoirSheetsOff(doc, function () {
       for (var n = 0; n < need.length; n++) {
         var el = els[need[n]], dark;
         if (el.tagName && el.tagName.toLowerCase() === "svg") {
@@ -3216,10 +3347,7 @@
         out[need[n]] = dark;
         authorDarkCache.set(el, dark);
       }
-    } catch (_) {
-    } finally {
-      for (var s1 = 0; s1 < prev.length; s1++) { try { sheets[s1].disabled = prev[s1]; } catch (_) {} }
-    }
+    }); } catch (_) {}
     for (var k = 0; k < out.length; k++) if (out[k] === undefined) out[k] = false;
     return out;
   }
@@ -3656,6 +3784,7 @@
   }
 
   function pruneDisconnectedTrackers() {
+    slotStyledRoots.forEach(function (sr) { if (!sr || !sr.host || !sr.host.isConnected) slotStyledRoots.delete(sr); });
     trackedShadowRoots.forEach(function (sr) {
       if (!sr || !sr.host || !sr.host.isConnected) {
         var so = shadowObservers.get(sr);
@@ -3698,6 +3827,7 @@
           el.style.removeProperty("--noir-enh-fade-before");
           el.style.removeProperty("--noir-enh-fade-after");
           el.style.removeProperty("--noir-enh-grad-text");
+          el.style.removeProperty("--noir-enh-swatch-bg");
           el.style.removeProperty("--noir-enh-bg-orig");
         }
       }
@@ -3745,6 +3875,8 @@
     removeCspFallbackCss();
     cleanRoot(document);
     trackedShadowRoots.forEach(function (sr) { cleanRoot(sr); });
+    slotStyledRoots.forEach(function (sr) { cleanRoot(sr); });
+    slotStyledRoots.clear();
     trackedShadowRoots.clear();
     trackedFrameDocs.forEach(function (fDoc) {
       cleanRoot(fDoc);

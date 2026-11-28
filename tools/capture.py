@@ -18,7 +18,7 @@ import json, os, subprocess, sys
 from PIL import Image
 
 BUILD = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-OUT = os.path.join(BUILD, ".build", "capture")
+OUT = os.environ.get("NOIR_CAPTURE_OUT") or os.path.join(BUILD, ".build", "capture")
 
 
 def compose(d):
@@ -76,7 +76,7 @@ def main():
     else:
         entries = args
     os.makedirs(OUT, exist_ok=True)
-    lst = os.path.join(OUT, "_entries.txt")
+    lst = os.path.join(OUT, f"_entries.{os.getpid()}.txt")
     open(lst, "w").write("\n".join(entries) + "\n")
     env = dict(os.environ)
     env.setdefault("NOIR_LIVE_SETTLE_MS", "6000")

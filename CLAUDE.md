@@ -37,6 +37,7 @@ python3 patch_noir_all.py && python3 verify_all.py
 - Page capture (replaces driving Safari): `python3 tools/capture.py URL_OR_FIXTURE …` → `.build/capture/<slug>/` (side_N.png without|with, summary.md, capture.json). Don't relaunch/drive the user's Safari: the unsigned extension needs their password after every launch.
 - OLED audit (Gemini's oled-audit-suite auditor run differentially in real WebKit, report-only): `./.build/test_webkit --audit urls-nightmare.txt "$PWD"` → `.build/audit_report.json`. DOM-only: confirm text-over-image flags with `tools/capture.py`.
 - Performance (report-only): `NOIR_STANDALONE=.build/standalone.dev.js ./.build/test_webkit --perf urls-perf.txt "$PWD"` → scroll p95 without/with Noir, engine slices, idle self-mutations.
+- Deep crawl (report-only): `python3 tools/crawl.py .build/crawl/_seeds.txt --per-site 6 --menus --workers 4` → `.build/crawl/SUMMARY.md`; contact sheets: `python3 tools/triage.py .build/crawl/capture .build/crawl/triage`.
 - Edge-case torture suite (11 graded cards, driven by `test_webkit`) (sibling folder on external SSD, quote path): `"/Volumes/Samsung PSSD T9 Media/Noir/Noir and Dark Reader/torture-test.html"` and `"/Volumes/Samsung PSSD T9 Media/Noir/Noir and Dark Reader/noir-audit-grader.js"`.
 
 ## Non-Negotiable Architecture Rules

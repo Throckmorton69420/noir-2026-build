@@ -12,6 +12,27 @@ unsigned iOS .ipa, never less legible than without Noir. Invariants: CLAUDE.md.
 - Real Safari (stripe.com, Mac Extension): bento card titles, hero headline + "Pricing" nav now legible
   (screenshots); heading over light art inked #111; WebGL card/globe adapted; hero wave dimmed under text.
 
+## Deep-crawl round (2026-11-28, after 0ac7c15)
+- `tools/crawl.py seeds.txt --per-site 6 --menus --workers 4`: links per seed (test_webkit --links), ~6 internal pages per
+  site (one per section; locale/container-aware), full-page with/without capture + a menus-open pass (first header/nav
+  menu clicked, top viewport). 13 seeds -> 85 pages (79 valid; 6 INVALID = bot walls/unhydrated, never counted as
+  passes). `tools/triage.py CAPDIR OUT` -> per-page contact sheets of every flag (without | with crops).
+- Real bugs found + fixed (all generic, gated, mutation-checked): QR pattern matched "2fa" inside hex image hashes
+  (enhance + Core patch) -> product photo got a white quiet-zone mat; slotted text in web components planned against
+  the host colour (floor now plans/writes on the <slot>); author-dark text over photos (raster behind, invisible to
+  the bg walk) restored via batched author-colour read, but never through an own pill/chip (alpha >= .3); swatch
+  colours (Core ignore-list by structure + author colour pinned); SPA churn tracker drain gated.
+- Gemini gates (NOIR_GATES_ONLY=gemini): selection visible, print colours screen-only, QR decodes (CoreImage; fixture
+  QR regenerated, the hand-written matrix was invalid), typing frame p95, swatch fidelity, BFCache matches first visit.
+  Focus rings NOT gated (off-screen window can't take key focus; :focus-visible never matches with or without Noir).
+- Shadow @layer: Core rewrites component layered rules itself (probed); floor layer now also in shadow sheets (appended
+  — prepending would let a component's later unlayered !important win ties). No failing case found.
+- Verified: verify_all exit 0; test_webkit 74/74 + audit-round 11/11; legibility 0 regressions; re-capture of all 15
+  flagged pages: Shoelace/shadcn/Persol-icons 0; Yahoo deals 34 -> 2 (onboarding popover mid-fade).
+- Residual: Persol lazy product rows — label ink waits for the product image to load+classify (harness never loads
+  those images; Safari does); Logitech "SHOP THE SOLUTION" behind a modal backdrop; Stripe cross-origin art; Yahoo
+  scroll p95 +30-40 ms.
+
 ## Sweep + performance round (2026-11-28, after 8d202e2)
 - Pixel-capture sweep of all 13 urls-nightmare.txt sites, every flag eyeballed (tools: .build/crops.py pattern).
   Real bugs fixed (generic): Core patch 14 — rewritten `background` shorthand emitted as background-image/-color

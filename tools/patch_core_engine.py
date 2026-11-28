@@ -73,7 +73,7 @@ MULTI_COLOR_SVG_HELPER = (
     # every filled shape pure black/white, >= 6 black modules (or one dense module path over a white field).
     # Negative results are re-evaluated only when the child count changes (streaming parse), so the cost
     # stays bounded and a half-parsed QR is never permanently misclassified.
-    + "const _q=new WeakMap();const _qre=/qr[-_\\s]?code|(?:^|[^a-z0-9])qr(?:$|[^a-z0-9])|barcode|authenticator|2fa|totp|datamatrix/i;"
+    + "const _q=new WeakMap();const _qre=/qr[-_\\s]?code|(?:^|[^a-z0-9])(?:qr|2fa|totp|mfa)(?:$|[^a-z0-9])|barcode|authenticator|datamatrix/i;"
     + "function _bw(v){if(!v)return'';v=String(v).trim().toLowerCase().replace(/\\s+/g,'');"
     + "if(v==='#fff'||v==='#ffffff'||v==='white'||v==='rgb(255,255,255)')return'w';"
     + "if(v==='#000'||v==='#000000'||v==='black'||v==='rgb(0,0,0)')return'b';"
@@ -380,6 +380,9 @@ def patch_core_js(src, label):
         'static DefaultIgnoredSelectors=['
         '"[data-noir-timg]","[data-noir-timg-slot]","[data-noir-on-light-mat]","[data-noir-on-light-mat] *",'
         '"[data-noir-qr]","[data-noir-qr] *","[data-noir-swatch]",'
+        # Swatch-like elements by structure too: enhance marks [data-noir-swatch] only AFTER Core has already rewritten
+        # the inline colour (product colour swatches turned darker / white -> black).
+        '"[class*=\\"swatch\\" i]","[class*=\\"color-option\\" i]","[class*=\\"colorpicker\\" i]","[aria-label*=\\"color swatch\\" i]",'
     )
     patched = patched.replace(inline_ign_old, inline_ign_new, 1)
 

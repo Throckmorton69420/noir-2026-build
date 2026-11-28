@@ -24,6 +24,7 @@
 import AppKit
 import Foundation
 import WebKit
+import CoreImage
 
 enum HarnessError: Error, CustomStringConvertible {
     case missingFile(String)
@@ -306,7 +307,7 @@ final class Harness {
         var y = 0.0, shots = 0
         while true {
             _ = try? await wv.evaluateJavaScript("window.scrollTo(0,\(Int(y))); 0")
-            await sleep(700)
+            await sleep(UInt64(ProcessInfo.processInfo.environment["NOIR_CAPTURE_SHOT_MS"] ?? "700") ?? 700)
             let info = try await call(pixelCollectJS, world: .page)
             let snapCfg = WKSnapshotConfiguration()
             let img = try await wv.takeSnapshot(configuration: snapCfg)
@@ -341,6 +342,7 @@ final class Harness {
             shots += 1
             y += 900 * 0.85
             if y >= height || y > 24000 || shots > 40 { break }
+            if let m = ProcessInfo.processInfo.environment["NOIR_CAPTURE_SHOTS"], let mx = Int(m), shots >= mx { break }
         }
         _ = try? await wv.evaluateJavaScript("window.scrollTo(0,0); 0")
         return best
@@ -371,7 +373,12 @@ final class Harness {
             try await load(html: try read(path), base: "http://\(siteHost)/\((path as NSString).lastPathComponent)")
             await sleep(1800)
         }
+        if ProcessInfo.processInfo.environment["NOIR_CAPTURE_OPEN_MENU"] != nil {
+            let m = (try? await call(openMenuJS, world: .page)) ?? [:]
+            lastMenuOpened = m["opened"] as? String
+        }
     }
+    var lastMenuOpened: String? = nil
 
     // MARK: - Capture validity + OLED audit (oled-audit-suite/injected-auditor.js, run differentially in real WebKit)
 
@@ -393,6 +400,28 @@ final class Harness {
     for (var y = 0; y <= H; y += 800) { scrollTo(0, y); await new Promise(function(r){ setTimeout(r, 300); }); }
     scrollTo(0, 0); await new Promise(function(r){ setTimeout(r, 600); });
     return JSON.stringify({ h: H });
+    """#
+
+    /// Same-origin links (absolute, de-fragmented) with their text, for the crawler (tools/crawl.py).
+    let linksJS = #"""
+    var seen = {}, out = [], host = location.hostname.replace(/^www\./, "");
+    var as = document.querySelectorAll("a[href]");
+    for (var i = 0; i < as.length && out.length < 600; i++) { var a = as[i], u;
+      try { u = new URL(a.getAttribute("href"), location.href); } catch (_) { continue; }
+      if (!/^https?:$/.test(u.protocol) || u.hostname.replace(/^www\./, "") !== host) continue;
+      u.hash = ""; var k = u.href; if (seen[k] || k === location.href) continue; seen[k] = 1;
+      out.push({ u: k, t: (a.textContent || "").trim().slice(0, 40) }); }
+    return JSON.stringify({ final: location.href, links: out });
+    """#
+
+    /// NOIR_CAPTURE_OPEN_MENU=1: after settle, open the first visible header/nav menu button (never a link) so
+    /// dropdowns, mega-menus and portals get measured; pair with NOIR_CAPTURE_SHOTS=1 (scrolling closes menus).
+    let openMenuJS = #"""
+    var c = document.querySelectorAll('header button[aria-expanded="false"], nav button[aria-expanded="false"], [role="navigation"] button[aria-expanded="false"], header [role="button"][aria-haspopup], button[aria-haspopup="menu"], button[aria-haspopup="true"]');
+    for (var i = 0; i < c.length; i++) { var b = c[i], r = b.getBoundingClientRect(); if (r.width < 8 || r.height < 8 || r.top < 0 || r.bottom > innerHeight) continue;
+      try { b.click(); } catch (_) { continue; } await new Promise(function(res){ setTimeout(res, 900); });
+      return JSON.stringify({ opened: (b.getAttribute("aria-label") || b.textContent || "").trim().slice(0, 40) }); }
+    return JSON.stringify({ opened: null });
     """#
 
     var auditProbes = false
@@ -617,7 +646,7 @@ final class Harness {
             }
             fails.sort { ($0["with"] as? Double ?? 0) < ($1["with"] as? Double ?? 0) }
             let rec: [String: Any] = ["entry": e, "theme": theme, "mode": mode, "boxes": base.count, "regressions": fails,
-                                      "consoleWithout": logsWithout, "consoleWith": logsWith, "internals": internals,
+                                      "consoleWithout": logsWithout, "consoleWith": logsWith, "internals": internals, "menu": lastMenuOpened ?? NSNull(),
                                       "hydration": hydration]
             let d = try JSONSerialization.data(withJSONObject: rec, options: [.prettyPrinted, .sortedKeys])
             try d.write(to: URL(fileURLWithPath: (dir as NSString).appendingPathComponent("capture.json")))
@@ -968,6 +997,19 @@ final class Harness {
         try await load(html: try read((buildDir as NSString).appendingPathComponent("fixtures/logos.html")), base: "http://\(siteHost)/logos.html")
         await sleep(2200)
         let sp = try await call(#"var e = document.getElementById("mjx-sprite"); return JSON.stringify({ icon: e.getAttribute("data-noir-svg-icon"), filter: getComputedStyle(e).filter, fill: getComputedStyle(e.querySelector("use")).fill });"#, world: .page)
+        let ph = try await call(#"""
+        function rgb(c){ return String(c).match(/[\d.]+/g).map(Number); }
+        function L(c){ var f = function(v){ v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }; return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]); }
+        function cr(a, b){ var x = L(a), y = L(b); return +((Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05)).toFixed(2); }
+        var h = document.getElementById("photo-head"), b = document.getElementById("photo-badge");
+        var bb = rgb(getComputedStyle(b).backgroundColor), bc = rgb(getComputedStyle(b).color);
+        var pill = bb.length > 3 && bb[3] < 1 ? [0, 1, 2].map(function(i){ return bb[i] * bb[3] + [214, 206, 190][i] * (1 - bb[3]); }) : bb;
+        return JSON.stringify({ headColor: getComputedStyle(h).color, headVsPhoto: cr(rgb(getComputedStyle(h).color), [214, 206, 190]), badge: getComputedStyle(b).color + " on " + getComputedStyle(b).backgroundColor, badgeVsPill: cr(bc, pill) });
+        """#, world: .page)
+        gate("raster/dark-heading-on-light-photo-kept-dark", (ph["headVsPhoto"] as? Double ?? 0) >= 4.5, ph)
+        gate("raster/badge-on-own-pill-readable", (ph["badgeVsPill"] as? Double ?? 0) >= 4.5, ph)
+        let qrc = try await call(#"return JSON.stringify({ hash: document.getElementById("hash-photo").getAttribute("data-noir-qr"), real: document.getElementById("real-qr").getAttribute("data-noir-qr") });"#, world: .page)
+        gate("qr/hash-url-not-qr-and-alt-qr-is", qrc["hash"] is NSNull && (qrc["real"] as? String) == "1", qrc)
         gate("svg-sprite/defs-use-currentColor-not-dark-icon", sp["icon"] is NSNull && (sp["filter"] as? String) == "none", sp)
         out["sprite"] = sp
         _ = try newWebView(noir: true, config: config(theme: "black"), width: 1280, height: 900)
@@ -989,8 +1031,156 @@ final class Harness {
         """#, world: .page)
         gate("perf/repairs-never-rewrite-unchanged-meta", (mw["metaMutations"] as? Int) == 0, mw)
         gate("control/switch-thumb-visible-on-dark-track", (sw["thumb"] as? String) == "1" && (sw["bg"] as? String) == "rgb(217, 217, 217)", sw)
+        // SPA churn (Gemini #38): 300 web components mounted then removed; Noir's trackers must drain (no strong refs
+        // to detached shadow roots) while still tracking live ones.
+        let churn = try await call(#"""
+        var hosts = window.__churnHosts = [];
+        for (var i = 0; i < 300; i++) { var h = document.createElement("div"); var r = h.attachShadow({ mode: "open" }); r.innerHTML = "<p style='color:#333'>component " + i + "</p>"; document.body.appendChild(h); hosts.push(h); }
+        await new Promise(function(r){ setTimeout(r, 1500); });
+        return JSON.stringify({ mounted: hosts.length });
+        """#, world: .page)
+        let peak = (try? await call("return JSON.stringify(window.__noirEnhance && window.__noirEnhance.trackedCounts ? window.__noirEnhance.trackedCounts() : {});", world: noirWorld)) ?? [:]
+        _ = try await call(#"window.__churnHosts.forEach(function(h){ h.remove(); }); var gone = window.__churnHosts.filter(function(h){ return !h.isConnected; }).length; window.__churnHosts = null; var p = document.createElement("p"); p.textContent = "trigger"; document.body.appendChild(p); await new Promise(function(r){ setTimeout(r, 2500); }); return JSON.stringify({});"#, world: .page)
+        let after = (try? await call("return JSON.stringify(window.__noirEnhance && window.__noirEnhance.trackedCounts ? window.__noirEnhance.trackedCounts() : {});", world: noirWorld)) ?? [:]
+        gate("memory/detached-shadow-roots-released", (peak["shadows"] as? Int ?? 0) > 0 && (after["shadows"] as? Int ?? 99) <= 2, ["churn": churn, "peak": peak, "after": after])
+        // Slotted label inside a web component: painted with the SLOT's colour on a shadow part Core darkened.
+        _ = try newWebView(noir: true, config: config(theme: "black"), width: 1280, height: 900)
+        try await load(html: try read((buildDir as NSString).appendingPathComponent("fixtures/cascade-edges.html")), base: "http://\(siteHost)/cascade-edges.html")
+        await sleep(2400)
+        let sl = try await call(try read((buildDir as NSString).appendingPathComponent("fixtures/probe-slotted-label.js")), world: .page)
+        gate("shadow/slotted-label-floor-on-slot", (sl["ratio"] as? Double ?? 0) >= 4.5, sl)
         gate("surface/in-flow-shadow-cards-elevated", (kp["cards"] as? Int ?? 0) >= 3 && (kp["elevated"] as? Int) == (kp["cards"] as? Int) && kp["wrapper"] is NSNull, kp)
         out["kpi"] = kp
+        return out
+    }
+
+    /// Viewport snapshot as RGBA bytes + scale (device px per CSS px).
+    func snapRGBA() async throws -> (buf: [UInt8], w: Int, h: Int, scale: Double, cg: CGImage) {
+        guard let wv = webView else { throw HarnessError.badResult("no webview") }
+        let img = try await wv.takeSnapshot(configuration: WKSnapshotConfiguration())
+        guard let cg = img.cgImage(forProposedRect: nil, context: nil, hints: nil) else { throw HarnessError.badResult("no cgimage") }
+        let W = cg.width, H = cg.height
+        var buf = [UInt8](repeating: 0, count: W * H * 4)
+        _ = buf.withUnsafeMutableBytes { raw -> Bool in
+            guard let ctx = CGContext(data: raw.baseAddress, width: W, height: H, bitsPerComponent: 8, bytesPerRow: W * 4,
+                                      space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            ctx.draw(cg, in: CGRect(x: 0, y: 0, width: W, height: H)); return true
+        }
+        return (buf, W, H, Double(W) / Double(wv.bounds.width), cg)
+    }
+    /// Mean absolute RGB difference of two snapshots inside a CSS-px rect (optionally only its outer band).
+    static func regionDiff(_ a: [UInt8], _ b: [UInt8], w: Int, h: Int, scale: Double, rect: [Double], band: Double = 0) -> Double {
+        let x0 = max(0, Int((rect[0] - band) * scale)), y0 = max(0, Int((rect[1] - band) * scale))
+        let x1 = min(w, Int((rect[0] + rect[2] + band) * scale)), y1 = min(h, Int((rect[1] + rect[3] + band) * scale))
+        let ix0 = Int(rect[0] * scale), iy0 = Int(rect[1] * scale), ix1 = Int((rect[0] + rect[2]) * scale), iy1 = Int((rect[1] + rect[3]) * scale)
+        var sum = 0.0, n = 0.0
+        if x1 <= x0 || y1 <= y0 { return 0 }
+        for y in y0..<y1 { for x in x0..<x1 {
+            if band > 0 && x >= ix0 && x < ix1 && y >= iy0 && y < iy1 { continue }   // band only: skip the interior
+            let o = (y * w + x) * 4
+            sum += Double(abs(Int(a[o]) - Int(b[o])) + abs(Int(a[o + 1]) - Int(b[o + 1])) + abs(Int(a[o + 2]) - Int(b[o + 2]))) / 3
+            n += 1 } }
+        return n > 0 ? sum / n : 0
+    }
+
+    /// Gemini audit items that were not automated before: ::selection, focus ring, print scoping, QR scannability,
+    /// swatch fidelity, BFCache restore, typing responsiveness. Fixture: oled-torture.html (+ ecommerce.html).
+    func runGeminiGates() async throws -> [String: Any] {
+        print("== Gemini-suite gates (selection, focus, print, QR, swatches, bfcache, typing)")
+        var out: [String: Any] = [:]
+        let torture = try read((buildDir as NSString).appendingPathComponent("fixtures/oled-torture.html"))
+        let gNoir = ProcessInfo.processInfo.environment["NOIR_GEMINI_BASELINE"] == nil   // baseline: same checks, no Noir
+        _ = try newWebView(noir: gNoir, config: config(theme: "black"), width: 1280, height: 900)
+        try await load(html: torture, base: "http://\(siteHost)/oled-torture.html")
+        await sleep(2400)
+        // --- ::selection visible (pixel diff before/after selecting a paragraph) ---
+        let pr = try await call(#"""
+        var ps = Array.prototype.filter.call(document.querySelectorAll("p"), function(p){ return p.textContent.trim().length > 60; });
+        var p = ps[0]; p.scrollIntoView({ block: "center" }); await new Promise(function(r){ setTimeout(r, 300); });
+        var r = p.getBoundingClientRect(); window.__selP = p;
+        var sc = getComputedStyle(p, "::selection");
+        return JSON.stringify({ rect: [r.left, r.top, Math.min(r.width, 600), Math.min(r.height, 60)], selBg: sc.backgroundColor, selFg: sc.color });
+        """#, world: .page)
+        let a0 = try await snapRGBA()
+        _ = try await call(#"window.getSelection().selectAllChildren(window.__selP); await new Promise(function(r){ setTimeout(r, 250); }); return JSON.stringify({});"#, world: .page)
+        let a1 = try await snapRGBA()
+        _ = try await call(#"window.getSelection().removeAllRanges(); return JSON.stringify({});"#, world: .page)
+        let selDiff = Harness.regionDiff(a0.buf, a1.buf, w: a0.w, h: a0.h, scale: a0.scale, rect: (pr["rect"] as? [Double]) ?? [0, 0, 1, 1])
+        gate("gemini/selection-highlight-visible", selDiff >= 8, ["pixelDiff": (selDiff * 10).rounded() / 10, "selBg": pr["selBg"] ?? "", "selFg": pr["selFg"] ?? ""])
+        // Focus rings are NOT gated: the off-screen harness window can't take keyboard focus, so :focus-visible never
+        // matches (with or without Noir). Noir adds no focus rule of its own (Core remaps author focus styles); verify in
+        // real Safari with the keyboard.
+        // --- print: Noir's colour/background rules must be screen-only (light text on white paper = blank print) ---
+        let pm = try await call(#"""
+        var bad = 0, total = 0, sample = [];
+        function screenOnly(m){ var t = String(m && m.mediaText || "").toLowerCase(); return t.indexOf("screen") >= 0 && t.indexOf("print") < 0; }
+        function walk(rules, scoped, owner){ for (var i = 0; i < rules.length; i++) { var r = rules[i];
+          if (r.media && r.cssRules && r.constructor && /Media/.test(r.constructor.name)) { walk(r.cssRules, scoped || screenOnly(r.media), owner); continue; }
+          if (r.cssRules && !r.selectorText) { walk(r.cssRules, scoped, owner); continue; }
+          if (!r.style || !/(^|;|\s)(color|background|background-color|-webkit-text-fill-color)\s*:/.test(r.style.cssText)) continue;
+          total++; if (!scoped) { bad++; if (sample.length < 4) sample.push(owner + " :: " + r.cssText.slice(0, 90)); } } }
+        var ss = document.querySelectorAll("style.noir, style[data-noir-enhance], style[data-noir-prepaint]");
+        for (var j = 0; j < ss.length; j++) { var sh = ss[j].sheet; if (!sh) continue; walk(sh.cssRules, screenOnly(sh.media) || screenOnly({ mediaText: ss[j].getAttribute("media") }), ss[j].className || "enh/pre"); }
+        return JSON.stringify({ colourRules: total, notScreenScoped: bad, sample: sample });
+        """#, world: .page)
+        gate("gemini/print-noir-colours-screen-only", (pm["notScreenScoped"] as? Int) == 0, pm)
+        // --- QR code still scannable (CoreImage detector on the rendered pixels) ---
+        let qr = try await call(#"var c = document.getElementById("qr-test-canvas"); c.scrollIntoView({ block: "center" }); await new Promise(function(r){ setTimeout(r, 300); }); var r = c.getBoundingClientRect(); return JSON.stringify({ rect: [r.left - 12, r.top - 12, r.width + 24, r.height + 24] });"#, world: .page)
+        let q = try await snapRGBA()
+        let qrect = (qr["rect"] as? [Double]) ?? [0, 0, 1, 1]
+        var decoded: String? = nil
+        if let crop = q.cg.cropping(to: CGRect(x: qrect[0] * q.scale, y: qrect[1] * q.scale, width: qrect[2] * q.scale, height: qrect[3] * q.scale)) {
+            if let png = NSBitmapImageRep(cgImage: crop).representation(using: .png, properties: [:]) { try? png.write(to: URL(fileURLWithPath: (buildDir as NSString).appendingPathComponent(".build/qr_crop_\(gNoir ? "with" : "without").png"))) }
+        }
+        if let crop = q.cg.cropping(to: CGRect(x: qrect[0] * q.scale, y: qrect[1] * q.scale, width: qrect[2] * q.scale, height: qrect[3] * q.scale)),
+           let det = CIDetector(ofType: CIDetectorTypeQRCode, context: nil, options: [CIDetectorAccuracy: CIDetectorAccuracyHigh]) {
+            decoded = (det.features(in: CIImage(cgImage: crop)).first as? CIQRCodeFeature)?.messageString
+        }
+        gate("gemini/qr-code-scannable", decoded != nil, decoded ?? "not decoded")
+        // --- typing responsiveness: 30 keystroke-like edits, frame p95 with vs without Noir ---
+        let typeJS = #"""
+        var inp = document.querySelector("input.shadow-only-input"); inp.scrollIntoView({ block: "center" }); inp.focus();
+        var d = [], last = 0, k = 0;
+        await new Promise(function(res){ function f(t){ if (last) d.push(t - last); last = t;
+          if (k < 30) { inp.value += "a"; inp.dispatchEvent(new InputEvent("input", { bubbles: true, data: "a", inputType: "insertText" })); var s = document.createElement("span"); s.textContent = "typed " + k; document.body.appendChild(s); k++; requestAnimationFrame(f); } else res(); } requestAnimationFrame(f); });
+        d.sort(function(a, b){ return a - b; }); return JSON.stringify({ p95: +d[Math.floor(d.length * 0.95)].toFixed(1), max: +d[d.length - 1].toFixed(1) });
+        """#
+        let tWith = try await call(typeJS, world: .page)
+        _ = try newWebView(noir: false, config: [:], width: 1280, height: 900)
+        try await load(html: torture, base: "http://\(siteHost)/oled-torture.html")
+        await sleep(1500)
+        let tWithout = try await call(typeJS, world: .page)
+        let tw = (tWith["p95"] as? Double) ?? 999, two = (tWithout["p95"] as? Double) ?? 0
+        gate("gemini/typing-frame-p95-within-8ms-of-baseline", tw <= two + 8, ["with": tWith, "without": tWithout])
+        out["typing"] = ["with": tWith, "without": tWithout]
+        // --- swatch colour fidelity (ecommerce fixture: rendered swatch centre with vs without Noir) ---
+        let eco = try read((buildDir as NSString).appendingPathComponent("fixtures/oled-torture.html"))
+        func swatchPixels(_ noir: Bool) async throws -> [[Int]] {
+            _ = try newWebView(noir: noir, config: noir ? config(theme: "black") : [:], width: 1280, height: 900)
+            try await load(html: eco, base: "http://\(siteHost)/oled-torture.html")
+            await sleep(2000)
+            let r = try await call(#"var s = document.querySelectorAll(".color-swatch"); s[0].scrollIntoView({ block: "center" }); await new Promise(function(r){ setTimeout(r, 300); }); return JSON.stringify({ c: Array.prototype.map.call(s, function(e){ var b = e.getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2]; }) });"#, world: .page)
+            let sn = try await snapRGBA()
+            return ((r["c"] as? [[Double]]) ?? []).map { pt in let o = (Int(pt[1] * sn.scale) * sn.w + Int(pt[0] * sn.scale)) * 4; return [Int(sn.buf[o]), Int(sn.buf[o + 1]), Int(sn.buf[o + 2])] }
+        }
+        let sw0 = try await swatchPixels(false), sw1 = try await swatchPixels(true)
+        var maxDelta = 0
+        for (a, b) in zip(sw0, sw1) { maxDelta = max(maxDelta, zip(a, b).map { abs($0 - $1) }.max() ?? 0) }
+        gate("gemini/swatch-colours-unchanged", !sw0.isEmpty && maxDelta <= 12, ["without": sw0, "with": sw1, "maxChannelDelta": maxDelta])
+        // --- BFCache: back navigation restores a themed page ---
+        // Real network pages (in-memory HTML loads create no usable back/forward history in WKWebView).
+        var firstVisit: [String: Any] = [:]
+        _ = try newWebView(noir: gNoir, config: config(theme: "black"), width: 1280, height: 900)
+        if let wv = webView, let n = nav {
+            wv.load(URLRequest(url: URL(string: "https://example.com/")!)); _ = try? await n.wait(); await sleep(1500)
+            firstVisit = (try? await call(#"return JSON.stringify({ bodyBg: getComputedStyle(document.body).backgroundColor, rootBg: getComputedStyle(document.documentElement).backgroundColor, fg: getComputedStyle(document.body).color });"#, world: .page)) ?? [:]
+            wv.load(URLRequest(url: URL(string: "https://www.iana.org/help/example-domains")!)); _ = try? await n.wait(); await sleep(1500)
+            if wv.canGoBack { wv.goBack(); _ = try? await n.wait(); await sleep(1500) }
+        }
+        let bf = try await call(#"return JSON.stringify({ host: location.hostname, bodyBg: getComputedStyle(document.body).backgroundColor, rootBg: getComputedStyle(document.documentElement).backgroundColor, fg: getComputedStyle(document.body).color, enh: !!document.querySelector("style[data-noir-enhance]") });"#, world: .page)
+        // Restored page must look exactly like the first visit (and be themed at all when Noir runs).
+        let same = (bf["bodyBg"] as? String) == (firstVisit["bodyBg"] as? String) && (bf["rootBg"] as? String) == (firstVisit["rootBg"] as? String) && (bf["fg"] as? String) == (firstVisit["fg"] as? String)
+        gate("gemini/bfcache-back-restores-theme", (bf["host"] as? String) == "example.com" && same && (!gNoir || (bf["enh"] as? Bool) == true), ["first": firstVisit, "afterBack": bf])
         return out
     }
 
@@ -1143,9 +1333,17 @@ final class Harness {
                     await sleep(2200)
                 }
                 let body = try read(file)
+                // NOIR_PROBE_SNAP=<path-prefix>: viewport PNG before the probe and after its noir-world run.
+                let snapPrefix = ProcessInfo.processInfo.environment["NOIR_PROBE_SNAP"]
+                func snapTo(_ tag: String) async {
+                    guard let sp = snapPrefix, let sn = try? await snapRGBA() else { return }
+                    if let png = NSBitmapImageRep(cgImage: sn.cg).representation(using: .png, properties: [:]) { try? png.write(to: URL(fileURLWithPath: "\(sp)_\(tag).png")) }
+                }
+                await snapTo("before")
                 for (label, world) in [("noirWorld", noirWorld), ("pageWorld", WKContentWorld.page)] {
                     let r = try await call(body, world: world)
                     print("PROBE[\(label)]: \(json(r))")
+                    if label == "noirWorld" { await snapTo("after") }
                 }
             }
             return 0
@@ -1208,6 +1406,7 @@ final class Harness {
             report["bgCutouts"] = try await runBgCutouts()
             report["svgLogos"] = try await runLogoGate()
             report["auditRound"] = try await runAuditRoundGates()
+            report["gemini"] = try await runGeminiGates()
             report["legibilityQuick"] = try await runLegibility(full: false, filter: nil, gate: true)
             report["lifecycle"] = try await runLifecycle()
             report["popup"] = try await runPopup()
@@ -1246,6 +1445,8 @@ if let i = args.firstIndex(of: "--probe"), i + 1 < args.count {
     if i + 2 < args.count, !args[i + 2].hasPrefix("/") { probeTheme = args[i + 2]; args.remove(at: i + 2) }
     args.removeSubrange(i...(i + 1))
 }
+var linksList: String? = nil, linksOut: String? = nil
+if let i = args.firstIndex(of: "--links"), i + 2 < args.count { linksList = args[i + 1]; linksOut = args[i + 2]; args.removeSubrange(i...(i + 2)) }
 var dumpURL: String? = nil, dumpOut: String? = nil
 if let i = args.firstIndex(of: "--dump-control"), i + 2 < args.count { dumpURL = args[i + 1]; dumpOut = args[i + 2]; args.removeSubrange(i...(i + 2)) }
 var captureList: String? = nil, captureOut: String? = nil
@@ -1280,7 +1481,22 @@ DispatchQueue.main.asyncAfter(deadline: .now() + globalTimeout) {
 Task { @MainActor in
     let h = Harness(buildDir: buildDir, suiteDir: suiteDir)
     let code: Int32
-    if let du = dumpURL, let dout = dumpOut, let u = URL(string: du) {
+    if let ll = linksList, let lo = linksOut {
+        do {
+            let urls = try h.read(ll).split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { $0.hasPrefix("http") }
+            var all: [String: Any] = [:]
+            for u in urls {
+                try await h.loadEntry(u, noir: false, config: [:])
+                let r = try await h.call(h.linksJS, world: .page)
+                all[u] = r
+                print("== links \(u): \((r["links"] as? [Any])?.count ?? 0)")
+            }
+            let d = try JSONSerialization.data(withJSONObject: all, options: [.prettyPrinted, .sortedKeys])
+            try d.write(to: URL(fileURLWithPath: lo)); code = 0
+        } catch { print("HARNESS ERROR: \(error)"); code = 2 }
+    }
+    else if let du = dumpURL, let dout = dumpOut, let u = URL(string: du) {
+
         do {
             let recs = try await h.measureURL(u, noir: false, config: [:])
             let d = try JSONSerialization.data(withJSONObject: recs, options: [.sortedKeys])
@@ -1300,9 +1516,14 @@ Task { @MainActor in
         do { h.report["perf"] = try await h.runPerf(listFile: pl); h.writeReport(name: "perf_report.json"); code = 0 }
         catch { print("HARNESS ERROR: \(error)"); code = 2 }
     }
+    else if ProcessInfo.processInfo.environment["NOIR_GATES_ONLY"] == "gemini" {
+        do { _ = try await h.runGeminiGates(); let failed = h.checks.filter { ($0["status"] as? String) != "PASS" }.count
+             print("GEMINI GATES: \(h.checks.count - failed)/\(h.checks.count) passed"); for c in h.checks { print("  [\(c["status"] ?? "")] \(c["id"] ?? "") \(c["detail"] ?? "")") }; code = failed == 0 ? 0 : 1 }
+        catch { print("HARNESS ERROR: \(error)"); code = 2 }
+    }
     else if ProcessInfo.processInfo.environment["NOIR_GATES_ONLY"] == "auditRound" {
         do { _ = try await h.runAuditRoundGates(); let failed = h.checks.filter { ($0["status"] as? String) != "PASS" }.count
-             print("AUDIT-ROUND GATES: \(h.checks.count - failed)/\(h.checks.count) passed"); code = failed == 0 ? 0 : 1 }
+             print("AUDIT-ROUND GATES: \(h.checks.count - failed)/\(h.checks.count) passed"); for c in h.checks where (c["status"] as? String) != "PASS" { print("  FAIL DETAIL \(c["id"] ?? ""): \(c["detail"] ?? "")") }; code = failed == 0 ? 0 : 1 }
         catch { print("HARNESS ERROR: \(error)"); code = 2 }
     }
     else if let al = auditList {

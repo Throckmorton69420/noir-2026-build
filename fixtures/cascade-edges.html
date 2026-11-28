@@ -34,5 +34,21 @@
   <p>Body text from the legacy <code>text</code> attribute with a <a href="#x">legacy-coloured link</a>.</p>
   <div class="editor"><span class="cm-line">const answer = 42;</span><div class="cm-cursor"></div></div>
   <p><button id="focus-btn">Focus ring</button></p>
+  <!-- Web component with its OWN layered !important colour (layer order is per shadow tree) -->
+  <div id="sh-host"></div>
+  <script>
+    (function(){ var r = document.getElementById('sh-host').attachShadow({ mode: 'open' });
+      r.innerHTML = '<style>@layer theme, base, components, utilities; @layer utilities { .tw-paper { background-color: #ffffff !important; } .tw-ink { color: #111827 !important; } } .card { padding: 12px 16px; border-radius: 10px; }</style>' +
+        '<div class="card tw-paper" id="sh-card"><p id="sh-t">Layered important white card inside a web component: this text must stay dark.</p><p class="tw-ink" id="sh-ink">Layered important ink text inside the component.</p></div>'; })();
+  </script>
+  <!-- Web-component button (Shoelace pattern): theme vars on :root, component CSS via adoptedStyleSheets (Core does not
+       rewrite those); the slotted label is painted with the SLOT's colour on a part Core darkened through the var -->
+  <style>:root { --cta-bg: #e8683a; --ink-0: #1a1a1e; } .cta-swatch { background: var(--cta-bg); width: 8px; height: 8px; display: inline-block; } .ink-well { background: var(--ink-0); width: 8px; height: 8px; display: inline-block; }</style>
+  <p><span class="cta-swatch"></span><span class="ink-well"></span> <x-cta id="cta-host">Migrate to the new library</x-cta></p>
+  <script>
+    customElements.define('x-cta', class extends HTMLElement { constructor(){ super(); var r = this.attachShadow({ mode: 'open' });
+      var sh = new CSSStyleSheet(); sh.replaceSync(':host { display: inline-block; } button { background: var(--cta-bg); color: var(--ink-0); border: 0; border-radius: 6px; padding: 10px 18px; font: 600 15px -apple-system, sans-serif; }');
+      r.adoptedStyleSheets = [sh]; r.innerHTML = '<button part="base"><span part="label" style="color: rgb(26, 26, 30) !important"><slot></slot></span></button>'; } });
+  </script>
 </body>
 </html>
