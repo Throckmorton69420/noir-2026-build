@@ -129,6 +129,20 @@
     hostDisabled = window.sessionStorage && window.sessionStorage.getItem("__noirHostDisabled") === "1";
   } catch (_) {}
 
+  // Cascade-layer order is fixed by FIRST appearance, and for !important declarations an EARLIER layer wins over
+  // later layers and over all unlayered rules. Tailwind v4's "!" utilities are !important inside @layer utilities,
+  // which beats any unlayered !important an extension injects. Declaring Noir's legibility-floor layer before the page's
+  // own stylesheets lets those few floor rules (duplicated into it by noir-enhance) outrank author layers. Theme-
+  // independent: the floor also runs under light themes. Kept for the page's lifetime (an empty statement paints nothing).
+  if (!hostDisabled && document.documentElement && !document.querySelector("style[data-noir-layer-order]")) {
+    try {
+      var layerOrder = document.createElement("style");
+      layerOrder.setAttribute("data-noir-layer-order", "1");
+      layerOrder.textContent = "@layer noir-floor;";
+      document.documentElement.insertBefore(layerOrder, document.documentElement.firstChild);
+    } catch (_) {}
+  }
+
   if (!hostDisabled && !cachedIsLightTheme) {
     injectPrepaintStyle();
     if (document.head) {
@@ -294,6 +308,7 @@
     "data-noir-table-collapse",
     "data-noir-canvas-adapt",
     "data-noir-canvas-dim",
+    "data-noir-svg-lift",
     "data-noir-on-light-mat",
     "data-noir-dark-btn",
     "data-noir-text-opacity",
@@ -1137,6 +1152,27 @@
     return { r: Math.round(b.r * w + x.r * (1 - w)), g: Math.round(b.g * w + x.g * (1 - w)), b: Math.round(b.b * w + x.b * (1 - w)), a: 1 };
   }
 
+  // Legibility-floor rules duplicated into @layer noir-floor (declared first by noir-prepaint): an author's layered
+  // !important (Tailwind v4 "!text-*", "!bg-*") outranks every unlayered !important, so the floor could not correct
+  // text it measured as unreadable. Same values as the unlayered copies — this only changes who wins a conflict.
+  // Document only: a shadow tree's layer order is its own, and our sheet there is not first.
+  function floorLayerCSS(isShadow, vars) {
+    if (isShadow) return "";
+    var t = vars.text;
+    return "@layer noir-floor {\n" +
+      "[data-noir-text=\"ink\"] { color: #0a0a0a !important; -webkit-text-fill-color: currentColor !important; }\n" +
+      "[data-noir-text=\"boost\"] { color: var(--noir-enh-fg, " + t + ") !important; -webkit-text-fill-color: currentColor !important; }\n" +
+      "text[data-noir-text=\"boost\"], tspan[data-noir-text=\"boost\"] { fill: var(--noir-enh-fg, " + t + ") !important; }\n" +
+      "[data-noir-text=\"boost\"][data-noir-fg=\"white\"] { color: #ffffff !important; }\n" +
+      "[data-noir-text=\"boost\"][data-noir-fg=\"hi\"] { color: #e8e8e8 !important; }\n" +
+      "[data-noir-text=\"boost\"][data-noir-fg=\"mid\"] { color: #cfcfcf !important; }\n" +
+      "[data-noir-text=\"boost\"][data-noir-fg=\"lo\"] { color: #a8a8a8 !important; }\n" +
+      "[data-noir-text-opacity=\"1\"] { opacity: 0.88 !important; }\n" +
+      (vars.isLightTheme ? "" :
+        "[data-noir-on-light-mat=\"1\"], [data-noir-on-light-mat=\"1\"] *:not([data-noir-dark-btn=\"1\"]):not([data-noir-dark-btn=\"1\"] *) { color: #111111 !important; -webkit-text-fill-color: #111111 !important; }\n") +
+      "}\n";
+  }
+
   function buildEnhanceCSS(isShadow, vars) {
     if (vars && vars.isLightTheme) {
       // Light themes: Core owns the palette. Ship only the legibility floor (+ HDR limit), and — for closed
@@ -1148,6 +1184,7 @@
         lsel + "[data-noir-text-opacity=\"1\"], [data-noir-text-opacity=\"1\"][data-noir-text-opacity=\"1\"] { opacity: 0.88 !important; }\n" +
         (isShadow ? "[data-noir-surface=\"card\"] { background-color: " + vars.bg + " !important; }\n[data-noir-text=\"base\"] { color: " + vars.text + " !important; -webkit-text-fill-color: " + vars.text + " !important; }\n" : "") +
         (prefs.hdrLimit ? "img, video, picture, canvas { dynamic-range-limit: standard !important; }\n" : "") +
+        floorLayerCSS(isShadow, vars) +
         "}\n";
     }
     var rootSel = isShadow ? ":host" : ":root";
@@ -1281,6 +1318,7 @@
       (isShadow ? rootSel + " " : ":root:not(#_):not(#_) ") + "[data-noir-text=\"boost\"][data-noir-fg=\"lo\"] { color: #a8a8a8 !important; -webkit-text-fill-color: currentColor !important; }\n" +
       (isShadow ? rootSel + " " : ":root:not(#_):not(#_) ") + "[data-noir-text-opacity=\"1\"], [data-noir-text-opacity=\"1\"][data-noir-text-opacity=\"1\"] { opacity: 0.88 !important; }\n" +
       "[data-noir-svg-icon=\"1\"] { filter: invert(1) hue-rotate(180deg) brightness(1.12) !important; }\n" +
+      "[data-noir-svg-lift=\"1\"] { fill: #e8e8e8 !important; }\n" +
       "[data-noir-mask-invert=\"1\"] { background-color: #e5e5e5 !important; }\n" +
       "[data-noir-filter-invert=\"1\"] { filter: var(--noir-enh-filter, brightness(0) invert(1)) !important; }\n" +
       // Classifier (D): Shared Media Slot Wrapper, All 7 Transparent-Image Modes & Light-Mat Overlay Contrast (ZERO opacity override on <img>!)
@@ -1318,6 +1356,7 @@
       "progress, [role=\"progressbar\"], input[type=\"range\"] { background-color: var(--noir-enh-control-fill); border-color: var(--noir-enh-border-salient); }\n" +
       "[data-noir-border=\"salient\"] { border-color: var(--noir-enh-border-salient) !important; }\n" +
       "[data-noir-control=\"box\"] { border-color: var(--noir-enh-control-border) !important; background-color: var(--noir-enh-control-fill) !important; }\n" +
+      floorLayerCSS(isShadow, vars) +
       "}\n"
     );
   }
@@ -2275,11 +2314,51 @@
     return false;
   }
 
+  // Paint that vanishes on black: dark achromatic, OR so dark that hue no longer matters (<~1.6:1 against black —
+  // stripe.com's navy wordmark rgb(6,27,49) has OKLCH C 0.055, just over the achromatic cut, yet reads 1.2:1).
+  function isInvisibleDarkPaint(c) {
+    if (!c || c.a < 0.2) return false;
+    var ok = rgbToOklch(c.r, c.g, c.b);
+    return (ok.L < 0.35 && ok.C < 0.05) || relativeLuminance(c) < 0.03;
+  }
+  // A light shape is a PLATE (the mark already sits on its own light background) only if it covers most of the mark;
+  // small light details (shopify's white "S" on the bag, highlights) are not plates.
+  function isLightPlateShape(shape, svgRect) {
+    try {
+      var r = shape.getBoundingClientRect(), sa = (svgRect.width || 0) * (svgRect.height || 0);
+      return sa > 0 && (r.width * r.height) >= 0.5 * sa;
+    } catch (_) { return true; }
+  }
+  function logoSizedSvg(svg) {
+    var r = svg.getBoundingClientRect ? svg.getBoundingClientRect() : { width: 0, height: 0 };
+    var w = r.width || parseFloat(svg.getAttribute("width")) || 0, h = r.height || parseFloat(svg.getAttribute("height")) || 0;
+    return w >= 8 && h >= 8 && w <= 240 && h <= 120;
+  }
+  // Multi-colour brand marks keep their colours, but their near-black ACHROMATIC parts (wordmark lettering beside a
+  // coloured icon: shopify.com's black text + green bag in a logo strip) disappear on black. Lift only those shapes —
+  // what the brands' own dark-mode logo variants do. Not for illustrations (size/shape caps) or anything on a light plate.
+  function liftDarkPartsOfMultiChroma(svg, win, writeQueue, passCtx) {
+    if (!logoSizedSvg(svg) || svg.querySelector("image")) return;
+    try { if (svg.closest && svg.closest('[class*="payment" i], [class*="pay-" i], [class*="card-icon" i]')) return; } catch (_) {}
+    var shapes = svg.querySelectorAll("path, circle, rect, polygon, polyline, ellipse, text");
+    if (!shapes.length || shapes.length > 60) return;
+    var lift = [], svgRect = svg.getBoundingClientRect();
+    for (var i = 0; i < shapes.length; i++) {
+      var cs = getPassCS(shapes[i], win, passCtx);
+      var fc = cs ? parseColor(cs.fill) : null;
+      if (!fc || fc.a < 0.2) continue;
+      var ok = rgbToOklch(fc.r, fc.g, fc.b), tg = shapes[i].tagName ? shapes[i].tagName.toLowerCase() : "";
+      if ((tg === "rect" || tg === "path") && ok.L > 0.82 && ok.C < 0.04 && isLightPlateShape(shapes[i], svgRect)) return;   // own light plate
+      if (ok.L < 0.3 && ok.C < 0.05) lift.push(shapes[i]);
+    }
+    for (var k = 0; k < lift.length; k++) writeQueue.push({ el: lift[k], attrs: { "data-noir-svg-lift": "1" } });
+  }
+
   function readSvgPlan(svg, win, themeVars, writeQueue, passCtx) {
     if (isQrOrBarcode(svg)) { writeQueue.push({ el: svg, attrs: { "data-noir-qr": "1" }, releaseCoreInline: true }); return; }
     if (svg.getAttribute("data-noir-on-light-mat") === "1" || (svg.closest && svg.closest('[data-noir-on-light-mat="1"]'))) return;
-    // Exempt multi-chroma brand marks (>= 2 hues with C > 0.05, Δh >= 25°)
-    if (isMultiChromaSvg(svg, win, passCtx)) return;
+    // Multi-chroma brand marks (>= 2 hues with C > 0.05, Δh >= 25°) keep their colours; only near-black parts lift.
+    if (isMultiChromaSvg(svg, win, passCtx)) { liftDarkPartsOfMultiChroma(svg, win, writeQueue, passCtx); return; }
 
     var svgStyles = svg.querySelectorAll("style");
     for (var stIdx = 0; stIdx < svgStyles.length; stIdx++) {
@@ -2354,8 +2433,8 @@
         if (!c || c.a < 0.2) continue;
         checked++;
         var ok = rgbToOklch(c.r, c.g, c.b);
-        if (j === 0 && (shTag === "rect" || shTag === "path") && ok.L > 0.82 && ok.C < 0.04) hasLightBackdropShape = true;
-        if (ok.L < 0.35 && ok.C < 0.05) darkLowSat++;
+        if (j === 0 && (shTag === "rect" || shTag === "path") && ok.L > 0.82 && ok.C < 0.04 && isLightPlateShape(shapes[i], rect)) hasLightBackdropShape = true;
+        if (isInvisibleDarkPaint(c)) darkLowSat++;
       }
     }
     if (hasLightBackdropShape) return;
@@ -2365,10 +2444,8 @@
       for (var k = 0; k < shapes.length; k++) {
         var scs = getPassCS(shapes[k], win, passCtx);
         if (!scs) continue;
-        var fc = parseColor(scs.fill);
-        if (fc && fc.a >= 0.2 && rgbToOklch(fc.r, fc.g, fc.b).L < 0.35 && rgbToOklch(fc.r, fc.g, fc.b).C < 0.05) {
-          writeQueue.push({ el: shapes[k], props: { fill: "#e8e8e8" } });
-        }
+        // Attribute + stylesheet rule (not an inline fill): teardown strips data-noir-* so nothing outlives Noir.
+        if (isInvisibleDarkPaint(parseColor(scs.fill))) writeQueue.push({ el: shapes[k], attrs: { "data-noir-svg-lift": "1" } });
       }
     }
   }

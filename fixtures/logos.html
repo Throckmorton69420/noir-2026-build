@@ -1,0 +1,33 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Logo strip</title>
+<style>
+  :root { --brand-ink: #061b31; --customerLogoColor: initial; }
+  body { font: 16px/1.5 -apple-system, system-ui, sans-serif; margin: 24px; background: #fff; color: #1a1a1a; }
+  .strip { display: flex; gap: 32px; align-items: center; padding: 16px 0; border-top: 1px solid #e5e7eb; }
+  .strip svg { display: block; }
+</style>
+</head>
+<body>
+  <h1>Trusted by</h1>
+  <p>Logos below are wordmarks; each must stay visible on a dark page.</p>
+  <div class="strip">
+    <!-- 1. mono near-black wordmark painted through a var() presentation attribute (navy, OKLCH C ~0.055) -->
+    <svg id="logo-navy" width="60" height="25" viewBox="0 0 60 25"><path fill="var(--brand-ink)" d="M2 4h10v17H2zM16 4h10v17H16zM30 4h10v17H30zM44 4h12v17H44z"/></svg>
+    <!-- 2. multi-colour mark: black wordmark + green icon (fallback colours inside var()) -->
+    <svg id="logo-multi" width="142" height="34" viewBox="0 0 142 34">
+      <path id="multi-text" fill="var(--customerLogoColor, #000)" d="M40 8h12v18H40zM56 8h12v18H56zM72 8h12v18H72zM88 8h12v18H88z"/>
+      <path id="multi-icon" fill="var(--customerLogoColor, #95bf47)" d="M4 6h26v24H4z"/>
+      <path id="multi-shade" fill="var(--customerLogoColorAltShadeDarker, #5e8e3e)" d="M18 6h12v24H18z"/>
+      <!-- small white detail on the icon (shopify's "S"): NOT a backdrop plate -->
+      <path id="multi-detail" fill="var(--customerLogoColorAlt, #fff)" d="M10 14h6v8h-6z"/>
+    </svg>
+    <!-- 3. genuinely coloured brand mark: must keep its colours untouched -->
+    <svg id="logo-colour" width="80" height="30" viewBox="0 0 80 30"><path fill="#0052ff" d="M2 2h36v26H2z"/><path fill="#ff6b00" d="M42 2h36v26H42z"/></svg>
+    <!-- 4. black wordmark on its own white plate inside the SVG: already legible, must not be lifted -->
+    <svg id="logo-plate" width="90" height="30" viewBox="0 0 90 30"><rect id="plate-bg" fill="#ffffff" width="90" height="30" rx="4"/><path id="plate-text" fill="#000000" d="M10 8h70v14H10z"/><path fill="#e4002b" d="M2 2h4v4H2z"/></svg>
+  </div>
+</body>
+</html>

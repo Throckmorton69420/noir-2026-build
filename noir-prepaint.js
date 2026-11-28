@@ -129,6 +129,20 @@
     hostDisabled = window.sessionStorage && window.sessionStorage.getItem("__noirHostDisabled") === "1";
   } catch (_) {}
 
+  // Cascade-layer order is fixed by FIRST appearance, and for !important declarations an EARLIER layer wins over
+  // later layers and over all unlayered rules. Tailwind v4's "!" utilities are !important inside @layer utilities,
+  // which beats any unlayered !important an extension injects. Declaring Noir's legibility-floor layer before the page's
+  // own stylesheets lets those few floor rules (duplicated into it by noir-enhance) outrank author layers. Theme-
+  // independent: the floor also runs under light themes. Kept for the page's lifetime (an empty statement paints nothing).
+  if (!hostDisabled && document.documentElement && !document.querySelector("style[data-noir-layer-order]")) {
+    try {
+      var layerOrder = document.createElement("style");
+      layerOrder.setAttribute("data-noir-layer-order", "1");
+      layerOrder.textContent = "@layer noir-floor;";
+      document.documentElement.insertBefore(layerOrder, document.documentElement.firstChild);
+    } catch (_) {}
+  }
+
   if (!hostDisabled && !cachedIsLightTheme) {
     injectPrepaintStyle();
     if (document.head) {

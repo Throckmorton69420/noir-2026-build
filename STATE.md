@@ -1,4 +1,4 @@
-# STATE — Noir 2026.2.4 patched build   (updated 2026-11-27, Stripe / pixel-truth round)
+# STATE — Noir 2026.2.4 patched build   (updated 2026-11-27, 40-item audit round)
 
 ## Goal
 Zero-lag, zero-pop-in OLED dark mode across macOS Extension.appex, Mac Extension.appex and the
@@ -12,7 +12,16 @@ unsigned iOS .ipa, never less legible than without Noir. Invariants: CLAUDE.md.
 - Real Safari (stripe.com, Mac Extension): bento card titles, hero headline + "Pricing" nav now legible
   (screenshots); heading over light art inked #111; WebGL card/globe adapted; hero wave dimmed under text.
 
-## This round's engine fixes (all generic)
+## 40-item audit round (see AUDIT-40.md for the full matrix)
+- Verified: `verify_all.py` exit 0; `test_webkit` 57/57 gates (5 new svg-logo gates); 11 fixtures × 6 combos → 0 regressions.
+- Real gap closed: @layer — prepaint declares `@layer noir-floor` first; enhance duplicates the legibility floor into it
+  (author layered !important, e.g. Tailwind v4 `!text-*`, beat the floor). Fixture cascade-edges, mutation-checked.
+- SVG logos: near-black hued paint (<~1.6:1 on black) counts as dark; multi-colour marks lift only near-black achromatic
+  parts; light-plate guard is area-based (>=50%); lifts are attributes (teardown-safe; old inline fill leaked).
+- `tools/capture.py URL…` → .build/capture/<slug>/ side-by-side PNGs, pixel regressions, console, internals.
+  Replaces driving Safari (user: slow, quota-heavy; relaunch disables the unsigned extension).
+
+## Previous round's engine fixes (all generic)
 - Light-mat overlay: text candidates now include h1-h6/label/strong/td/... (headings over light art were
   never inked). Cap 260 → 400.
 - Bridge WebGL detection from DRAWN pixels (microtask after the page's draw = before compositing): 8x5 grid,
@@ -35,14 +44,13 @@ unsigned iOS .ipa, never less legible than without Noir. Invariants: CLAUDE.md.
 - Harness can't read cross-origin <img> pixels (Safari's extension world can) → cross-origin images fall back to
   "opaque" there; pixel-mode flags over such images (stripe.com: "Embed payments", URL bar) are harness-only.
   Remaining stripe.com pixel flags (22) were each checked in Safari: legible.
-- iOS Simulator: retagged copy (vtool platform 7 + ad-hoc sign, in .build/ipa_check/sim) INSTALLS; enabling the
-  extension not reached (fresh sim: Settings search indexing, Safari slow first launch). iOS JS = macOS JS (SHA).
+- iOS: no simulator runs (user preference); iOS JS = macOS JS (SHA parity).
 - Safari relaunch disables the unsigned extension until the user runs their script + password → never relaunch
   without asking; batch real-Safari checks.
 
 ## Next
-- Real-Safari sweep of other live sites with this build (one coordinated relaunch).
-- Optional: finish Simulator path (Settings → Apps → Safari → Extensions → Noir → Allow).
+- Capture sweep of more live sites (`tools/capture.py --list urls.txt`), review side_*.png + summary.md.
+- One coordinated real-Safari check only if a capture can't settle it (cross-origin <img> classification). No simulator.
 - Drive upload of this build only if asked.
 
 ## Dead ends (don't repeat)

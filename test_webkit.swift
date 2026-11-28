@@ -4,6 +4,7 @@
 // Run:    ./.build/test_webkit [buildDir] [suiteDir]
 //         buildDir defaults to ".", suiteDir defaults to "../Noir and Dark Reader"
 //         --pixel list.txt : rendered-pixel contrast with vs without Noir (URLs or fixture paths) → pixel_report.json
+//         --capture list.txt outDir : per page, viewport PNGs without/with Noir + regressions + console + internals
 //
 // What it does (mirrors how Safari's Mac App Extension injects Noir):
 //   * Hosts each WKWebView in a borderless off-screen NSWindow (with WebKit's window-occlusion
@@ -114,6 +115,9 @@ final class Harness {
     static let extScheme = "noir-ext"
     let extRoot = "/Applications/Patched-Noir.app/Contents/PlugIns/Mac Extension.appex/Contents/Resources"
     var extHandler: ExtResourceHandler?
+    /// --capture: when set, pixelSweep saves each viewport snapshot as <captureDir>/<captureTag>_<n>.png
+    var captureDir: String? = nil
+    var captureTag = ""
 
     init(buildDir: String, suiteDir: String) {
         self.buildDir = buildDir
@@ -309,6 +313,12 @@ final class Harness {
                 ctx.draw(cg, in: CGRect(x: 0, y: 0, width: W, height: H)); return true
             }
             if !ok { break }
+            if let dir = captureDir {
+                let rep = NSBitmapImageRep(cgImage: cg)
+                if let png = rep.representation(using: .png, properties: [:]) {
+                    try? png.write(to: URL(fileURLWithPath: "\(dir)/\(captureTag)_\(shots).png"))
+                }
+            }
             let scale = Double(W) / Double(wv.bounds.width)
             buf.withUnsafeBufferPointer { bp in
                 for b in (info["boxes"] as? [[String: Any]]) ?? [] {
@@ -319,7 +329,7 @@ final class Harness {
                     let id = k + "|" + t
                     if let prev = best[id], (prev["r"] as? Double ?? 0) >= m.0 { continue }
                     best[id] = ["t": t, "r": (m.0 * 100).rounded() / 100, "bgL": (m.1 * 1000).rounded() / 1000,
-                                "spread": (m.2 * 100).rounded() / 100, "L": b["L"] ?? 0, "y": Int(y + by)]
+                                "spread": (m.2 * 100).rounded() / 100, "L": b["L"] ?? 0, "y": Int(y + by), "shot": shots]
                 }
             }
             shots += 1
@@ -381,6 +391,45 @@ final class Harness {
             print("== pixel \(e): \(base.count) on-screen text boxes, \(compared) comparisons → \(fails.count) regressions")
             for f in fails.prefix(15) { print("     \(f["combo"]!) \"\(f["text"]!)\" \(f["without"]!)→\(f["with"]!)  bgL \(f["bgLWithout"]!)→\(f["bgLWith"]!) spread \(f["spreadWith"]!) y=\(f["pageY"]!)") }
             out[e] = ["boxes": base.count, "compared": compared, "regressions": fails.count, "sample": Array(fails.prefix(60))]
+        }
+        return out
+    }
+
+    /// --capture list.txt outDir: per entry, viewport snapshots WITHOUT and WITH Noir (black/smart) + pixel regressions,
+    /// console errors (page world) and Noir internals → <outDir>/<slug>/. tools/capture.py composes side-by-sides.
+    func runCapture(listFile: String, outDir: String) async throws -> [String: Any] {
+        let entries = try read(listFile).split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty && !$0.hasPrefix("#") }
+        let theme = ProcessInfo.processInfo.environment["NOIR_CAPTURE_THEME"] ?? "black"
+        let mode = ProcessInfo.processInfo.environment["NOIR_CAPTURE_MODE"] ?? "smart"
+        var out: [String: Any] = [:]
+        for e in entries {
+            var slug = e.replacingOccurrences(of: "https://", with: "").replacingOccurrences(of: "http://", with: "")
+            slug = String(slug.map { $0.isLetter || $0.isNumber || $0 == "." || $0 == "-" ? $0 : "_" }).trimmingCharacters(in: CharacterSet(charactersIn: "_"))
+            let dir = (outDir as NSString).appendingPathComponent(String(slug.prefix(80)))
+            try? FileManager.default.removeItem(atPath: dir)
+            try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+            captureDir = dir
+            captureTag = "without"
+            let base = try await pixelLoad(e, noir: false, config: [:])
+            let logsWithout = (try? await webView?.evaluateJavaScript("JSON.stringify(window.__noirCap||[])") as? String) ?? "[]"
+            captureTag = "with"
+            let got = try await pixelLoad(e, noir: true, config: comboConfig(Combo(theme: theme, mode: mode, antiSmear: false, hdr: true)))
+            let logsWith = (try? await webView?.evaluateJavaScript("JSON.stringify(window.__noirCap||[])") as? String) ?? "[]"
+            let internals = (try? await call(internalsJS, world: noirWorld)) ?? [:]
+            captureDir = nil
+            var fails: [[String: Any]] = []
+            for (id, b) in base {
+                guard let br = b["r"] as? Double, br >= 1.5, let g = got[id], let nr = g["r"] as? Double else { continue }
+                let req = min(br, (b["L"] as? Int ?? 0) == 1 ? 3.0 : 4.5)
+                if nr < req * 0.85 { fails.append(["text": b["t"] ?? "", "without": br, "with": nr, "pageY": g["y"] ?? 0, "shotWith": g["shot"] ?? 0, "shotWithout": b["shot"] ?? 0, "spreadWith": g["spread"] ?? 0]) }
+            }
+            fails.sort { ($0["with"] as? Double ?? 0) < ($1["with"] as? Double ?? 0) }
+            let rec: [String: Any] = ["entry": e, "theme": theme, "mode": mode, "boxes": base.count, "regressions": fails,
+                                      "consoleWithout": logsWithout, "consoleWith": logsWith, "internals": internals]
+            let d = try JSONSerialization.data(withJSONObject: rec, options: [.prettyPrinted, .sortedKeys])
+            try d.write(to: URL(fileURLWithPath: (dir as NSString).appendingPathComponent("capture.json")))
+            print("== capture \(e): \(base.count) text boxes, \(fails.count) pixel regressions → \(dir)")
+            out[e] = ["dir": dir, "regressions": fails.count]
         }
         return out
     }
@@ -539,6 +588,14 @@ final class Harness {
                 " document.addEventListener('DOMContentLoaded', function(){ mo.disconnect(); }, { once: true }); })();"
             ucc.addUserScript(WKUserScript(source: emu, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page))
         }
+        if captureDir != nil {
+            let logCap = "(function(){var L=window.__noirCap=[];function push(k,a){try{if(L.length<200)L.push(k+': '+Array.prototype.map.call(a,function(x){try{return typeof x==='string'?x:(x&&x.stack)||JSON.stringify(x);}catch(_){return String(x);}}).join(' ').slice(0,400));}catch(_){}}" +
+                "['error','warn'].forEach(function(k){var o=console[k];console[k]=function(){push(k,arguments);return o.apply(console,arguments);};});" +
+                "addEventListener('error',function(e){push('uncaught',[e.message+' @'+(e.filename||'')+':'+(e.lineno||'')]);});" +
+                "addEventListener('unhandledrejection',function(e){push('rejection',[String(e.reason&&e.reason.stack||e.reason)]);});" +
+                "addEventListener('securitypolicyviolation',function(e){push('csp',[e.violatedDirective+' blocked '+(e.blockedURI||'inline')]);});})();"
+            ucc.addUserScript(WKUserScript(source: logCap, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page))
+        }
         ucc.addUserScript(WKUserScript(source: frameRecorder, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page))
         // Debug aid: NOIR_TRACE_JS=<file> injects a page-world document-start tracing script (probe runs only).
         if let tp = ProcessInfo.processInfo.environment["NOIR_TRACE_JS"], let t = try? read(tp) {
@@ -679,6 +736,30 @@ final class Harness {
     }
 
     /// CSS background-image product cutouts honour the transparent-image mode and are never photo-negatived.
+    /// Dark SVG logos on a dark page: mono dark (incl. near-black navy via var()) → whole-mark lift; multi-colour
+    /// marks → only their near-black parts lift; coloured marks and marks on their own light plate stay untouched.
+    func runLogoGate() async throws -> [String: Any] {
+        print("== SVG logos (logos fixture)")
+        let path = (buildDir as NSString).appendingPathComponent("fixtures/logos.html")
+        let html = try read(path)
+        let js = #"""
+        function f(id){ var e = document.getElementById(id); var c = getComputedStyle(e); return { fill: c.fill, filter: c.filter, lift: e.getAttribute("data-noir-svg-lift"), icon: e.getAttribute("data-noir-svg-icon") }; }
+        return JSON.stringify({ navy: f("logo-navy"), multiText: f("multi-text"), multiIcon: f("multi-icon"), multiShade: f("multi-shade"),
+          colour: f("logo-colour"), plateText: f("plate-text"), plate: f("logo-plate") });
+        """#
+        _ = try newWebView(noir: true, config: config(theme: "black"), width: 1280, height: 900)
+        try await load(html: html, base: "http://\(siteHost)/logos.html")
+        await sleep(2200)
+        let r = try await call(js, world: .page)
+        func d(_ k: String) -> [String: Any] { (r[k] as? [String: Any]) ?? [:] }
+        gate("svg-logo/near-black-navy-mono-lifted", (d("navy")["icon"] as? String) == "1", d("navy"))
+        gate("svg-logo/multi-colour-wordmark-parts-lifted", (d("multiText")["lift"] as? String) == "1" && (d("multiText")["fill"] as? String) == "rgb(232, 232, 232)", d("multiText"))
+        gate("svg-logo/multi-colour-brand-colours-kept", (d("multiIcon")["fill"] as? String) == "rgb(149, 191, 71)" && d("multiIcon")["lift"] is NSNull && (d("multiShade")["fill"] as? String) == "rgb(94, 142, 62)", [d("multiIcon"), d("multiShade")])
+        gate("svg-logo/coloured-mark-untouched", d("colour")["icon"] is NSNull && (d("colour")["filter"] as? String) == "none", d("colour"))
+        gate("svg-logo/mark-on-own-light-plate-untouched", d("plateText")["lift"] is NSNull && d("plate")["icon"] is NSNull, [d("plate"), d("plateText")])
+        return r
+    }
+
     func runBgCutouts() async throws -> [String: Any] {
         print("== background-image cutouts (ecommerce fixture): smart / studio-gray / original")
         let path = (buildDir as NSString).appendingPathComponent("fixtures/ecommerce.html")
@@ -890,6 +971,7 @@ final class Harness {
                 gate("perf/raf-fires-in-window", n >= 60, n)
             }
             report["bgCutouts"] = try await runBgCutouts()
+            report["svgLogos"] = try await runLogoGate()
             report["legibilityQuick"] = try await runLegibility(full: false, filter: nil, gate: true)
             report["lifecycle"] = try await runLifecycle()
             report["popup"] = try await runPopup()
@@ -930,6 +1012,8 @@ if let i = args.firstIndex(of: "--probe"), i + 1 < args.count {
 }
 var dumpURL: String? = nil, dumpOut: String? = nil
 if let i = args.firstIndex(of: "--dump-control"), i + 2 < args.count { dumpURL = args[i + 1]; dumpOut = args[i + 2]; args.removeSubrange(i...(i + 2)) }
+var captureList: String? = nil, captureOut: String? = nil
+if let i = args.firstIndex(of: "--capture"), i + 2 < args.count { captureList = args[i + 1]; captureOut = args[i + 2]; args.removeSubrange(i...(i + 2)) }
 var pixelList: String? = nil
 if let i = args.firstIndex(of: "--pixel"), i + 1 < args.count { pixelList = args[i + 1]; args.removeSubrange(i...(i + 1)) }
 var liveList: String? = nil
@@ -948,7 +1032,7 @@ let suiteDir = args.count > 2 ? args[2] : ((buildDir as NSString).deletingLastPa
 
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
-let globalTimeout: Double = (legibilityMode == "full" || liveList != nil || pixelList != nil) ? 3600 : 900
+let globalTimeout: Double = (legibilityMode == "full" || liveList != nil || pixelList != nil || captureList != nil) ? 3600 : 900
 DispatchQueue.main.asyncAfter(deadline: .now() + globalTimeout) {
     print("HARNESS ERROR: global timeout (\(Int(globalTimeout)) s)")
     exit(2)
@@ -964,6 +1048,10 @@ Task { @MainActor in
         } catch { print("HARNESS ERROR: \(error)"); code = 2 }
     }
     else if let pf = probeFile { code = await h.runProbe(file: pf, theme: probeTheme) }
+    else if let cl = captureList, let co = captureOut {
+        do { _ = try await h.runCapture(listFile: cl, outDir: co); code = 0 }
+        catch { print("HARNESS ERROR: \(error)"); code = 2 }
+    }
     else if let pl = pixelList {
         do { h.report["pixel"] = try await h.runPixel(listFile: pl); h.writeReport(name: "pixel_report.json"); code = 0 }
         catch { print("HARNESS ERROR: \(error)"); code = 2 }

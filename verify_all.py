@@ -184,11 +184,17 @@ for needle, why in (
     ("function coreOriginalFromInverted", "unwrap Core's inverted background to classify the original"),
     ('[data-noir-timg-bg-restore=\\"1\\"] { background-image: var(--noir-enh-bg-orig) !important; }', "pinned original background beneath mats"),
     ('text[data-noir-text=\\"boost\\"], tspan[data-noir-text=\\"boost\\"] { fill:', "SVG text fill boost"),
+    ('return "@layer noir-floor {', "legibility floor duplicated into the first-declared cascade layer"),
+    ("function syncCanvasDim", "bright WebGL art dimmed under light text"),
+    ("LIGHT_MAT_TEXT_SEL", "light-mat inking covers headings/labels/table text"),
 ):
     assert needle in enh_rel, f"noir-enhance release missing: {why}"
 assert "-webkit-text-fill-color: var(--noir-enh-fg" not in enh_rel, "boost must not pin -webkit-text-fill-color (leaks onto descendants)"
 assert "crossOrigin" not in enh_rel, "Background cutout sampler must never set crossOrigin (no CORS re-fetch)"
 assert 'data-noir-timg-bg=\\"studio-gray\\"' in prep_rel, "Stage-0 prepaint missing background-image cutout mats"
+assert '"@layer noir-floor;"' in prep_rel and "insertBefore(layerOrder, document.documentElement.firstChild)" in prep_rel, \
+    "prepaint must declare @layer noir-floor FIRST (layer order = first appearance) so the floor outranks author layers"
+assert "function sampleGl" in bridge_src and "PIXEL_PACK_BUFFER_BINDING" in bridge_src, "Bridge WebGL pixel sampler (pack-buffer safe) missing"
 for leak in ("__noirDevHooks", "devPassLog", "data-noir-dev-watch"):
     assert leak not in enh_rel and leak not in standalone_rel, f"Dev-only hook leaked into release: {leak}"
 assert "queueMicrotask(applyLater)" in bridge_src, "Bridge must defer closed-root sheet past root.innerHTML templates"
