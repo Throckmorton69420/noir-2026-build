@@ -12,6 +12,30 @@ unsigned iOS .ipa, never less legible than without Noir. Invariants: CLAUDE.md.
 - Real Safari (stripe.com, Mac Extension): bento card titles, hero headline + "Pricing" nav now legible
   (screenshots); heading over light art inked #111; WebGL card/globe adapted; hero wave dimmed under text.
 
+## User Safari-report round (2026-11-28, 7e00102) — IN PROGRESS
+Repro: `.build/reported.txt` (9 URLs) via `NOIR_CAPTURE_OUT=.build/reported python3 tools/capture.py --list …`;
+contact sheets `tools/triage.py`. Probe templates: .build/probe_txt.tpl.js (colour chain + author colour),
+.build/probe_under.tpl.js (hit-test stack + covering media), .build/p_stall.js (scroll-step hang detector).
+FIXED (committed 7e00102, 76/76 gates): stripe/startups image-filled hero words (Core patch 2 inline clip); AirPods
+"Get the highlights" (clipped sibling video no longer counts as raster); AirPods battery cards + squarespace hero/cards
+(hit-test raster detection, editorial cards >=200x120); persol pages 0; badge-on-own-pill guard; slice 0.83 ms.
+A re-check loop that froze stripe/startups was caught by the stall probe before shipping (snapshot iteration).
+OPEN (user screenshots; next session):
+ 1. stripe.com/startups hero: WebGL gradient canvas stays WHITE -> nav/paragraph lightened onto it (1.28:1). Either
+    dim the canvas (bridge lum grid / canvas-dim) or ink nav via raster rule (hit-test sees canvas when in view).
+ 2. Apple ribbon covered by a black band in captures (transient at load; probe at +1.5 s shows ribbon fine). Apple
+    play-pause button wrongly tagged data-noir-swatch (SWATCH_SELECTOR too broad).
+ 3. Stripe enterprise URBN / Le Monde logo badges: light-grey container + white knocked-out glyphs (locate the <img>
+    in EnterpriseHubTicker rows; probe scroll missed it).
+ 4. Dark wordmarks over dark: supabase (stripe customer cards), old.reddit wordmark + "MY SUBREDDITS" (old.reddit is a
+    bot wall in the harness — use user screenshots), Lovable/Instacart fine.
+ 5. Persol sticky header: transparent header over bright product cards on scroll (nav text collides).
+ 6. The Verge: giant white display SVG wordmark overlapping nav — check without Noir first (may be site design).
+ 7. Vision Pro scroll-scrubbed section: dark headline over darkened blur + white bar at top.
+ 8. Product tile glare (Nike/Persol studio-gray mats at full luminance) — design option (dim mats ~0.85?).
+ 9. Nike sidebar / old.reddit stacked bars: #000-on-#000 boundary collapse.
+10. "Pages load slowly, piece by piece, bg colour flips late" — measure Core-vs-enhance first paint timeline.
+
 ## Deep-crawl round (2026-11-28, after 0ac7c15)
 - `tools/crawl.py seeds.txt --per-site 6 --menus --workers 4`: links per seed (test_webkit --links), ~6 internal pages per
   site (one per section; locale/container-aware), full-page with/without capture + a menus-open pass (first header/nav
