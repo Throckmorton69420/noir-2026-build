@@ -40,6 +40,9 @@ def summarize(d):
     lines = [f"# {c['entry']}  (theme {c['theme']}, mode {c['mode']})", "",
              f"- {c['boxes']} on-screen text boxes measured; **{len(regs)} pixel regressions** "
              f"(with Noir < 0.85 x min(without, 4.5|3.0))"]
+    h = c.get("hydration", {})
+    if h and not h.get("valid", True) and c["entry"].startswith("http"):
+        lines.insert(1, f"**INVALID_CAPTURE: {h.get('why')}** (title \"{h.get('title')}\") — the counts below prove nothing.\n")
     i = c.get("internals", {})
     if i:
         lines.append(f"- Noir: coreActive={i.get('coreActive')} enhActive={i.get('enhActive')} shield={i.get('shieldPresent')} "

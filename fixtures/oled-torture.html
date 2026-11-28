@@ -1,0 +1,476 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OLED Dark Mode 42-Case Torture Benchmark</title>
+  <style>
+    /* Assertion #18: CSS @property Houdini typed initial-value white trap */
+    @property --houdini-surface {
+      syntax: '<color>';
+      inherits: true;
+      initial-value: #ffffff;
+    }
+    @property --houdini-ink {
+      syntax: '<color>';
+      inherits: true;
+      initial-value: #111827;
+    }
+
+    /* Assertion #19: CSS @layer cascade priority trap */
+    @layer base, components, utilities;
+
+    @layer base {
+      :root {
+        --bg-page: #ffffff;
+        --bg-card: #f8fafc;
+        --text-primary: #0f172a;
+        --text-secondary: #475569;
+        --text-muted: #64748b;
+        --border-subtle: #e2e8f0;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html, body {
+        margin: 0;
+        padding: 0;
+        background-color: var(--bg-page);
+        color: var(--text-primary);
+        font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
+        line-height: 1.55;
+      }
+    }
+
+    /* Assertion #19 (D19): Hostile author ::selection rule that extensions often crush to black-on-black */
+    ::selection {
+      background-color: #dbeafe;
+      color: #000000;
+    }
+
+    /* Assertion #10 & #13: Sticky Frosted Glass Header relying on box-shadow & white translucent fill */
+    .sticky-glass-header {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 14px 28px;
+      background-color: rgba(255, 255, 255, 0.72);
+      -webkit-backdrop-filter: blur(18px) saturate(180%);
+      backdrop-filter: blur(18px) saturate(180%);
+      box-shadow: 0 4px 20px rgba(0, 0, 0, 0.08);
+    }
+
+    .container {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 28px 24px 96px;
+    }
+
+    .test-section {
+      margin-bottom: 36px;
+      padding: 22px;
+      background-color: var(--bg-page);
+      border-radius: 14px;
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08), 0 8px 24px rgba(0, 0, 0, 0.04);
+    }
+
+    .section-tag {
+      display: inline-block;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: #2563eb;
+      background: #eff6ff;
+      padding: 3px 8px;
+      border-radius: 6px;
+      margin-bottom: 8px;
+    }
+
+    h2 {
+      margin: 0 0 12px;
+      font-size: 20px;
+      color: #09090b;
+    }
+
+    /* Assertion #17: background-clip: text gradient headline */
+    .gradient-headline {
+      font-size: 32px;
+      font-weight: 800;
+      margin: 6px 0 14px;
+      background: linear-gradient(90deg, #0f172a 0%, #2563eb 50%, #7c3aed 100%);
+      -webkit-background-clip: text;
+      background-clip: text;
+      -webkit-text-fill-color: transparent;
+      color: transparent;
+    }
+
+    /* Assertion #9 & #11: Sibling Bento Cards & Controls with zero border (relying only on shadow/tint) */
+    .bento-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 16px;
+      margin-top: 14px;
+    }
+
+    .bento-card {
+      background-color: #ffffff;
+      border-radius: 12px;
+      padding: 18px;
+      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.09);
+    }
+
+    .shadow-only-btn {
+      background-color: #ffffff;
+      color: #111827;
+      border: none;
+      border-radius: 8px;
+      padding: 9px 16px;
+      font-weight: 600;
+      cursor: pointer;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18);
+    }
+
+    .shadow-only-input {
+      background-color: #f9fafb;
+      color: #111827;
+      caret-color: #000000;
+      border: 1px solid #e5e7eb;
+      border-radius: 8px;
+      padding: 9px 12px;
+      width: 240px;
+    }
+
+    .shadow-only-input::placeholder {
+      color: #9ca3af;
+    }
+
+    /* Assertion #15, #16, #18, #21: Gray hierarchy, halation, letterpress text-shadow, inline link */
+    .gray-primary { color: #111827; font-weight: 600; }
+    .gray-secondary { color: #374151; }
+    .gray-muted { color: #52525b; font-size: 13px; }
+    .letterpress-text {
+      color: #1f2937;
+      text-shadow: 0 1px 0 #ffffff;
+      font-weight: 600;
+    }
+    .prose-inline-link {
+      color: #1d4ed8;
+      text-decoration: none;
+      font-weight: 400;
+    }
+
+    /* Assertion #24 & #27: CSS mask icons, brightness(0) icons, and product color swatches */
+    .css-mask-icon {
+      display: inline-block;
+      width: 28px;
+      height: 28px;
+      background-color: #111111;
+      -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2L2 7l10 5 10-5-10-5zm0 15l-10-5v4l10 5 10-5v-4l-10 5z'/%3E%3C/svg%3E");
+      mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2L2 7l10 5 10-5-10-5zm0 15l-10-5v4l10 5 10-5v-4l-10 5z'/%3E%3C/svg%3E");
+    }
+
+    .brightness-zero-icon {
+      width: 28px;
+      height: 28px;
+      filter: brightness(0);
+    }
+
+    .swatch-row {
+      display: flex;
+      gap: 12px;
+      align-items: center;
+      margin-top: 10px;
+    }
+
+    .color-swatch {
+      width: 30px;
+      height: 30px;
+      border-radius: 50%;
+      cursor: pointer;
+    }
+
+    /* Assertion #28 & #29: White gradient fade-out scrim & KaTeX border-drawn fraction bar */
+    .truncated-article {
+      position: relative;
+      max-height: 76px;
+      overflow: hidden;
+      color: #1f2937;
+    }
+
+    .truncated-article::after {
+      content: "";
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: 38px;
+      background-image: linear-gradient(to bottom, rgba(255, 255, 255, 0), rgba(255, 255, 255, 1));
+    }
+
+    .katex-sim {
+      display: inline-flex;
+      flex-direction: column;
+      align-items: center;
+      font-family: Georgia, serif;
+      font-size: 18px;
+      color: #000000;
+    }
+
+    .katex-sim .frac-line {
+      width: 48px;
+      height: 0;
+      border-bottom: 2px solid #000000;
+      margin: 3px 0;
+    }
+
+    /* Assertion #30 & #31: Syntax diff tints & semantic callout */
+    .diff-add { background-color: #dcfce7; color: #14532d; padding: 4px 8px; font-family: monospace; }
+    .diff-del { background-color: #fee2e2; color: #7f1d1d; padding: 4px 8px; font-family: monospace; }
+    .warning-callout {
+      background-color: #fefce8;
+      border-left: 4px solid #eab308;
+      color: #713f12;
+      padding: 12px 16px;
+      border-radius: 8px;
+      margin-top: 12px;
+    }
+  </style>
+</head>
+<body>
+  <header class="sticky-glass-header">
+    <strong>OLED 42-Case Torture Suite</strong>
+    <nav style="display:flex;gap:14px;">
+      <button class="shadow-only-btn">Nav Pill 1</button>
+      <button class="shadow-only-btn">Nav Pill 2</button>
+    </nav>
+  </header>
+
+  <main class="container">
+    <!-- SECTION 1: Gradient Headline & Adjacency ΔY Cards / Inputs (#9, #11, #17, #20, #32) -->
+    <section class="test-section">
+      <span class="section-tag">Category C & D — Adjacency ΔY & Text Clip</span>
+      <h1 class="gradient-headline">Gradient Headline With Background-Clip: Text</h1>
+      <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center;">
+        <button class="shadow-only-btn">Borderless Shadow Button</button>
+        <input class="shadow-only-input" type="text" placeholder="Search input (caret & placeholder check)" />
+      </div>
+      <div class="bento-grid">
+        <div class="bento-card">
+          <div class="gray-primary">Bento Card One</div>
+          <p class="gray-muted">Shadow-only card on white canvas. Must not collapse into #000000.</p>
+        </div>
+        <div class="bento-card">
+          <div class="gray-primary">Bento Card Two</div>
+          <p class="gray-muted">Requires subtle elevated surface or hairline perimeter ring.</p>
+        </div>
+        <div class="bento-card">
+          <div class="gray-primary">Bento Card Three</div>
+          <p class="gray-muted">Tests sibling card structure survival on OLED black.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 2: Gray Ramp, Letterpress Text-Shadow, Inline Links & Selection (#14–#21) -->
+    <section class="test-section">
+      <span class="section-tag">Category D — Typography, Grays & ::selection</span>
+      <h2>Typography Hierarchy & Selection Contrast</h2>
+      <p class="gray-primary">Primary Heading / Lead Line (#111827)</p>
+      <p class="gray-secondary">
+        Secondary body copy (#374151) with an
+        <a class="prose-inline-link" href="#link">un-underlined inline link</a>
+        that must stay distinguishable from surrounding prose, plus enough text length to verify comfortable off-white anti-halation rendering over pitch-black OLED pixels.
+      </p>
+      <p class="gray-muted">Muted metadata caption (#52525b) — must stay dimmer than body copy yet readable.</p>
+      <p class="letterpress-text">Legacy Letterpress Text With White text-shadow: 0 1px 0 #ffffff</p>
+    </section>
+
+    <!-- SECTION 3: Dual-Tone Transparent Logos, Wordmarks, SVGs & Masks (#22–#27) -->
+    <section class="test-section">
+      <span class="section-tag">Category E — Transparent Wordmarks, SVGs & Swatches</span>
+      <h2>Transparent Logos, Wordmarks & Icons</h2>
+      <div style="display:flex;gap:24px;flex-wrap:wrap;align-items:center;">
+        <!-- Populated by JS in Part 3D as a transparent PNG with colored icon + black lettering -->
+        <div>
+          <div class="gray-muted">Transparent PNG Wordmark:</div>
+          <img id="dual-tone-wordmark-img" alt="Brand Wordmark Logo" width="210" height="54" />
+        </div>
+
+        <!-- Inline SVG with internal <style> and black fill -->
+        <div>
+          <div class="gray-muted">Inline SVG (Internal Style):</div>
+          <svg width="150" height="44" viewBox="0 0 150 44" role="img" aria-label="SVG Wordmark">
+            <style>.svg-dark-ink { fill: #111111; font: 700 20px sans-serif; }</style>
+            <circle cx="20" cy="22" r="12" fill="#00b894" />
+            <text x="40" y="29" class="svg-dark-ink">Wordmark</text>
+          </svg>
+        </div>
+
+        <!-- CSS mask-image & brightness(0) traps -->
+        <div>
+          <div class="gray-muted">CSS Mask & brightness(0):</div>
+          <div style="display:flex;gap:12px;align-items:center;margin-top:4px;">
+            <span class="css-mask-icon" title="CSS Mask Icon"></span>
+            <img class="brightness-zero-icon" alt="Brightness Zero Icon"
+                 src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='10' fill='%23ffffff'/%3E%3C/svg%3E" />
+          </div>
+        </div>
+      </div>
+
+      <!-- Product Color Swatches (#27) & Scannable QR Code (#26) -->
+      <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:24px;margin-top:18px;">
+        <div>
+          <div class="gray-muted">E-Commerce Color Swatches (Must NOT Invert, Dark Swatch Needs Ring):</div>
+          <div class="swatch-row">
+            <button class="color-swatch" aria-label="Color swatch: Obsidian Black" style="background-color:#050505;border:none;"></button>
+            <button class="color-swatch" aria-label="Color swatch: Crimson Red" style="background-color:#dc2626;border:none;"></button>
+            <button class="color-swatch" aria-label="Color swatch: Cobalt Blue" style="background-color:#2563eb;border:none;"></button>
+            <button class="color-swatch" aria-label="Color swatch: Pure White" style="background-color:#ffffff;border:1px solid #d1d5db;"></button>
+          </div>
+        </div>
+        <div>
+          <div class="gray-muted">2FA QR Code (Must Stay Dark-on-White + Quiet Zone):</div>
+          <canvas id="qr-test-canvas" class="qr-code-2fa" width="116" height="116"></canvas>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 4: Pseudo Scrims, KaTeX Borders, Code Diffs & Legacy HTML4 (#28–#35) -->
+    <section class="test-section">
+      <span class="section-tag">Category F — Scrims, KaTeX, Code Diffs & Legacy HTML</span>
+      <h2>Gradient Scrims, Math Borders & Legacy Attributes</h2>
+      <div class="truncated-article">
+        This article preview fades out at the bottom using a pseudo-element linear-gradient to white. On OLED black, that white fade-out must flip to transparent-to-#000000 instead of leaving a glowing white bar across the screen.
+      </div>
+
+      <div style="display:flex;gap:28px;align-items:center;margin-top:16px;flex-wrap:wrap;">
+        <div class="katex">
+          <span class="gray-muted">KaTeX Border Fraction: </span>
+          <span class="katex-sim"><span>E = mc²</span><span class="frac-line"></span><span>√(1 − v²/c²)</span></span>
+        </div>
+        <div style="flex:1;min-width:240px;">
+          <div class="diff-del">- const oldTheme = "#ffffff";</div>
+          <div class="diff-add">+ const oledTheme = "#000000";</div>
+        </div>
+      </div>
+
+      <div class="warning-callout">
+        Semantic Warning Callout (#fefce8): Must preserve warm semantic tint and contrast on #000000.
+      </div>
+
+      <table width="100%" cellpadding="8" cellspacing="0" border="1" style="margin-top:14px;border-collapse:collapse;">
+        <tr bgcolor="#f1f5f9">
+          <td><font color="black"><b>Legacy HTML4 &lt;td bgcolor&gt;</b></font></td>
+          <td><font color="#1e293b">Hardcoded &lt;font color&gt; attribute test</font></td>
+        </tr>
+      </table>
+    </section>
+
+    <!-- SECTION 5: Shadow DOM (Open + Closed) & CSSOM insertRule Mounts (#4, #39) -->
+    <section class="test-section">
+      <span class="section-tag">Category A & H — Shadow DOM & CSSOM insertRule</span>
+      <h2>Encapsulated Shadow Roots & Production CSS-in-JS</h2>
+      <div id="open-shadow-host"></div>
+      <div id="closed-shadow-host" style="margin-top:10px;"></div>
+      <div id="insertrule-target" style="margin-top:10px;padding:12px;border-radius:8px;">
+        Styled strictly via empty &lt;style&gt; + CSSStyleSheet.insertRule()
+      </div>
+    </section>
+  </main>
+
+  <script>
+    // 1. Generate Transparent PNG Dual-Tone Wordmark (Colored Icon + Pitch-Black Text) (#22)
+    (function buildTransparentWordmark() {
+      const c = document.createElement('canvas');
+      c.width = 210;
+      c.height = 54;
+      const ctx = c.getContext('2d');
+      ctx.clearRect(0, 0, c.width, c.height);
+
+      // Colored brand icon mark
+      ctx.fillStyle = '#00b894';
+      ctx.beginPath();
+      ctx.arc(26, 27, 16, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Pitch-black brand lettering on transparent alpha (disappears on #000000 unless handled!)
+      ctx.fillStyle = '#0b0b0b';
+      ctx.font = 'bold 24px -apple-system, BlinkMacSystemFont, sans-serif';
+      ctx.fillText('LogiMark', 52, 35);
+
+      document.getElementById('dual-tone-wordmark-img').src = c.toDataURL('image/png');
+    })();
+
+    // 2. Render Real Scannable Version-1 QR Code ("OLED-OK") with White Quiet Zone (#26)
+    (function buildScannableQr() {
+      const canvas = document.getElementById('qr-test-canvas');
+      const ctx = canvas.getContext('2d');
+      // 21x21 QR matrix for "OLED-OK" (Byte mode, L-ECC)
+      const matrix = [
+        '111111101010101111111',
+        '100000100110001000001',
+        '101110101101101011101',
+        '101110100010101011101',
+        '101110101001001011101',
+        '100000100111001000001',
+        '111111101010101111111',
+        '000000001100100000000',
+        '101101110011011010110',
+        '010010011010000101001',
+        '111011101101111010101',
+        '001100010010100101010',
+        '101011101111011011101',
+        '000000001001101010010',
+        '111111100110101101101',
+        '100000101001000010010',
+        '101110101110111101101',
+        '101110100101001010010',
+        '101110101011100101101',
+        '100000100100101010010',
+        '111111101110110111011'
+      ];
+      const quiet = 4;
+      const cell = 4; // (21 + 8) * 4 = 116px
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = '#000000';
+      for (let r = 0; r < 21; r++) {
+        for (let c = 0; c < 21; c++) {
+          if (matrix[r][c] === '1') {
+            ctx.fillRect((c + quiet) * cell, (r + quiet) * cell, cell, cell);
+          }
+        }
+      }
+    })();
+
+    // 3. Open & Closed Shadow DOM Components + Constructable adoptedStyleSheets (#4)
+    (function mountShadowRoots() {
+      const openHost = document.getElementById('open-shadow-host');
+      const openRoot = openHost.attachShadow({ mode: 'open' });
+      const sheet = new CSSStyleSheet();
+      sheet.replaceSync('.shadow-box { background: #ffffff; color: #111827; padding: 12px; border-radius: 8px; }');
+      openRoot.adoptedStyleSheets = [sheet];
+      openRoot.innerHTML = '<div class="shadow-box">Open Shadow DOM + adoptedStyleSheets Component</div>';
+
+      const closedHost = document.getElementById('closed-shadow-host');
+      const closedRoot = closedHost.attachShadow({ mode: 'closed' });
+      closedRoot.innerHTML =
+        '<div style="background:#f8fafc;color:#0f172a;padding:12px;border-radius:8px;">Closed Shadow DOM Component</div>';
+    })();
+
+    // 4. Empty <style> Tag Populated Strictly via CSSStyleSheet.insertRule() (#39)
+    (function mountInsertRuleCssInJs() {
+      const styleEl = document.createElement('style');
+      styleEl.setAttribute('data-styled', 'active');
+      document.head.appendChild(styleEl);
+      styleEl.sheet.insertRule(
+        '#insertrule-target { background-color: #ffffff; color: #111827; box-shadow: 0 1px 4px rgba(0,0,0,0.12); }',
+        0
+      );
+    })();
+  </script>
+</body>
+</html>

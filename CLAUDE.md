@@ -35,6 +35,7 @@ python3 patch_noir_all.py && python3 verify_all.py
 - Live-site report (report-only, real network; Core's native `fetch` is emulated): `NOIR_LIVE_SETTLE_MS=5000 ./.build/test_webkit --live urls.txt "$PWD"` → `.build/live_report.json`; `NOIR_LIVE_FREEZE=1` disables CSS animations in both runs.
 - **Legibility rule:** every text element's WCAG contrast with Noir must be ≥ min(contrast without Noir, 4.5 normal / 3.0 large). Fix regressions in `planTextContrast`/background modelling, never by special-casing fixtures.
 - Page capture (replaces driving Safari): `python3 tools/capture.py URL_OR_FIXTURE …` → `.build/capture/<slug>/` (side_N.png without|with, summary.md, capture.json). Don't relaunch/drive the user's Safari: the unsigned extension needs their password after every launch.
+- OLED audit (Gemini's oled-audit-suite auditor run differentially in real WebKit, report-only): `./.build/test_webkit --audit urls-nightmare.txt "$PWD"` → `.build/audit_report.json`. DOM-only: confirm text-over-image flags with `tools/capture.py`.
 - Edge-case torture suite (11 graded cards, driven by `test_webkit`) (sibling folder on external SSD, quote path): `"/Volumes/Samsung PSSD T9 Media/Noir/Noir and Dark Reader/torture-test.html"` and `"/Volumes/Samsung PSSD T9 Media/Noir/Noir and Dark Reader/noir-audit-grader.js"`.
 
 ## Non-Negotiable Architecture Rules

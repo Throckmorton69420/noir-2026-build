@@ -1,0 +1,16 @@
+{
+  "name": "oled-extension-audit-suite",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "42-Assertion OLED Dark Mode Extension Benchmark & Regression Suite",
+  "scripts": {
+    "audit": "node playwright-oled-runner.mjs",
+    "audit:torture": "node playwright-oled-runner.mjs --local-only",
+    "audit:parity": "node playwright-oled-runner.mjs --parity-only"
+  },
+  "dependencies": {
+    "jsqr": "^1.4.0",
+    "playwright": "^1.49.0",
+    "pngjs": "^7.0.0"
+  }
+}

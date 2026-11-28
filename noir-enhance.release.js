@@ -904,6 +904,8 @@
     var t = vars.text;
     return "@layer noir-floor {\n" +
       "[data-noir-text=\"ink\"] { color: #0a0a0a !important; -webkit-text-fill-color: currentColor !important; }\n" +
+      // Inked fields sit on a light surface: the global #8c8c8c placeholder reads ~1.6:1 there (live: teal footer bar).
+      "[data-noir-text=\"ink\"]::placeholder { color: #4d4d4d !important; -webkit-text-fill-color: #4d4d4d !important; }\n" +
       "[data-noir-text=\"boost\"] { color: var(--noir-enh-fg, " + t + ") !important; -webkit-text-fill-color: currentColor !important; }\n" +
       "text[data-noir-text=\"boost\"], tspan[data-noir-text=\"boost\"] { fill: var(--noir-enh-fg, " + t + ") !important; }\n" +
       "[data-noir-text=\"boost\"][data-noir-fg=\"white\"] { color: #ffffff !important; }\n" +
@@ -1620,6 +1622,24 @@
     return false;
   }
 
+  function hasTextOverImage(img) {
+    try {
+      var r = img.getBoundingClientRect();
+      if (r.width < 360 || r.height < 200) return false;
+      var a = img.parentElement;
+      for (var k = 0; a && a.nodeType === 1 && k < 5; k++, a = a.parentElement) {
+        var hs = a.querySelectorAll("h1, h2, h3, h4, h5, h6, p, a, span");
+        for (var q = 0; q < hs.length && q < 60; q++) {
+          var hEl = hs[q];
+          if (hEl.contains(img) || !hasDirectText(hEl)) continue;
+          var hr = hEl.getBoundingClientRect();
+          if (hr.width > 0 && hr.height > 0 && hr.left >= r.left - 2 && hr.right <= r.right + 2 && hr.top >= r.top - 2 && hr.bottom <= r.bottom + 2) return true;
+        }
+      }
+    } catch (_) {}
+    return false;
+  }
+
   function isProductCutoutHeuristic(img, win, w, h, src, preLoad, ctx) {
     var vw = win.innerWidth || 1024;
     var vh = win.innerHeight || 768;
@@ -1646,6 +1666,11 @@
     var meta = (cleanCls + " " + (img.alt || "") + " " + allSrc).toLowerCase();
     if (/avatar|profile|portrait|hero|banner|editorial|lifestyle|on[-_]?model|cover|thumb.*video|ytimg|logo|brand|wordmark/i.test(meta)) return false;
     if (preLoad && /icon|badge|star|rating|heart|wish|cart|bag|arrow|chevron|close|check|flag|social/i.test(meta)) return false;
+    // Editorial tile: a cover-fit photo with a heading/caption drawn ON it (hero/category tiles on shop homepages).
+    // Product cutouts are shown whole (contain) with text beside or below; inking overlaid text for a light mat
+    // the photo doesn't have made it unreadable on darker photos (live: white heading on wood photo 9.5 -> 2.5:1).
+    var csFit = getPassCS(img, win, ctx);
+    if (csFit && csFit.objectFit === "cover" && hasTextOverImage(img)) return false;
     var card = img.closest ? img.closest(PRODUCT_CONTAINER_SELECTOR + ', [class*="preview" i], [class*="popover" i], [class*="lightbox" i], [class*="quickview" i], [class*="quick-view" i], [role="dialog"], dialog') : null;
     var inMain = !!(img.closest && img.closest("main, [role='main'], section"));
     if (!card && !(isPdp && inMain)) return false;
@@ -2160,7 +2185,11 @@
     var h = rect.height || parseFloat(svg.getAttribute("height")) || 0;
     if (w < 8 || h < 8 || w > 240 || h > 120) return;
 
-    var shapes = svg.querySelectorAll("path, circle, rect, polygon, line, polyline, ellipse, text");
+    // Shapes inside templates (<defs>/<symbol>/<mask>/...) are never painted directly and compute the default black
+    // fill; counting them made currentColor glyph sprites (MathJax: <defs><path/></defs><use/>) read as "all dark".
+    var shapes = Array.prototype.filter.call(svg.querySelectorAll("path, circle, rect, polygon, line, polyline, ellipse, text"), function (sh) {
+      try { return !sh.closest("defs, symbol, mask, clipPath, clippath, pattern, marker"); } catch (_) { return true; }
+    });
     if (!shapes.length || shapes.length > 40) return;
     try { if (svg.closest && svg.closest('[class*="payment" i], [class*="pay-" i], [class*="card-icon" i]')) return; } catch (_) {}
 
@@ -2456,6 +2485,14 @@
         if (ndBg && ndBg.a >= 0.85 && relativeLuminance(ndBg) < 0.04 && relativeLuminance(ndBg) > 0.002) {
           writeQueue.push({ el: el, attrs: { "data-noir-surface": "base" } });
         }
+      }
+      // The legibility floor still applies: Core keeps restyling native-dark pages (it lightened MUI's dark-scheme
+      // button label to light blue on its darkened blue fill, 2.4:1 vs 7:1 without Noir). planTextContrast is a no-op
+      // wherever the rendered pair already meets min(original, AA).
+      var ndTcs = getPassCS(el, win, passCtx);
+      if (ndTcs && ndTcs.display !== "none") {
+        var nda = {}, ndr = [], ndp = {};
+        if (planTextContrast(el, tag, ndTcs, win, themeVars, null, nda, ndr, ndp, writeQueue, passCtx)) writeQueue.push({ el: el, attrs: nda, removeAttrs: ndr, props: ndp });
       }
       return true;
     }
@@ -2772,11 +2809,27 @@
       var isFloatingOverlay = tag === "dialog" || roleStr === "dialog" || roleStr === "menu" || roleStr === "listbox" || el.hasAttribute("popover");
       var hasDropShadow = (cs.boxShadow && cs.boxShadow !== "none" && cs.boxShadow.indexOf("inset") === -1) || (cs.filter && cs.filter.indexOf("drop-shadow") !== -1);
       var isOpaqueShadowCard = hasDropShadow && (pos === "absolute" || pos === "fixed") && tag !== "button" && tag !== "a" && roleStr !== "button" && !!(bg && bg.a >= 0.72);
+      // In-flow cards (bento/KPI tiles: rounded, padded, shadowed): on true black the light-mode shadow is invisible
+      // and Core paints card + page the same #000, so the grid structure vanishes. Card-sized only (<= 40% of the
+      // viewport), never page columns or wrappers.
+      if (!isOpaqueShadowCard && hasDropShadow && !!(bg && bg.a >= 0.72) && tag !== "button" && tag !== "a" && tag !== "img" && roleStr !== "button" &&
+          (parseFloat(cs.borderTopLeftRadius) || 0) >= 4 && (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingLeft) || 0) >= 16) {
+        var rc = getRect();
+        if (rc.width >= 60 && rc.height >= 40 && rc.width * rc.height <= vw * vh * 0.4) isOpaqueShadowCard = true;
+      }
       var isCodeSurface = tag === "pre";
       // Borderless ghost icon buttons stay transparent! Only opaque dark-filled CTA buttons with text get subtle elevation
-      var isOpaqueCollapsedBtn = (tag === "button" || roleStr === "button") && !!(bg && bg.a >= 0.72 && bgLum < 0.08) && (hasDirectText(el) || !!(el.textContent && el.textContent.trim().length > 0));
+      // Filled icon buttons (opaque, small, square-ish: carousel arrows, avatar/menu circles) collapse the same way.
+      var rIcon = getRect();
+      var isIconSized = rIcon.width >= 24 && rIcon.height >= 24 && rIcon.width <= 64 && rIcon.height <= 64 && Math.abs(rIcon.width - rIcon.height) <= 12;
+      var isOpaqueCollapsedBtn = (tag === "button" || roleStr === "button") && !!(bg && bg.a >= 0.72 && bgLum < 0.08) && (hasDirectText(el) || !!(el.textContent && el.textContent.trim().length > 0) || isIconSized);
+      // A transparent border (common for "reserve the active border width") is no visible edge: treat as borderless.
+      var ownBorderVisible = hasOwnBorder && (function () {
+        var bc0 = parseColor(bwTop0 >= 0.5 && cs.borderTopStyle !== "none" ? cs.borderTopColor : cs.borderLeftColor);
+        return !!(bc0 && bc0.a >= 0.2);
+      })();
 
-      if (hasOwnBorder) {
+      if (ownBorderVisible) {
         var bColor = parseColor(bwTop0 >= 0.5 && cs.borderTopStyle !== "none" ? cs.borderTopColor : cs.borderLeftColor);
         if (bColor && bColor.a >= 0.2) {
           var bEffBg = getEffectiveBackground(el.parentElement || el, win, themeVars.bgRgb, passCtx);
@@ -2792,7 +2845,7 @@
         var isPartialDrawer = isFloatingOverlay && !isFullViewportOverlay && rr.height >= vh * 0.85 && rr.width < vw * 0.95;
         if (isPartialDrawer) {
           attrs["data-noir-drawer"] = "partial"; hasWrite = true;
-        } else if (!isFullViewportOverlay && rr.width >= 32 && rr.height >= 20 && rr.width < vw * 0.96 && (!isOpaqueCollapsedBtn || (rr.width >= 60 && rr.height >= 28))) {
+        } else if (!isFullViewportOverlay && (isIconSized || (rr.width >= 32 && rr.height >= 20)) && rr.width < vw * 0.96 && (!isOpaqueCollapsedBtn || (rr.width >= 60 && rr.height >= 28) || isIconSized)) {
           var parentBg = getEffectiveBackground(el.parentElement, win, themeVars.bgRgb, passCtx);
           var elBg = (plannedSurfaceBg && plannedSurfaceBg.a >= 0.5) ? plannedSurfaceBg : parentBg;
           if (relativeLuminance(parentBg) < 0.08 && contrastRatio(elBg, parentBg) < RELATIONAL_MIN_SEP) {
@@ -3064,11 +3117,57 @@
   }
 
   var LIGHT_MAT_TEXT_SEL = 'span, p, div, li, h1, h2, h3, h4, h5, h6, label, strong, em, b, i, small, td, th, dt, dd, figcaption, blockquote, cite, time, code';
+  // Author (pre-Noir) colour of text over editorial photos: Noir's own sheets are disabled and re-enabled in the same
+  // synchronous task (no paint in between, so no flash) and verdicts are cached per element, so this costs two style
+  // recalcs once per batch of new candidates. Core's inline-attribute rewrites are not undone (rare on such text).
+  var authorDarkCache = new WeakMap();
+  function authorTextIsDark(els, win) {
+    var out = new Array(els.length), need = [];
+    for (var i = 0; i < els.length; i++) {
+      if (authorDarkCache.has(els[i])) out[i] = authorDarkCache.get(els[i]); else need.push(i);
+    }
+    if (!need.length) return out;
+    var doc = els[need[0]].ownerDocument || document;
+    var sheets = doc.querySelectorAll("style.noir, style[data-noir-enhance], style[data-noir-prepaint], style[data-noir-layer-order]");
+    var prev = [];
+    try {
+      for (var s0 = 0; s0 < sheets.length; s0++) { prev.push(sheets[s0].disabled); sheets[s0].disabled = true; }
+      for (var n = 0; n < need.length; n++) {
+        var el = els[need[n]], dark;
+        if (el.tagName && el.tagName.toLowerCase() === "svg") {
+          var scs = win.getComputedStyle(el);
+          var sc = parseColor(scs.fill && scs.fill.indexOf("url(") !== 0 ? scs.fill : scs.color);
+          dark = !!(sc && sc.a >= 0.3 && relativeLuminance(sc) < 0.2);
+        } else {
+          // Judge the text actually painted: the ink rule cascades to descendants, and a dark-coloured wrapper
+          // <a> can hold an author-WHITE label (live: CTA button inside a link on a photo tile).
+          dark = true;
+          var tw = (el.ownerDocument || document).createTreeWalker(el, NodeFilter.SHOW_TEXT, null), tnode, seenT = 0;
+          while ((tnode = tw.nextNode()) && seenT < 8) {
+            if (!tnode.nodeValue || !tnode.nodeValue.trim() || !tnode.parentElement) continue;
+            seenT++;
+            var tc = parseColor(win.getComputedStyle(tnode.parentElement).color);
+            if (!(tc && tc.a >= 0.3 && relativeLuminance(tc) < 0.2)) { dark = false; break; }
+          }
+          if (!seenT) dark = false;
+        }
+        out[need[n]] = dark;
+        authorDarkCache.set(el, dark);
+      }
+    } catch (_) {
+    } finally {
+      for (var s1 = 0; s1 < prev.length; s1++) { try { sheets[s1].disabled = prev[s1]; } catch (_) {} }
+    }
+    for (var k = 0; k < out.length; k++) if (out[k] === undefined) out[k] = false;
+    return out;
+  }
+
   function syncLightMatOverlays(root, win) {
     if (!root || !root.querySelectorAll || !win) return;
     var LIGHT_MAT_SEL = '[data-noir-timg-slot="studio-gray"], [data-noir-timg-slot="light-pill"], [data-noir-timg-slot="white-mat"], img[data-noir-timg="studio-gray"], img[data-noir-timg="light-pill"], img[data-noir-timg="white-mat"], [data-noir-timg-bg="studio-gray"], [data-noir-timg-bg="light-pill"], [data-noir-timg-bg="white-mat"]';
     var keepOverlays = new Set();
     var keepDarkBtns = new Set();
+    var editorialCands = [];
     var ovCache = { cs: new WeakMap(), rect: new WeakMap(), clipped: new WeakMap() };
     var vh = win.innerHeight || 0;
     var skippedOffscreen = false;
@@ -3089,6 +3188,12 @@
           skippedOffscreen = true;
           continue;
         }
+        // Editorial tile (cover-fit photo with its own overlaid heading): the "mat" is the photo itself, whose
+        // brightness under the text is unknown (cross-origin). Ink only text the AUTHOR made dark (Core lightened
+        // it); author-light text stays light (live: white heading on a wood photo was inked #111 -> 2.5:1, while
+        // the dark heading on the neighbouring snow photo needs the ink). Re-checked here: classification may
+        // predate hydration.
+        var isEditorialMat = matEl.tagName === "IMG" && !!matCs && matCs.objectFit === "cover" && hasTextOverImage(matEl);
         var scope = matEl;
         var cur = matEl.parentElement;
         for (var up = 0; cur && cur.nodeType === 1 && up < 8; up++) {
@@ -3119,7 +3224,7 @@
           }
           if (cTag === "svg") {
             if (isMultiChromaSvg(ctrl, win)) return;
-            keepOverlays.add(ctrl);
+            if (isEditorialMat) editorialCands.push(ctrl); else keepOverlays.add(ctrl);
             return;
           }
           var cBg = cs ? parseColor(cs.backgroundColor) : null;
@@ -3130,7 +3235,7 @@
           }
           var hasCompactBorder = !!(cs && (parseFloat(cs.borderTopWidth) || 0) >= 0.5 && cs.borderTopStyle !== "none" && cRect && matRect && matRect.width > 0 && cRect.width <= matRect.width * 0.6 && cRect.height <= matRect.height * 0.4);
           if (hasDirectText(ctrl) || hasCompactBorder || cTag === "button" || cTag === "a" || (ctrl.getAttribute("role") || "").toLowerCase() === "button") {
-            keepOverlays.add(ctrl);
+            if (isEditorialMat) editorialCands.push(ctrl); else keepOverlays.add(ctrl);
           }
         };
         // Query interactive & icon controls FIRST so carousel slide <div>s never starve them
@@ -3144,6 +3249,10 @@
           if (tc && tc.childElementCount > 4 && !hasDirectText(tc)) continue;
           inspectCandidate(tc);
         }
+      }
+      if (editorialCands.length) {
+        var origDark = authorTextIsDark(editorialCands, win);
+        for (var ec = 0; ec < editorialCands.length; ec++) if (origDark[ec]) keepOverlays.add(editorialCands[ec]);
       }
       var prevFlushing = isFlushingWrites;
       isFlushingWrites = true;
@@ -3411,6 +3520,13 @@
                       seenAll.add(pe);
                       list.push(pe);
                       textCount++;
+                      // The text parent's container too: cards/tiles (card > label + value) hold no direct text and
+                      // match no scan selector, so their surface classifiers never ran (collapsed bento grids).
+                      var gp = pe.parentElement;
+                      if (gp && !seenAll.has(gp) && gp !== root.body && gp !== root.documentElement) {
+                        var gTag = gp.tagName ? gp.tagName.toLowerCase() : "";
+                        if (gTag && !SKIP_TAGS[gTag]) { seenAll.add(gp); list.push(gp); }
+                      }
                     }
                   }
                 }

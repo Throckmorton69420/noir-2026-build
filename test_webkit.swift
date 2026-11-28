@@ -5,6 +5,7 @@
 //         buildDir defaults to ".", suiteDir defaults to "../Noir and Dark Reader"
 //         --pixel list.txt : rendered-pixel contrast with vs without Noir (URLs or fixture paths) → pixel_report.json
 //         --capture list.txt outDir : per page, viewport PNGs without/with Noir + regressions + console + internals
+//         --audit list.txt : oled-audit-suite auditor without vs with Noir (new findings + light islands) → audit_report.json
 //
 // What it does (mirrors how Safari's Mac App Extension injects Noir):
 //   * Hosts each WKWebView in a borderless off-screen NSWindow (with WebKit's window-occlusion
@@ -341,8 +342,14 @@ final class Harness {
     }
 
     func pixelLoad(_ entry: String, noir: Bool, config cfg: [String: Any]) async throws -> [String: [String: Any]] {
+        try await loadEntry(entry, noir: noir, config: cfg)
+        return try await pixelSweep()
+    }
+
+    /// Loads a URL (real network, NOIR_LIVE_SETTLE_MS settle) or a fixture path into a fresh 1280x900 web view.
+    func loadEntry(_ entry: String, noir: Bool, config cfg: [String: Any]) async throws {
         let wv = try newWebView(noir: noir, config: cfg, width: 1280, height: 900)
-        guard let n = nav else { return [:] }
+        guard let n = nav else { return }
         if ProcessInfo.processInfo.environment["NOIR_LIVE_FREEZE"] != nil {
             let freeze = "(function(){var s=document.createElement('style');s.textContent='*,*::before,*::after{animation:none!important;transition:none!important}';(document.head||document.documentElement).appendChild(s);})();"
             wv.configuration.userContentController.addUserScript(WKUserScript(source: freeze, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page))
@@ -359,7 +366,131 @@ final class Harness {
             try await load(html: try read(path), base: "http://\(siteHost)/\((path as NSString).lastPathComponent)")
             await sleep(1800)
         }
-        return try await pixelSweep()
+    }
+
+    // MARK: - Capture validity + OLED audit (oled-audit-suite/injected-auditor.js, run differentially in real WebKit)
+
+    /// Anti-false-pass gate: a bot wall / unhydrated shell must never be reported as "0 regressions".
+    let hydrationJS = #"""
+    var title = document.title || "", body = document.body ? document.body.innerText.slice(0, 800) : "";
+    var n = 0, w = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT);
+    while (w.nextNode() && n < 5000) { var s = w.currentNode.nodeValue.trim(); if (s.length > 1) { var e = w.currentNode.parentElement; if (e && e.getClientRects().length) n++; } }
+    var m = document.querySelector("main, #app, #root, #__next") || document.body; var mh = m ? m.getBoundingClientRect().height : 0;
+    var wallRe = /just a moment|access denied|attention required|verify you are (a )?human|are you a robot|pardon our interruption|request (was )?blocked|403 forbidden|enable javascript and cookies/i;
+    var wall = wallRe.test(title) || (n < 150 && wallRe.test(body));
+    var why = wall ? "bot wall / challenge page" : n < 50 ? "only " + n + " visible text nodes (unhydrated shell?)" : mh < 300 ? "main content " + Math.round(mh) + "px tall" : "";
+    return JSON.stringify({ title: title.slice(0, 120), textNodes: n, mainH: Math.round(mh), valid: !why, why: why });
+    """#
+
+    /// Lazy-layer pass: scroll in 800px steps to min(height, 4000px) and back so IntersectionObserver/lazy content mounts.
+    let lazyScrollJS = #"""
+    var H = Math.min(Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0), 4000);
+    for (var y = 0; y <= H; y += 800) { scrollTo(0, y); await new Promise(function(r){ setTimeout(r, 300); }); }
+    scrollTo(0, 0); await new Promise(function(r){ setTimeout(r, 600); });
+    return JSON.stringify({ h: H });
+    """#
+
+    var auditProbes = false
+    func auditorSource() throws -> String {
+        try read((buildDir as NSString).appendingPathComponent("oled-audit-suite/injected-auditor.js"))
+            .replacingOccurrences(of: "export async function", with: "async function")
+            .replacingOccurrences(of: "export function", with: "function")
+    }
+
+    /// Light islands: 32px viewport cells with mean luminance > 0.35 that are NOT media (img/video/canvas/svg/iframe or
+    /// url() backgrounds), grouped by the element painting the light background. Absolute check, with-Noir only.
+    func lightIslands() async throws -> [[String: Any]] {
+        guard let wv = webView else { return [] }
+        let img = try await wv.takeSnapshot(configuration: WKSnapshotConfiguration())
+        guard let cg = img.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return [] }
+        let W = cg.width, H = cg.height
+        var buf = [UInt8](repeating: 0, count: W * H * 4)
+        let ok: Bool = buf.withUnsafeMutableBytes { raw in
+            guard let ctx = CGContext(data: raw.baseAddress, width: W, height: H, bitsPerComponent: 8, bytesPerRow: W * 4,
+                                      space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            ctx.draw(cg, in: CGRect(x: 0, y: 0, width: W, height: H)); return true
+        }
+        if !ok { return [] }
+        let scale = Double(W) / Double(wv.bounds.width)
+        let cell = Int(32 * scale)
+        var cells: [[Int]] = []
+        for cy in stride(from: 0, to: H - cell + 1, by: cell) {
+            for cx in stride(from: 0, to: W - cell + 1, by: cell) {
+                var sum = 0.0, cnt = 0.0
+                for y in stride(from: cy, to: cy + cell, by: 4) { for x in stride(from: cx, to: cx + cell, by: 4) {
+                    let o = (y * W + x) * 4
+                    sum += Harness.lumOf((Double(buf[o]), Double(buf[o + 1]), Double(buf[o + 2]))); cnt += 1 } }
+                if cnt > 0, sum / cnt > 0.35 { cells.append([Int(Double(cx + cell / 2) / scale), Int(Double(cy + cell / 2) / scale)]) }
+            }
+        }
+        if cells.isEmpty { return [] }
+        let js = """
+        var cells = \(json(Array(cells.prefix(600)))), groups = {};
+        function sel(e){ var s = e.localName + (e.id ? "#" + e.id : ""); var c = typeof e.className === "string" ? e.className.trim().split(/\\s+/).slice(0, 2).join(".") : ""; return c ? s + "." + c : s; }
+        function media(e){ for (var a = e; a && a.nodeType === 1; a = a.parentElement || (a.getRootNode && a.getRootNode().host)) {
+          if (/^(img|video|canvas|svg|picture|iframe|embed|object)$/.test(a.localName)) return true;
+          var cs = getComputedStyle(a); if (cs.backgroundImage.indexOf("url(") >= 0) return true;
+          if (parseFloat(cs.opacity) === 0) return false; } return false; }
+        function painter(e){ for (var a = e; a && a.nodeType === 1; a = a.parentElement || (a.getRootNode && a.getRootNode().host)) {
+          var m = getComputedStyle(a).backgroundColor.match(/[\\d.]+/g); if (m && (m[3] === undefined || +m[3] > 0.5)) return a; } return null; }
+        for (var i = 0; i < cells.length; i++) { var x = cells[i][0], y = cells[i][1], e = document.elementFromPoint(x, y);
+          while (e && e.shadowRoot && e.shadowRoot.elementFromPoint) { var d = e.shadowRoot.elementFromPoint(x, y); if (!d || d === e) break; e = d; }
+          var p0 = null;
+          if (!e || media(e)) continue;
+          // Overlay links/captions over photos: any media element in the hit-test stack means the light pixels are media.
+          var stack = document.elementsFromPoint(x, y), med = false;
+          for (var si = 0; si < stack.length && !med; si++) { if (media(stack[si])) med = true; if (stack[si] === p0) break; }
+          if (med) continue; var p = painter(e); var k = p ? sel(p) : "(text/glyphs) " + sel(e);
+          var g = groups[k] || (groups[k] = { selector: k, cells: 0, x: x, y: y, bg: p ? getComputedStyle(p).backgroundColor : "" }); g.cells++; }
+        return JSON.stringify({ groups: Object.keys(groups).map(function(k){ return groups[k]; }).filter(function(g){ return g.cells >= 4; }).sort(function(a, b){ return b.cells - a.cells; }).slice(0, 20) });
+        """
+        let r = try await call(js, world: .page)
+        return (r["groups"] as? [[String: Any]]) ?? []
+    }
+
+    func auditLoad(_ entry: String, noir: Bool, config cfg: [String: Any]) async throws -> [String: Any] {
+        auditProbes = true
+        defer { auditProbes = false }
+        try await loadEntry(entry, noir: noir, config: cfg)
+        let hyd = try await call(hydrationJS, world: .page)
+        _ = try await call(lazyScrollJS, world: .page)
+        var r = try await call(try auditorSource() + "\n;const __r = await runInPageOledAudit(); return JSON.stringify(__r);", world: .page)
+        r["hydration"] = hyd
+        if noir { r["lightIslands"] = try await lightIslands() }
+        return r
+    }
+
+    /// --audit list.txt: per entry, the OLED auditor WITHOUT and WITH Noir. Reported = findings with Noir whose
+    /// (assertion id, selector) did not already occur without Noir (the page's own a11y debt is not Noir's), plus
+    /// light islands. Bot walls / unhydrated shells are INVALID, never "0". Report-only → .build/audit_report.json.
+    func runAudit(listFile: String) async throws -> [String: Any] {
+        let entries = try read(listFile).split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty && !$0.hasPrefix("#") }
+        let theme = ProcessInfo.processInfo.environment["NOIR_CAPTURE_THEME"] ?? "black"
+        let mode = ProcessInfo.processInfo.environment["NOIR_CAPTURE_MODE"] ?? "smart"
+        var out: [String: Any] = [:]
+        for e in entries {
+            let base = try await auditLoad(e, noir: false, config: [:])
+            let got = try await auditLoad(e, noir: true, config: comboConfig(Combo(theme: theme, mode: mode, antiSmear: false, hdr: true)))
+            let hyd = (base["hydration"] as? [String: Any]) ?? [:]
+            func key(_ f: [String: Any]) -> String { "\(f["id"] ?? "")|\(f["selector"] ?? "")" }
+            let had = Set(((base["regressions"] as? [[String: Any]]) ?? []).map(key))
+            let new = ((got["regressions"] as? [[String: Any]]) ?? []).filter { !had.contains(key($0)) }
+            var byId: [String: Int] = [:]
+            for f in new { byId[f["id"] as? String ?? "?", default: 0] += 1 }
+            let islands = (got["lightIslands"] as? [[String: Any]]) ?? []
+            let valid = !e.hasPrefix("http") || ((hyd["valid"] as? Bool) ?? false)  // gate is for live pages
+            let status = valid ? "\(new.count) new findings, \(islands.count) light islands" : "INVALID_CAPTURE (\(hyd["why"] ?? ""))"
+            print("== audit \(e): \(status)")
+            for (id, c) in byId.sorted(by: { $0.value > $1.value }) {
+                let ex = new.first { ($0["id"] as? String) == id }
+                print("     \(id) ×\(c)  e.g. \(ex?["selector"] ?? "") — \(String(describing: ex?["message"] ?? "").prefix(140))")
+            }
+            for i in islands.prefix(6) { print("     ISLAND \(i["selector"] ?? "") cells=\(i["cells"] ?? 0) at (\(i["x"] ?? 0),\(i["y"] ?? 0)) bg=\(i["bg"] ?? "")") }
+            out[e] = ["valid": valid, "hydration": hyd, "newFindings": new, "byId": byId, "lightIslands": islands,
+                      "withoutCount": had.count, "metricsWith": got["metrics"] ?? [:], "telemetryWith": got["telemetry"] ?? [:],
+                      "telemetryWithout": base["telemetry"] ?? [:]]
+        }
+        return out
     }
 
     /// Pixel invariant per entry (URL or fixture path): rendered contrast with Noir must be
@@ -411,6 +542,7 @@ final class Harness {
             captureDir = dir
             captureTag = "without"
             let base = try await pixelLoad(e, noir: false, config: [:])
+            let hydration = (try? await call(hydrationJS, world: .page)) ?? [:]
             let logsWithout = (try? await webView?.evaluateJavaScript("JSON.stringify(window.__noirCap||[])") as? String) ?? "[]"
             captureTag = "with"
             let got = try await pixelLoad(e, noir: true, config: comboConfig(Combo(theme: theme, mode: mode, antiSmear: false, hdr: true)))
@@ -425,10 +557,12 @@ final class Harness {
             }
             fails.sort { ($0["with"] as? Double ?? 0) < ($1["with"] as? Double ?? 0) }
             let rec: [String: Any] = ["entry": e, "theme": theme, "mode": mode, "boxes": base.count, "regressions": fails,
-                                      "consoleWithout": logsWithout, "consoleWith": logsWith, "internals": internals]
+                                      "consoleWithout": logsWithout, "consoleWith": logsWith, "internals": internals,
+                                      "hydration": hydration]
             let d = try JSONSerialization.data(withJSONObject: rec, options: [.prettyPrinted, .sortedKeys])
             try d.write(to: URL(fileURLWithPath: (dir as NSString).appendingPathComponent("capture.json")))
-            print("== capture \(e): \(base.count) text boxes, \(fails.count) pixel regressions → \(dir)")
+            let inval = e.hasPrefix("http") && (hydration["valid"] as? Bool) == false ? " INVALID_CAPTURE (\(hydration["why"] ?? ""))" : ""
+            print("== capture \(e): \(base.count) text boxes, \(fails.count) pixel regressions\(inval) → \(dir)")
             out[e] = ["dir": dir, "regressions": fails.count]
         }
         return out
@@ -596,6 +730,10 @@ final class Harness {
                 "addEventListener('securitypolicyviolation',function(e){push('csp',[e.violatedDirective+' blocked '+(e.blockedURI||'inline')]);});})();"
             ucc.addUserScript(WKUserScript(source: logCap, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page))
         }
+        if auditProbes, let a = try? auditorSource() {
+            // Page-world document-start probes of the OLED auditor (closed shadow roots, FOUC frames, long tasks, CSP).
+            ucc.addUserScript(WKUserScript(source: a + "\n;installPreNavigationProbes();", injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page))
+        }
         ucc.addUserScript(WKUserScript(source: frameRecorder, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page))
         // Debug aid: NOIR_TRACE_JS=<file> injects a page-world document-start tracing script (probe runs only).
         if let tp = ProcessInfo.processInfo.environment["NOIR_TRACE_JS"], let t = try? read(tp) {
@@ -758,6 +896,30 @@ final class Harness {
         gate("svg-logo/coloured-mark-untouched", d("colour")["icon"] is NSNull && (d("colour")["filter"] as? String) == "none", d("colour"))
         gate("svg-logo/mark-on-own-light-plate-untouched", d("plateText")["lift"] is NSNull && d("plate")["icon"] is NSNull, [d("plate"), d("plateText")])
         return r
+    }
+
+    /// Gates for the oled-audit round: MathJax-style <defs>/<use> sprites are not "dark icons"; in-flow shadowed cards are
+    /// elevated on true black (bento/KPI grids keep their structure). (Native-dark floor: Core switches itself off on
+    /// fully native-dark fixtures, so that path is covered by the live audit list — mui.com — not a fixture gate.)
+    func runAuditRoundGates() async throws -> [String: Any] {
+        print("== audit-round gates (sprites, in-flow cards, collapsed buttons)")
+        var out: [String: Any] = [:]
+        _ = try newWebView(noir: true, config: config(theme: "black"), width: 1280, height: 900)
+        try await load(html: try read((buildDir as NSString).appendingPathComponent("fixtures/logos.html")), base: "http://\(siteHost)/logos.html")
+        await sleep(2200)
+        let sp = try await call(#"var e = document.getElementById("mjx-sprite"); return JSON.stringify({ icon: e.getAttribute("data-noir-svg-icon"), filter: getComputedStyle(e).filter, fill: getComputedStyle(e.querySelector("use")).fill });"#, world: .page)
+        gate("svg-sprite/defs-use-currentColor-not-dark-icon", sp["icon"] is NSNull && (sp["filter"] as? String) == "none", sp)
+        out["sprite"] = sp
+        _ = try newWebView(noir: true, config: config(theme: "black"), width: 1280, height: 900)
+        try await load(html: try read((buildDir as NSString).appendingPathComponent("fixtures/dashboard.html")), base: "http://\(siteHost)/dashboard.html")
+        await sleep(2200)
+        let kp = try await call(#"var k = document.querySelectorAll(".kpi"), n = 0; for (var i = 0; i < k.length; i++) if (k[i].getAttribute("data-noir-rel-surface") === "1") n++; var w = document.querySelector(".kpis"); return JSON.stringify({ cards: k.length, elevated: n, bg: k.length ? getComputedStyle(k[0]).backgroundColor : null, wrapper: w ? w.getAttribute("data-noir-rel-surface") : null });"#, world: .page)
+        let fb = try await call(#"function a(id){ var e = document.getElementById(id); return e ? e.getAttribute("data-noir-rel-surface") : "missing"; } return JSON.stringify({ pill: a("fill-pill"), arrow: a("icon-arrow") });"#, world: .page)
+        gate("surface/filled-pill-with-transparent-border-elevated", (fb["pill"] as? String) == "1", fb)
+        gate("surface/filled-icon-button-elevated", (fb["arrow"] as? String) == "1", fb)
+        gate("surface/in-flow-shadow-cards-elevated", (kp["cards"] as? Int ?? 0) >= 3 && (kp["elevated"] as? Int) == (kp["cards"] as? Int) && kp["wrapper"] is NSNull, kp)
+        out["kpi"] = kp
+        return out
     }
 
     func runBgCutouts() async throws -> [String: Any] {
@@ -972,6 +1134,7 @@ final class Harness {
             }
             report["bgCutouts"] = try await runBgCutouts()
             report["svgLogos"] = try await runLogoGate()
+            report["auditRound"] = try await runAuditRoundGates()
             report["legibilityQuick"] = try await runLegibility(full: false, filter: nil, gate: true)
             report["lifecycle"] = try await runLifecycle()
             report["popup"] = try await runPopup()
@@ -1016,6 +1179,8 @@ var captureList: String? = nil, captureOut: String? = nil
 if let i = args.firstIndex(of: "--capture"), i + 2 < args.count { captureList = args[i + 1]; captureOut = args[i + 2]; args.removeSubrange(i...(i + 2)) }
 var pixelList: String? = nil
 if let i = args.firstIndex(of: "--pixel"), i + 1 < args.count { pixelList = args[i + 1]; args.removeSubrange(i...(i + 1)) }
+var auditList: String? = nil
+if let i = args.firstIndex(of: "--audit"), i + 1 < args.count { auditList = args[i + 1]; args.removeSubrange(i...(i + 1)) }
 var liveList: String? = nil
 if let i = args.firstIndex(of: "--live"), i + 1 < args.count { liveList = args[i + 1]; args.removeSubrange(i...(i + 1)) }
 var legibilityMode: String? = nil
@@ -1032,7 +1197,7 @@ let suiteDir = args.count > 2 ? args[2] : ((buildDir as NSString).deletingLastPa
 
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
-let globalTimeout: Double = (legibilityMode == "full" || liveList != nil || pixelList != nil || captureList != nil) ? 3600 : 900
+let globalTimeout: Double = (legibilityMode == "full" || liveList != nil || auditList != nil || pixelList != nil || captureList != nil) ? 3600 : 900
 DispatchQueue.main.asyncAfter(deadline: .now() + globalTimeout) {
     print("HARNESS ERROR: global timeout (\(Int(globalTimeout)) s)")
     exit(2)
@@ -1054,6 +1219,10 @@ Task { @MainActor in
     }
     else if let pl = pixelList {
         do { h.report["pixel"] = try await h.runPixel(listFile: pl); h.writeReport(name: "pixel_report.json"); code = 0 }
+        catch { print("HARNESS ERROR: \(error)"); code = 2 }
+    }
+    else if let al = auditList {
+        do { h.report["audit"] = try await h.runAudit(listFile: al); h.writeReport(name: "audit_report.json"); code = 0 }
         catch { print("HARNESS ERROR: \(error)"); code = 2 }
     }
     else if let ll = liveList {

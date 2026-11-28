@@ -1,4 +1,4 @@
-# STATE — Noir 2026.2.4 patched build   (updated 2026-11-27, 40-item audit round)
+# STATE — Noir 2026.2.4 patched build   (updated 2026-11-28, OLED-audit-suite round)
 
 ## Goal
 Zero-lag, zero-pop-in OLED dark mode across macOS Extension.appex, Mac Extension.appex and the
@@ -11,6 +11,25 @@ unsigned iOS .ipa, never less legible than without Noir. Invariants: CLAUDE.md.
 - New tests mutation-checked: 28 (heading over mat), 29 (canvas dim), B4 (WebGL sampling).
 - Real Safari (stripe.com, Mac Extension): bento card titles, hero headline + "Pricing" nav now legible
   (screenshots); heading over light art inked #111; WebGL card/globe adapted; hero wave dimmed under text.
+
+## OLED-audit-suite round (2026-11-28) — Gemini's 42-assertion suite, run in OUR real WebKit
+- `./.build/test_webkit --audit urls-nightmare.txt "$PWD"` → .build/audit_report.json. Runs oled-audit-suite/injected-auditor.js
+  without vs WITH Noir; reports only findings new with Noir + light islands (32px cells Y>0.35, media excluded);
+  bot walls / unhydrated shells = INVALID_CAPTURE (also in capture.py summaries). Its Playwright runner is NOT used:
+  Playwright can't load a Safari extension (its mock storage keys aren't Noir's) and its WebKit isn't Safari's.
+- Auditor is DOM-only: D14 "#111 on black" over photos and E24 brightness(0) on light mats are false positives —
+  settle with `tools/capture.py` (pixel truth). Auditor copy patched: box-shadow rings count as edges; <defs> skipped.
+- Engine fixes (all generic): in-flow shadowed cards elevated on true black (+ full scan now visits text parents'
+  containers); filled icon buttons + pills with transparent borders elevated; SVG classifier ignores <defs>/<symbol>
+  template shapes (MathJax sprites were marked dark icons); inked inputs get a dark placeholder; legibility floor now
+  runs on native-dark pages (Core still restyles them: MUI button 2.37 → 4.66:1); editorial photo tiles (cover img with
+  overlaid text) ink only text whose AUTHOR colour was dark (Noir sheets toggled off+on in one task, cached) —
+  persol.com 20 → 0 real pixel regressions.
+- Verified: verify_all exit 0; test_webkit 63/63 gates (4 new: svg-sprite, in-flow cards, filled pill, icon button);
+  legibility quick matrix 12 fixtures (+ oled-torture) × 6 combos → 0 regressions.
+- Not gated: native-dark floor (Core switches off on fully native-dark fixtures; evidence = live mui.com) and the
+  editorial-tile author-colour rule (fixture images are same-origin → different path; evidence = live persol.com).
+- Accepted: disabled buttons at opacity .5 read as faint (C9); Airbnb hero letter-animation spans (D14 noise).
 
 ## 40-item audit round (see AUDIT-40.md for the full matrix)
 - Verified: `verify_all.py` exit 0; `test_webkit` 57/57 gates (5 new svg-logo gates); 11 fixtures × 6 combos → 0 regressions.
@@ -49,7 +68,7 @@ unsigned iOS .ipa, never less legible than without Noir. Invariants: CLAUDE.md.
   without asking; batch real-Safari checks.
 
 ## Next
-- Capture sweep of more live sites (`tools/capture.py --list urls.txt`), review side_*.png + summary.md.
+- Capture sweep of urls-nightmare.txt (`tools/capture.py --list urls-nightmare.txt`), review side_*.png + summary.md.
 - One coordinated real-Safari check only if a capture can't settle it (cross-origin <img> classification). No simulator.
 - Drive upload of this build only if asked.
 
@@ -63,5 +82,6 @@ unsigned iOS .ipa, never less legible than without Noir. Invariants: CLAUDE.md.
 - Build+verify: `python3 patch_noir_all.py && python3 verify_all.py`
 - WebKit: `swiftc -O test_webkit.swift -o .build/test_webkit && ./.build/test_webkit "$PWD"`
 - Pixel: `NOIR_LIVE_SETTLE_MS=7000 ./.build/test_webkit --pixel list.txt "$PWD"`
+- OLED audit: `NOIR_LIVE_SETTLE_MS=6000 ./.build/test_webkit --audit urls-nightmare.txt "$PWD"`
 - Probe: `NOIR_PROBE_URL=… ./.build/test_webkit --probe f.js black "$PWD"`; dev bundle: build
   `.build/standalone.dev.js` (unstripped enhance) and pass `NOIR_STANDALONE=` for `__noirDevHooks`.

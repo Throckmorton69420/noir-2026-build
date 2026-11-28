@@ -1,0 +1,15 @@
+# "Nightmare tier" live pages (Gemini review, 2026-11-28): web components, CSS-in-JS, portals, logos/swatches, math.
+# Use with: ./.build/test_webkit --audit urls-nightmare.txt "$PWD"   or   python3 tools/capture.py --list urls-nightmare.txt
+https://www.reddit.com/
+https://shoelace.style/
+https://www.logitech.com/en-us
+https://www.ikea.com/us/en/
+https://ui.shadcn.com/
+https://mui.com/material-ui/
+https://www.airbnb.com/
+https://en.wikipedia.org/wiki/Quadratic_formula
+https://katex.org/
+https://mermaid.js.org/
+https://www.persol.com/usa
+https://www.yahoo.com/
+https://stripe.com/
