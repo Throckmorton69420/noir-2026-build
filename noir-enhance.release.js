@@ -3337,10 +3337,18 @@
     try {
       var matEls = root.querySelectorAll(LIGHT_MAT_SEL);
       hasActiveLightMats = matEls.length > 0;
-      var limMats = Math.min(matEls.length, 200);
-      for (var i = 0; i < limMats; i++) {
+      // Cull to the viewport FIRST, then cap the work: capping in document order (200) left every mat after the
+      // 200th unprocessed even on screen (live Safari: persol clearance grid, ~3 variant mats per card -> labels in
+      // later rows stayed white on light mats). The pre-cull is a plain rect read (layout is settled here).
+      var processedMats = 0;
+      for (var i = 0; i < matEls.length && i < 4000 && processedMats < 200; i++) {
         var matEl = matEls[i];
         if (!matEl || !matEl.isConnected) continue;
+        if (vh > 0) {
+          var qr0 = matEl.getBoundingClientRect();
+          if (qr0.bottom < -400 || qr0.top > vh + 400) { skippedOffscreen = true; continue; }
+        }
+        processedMats++;
         var matCs = getCachedCs(matEl, win, ovCache);
         if (matCs && (matCs.display === "none" || matCs.visibility === "hidden" || parseFloat(matCs.opacity) === 0)) continue;
         var matRect = getVisibleClippedRect(matEl, win, ovCache);

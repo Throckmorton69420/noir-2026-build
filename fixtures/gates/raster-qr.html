@@ -1,0 +1,15 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Gate fixture: QR heuristics + text over photos</title>
+<style>body { font: 16px/1.5 -apple-system, sans-serif; margin: 24px; background: #fff; color: #1a1a1a; }</style></head>
+<body>
+<!-- Not in the legibility matrix (fixtures/gates/): text over rasters is outside the DOM probe by design. -->
+  <!-- QR heuristics: a content-hash URL containing "2fa" is NOT a QR code; alt "QR code" is -->
+  <p><img id="hash-photo" width="120" height="80" alt="Havana frame" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAHgAAABQCAIAAABd+SbeAAAAqElEQVR4nO3QAQkAIADAMIMZzGAGtIXCHTzA2dhr6kLj+cEngQbdCjToVqBBtwINuhVo0K1Ag24FGnQr0KBbgQbdCjToVqBBtwINuhVo0K1Ag24FGnQr0KBbgQbdCjToVqBBtwINuhVo0K1Ag24FGnQr0KBbgQbdCjToVqBBtwINuhVo0K1Ag24FGnQr0KBbgQbdCjToVqBBtwINuhVo0K1Ag24FGnSrA7pEvw1WfojUAAAAAElFTkSuQmCC#cdn/4057036edd3c3b2faf771b548bf.png">
+     <img id="real-qr" width="80" height="80" alt="QR code" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAHgAAABQCAIAAABd+SbeAAAAqElEQVR4nO3QAQkAIADAMIMZzGAGtIXCHTzA2dhr6kLj+cEngQbdCjToVqBBtwINuhVo0K1Ag24FGnQr0KBbgQbdCjToVqBBtwINuhVo0K1Ag24FGnQr0KBbgQbdCjToVqBBtwINuhVo0K1Ag24FGnQr0KBbgQbdCjToVqBBtwINuhVo0K1Ag24FGnQr0KBbgQbdCjToVqBBtwINuhVo0K1Ag24FGnSrA7pEvw1WfojUAAAAAElFTkSuQmCC"></p>
+  <!-- Text over a photo: author-dark heading on a light photo keeps dark; a badge with its OWN pill stays on its pill -->
+  <div style="position:relative;width:420px;height:220px;margin:12px 0">
+    <img alt="Lifestyle photo" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover" src="data:image/jpeg;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAAAoCAIAAADBrGu+AAAAWklEQVR4nO3PQQ0AIBDAsPMvCgk80YMIHg3Jkgno5uz1dcMFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjx2Aayq1Vo1pc/aAAAAAElFTkSuQmCC">
+    <div style="position:relative;padding:16px"><h2 id="photo-head" style="margin:0;color:#1d1d1f;font:700 34px -apple-system,sans-serif">Ergo Series</h2></div>
+    <span id="photo-badge" style="position:absolute;left:10px;bottom:10px;background:rgba(240,240,240,.85);color:#333;padding:2px 8px;border-radius:4px;font:12px -apple-system,sans-serif">Amazon</span>
+  </div>
+</body></html>

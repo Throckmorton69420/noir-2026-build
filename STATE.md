@@ -29,8 +29,10 @@ unsigned iOS .ipa, never less legible than without Noir. Invariants: CLAUDE.md.
   — prepending would let a component's later unlayered !important win ties). No failing case found.
 - Verified: verify_all exit 0; test_webkit 74/74 + audit-round 11/11; legibility 0 regressions; re-capture of all 15
   flagged pages: Shoelace/shadcn/Persol-icons 0; Yahoo deals 34 -> 2 (onboarding popover mid-fade).
-- Residual: Persol lazy product rows — label ink waits for the product image to load+classify (harness never loads
-  those images; Safari does); Logitech "SHOP THE SOLUTION" behind a modal backdrop; Stripe cross-origin art.
+- Fixed after real-Safari check: light-mat sync capped at 200 mats in DOCUMENT order before culling, so long grids
+  (persol: 204 mats, ~3 variant images per card) never inked labels in later rows even on screen. Now culls to the
+  viewport first, then caps. Live replay: rows 4/8 and 0/3 inked -> 8/8 and 3/3. (Earlier "lazy image" theory wrong.)
+- Residual: Logitech "SHOP THE SOLUTION" behind a modal backdrop; Stripe cross-origin art.
 - Yahoo perf (open): baseline p95 itself 24-200 ms between loads (different ads/video per load). 6 paired runs: median
   50 -> 117 ms; later baselines ~120. Engine JS during a 3 s scroll ~300 ms in <=5 ms slices; Core-only and
   enhance-without-CSS runs inconclusive inside the noise. Needs Safari Web Inspector Timelines, not more harness runs.

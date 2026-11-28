@@ -997,6 +997,9 @@ final class Harness {
         try await load(html: try read((buildDir as NSString).appendingPathComponent("fixtures/logos.html")), base: "http://\(siteHost)/logos.html")
         await sleep(2200)
         let sp = try await call(#"var e = document.getElementById("mjx-sprite"); return JSON.stringify({ icon: e.getAttribute("data-noir-svg-icon"), filter: getComputedStyle(e).filter, fill: getComputedStyle(e.querySelector("use")).fill });"#, world: .page)
+        _ = try newWebView(noir: true, config: config(theme: "black"), width: 1280, height: 900)
+        try await load(html: try read((buildDir as NSString).appendingPathComponent("fixtures/gates/raster-qr.html")), base: "http://\(siteHost)/raster-qr.html")
+        await sleep(2400)
         let ph = try await call(#"""
         function rgb(c){ return String(c).match(/[\d.]+/g).map(Number); }
         function L(c){ var f = function(v){ v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }; return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]); }
