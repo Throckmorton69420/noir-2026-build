@@ -1398,11 +1398,73 @@
   // Is a raster (photo/video/canvas or url() background) painted behind the point? Walks ancestors until the first
   // opaque colour; checks url() backgrounds and covering positioned media siblings of the nearest ancestors.
   function rasterBehind(el, px, py, win, ctx) {
+    var nearMediaInView = false;
+    // Hit-test first: media painted directly under the text (in-flow <img> card art, <canvas> waves) before any real
+    // surface. Only where light text has media nearby (cheap gate: a media element within its 5 nearest ancestors).
+    try {
+      // The text's OWN surface (badge, chip, pill — even translucent) means it sits on that, never on the raster.
+      var ownCs = getPassCS(el, win, ctx), ownBg = ownCs ? parseColor(ownCs.backgroundColor) : null;
+      if (ownBg && ownBg.a >= 0.3) return false;
+      var near = null;
+      var mediaMemo = (ctx && (ctx.mediaNear || (ctx.mediaNear = new WeakMap()))) || null;   // per-pass ancestor memo
+      for (var na = el.parentElement, nd = 0; na && na.nodeType === 1 && nd < 5 && !near; na = na.parentElement, nd++) {
+        var ntag = na.tagName ? na.tagName.toLowerCase() : "";
+        if (ntag === "body" || ntag === "html" || ntag === "main") break;
+        var hasM = mediaMemo ? mediaMemo.get(na) : undefined;
+        if (hasM === undefined) { hasM = !!(na.querySelector && na.querySelector("img, picture, video, canvas")); if (mediaMemo) mediaMemo.set(na, hasM); }
+        if (hasM) near = na;
+      }
+      var vwR = win.innerWidth || 0, vhR = win.innerHeight || 0;
+      if (near && (px < 0 || py < 0 || px > vwR || py > vhR)) {
+        // Off-screen (full scans audit the whole page): hit-testing can't see there; use the media's VISIBLE
+        // (overflow-clipped) box instead (live: apple.com gallery card art below the fold).
+        var nm = near.querySelectorAll("img, picture, video, canvas");
+        var oc = { cs: new WeakMap(), rect: new WeakMap(), clipped: new WeakMap() };
+        for (var mi = 0; mi < nm.length && mi < 8; mi++) {
+          if (el.contains(nm[mi])) continue;
+          var mr = getVisibleClippedRect(nm[mi], win, oc);
+          if (mr && mr.width >= 120 && mr.height >= 60 && px >= mr.left && px <= mr.right && py >= mr.top && py <= mr.bottom) return true;
+        }
+        // Undecidable off-screen (lazy-sized canvases report no box yet): re-check when it scrolls into view.
+        if (!inOffscreenRecheck && offscreenRasterCands.size < 600) { offscreenRasterCands.add(el); scheduleOffscreenRasterCheck(); }
+      } else if (px >= 0 && py >= 0 && px <= vwR && py <= vhR && win.document && win.document.elementsFromPoint) {
+        // In view: hit-test regardless of DOM proximity — a full-bleed hero canvas is often a cousin of the header,
+        // not an ancestor-sibling (live: stripe.com/startups nav over the WebGL gradient).
+        nearMediaInView = !!near;
+        var hit = win.document.elementsFromPoint(px, py);
+        for (var hi = 0; hi < hit.length && hi < 12; hi++) {
+          var he = hit[hi];
+          if (he === el || (el.contains && el.contains(he))) continue;
+          var htag = he.tagName ? he.tagName.toLowerCase() : "";
+          if (htag === "img" || htag === "picture" || htag === "video" || htag === "canvas") {
+            var hr = he.getBoundingClientRect();
+            if (hr.width >= 120 && hr.height >= 60) return true;
+          }
+          var hcs = getPassCS(he, win, ctx);
+          if (!hcs) continue;
+          var hb = parseColor(hcs.backgroundColor);
+          if (hb && hb.a >= 0.3) break;                 // a real surface is on top of anything further down
+          if (hcs.backgroundImage && hcs.backgroundImage.indexOf("url(") !== -1) {
+            var hsz = String(hcs.backgroundSize || "").match(/^(\d+(?:\.\d+)?)px/);
+            if (!(hsz && parseFloat(hsz[1]) < 120)) return true;
+          }
+        }
+      }
+    } catch (_) {}
+    // In view with media nearby but nothing under the text yet: canvases/lazy art are often drawn or laid out after the
+    // first audit (live: stripe.com/startups hero gradient canvas). One delayed re-check through the same queue.
+    if (nearMediaInView && !inOffscreenRecheck && !rasterRecheckedOnce.has(el) && offscreenRasterCands.size < 600) {
+      rasterRecheckedOnce.add(el); offscreenRasterCands.add(el); scheduleOffscreenRasterCheck(1200);
+    }
     var cur = el, depth = 0;
     while (cur && cur.nodeType === 1 && depth < 16) {
       var cs = getPassCS(cur, win, ctx);
       if (!cs) break;
-      if (cs.backgroundImage && cs.backgroundImage.indexOf("url(") !== -1) return true;
+      if (cs.backgroundImage && cs.backgroundImage.indexOf("url(") !== -1) {
+        // A small fixed-size background (icon, bullet, sprite) is not a backdrop for the text.
+        var bsz = String(cs.backgroundSize || "").match(/^(\d+(?:\.\d+)?)px/);
+        if (!(bsz && parseFloat(bsz[1]) < 120)) return true;
+      }
       var c = parseColor(cs.backgroundColor);
       // Any real own surface (chips, badges, glass pills — even translucent) means the text sits on THAT, not on the
       // raster (live: yahoo store-name badges on product photos were inked onto their Core-darkened pill).
@@ -1415,7 +1477,9 @@
           if (!media) continue;
           var scs = getPassCS(s, win, ctx);
           if (!scs || (scs.position !== "absolute" && scs.position !== "fixed" && scs.position !== "relative") || scs.display === "none") continue;
-          var r = media.getBoundingClientRect();
+          // Visible part only: a previous section's tall background video is clipped by its own section and must not
+          // count for text below it (live: apple.com "Get the highlights." inked #0a0a0a on black).
+          var r = getVisibleClippedRect(media, win, { cs: new WeakMap(), rect: new WeakMap(), clipped: new WeakMap() });
           if (r && r.width >= 120 && r.height >= 60 && px >= r.left && px <= r.right && py >= r.top && py <= r.bottom) return true;
         }
       }
@@ -1428,6 +1492,36 @@
   // Author-dark text Core lightened over a raster (photo heroes: "Ergo Series" dark on a light photo -> white, 15.5 ->
   // 1.1:1). The raster is unchanged by Noir, so the author's own dark colour is the legible one. Batched author read.
   var rasterInkVerdict = new WeakMap(), pendingRasterText = [];
+  var offscreenRasterCands = new Set(), offscreenRasterTimer = null, offscreenRasterScrollHooked = false, inOffscreenRecheck = false;
+  var rasterRecheckedOnce = new WeakSet();
+  function scheduleOffscreenRasterCheck(delayMs) {
+    if (!offscreenRasterScrollHooked) {
+      offscreenRasterScrollHooked = true;
+      try { window.addEventListener("scroll", function () { if (offscreenRasterCands.size) scheduleOffscreenRasterCheck(); }, { passive: true }); } catch (_) {}
+    }
+    if (offscreenRasterTimer) return;
+    offscreenRasterTimer = setTimeout(function () {
+      offscreenRasterTimer = null;
+      if (!active) { offscreenRasterCands.clear(); return; }
+      var vh2 = window.innerHeight || 0, vw2 = window.innerWidth || 0;
+      // Iterate a SNAPSHOT: rasterBehind may re-add an element that is still off-screen horizontally (carousels), and
+      // Set.forEach visits items added during iteration — that looped forever (live: stripe.com/startups froze).
+      var snap = Array.from(offscreenRasterCands);
+      inOffscreenRecheck = true;
+      try {
+        for (var si = 0; si < snap.length; si++) {
+          var el = snap[si];
+          if (!el.isConnected || rasterInkVerdict.has(el)) { offscreenRasterCands.delete(el); continue; }
+          var r = el.getClientRects ? el.getClientRects()[0] : null;
+          if (!r) { offscreenRasterCands.delete(el); continue; }
+          var cx = r.left + Math.min(r.width / 2, 12), cy = r.top + r.height / 2;
+          if (cy < 0 || cy > vh2 || cx < 0 || cx > vw2) continue;   // still off-screen: keep waiting
+          offscreenRasterCands.delete(el);
+          if (rasterBehind(el, cx, cy, window, null)) queueRasterTextCheck(el);
+        }
+      } finally { inOffscreenRecheck = false; }
+    }, delayMs || 160);
+  }
   function queueRasterTextCheck(el) {
     if (rasterInkVerdict.has(el)) return;
     rasterInkVerdict.set(el, null);           // pending
@@ -1689,7 +1783,8 @@
   function hasTextOverImage(img) {
     try {
       var r = img.getBoundingClientRect();
-      if (r.width < 360 || r.height < 200) return false;
+      // Card-sized editorial tiles count too (live: squarespace 270px carousel cards — white titles were inked #111).
+      if (r.width < 200 || r.height < 120) return false;
       var a = img.parentElement;
       for (var k = 0; a && a.nodeType === 1 && k < 5; k++, a = a.parentElement) {
         var hs = a.querySelectorAll("h1, h2, h3, h4, h5, h6, p, a, span");
@@ -2445,6 +2540,8 @@
   function planGradientText(cs, attrs, props) {
     var hasWrite = false;
     var gCols = extractGradientColors(cs.backgroundImage);
+    // Image-filled text (url() clipped to the glyphs, no gradient): the image is the author's artwork — leave it.
+    if ((!gCols || !gCols.length) && cs.backgroundImage && cs.backgroundImage.indexOf("url(") !== -1) return false;
     var maxOkL = 0;
     if (gCols && gCols.length) {
       for (var gi = 0; gi < gCols.length; gi++) {
@@ -3834,6 +3931,7 @@
     trackedShadowRoots.forEach(function (sr) { cleanRoot(sr); });
     slotStyledRoots.forEach(function (sr) { cleanRoot(sr); });
     slotStyledRoots.clear();
+    offscreenRasterCands.clear();
     trackedShadowRoots.clear();
     trackedFrameDocs.forEach(function (fDoc) {
       cleanRoot(fDoc);

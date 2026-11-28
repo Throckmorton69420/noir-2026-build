@@ -160,12 +160,16 @@ def patch_core_js(src, label):
     e_arg, a_cnt, o_cnt, i_cnt, iter_fn, prop_v, val_v, out_v, pol_v, color_cls = m_decl.groups()
     new_decl = (
         f'_parseDeclaration({e_arg}){{var {a_cnt}=0,{o_cnt}=0,{i_cnt}=0;'
-        f'const _nc=(({e_arg}.getPropertyValue("-webkit-background-clip")||{e_arg}.getPropertyValue("background-clip")||"").trim().toLowerCase()==="text");'
+        f'const _nc=(({e_arg}.getPropertyValue("-webkit-background-clip")||{e_arg}.getPropertyValue("background-clip")||"").trim().toLowerCase()==="text")'
+        # Inline declarations rarely carry the clip (it lives in a class rule): ask the element (live: stripe.com/startups
+        # hero words are url()-image-filled text; the inline image was cleared and the glyphs vanished).
+        f'||!!(this.context&&this.context.origin==="inline"&&this.context.element&&(function(_el){{try{{var _c=getComputedStyle(_el);return((_c.webkitBackgroundClip||_c.backgroundClip||"")+"").toLowerCase()==="text"}}catch(_){{return false}}}})(this.context.element));'
         f'const _nm=(({e_arg}.getPropertyValue("-webkit-mask-image")||{e_arg}.getPropertyValue("mask-image")||"").trim().toLowerCase());'
         f'const _nbp=(_nc||(_nm&&_nm!=="none"))?"text":"bg";'
         f'const _nSvgM=(this.context&&this.context.origin==="inline"&&this.context.element&&typeof window!=="undefined"&&window.__noirIsProtectedSvg&&window.__noirIsProtectedSvg(this.context.element));'
         f'if({iter_fn}({e_arg},{prop_v}=>{{const {val_v}={e_arg}.getPropertyValue({prop_v}).trim();var {out_v};'
-        f'if({val_v}){{if({prop_v}.startsWith("--")){{if({prop_v}.startsWith("--noir-"))return;'
+        f'if({val_v}){{if(_nc&&{prop_v}.indexOf("background")===0&&{val_v}.indexOf("url(")!==-1)return;'
+        f'if({prop_v}.startsWith("--")){{if({prop_v}.startsWith("--noir-"))return;'
         f'const _pr={e_arg}.getPropertyPriority({prop_v});return void this._addVariableProperties({prop_v},{val_v},_pr)}}'
         f'if("color-scheme"==={prop_v}){out_v}="only dark";'
         f'else if({prop_v}.includes("color")&&"-webkit-print-color-adjust"!=={prop_v}||"fill"==={prop_v}||"stroke"==={prop_v}||"stop-color"==={prop_v}){{'
