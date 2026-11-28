@@ -30,8 +30,10 @@ unsigned iOS .ipa, never less legible than without Noir. Invariants: CLAUDE.md.
 - Verified: verify_all exit 0; test_webkit 74/74 + audit-round 11/11; legibility 0 regressions; re-capture of all 15
   flagged pages: Shoelace/shadcn/Persol-icons 0; Yahoo deals 34 -> 2 (onboarding popover mid-fade).
 - Residual: Persol lazy product rows — label ink waits for the product image to load+classify (harness never loads
-  those images; Safari does); Logitech "SHOP THE SOLUTION" behind a modal backdrop; Stripe cross-origin art; Yahoo
-  scroll p95 +30-40 ms.
+  those images; Safari does); Logitech "SHOP THE SOLUTION" behind a modal backdrop; Stripe cross-origin art.
+- Yahoo perf (open): baseline p95 itself 24-200 ms between loads (different ads/video per load). 6 paired runs: median
+  50 -> 117 ms; later baselines ~120. Engine JS during a 3 s scroll ~300 ms in <=5 ms slices; Core-only and
+  enhance-without-CSS runs inconclusive inside the noise. Needs Safari Web Inspector Timelines, not more harness runs.
 
 ## Sweep + performance round (2026-11-28, after 8d202e2)
 - Pixel-capture sweep of all 13 urls-nightmare.txt sites, every flag eyeballed (tools: .build/crops.py pattern).
