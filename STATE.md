@@ -113,8 +113,8 @@ unsigned iOS .ipa, never less legible than without Noir. Invariants: CLAUDE.md.
 ## Next
 - Capture sweep of urls-nightmare.txt (`tools/capture.py --list urls-nightmare.txt`), review side_*.png + summary.md.
 - One coordinated real-Safari check only if a capture can't settle it (cross-origin <img> classification). No simulator.
-- Uploaded (user-approved) 2026-11-28 to My Drive root, SHA-256 matched: `Noir-2026.2.4-Fixed-macOS-2026-11-28-8d202e2.zip`,
-  `Noir-2026.2.4-Fixed-iOS-2026-11-28-8d202e2.ipa`. Older Drive builds (~70 files) left untouched.
+- Uploaded (user-approved) 2026-11-28 to My Drive root, SHA-256 matched: `Noir-2026.2.4-Fixed-macOS-2026-11-28-c83275b.zip`,
+  `Noir-2026.2.4-Fixed-iOS-2026-11-28-c83275b.ipa` (current). Earlier: 8d202e2 pair. Older Drive builds (~70 files) left untouched.
 
 ## Dead ends (don't repeat)
 - Observing body style/class; prepaint release inside WNHost.enable(); per-axis 256 clamp; syncVariantSwatchCohort
