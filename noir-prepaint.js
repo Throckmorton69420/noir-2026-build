@@ -87,7 +87,7 @@
           if (!metas[i].hasAttribute("data-noir-orig-content")) {
             metas[i].setAttribute("data-noir-orig-content", metas[i].getAttribute("content") || "");
           }
-          metas[i].setAttribute("content", content);
+          if (metas[i].getAttribute("content") !== content) metas[i].setAttribute("content", content);
         }
       }
       if (!own && metas.length === 0) {
@@ -96,7 +96,9 @@
         own.setAttribute("content", content);
         own.setAttribute("data-noir-meta", name);
         head.appendChild(own);
-      } else if (own) {
+      } else if (own && own.getAttribute("content") !== content) {
+        // Write only on change: a color-scheme meta write invalidates the whole document's style, and this runs on
+        // every repair pass (measured: ~20 rewrites per 3 s scroll, 60-100 ms recalc each on large pages).
         own.setAttribute("content", content);
       }
     } catch (_) {}

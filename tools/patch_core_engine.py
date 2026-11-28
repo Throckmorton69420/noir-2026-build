@@ -28,6 +28,18 @@ import subprocess
 JSC = "/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Helpers/jsc"
 PATCH_MARKER = "/*__NOIR_OLED_CORE_V3__*/"
 
+# Patch 14 helper: which longhand a rewritten `background` shorthand value is equivalent to (null = keep shorthand).
+BG_LONGHAND_HELPER = (
+    "function __noirBgLonghand(v){if(!v)return null;v=String(v).trim();var it=[],d=0,st=0;"
+    "for(var i=0;i<v.length;i++){var c=v[i];if(c==='(')d++;else if(c===')')d--;else if(c===','&&d===0){it.push(v.slice(st,i).trim());st=i+1}}"
+    "it.push(v.slice(st).trim());"
+    "function wh(s){var m=/^([a-z-]+)\\(/i.exec(s);if(!m)return null;var q=0;for(var k=m[0].length-1;k<s.length;k++){if(s[k]==='(')q++;else if(s[k]===')'){q--;if(q===0)return k===s.length-1?m[1].toLowerCase():null}}return null}"
+    "var img=it.length>0;for(var j=0;j<it.length;j++){var f=wh(it[j]);if(!f||!/^(repeating-)?(linear|radial|conic)-gradient$|^url$|^(-webkit-)?image-set$/.test(f)){img=false;break}}"
+    "if(img)return 'background-image';"
+    "if(it.length===1){var g=wh(it[0]);if((g&&/^(rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix)$/.test(g))||/^#[0-9a-f]{3,8}$/i.test(it[0])||/^transparent$/i.test(it[0]))return 'background-color'}"
+    "return null}"
+)
+
 MULTI_COLOR_SVG_HELPER = (
     PATCH_MARKER
     + "if(typeof window!=='undefined'&&!window.__noirIsMultiColorSvg){"
@@ -451,8 +463,30 @@ def patch_core_js(src, label):
         1,
     )
 
+    # --- PATCH 14: WNStyleDeclaration.updatedPropertiesText: `background` shorthand -> longhand when image/colour-only ---
+    # Core re-emits a rewritten `background: <gradient>` in its own (later) sheet. As a shorthand it resets every
+    # background longhand, including a `background-clip: text` that a DIFFERENT author rule set on the same element
+    # (live: mui.com gradient headline words rendered as solid blue boxes, text invisible). The author's original rule
+    # still applies, so overriding only the image (or colour) longhand keeps every other author longhand intact.
+    m_upt = re.search(
+        r'get updatedPropertiesText\(\)\{var (\w+)="";return (\w+)\(Object\.entries\(this\.properties\),(\w+)=>\{'
+        r'const\[(\w+),(\w+)\]=\3;\5\.priority\?\1\+=`\$\{\4\}: \$\{\5\.updatedValue\} !\$\{\5\.priority\};`'
+        r':\1\+=`\$\{\4\}: \$\{\5\.updatedValue\};`\}\),\1\}',
+        patched,
+    )
+    if not m_upt:
+        raise RuntimeError(f"[{label}] Patch 14 failed: updatedPropertiesText pattern not found")
+    acc, each_fn, ent, key, val = m_upt.groups()
+    new_upt = (
+        f'get updatedPropertiesText(){{var {acc}="";return {each_fn}(Object.entries(this.properties),{ent}=>{{'
+        f'const[{key},{val}]={ent};const _pn="background"==={key}?(__noirBgLonghand({val}.updatedValue)||{key}):{key};'
+        f'{val}.priority?{acc}+=`${{_pn}}: ${{{val}.updatedValue}} !${{{val}.priority}};`'
+        f':{acc}+=`${{_pn}}: ${{{val}.updatedValue}};`}}),{acc}}}'
+    )
+    patched = patched[:m_upt.start()] + new_upt + patched[m_upt.end():]
+
     # Prepend the WeakMap-cached multi-color brand SVG helper
-    patched = MULTI_COLOR_SVG_HELPER + "\n" + patched
+    patched = MULTI_COLOR_SVG_HELPER + "\n" + BG_LONGHAND_HELPER + "\n" + patched
     return patched
 
 

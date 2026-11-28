@@ -32,6 +32,7 @@
     "data-noir-glass",
     "data-noir-header-opaque",
     "data-noir-swatch",
+    "data-noir-switch-thumb",
     "data-noir-callout",
     "data-noir-skeleton",
     "data-noir-mask-invert",
@@ -1014,6 +1015,8 @@
       ".shiki, .shiki span { color: var(--shiki-dark, inherit) !important; background-color: var(--shiki-dark-bg, transparent) !important; }\n" +
       "apple-pay-button, [style*=\"-apple-pay-button\"], .apple-pay-button { -apple-pay-button-style: white-outline !important; }\n" +
       "input[type=\"color\"], [data-noir-swatch=\"1\"] { box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.28) !important; filter: none !important; }\n" +
+      // Switch thumbs Core darkened onto an equally dark track: the on/off state must stay visible.
+      "[data-noir-switch-thumb=\"1\"] { background-image: none !important; background-color: #d9d9d9 !important; }\n" +
       "body[bgcolor], table[bgcolor], tr[bgcolor], td[bgcolor], th[bgcolor] { background-color: var(--noir-enh-surface-base); }\n" +
       "font[color] { color: " + vars.text + "; }\n" +
       "[data-noir-surface=\"base\"] { background-color: var(--noir-enh-surface-base) !important; }\n" +
@@ -2376,6 +2379,51 @@
   // the painted background. Black theme keeps its tuned achromatic ramp only when it provably meets target.
   var INK_RGB = { r: 10, g: 10, b: 10, a: 1 };
   var RAMP_RGB = { white: { r: 255, g: 255, b: 255, a: 1 }, hi: { r: 232, g: 232, b: 232, a: 1 }, mid: { r: 207, g: 207, b: 207, a: 1 }, lo: { r: 168, g: 168, b: 168, a: 1 } };
+  // Classifier (E) core: background-clip:text gradient headlines (L' = 0.68 + 0.27 * L in OKLCH; never shorthand
+  // background). Shared with the native-dark gate: Core still darkens such gradients there (live: mui.com 6.4 -> 2.5:1).
+  function planGradientText(cs, attrs, props) {
+    var hasWrite = false;
+    var gCols = extractGradientColors(cs.backgroundImage);
+    var maxOkL = 0;
+    if (gCols && gCols.length) {
+      for (var gi = 0; gi < gCols.length; gi++) {
+        var gl = rgbToOklch(gCols[gi].r, gCols[gi].g, gCols[gi].b).L;
+        if (gl > maxOkL) maxOkL = gl;
+      }
+    }
+    if (!gCols || maxOkL < 0.15) {
+      attrs["data-noir-grad-text"] = "fallback"; hasWrite = true;
+    } else if (maxOkL < 0.68) {
+      var liftedGrad = liftTextGradientOklch(cs.backgroundImage);
+      if (liftedGrad) {
+        props["--noir-enh-grad-text"] = liftedGrad;
+        attrs["data-noir-grad-text"] = "lifted"; hasWrite = true;
+      }
+    }
+    return hasWrite;
+  }
+
+  // A switch thumb (small rounded child of [role=switch]) whose fill — colour or gradient — Core darkened onto a dark
+  // track loses the on/off state (live: airbnb.com AI-search toggle, light gradient knob -> black on black).
+  function planSwitchThumb(sw, win, themeVars, writeQueue, passCtx) {
+    try {
+      if (themeVars.isLightTheme) return;
+      var trackBg = getEffectiveBackground(sw, win, themeVars.bgRgb, passCtx);
+      if (!trackBg || relativeLuminance(trackBg) >= 0.12) return;
+      var kids = sw.querySelectorAll("span, div, i");
+      for (var i = 0; i < kids.length && i < 8; i++) {
+        var k = kids[i], r = k.getBoundingClientRect();
+        if (r.width < 10 || r.height < 10 || r.width > 44 || r.height > 44 || r.width > r.height * 1.6) continue;
+        var kcs = getPassCS(k, win, passCtx);
+        if (!kcs || (parseFloat(kcs.borderTopLeftRadius) || 0) < r.height * 0.3) continue;
+        var fill = parseColor(kcs.backgroundColor), lum = (fill && fill.a >= 0.5) ? relativeLuminance(fill) : null;
+        var gc = extractGradientColors(kcs.backgroundImage);
+        if (gc && gc.length) { var sum = 0; for (var g = 0; g < gc.length; g++) sum += relativeLuminance(gc[g]); lum = sum / gc.length; }
+        if (lum !== null && lum < 0.12) { writeQueue.push({ el: k, attrs: { "data-noir-switch-thumb": "1" } }); return; }
+      }
+    } catch (_) {}
+  }
+
   function planTextContrast(el, tag, cs, win, themeVars, plannedSurfaceBg, attrs, removeAttrs, props, writeQueue, passCtx) {
     if (el.getAttribute("data-noir-on-light-mat") === "1" || (el.closest && el.closest('[data-noir-on-light-mat="1"]'))) return false;
     if (!(hasDirectText(el) || tag === "input" || tag === "textarea" || tag === "select" || tag === "button" || tag === "a")) return false;
@@ -2492,7 +2540,9 @@
       var ndTcs = getPassCS(el, win, passCtx);
       if (ndTcs && ndTcs.display !== "none") {
         var nda = {}, ndr = [], ndp = {};
-        if (planTextContrast(el, tag, ndTcs, win, themeVars, null, nda, ndr, ndp, writeQueue, passCtx)) writeQueue.push({ el: el, attrs: nda, removeAttrs: ndr, props: ndp });
+        if (((ndTcs.backgroundClip || ndTcs.webkitBackgroundClip || "").toLowerCase() === "text")) {
+          if (planGradientText(ndTcs, nda, ndp)) writeQueue.push({ el: el, attrs: nda, removeAttrs: ndr, props: ndp });
+        } else if (planTextContrast(el, tag, ndTcs, win, themeVars, null, nda, ndr, ndp, writeQueue, passCtx)) writeQueue.push({ el: el, attrs: nda, removeAttrs: ndr, props: ndp });
       }
       return true;
     }
@@ -2626,6 +2676,7 @@
     var props = {};
     var hasWrite = false;
 
+    if ((el.getAttribute("role") || "").toLowerCase() === "switch") planSwitchThumb(el, win, themeVars, writeQueue, passCtx);
     if (tag === "input" && el.type === "color") {
       attrs["data-noir-swatch"] = "1";
       writeQueue.push({ el: el, attrs: attrs });
@@ -2643,27 +2694,11 @@
       }
     }
 
-    // Classifier (E): background-clip: text gradient headlines (L' = 0.68 + 0.27 * L in OKLCH; never shorthand background)
+    // Classifier (E): background-clip: text gradient headlines
     var bgClip = (cs.backgroundClip || cs.webkitBackgroundClip || "").toLowerCase();
     if (bgClip === "text") {
       removeAttrs.push("data-noir-bg-grad");
-      var gCols = extractGradientColors(cs.backgroundImage);
-      var maxOkL = 0;
-      if (gCols && gCols.length) {
-        for (var gi = 0; gi < gCols.length; gi++) {
-          var gl = rgbToOklch(gCols[gi].r, gCols[gi].g, gCols[gi].b).L;
-          if (gl > maxOkL) maxOkL = gl;
-        }
-      }
-      if (!gCols || maxOkL < 0.15) {
-        attrs["data-noir-grad-text"] = "fallback"; hasWrite = true;
-      } else if (maxOkL < 0.68) {
-        var liftedGrad = liftTextGradientOklch(cs.backgroundImage);
-        if (liftedGrad) {
-          props["--noir-enh-grad-text"] = liftedGrad;
-          attrs["data-noir-grad-text"] = "lifted"; hasWrite = true;
-        }
-      }
+      if (planGradientText(cs, attrs, props)) hasWrite = true;
       if (hasWrite || removeAttrs.length) writeQueue.push({ el: el, attrs: attrs, removeAttrs: removeAttrs, props: props });
       return true;
     }
@@ -3382,7 +3417,9 @@
     for (var i = startIdx; i < list.length && scanned < MAX_ELEMENTS_PER_PASS; i++) {
       // One malformed/exotic element must never abort the whole pass (it would retry and die forever).
       try {
+        
         if (readElementPlan(list[i], win, themeVars, vw, vh, writeQueue, sliceCtx)) { scanned++; sliceCount++; }
+        
       } catch (planErr) {
         
       }
@@ -3435,7 +3472,9 @@
   }
 
   var INITIAL_SCAN_SELECTOR =
-    'img, svg, canvas, iframe, input, textarea, select, button, label, dialog, [popover], [role], ' +
+    // div:empty = decorative backdrop layers (absolute, text-free) whose light fill Core can miss, e.g. a gradient inside
+    // a var() fallback (live: airbnb.com header panel stayed white under Core-lightened labels).
+    'img, svg, canvas, iframe, input, textarea, select, button, label, dialog, [popover], [role], div:empty, ' +
     'header, nav, aside, footer, main, pre, table, h1, h2, h3, ' +
     '[style*="background"], [style*="color"], [style*="gradient"], [class*="modal" i], ' +
     '[class*="drawer" i], [class*="overlay" i], [class*="popover" i], [class*="menu" i], [class*="callout" i], ' +

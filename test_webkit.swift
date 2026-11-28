@@ -5,6 +5,8 @@
 //         buildDir defaults to ".", suiteDir defaults to "../Noir and Dark Reader"
 //         --pixel list.txt : rendered-pixel contrast with vs without Noir (URLs or fixture paths) → pixel_report.json
 //         --capture list.txt outDir : per page, viewport PNGs without/with Noir + regressions + console + internals
+//         --perf list.txt : scroll frame timing without/with Noir + enhance slices + idle self-mutations → perf_report.json
+//         NOIR_GATES_ONLY=auditRound : run only the audit-round gates (fast mutation checks)
 //         --audit list.txt : oled-audit-suite auditor without vs with Noir (new findings + light islands) → audit_report.json
 //
 // What it does (mirrors how Safari's Mac App Extension injects Noir):
@@ -255,10 +257,13 @@ final class Harness {
     let pixelCollectJS = #"""
     var out=[], vw=innerWidth, vh=innerHeight, n=0;
     var w=document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, null);
+    // Text that is not actually painted (transparent dropdowns, sr-only/visually-hidden clips, collapsed boxes) is
+    // excluded in BOTH runs: measuring it compared whatever happened to be behind it (live: persol closed menu).
+    function unrendered(el){for(var a=el,d=0;a&&a.nodeType===1&&d<14;a=a.parentElement,d++){var c=getComputedStyle(a);if(parseFloat(c.opacity)<0.05)return true;if((c.clip&&c.clip!=='auto')||(c.clipPath&&/inset\(50%/.test(c.clipPath)))return true;if(c.overflow!=='visible'){var q=a.getBoundingClientRect();if(q.width<=2||q.height<=2)return true;}}return false;}
     function key(el){var p=[];for(var e=el;e&&e.nodeType===1;e=e.parentElement){var i=1,s=e.previousElementSibling;while(s){if(s.localName===e.localName)i++;s=s.previousElementSibling;}p.push(e.localName+'['+i+']');}return p.reverse().join('/');}
     while(w.nextNode() && n<700){var t=w.currentNode, s=t.nodeValue.trim(); if(s.length<2) continue;
      var el=t.parentElement; if(!el) continue; var cs=getComputedStyle(el);
-     if(cs.visibility!=='visible') continue;
+     if(cs.visibility!=='visible' || unrendered(el)) continue;
      var r=document.createRange(); r.selectNodeContents(t); var rs=r.getClientRects(); if(!rs.length) continue; var b=rs[0];
      if(b.width<6||b.height<6||b.top<2||b.bottom>vh-2||b.left<0||b.right>vw) continue;
      var cx=b.left+Math.min(b.width/2,10), cy=b.top+b.height/2, hit=document.elementFromPoint(cx,cy);
@@ -458,6 +463,61 @@ final class Harness {
         r["hydration"] = hyd
         if noir { r["lightIslands"] = try await lightIslands() }
         return r
+    }
+
+    // MARK: - Performance (report-only): Noir's cost on heavy live pages
+
+    /// 3 s programmatic scroll (0 -> min(page, 6000px)) timed by rAF deltas, plus navigation timings.
+    let scrollPerfJS = #"""
+    var d = [], last = 0, H = Math.max(0, Math.min(Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0) - innerHeight, 6000)), t0 = performance.now(), dur = 3000;
+    await new Promise(function(res){ function f(t){ if (last) d.push(t - last); last = t; var p = (t - t0) / dur; scrollTo(0, H * Math.min(1, p)); if (p < 1) requestAnimationFrame(f); else res(); } requestAnimationFrame(f); });
+    d.sort(function(a, b){ return a - b; }); var n = d.length, nav = performance.getEntriesByType("navigation")[0] || {};
+    function q(x){ return n ? +d[Math.min(n - 1, Math.floor(n * x))].toFixed(1) : null; }
+    return JSON.stringify({ frames: n, p50: q(0.5), p95: q(0.95), max: n ? +d[n - 1].toFixed(1) : null, over50: d.filter(function(x){ return x > 50; }).length,
+      dcl: Math.round(nav.domContentLoadedEventEnd || 0), load: Math.round(nav.loadEventEnd || 0) });
+    """#
+
+    /// Idle self-trigger check (#37): data-noir-* attribute / Noir style mutations during 3 s of idle after settle.
+    let idleNoirMutationsJS = #"""
+    var n = 0, other = 0;
+    var mo = new MutationObserver(function(ms){ for (var i = 0; i < ms.length; i++) { var m = ms[i];
+      if (m.type === "attributes" && m.attributeName && m.attributeName.indexOf("data-noir") === 0) n++;
+      else if (m.type === "childList" && m.target && m.target.nodeType === 1 && m.target.localName === "style" && /noir/.test(m.target.className + " " + (m.target.getAttribute("data-noir-enhance") || ""))) n++;
+      else other++; } });
+    mo.observe(document.documentElement, { attributes: true, childList: true, subtree: true, characterData: true });
+    await new Promise(function(r){ setTimeout(r, 3000); }); mo.disconnect();
+    return JSON.stringify({ noirMutations: n, pageMutations: other });
+    """#
+
+    /// --perf list.txt (run with NOIR_STANDALONE=.build/standalone.dev.js for engine slice stats): per page, scroll frame
+    /// timing without vs with Noir, enhance rAF slice max/total, and Noir's own idle mutations → .build/perf_report.json.
+    func runPerf(listFile: String) async throws -> [String: Any] {
+        let entries = try read(listFile).split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty && !$0.hasPrefix("#") }
+        var out: [String: Any] = [:]
+        for e in entries {
+            try await loadEntry(e, noir: false, config: [:])
+            let base = try await call(scrollPerfJS, world: .page)
+            try await loadEntry(e, noir: true, config: comboConfig(Combo(theme: "black", mode: "smart", antiSmear: false, hdr: true)))
+            let f0 = (try? await call("return JSON.stringify(window.__noirDumpForensics ? window.__noirDumpForensics(false).perf : {});", world: noirWorld)) ?? [:]
+            let got = try await call(scrollPerfJS, world: .page)
+            _ = try? await webView?.evaluateJavaScript("window.scrollTo(0,0); 0")
+            await sleep(1500)
+            let f1 = (try? await call("return JSON.stringify(window.__noirDumpForensics ? window.__noirDumpForensics(false).perf : {});", world: noirWorld)) ?? [:]
+            let idle = try await call(idleNoirMutationsJS, world: .page)
+            let f2 = (try? await call("return JSON.stringify(window.__noirDumpForensics ? window.__noirDumpForensics(false).perf : {});", world: noirWorld)) ?? [:]
+            let passesIdle = ((f2["passLog"] as? [Any])?.count ?? 0) - ((f1["passLog"] as? [Any])?.count ?? 0)
+            func dbl(_ d: [String: Any], _ k: String) -> Double { (d[k] as? Double) ?? Double(d[k] as? Int ?? 0) }
+            let maxSlice = dbl(f2, "maxSliceMs"), total = dbl(f2, "totalSliceMs"), slices = dbl(f2, "slices")
+            var flags: [String] = []
+            if dbl(got, "p95") > dbl(base, "p95") + 8 { flags.append("scroll p95 +\(Int(dbl(got, "p95") - dbl(base, "p95")))ms") }
+            if dbl(got, "over50") > dbl(base, "over50") + 2 { flags.append("long frames \(Int(dbl(base, "over50")))→\(Int(dbl(got, "over50")))") }
+            if maxSlice > 3.2 { flags.append("enhance slice \(String(format: "%.1f", maxSlice))ms > 3.2ms budget") }
+            if (idle["noirMutations"] as? Int ?? 0) > 0 { flags.append("Noir mutated DOM \(idle["noirMutations"]!)× while idle") }
+            print("== perf \(e): scroll p95 \(base["p95"] ?? "?")→\(got["p95"] ?? "?")ms, >50ms frames \(base["over50"] ?? "?")→\(got["over50"] ?? "?"), load \(base["load"] ?? "?")→\(got["load"] ?? "?")ms; enhance \(Int(slices)) slices, max \(String(format: "%.2f", maxSlice))ms, total \(Int(total))ms; idle: \(idle["noirMutations"] ?? "?") Noir mutations, \(passesIdle) passes\(flags.isEmpty ? "" : "  ⚠ " + flags.joined(separator: "; "))")
+            out[e] = ["without": base, "with": got, "enhanceBeforeScroll": f0["totalSliceMs"] ?? 0, "maxSliceMs": maxSlice, "totalSliceMs": total, "slices": slices,
+                      "idle": idle, "idlePasses": passesIdle, "flags": flags]
+        }
+        return out
     }
 
     /// --audit list.txt: per entry, the OLED auditor WITHOUT and WITH Noir. Reported = findings with Noir whose
@@ -917,6 +977,18 @@ final class Harness {
         let fb = try await call(#"function a(id){ var e = document.getElementById(id); return e ? e.getAttribute("data-noir-rel-surface") : "missing"; } return JSON.stringify({ pill: a("fill-pill"), arrow: a("icon-arrow") });"#, world: .page)
         gate("surface/filled-pill-with-transparent-border-elevated", (fb["pill"] as? String) == "1", fb)
         gate("surface/filled-icon-button-elevated", (fb["arrow"] as? String) == "1", fb)
+        let sw = try await call(#"var t = document.getElementById("sw-thumb"); var c = getComputedStyle(t); return JSON.stringify({ thumb: t.getAttribute("data-noir-switch-thumb"), bg: c.backgroundColor, img: c.backgroundImage });"#, world: .page)
+        // Repairs must not rewrite unchanged <meta>: a color-scheme meta write invalidates the WHOLE document's style
+        // (live: ~20 rewrites per 3 s scroll, 60-100 ms each -> scroll p95 20 -> 100+ ms on stripe/ikea/wikipedia).
+        let mw = try await call(#"""
+        var n = 0, mo = new MutationObserver(function(ms){ ms.forEach(function(m){ if (m.target.localName === "meta") n++; }); });
+        mo.observe(document.head, { attributes: true, subtree: true, childList: true });
+        var st = document.createElement("style"); document.head.appendChild(st);
+        for (var i = 0; i < 6; i++) { st.sheet.insertRule(".perf-probe-" + i + " { color: #222; }", 0); await new Promise(function(r){ setTimeout(r, 250); }); }
+        mo.disconnect(); st.remove(); return JSON.stringify({ metaMutations: n });
+        """#, world: .page)
+        gate("perf/repairs-never-rewrite-unchanged-meta", (mw["metaMutations"] as? Int) == 0, mw)
+        gate("control/switch-thumb-visible-on-dark-track", (sw["thumb"] as? String) == "1" && (sw["bg"] as? String) == "rgb(217, 217, 217)", sw)
         gate("surface/in-flow-shadow-cards-elevated", (kp["cards"] as? Int ?? 0) >= 3 && (kp["elevated"] as? Int) == (kp["cards"] as? Int) && kp["wrapper"] is NSNull, kp)
         out["kpi"] = kp
         return out
@@ -1062,7 +1134,8 @@ final class Harness {
             let repeats = Int(ProcessInfo.processInfo.environment["NOIR_PROBE_REPEAT"] ?? "1") ?? 1
             for _ in 0..<max(1, repeats) {
                 let tall = ProcessInfo.processInfo.environment["NOIR_PROBE_TALL"] != nil
-                _ = try newWebView(noir: true, config: config(theme: theme), width: 1280, height: tall ? 3200 : 900)
+                // NOIR_PROBE_OFF=1: same page without Noir (baseline for the same probe).
+                _ = try newWebView(noir: ProcessInfo.processInfo.environment["NOIR_PROBE_OFF"] == nil, config: config(theme: theme), width: 1280, height: tall ? 3200 : 900)
                 if let pu = ProcessInfo.processInfo.environment["NOIR_PROBE_URL"], let u = URL(string: pu), let wv = webView, let n = nav {
                     wv.load(URLRequest(url: u, timeoutInterval: 25)); _ = try? await n.wait(); await sleep(UInt64(ProcessInfo.processInfo.environment["NOIR_PROBE_SETTLE_MS"] ?? "3000") ?? 3000)
                 } else {
@@ -1179,6 +1252,8 @@ var captureList: String? = nil, captureOut: String? = nil
 if let i = args.firstIndex(of: "--capture"), i + 2 < args.count { captureList = args[i + 1]; captureOut = args[i + 2]; args.removeSubrange(i...(i + 2)) }
 var pixelList: String? = nil
 if let i = args.firstIndex(of: "--pixel"), i + 1 < args.count { pixelList = args[i + 1]; args.removeSubrange(i...(i + 1)) }
+var perfList: String? = nil
+if let i = args.firstIndex(of: "--perf"), i + 1 < args.count { perfList = args[i + 1]; args.removeSubrange(i...(i + 1)) }
 var auditList: String? = nil
 if let i = args.firstIndex(of: "--audit"), i + 1 < args.count { auditList = args[i + 1]; args.removeSubrange(i...(i + 1)) }
 var liveList: String? = nil
@@ -1197,7 +1272,7 @@ let suiteDir = args.count > 2 ? args[2] : ((buildDir as NSString).deletingLastPa
 
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
-let globalTimeout: Double = (legibilityMode == "full" || liveList != nil || auditList != nil || pixelList != nil || captureList != nil) ? 3600 : 900
+let globalTimeout: Double = (legibilityMode == "full" || liveList != nil || auditList != nil || perfList != nil || pixelList != nil || captureList != nil) ? 3600 : 900
 DispatchQueue.main.asyncAfter(deadline: .now() + globalTimeout) {
     print("HARNESS ERROR: global timeout (\(Int(globalTimeout)) s)")
     exit(2)
@@ -1219,6 +1294,15 @@ Task { @MainActor in
     }
     else if let pl = pixelList {
         do { h.report["pixel"] = try await h.runPixel(listFile: pl); h.writeReport(name: "pixel_report.json"); code = 0 }
+        catch { print("HARNESS ERROR: \(error)"); code = 2 }
+    }
+    else if let pl = perfList {
+        do { h.report["perf"] = try await h.runPerf(listFile: pl); h.writeReport(name: "perf_report.json"); code = 0 }
+        catch { print("HARNESS ERROR: \(error)"); code = 2 }
+    }
+    else if ProcessInfo.processInfo.environment["NOIR_GATES_ONLY"] == "auditRound" {
+        do { _ = try await h.runAuditRoundGates(); let failed = h.checks.filter { ($0["status"] as? String) != "PASS" }.count
+             print("AUDIT-ROUND GATES: \(h.checks.count - failed)/\(h.checks.count) passed"); code = failed == 0 ? 0 : 1 }
         catch { print("HARNESS ERROR: \(error)"); code = 2 }
     }
     else if let al = auditList {

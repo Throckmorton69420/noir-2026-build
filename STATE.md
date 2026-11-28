@@ -12,6 +12,24 @@ unsigned iOS .ipa, never less legible than without Noir. Invariants: CLAUDE.md.
 - Real Safari (stripe.com, Mac Extension): bento card titles, hero headline + "Pricing" nav now legible
   (screenshots); heading over light art inked #111; WebGL card/globe adapted; hero wave dimmed under text.
 
+## Sweep + performance round (2026-11-28, after 8d202e2)
+- Pixel-capture sweep of all 13 urls-nightmare.txt sites, every flag eyeballed (tools: .build/crops.py pattern).
+  Real bugs fixed (generic): Core patch 14 — rewritten `background` shorthand emitted as background-image/-color
+  longhand (it reset a background-clip:text set by ANOTHER author rule: MUI gradient words were solid boxes);
+  gradient-text lift + floor now also run on native-dark pages (MUI 2.5 -> legible); div:empty backdrop layers
+  scanned (Airbnb header panel stayed white: gradient inside a var() fallback Core can't parse); switch thumbs
+  darkened onto a dark track get a light fill; editorial tiles judge the PAINTED text's author colour (Persol CTA).
+- PERFORMANCE root cause (pre-existing since early rounds): prepaint ensureMetaTag rewrote Noir's own color-scheme /
+  theme-color <meta> on every repair -> full-document style invalidation each time. Scroll p95 with Noir:
+  stripe 100->23, ikea 102->18, wikipedia 95->23, dailymail 147->18, airbnb ->19 ms (= without Noir).
+  `./.build/test_webkit --perf urls-perf.txt "$PWD"` (NOIR_STANDALONE=.build/standalone.dev.js for slice stats).
+- Open: yahoo.com scroll p95 ~+30-40 ms vs without (page mutates every frame; 3 scheduling fixes tried, no
+  measurable gain, reverted). Daily Mail: Core re-applies one inline style per page carousel tick (cheap).
+- Pixel tool now skips unpainted text (opacity 0, sr-only clips, collapsed overflow) in both runs.
+- Gates: 65/65 (new: switch thumb, meta-rewrite perf gate); every new gate mutation-checked
+  (NOIR_GATES_ONLY=auditRound + .build/make_mutants.py). verify_all exit 0; legibility 0 regressions.
+- Harness-unverifiable -> real Safari: stripe "Embed payments" card + checkout illustration (cross-origin art).
+
 ## OLED-audit-suite round (2026-11-28) — Gemini's 42-assertion suite, run in OUR real WebKit
 - `./.build/test_webkit --audit urls-nightmare.txt "$PWD"` → .build/audit_report.json. Runs oled-audit-suite/injected-auditor.js
   without vs WITH Noir; reports only findings new with Noir + light islands (32px cells Y>0.35, media excluded);
