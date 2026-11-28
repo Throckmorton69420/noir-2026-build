@@ -67,14 +67,15 @@ document.dispatchEvent = function (ev) { events.push(ev); (docListeners[ev.type]
 // Minimal WebGL mock: the drawing buffer is one solid colour (`fill`, premultiplied RGBA bytes).
 var glReads = 0, glErrors = 0;
 function GLCtx(canvas) { this.canvas = canvas; this.drawingBufferWidth = 400; this.drawingBufferHeight = 300; this.fbo = null; this.packBuf = null; this.fill = [0, 0, 0, 0]; }
-GLCtx.prototype.FRAMEBUFFER_BINDING = 0x8CA6;
+GLCtx.prototype.FRAMEBUFFER_BINDING = 0x8CA6; GLCtx.prototype.FRAMEBUFFER = 0x8D40; var glBinds = [];
+GLCtx.prototype.bindFramebuffer = function (t, fb) { glBinds.push([t, fb]); this.fbo = fb; };
 GLCtx.prototype.RGBA = 0x1908; GLCtx.prototype.UNSIGNED_BYTE = 0x1401;
 GLCtx.prototype.getParameter = function (p) { return p === 0x8CA6 ? this.fbo : (p === 0x88ED ? this.packBuf : null); };
 GLCtx.prototype.isContextLost = function () { return false; };
 GLCtx.prototype.clearColor = function () {};
 GLCtx.prototype.drawArrays = function () {};
 GLCtx.prototype.drawElements = function () {};
-GLCtx.prototype.readPixels = function (x, y, w, h, f, t, out) { if (this.packBuf) { glErrors++; return; } glReads++; for (var i = 0; i < 4; i++) out[i] = this.fill[i]; };
+GLCtx.prototype.readPixels = function (x, y, w, h, f, t, out) { if (this.packBuf) { glErrors++; return; } glReads++; var src = this.fbo ? (this.fboFill || [0, 0, 0, 0]) : this.fill; for (var i = 0; i < 4; i++) out[i] = src[i]; };
 globalThis.WebGLRenderingContext = GLCtx;
 globalThis.WebGL2RenderingContext = function (canvas) { GLCtx.call(this, canvas); };
 WebGL2RenderingContext.prototype = Object.create(GLCtx.prototype);
@@ -178,15 +179,18 @@ print("PASS B3: adoptedStyleSheets non-Noir identity diff verified");
   glB.drawArrays(4, 0, 6); flushMicrotasks(); nowMs += 300; glB.drawArrays(4, 0, 6); flushMicrotasks();
   assert(cvB.getAttribute("data-noir-canvas-adapt") === null, "sampled dark pixels must outrank a light clear colour");
 
-  var cvC = mkEl("canvas"), glC = new GLCtx(cvC); glC.fill = [255, 255, 255, 255]; glC.fbo = {};
-  var r0 = glReads; glC.drawArrays(4, 0, 6); flushMicrotasks(); nowMs += 300; glC.drawArrays(4, 0, 6); flushMicrotasks();
-  assert(glReads === r0, "must never read while an offscreen framebuffer is bound");
+  // stripe.com hero wave: every frame ends with an offscreen FBO bound (dark scratch content); the canvas itself is
+  // white. Sampling must read the DEFAULT framebuffer and restore the page's binding exactly.
+  var cvC = mkEl("canvas"), glC = new GLCtx(cvC), pageFbo = { id: "scratch" }; glC.fill = [255, 255, 255, 255]; glC.fboFill = [5, 5, 5, 255]; glC.fbo = pageFbo;
+  glBinds.length = 0; glC.drawArrays(4, 0, 6); flushMicrotasks(); nowMs += 300; glC.drawArrays(4, 0, 6); flushMicrotasks();
+  assert(cvC.getAttribute("data-noir-canvas-adapt") === "1", "white canvas must be classified even while the page leaves an offscreen FBO bound");
+  assert(glC.fbo === pageFbo && glBinds.length === 2 && glBinds[0][1] === null && glBinds[1][1] === pageFbo, "the page's framebuffer binding must be restored exactly (" + JSON.stringify(glBinds) + ")");
 
   var cvD = mkEl("canvas"), glD = new WebGL2RenderingContext(cvD); glD.fill = [255, 255, 255, 255]; glD.packBuf = {};
   glD.drawArrays(4, 0, 6); flushMicrotasks(); nowMs += 300; glD.drawArrays(4, 0, 6); flushMicrotasks();
   assert(glErrors === 0, "readPixels with a PIXEL_PACK_BUFFER bound would leave a GL error for the page");
 })();
-print("PASS B4: WebGL light canvases detected from drawn pixels (rate-limited, FBO/pack-buffer safe, pixels outrank clear colour)");
+print("PASS B4: WebGL light canvases detected from drawn pixels (rate-limited, reads the canvas under a bound FBO, pack-buffer safe, pixels outrank clear colour)");
 
 // ---------------------------------------------------------------- C. Core Noir QR / protected-SVG guard
 var shared = read(BUILD + "/shared.js");

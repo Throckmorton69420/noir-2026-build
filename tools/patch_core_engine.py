@@ -40,6 +40,12 @@ BG_LONGHAND_HELPER = (
     "return null}"
 )
 
+# Patch 16: a "below"-anchored managed style whose anchor is an HTML <style>/<link> inside <body> (light DOM).
+OUT_OF_BODY_HELPER = (
+    "function __noirOutOfBodyAnchor(m){try{var a=m.anchor&&m.anchor.element,e=m.managedElement;"
+    "return !!(a&&e&&document.body&&a.ownerDocument===document&&!(a instanceof SVGElement)&&!(e instanceof SVGElement)&&document.body.contains(a))}catch(_){return false}}"
+)
+
 MULTI_COLOR_SVG_HELPER = (
     PATCH_MARKER
     + "if(typeof window!=='undefined'&&!window.__noirIsMultiColorSvg){"
@@ -492,8 +498,39 @@ def patch_core_js(src, label):
     )
     patched = patched[:m_upt.start()] + new_upt + patched[m_upt.end():]
 
+    # --- PATCH 15: Shopify `.gradient` special case: darkened variable, not `transparent` ---
+    # WebKit serializes `.gradient { background: var(--gradient-background) }` as EMPTY longhands, so Core has a
+    # hard-coded case that emitted `background: transparent`. Every element with .gradient went see-through — fine on
+    # body sections, but sticky headers then showed the page scrolling underneath (live: persol.com header nav over
+    # product cards). Core already defines the darkened variable (--noir-bg-gradient-background per colour scheme);
+    # use it, with `transparent` only as the fallback when that variable does not exist.
+    grad_old = 'originalValue:"var(--gradient-background)",updatedValue:"transparent",priority:""}'
+    if patched.count(grad_old) != 1:
+        raise RuntimeError(f"[{label}] Patch 15 failed: Core .gradient special case not found exactly once")
+    patched = patched.replace(
+        grad_old,
+        'originalValue:"var(--gradient-background)",updatedValue:"var(--noir-bg-gradient-background, transparent)",priority:""}', 1)
+
+    # --- PATCH 16: managed styles for in-<body> author styles go after <body>, not inside the page's React tree ---
+    # Core injected its rewritten copy of every author <style>/<link> as the anchor's next SIBLING. CSS-in-JS SSR puts
+    # <style> tags inside the component tree (emotion, styled-jsx), so the extra node made React hydration fail
+    # (#418/#423/#425) and re-render the whole app client-side: slow, piecemeal first paint with late colour flips
+    # (live: nike.com, theverge.com — errors only with Noir). The copy now lives at the end of <html>: still later in
+    # cascade order than every author sheet, outside any hydration root. SVG <style> anchors keep the sibling placement.
+    inj_old = ('_injectManagedElement(){switch(this.anchor.position){case"below":'
+               'this.anchor.element.parentNode.insertBefore(this.managedElement,this.anchor.element.nextSibling);break;')
+    inj_new = ('_injectManagedElement(){switch(this.anchor.position){case"below":'
+               'if(__noirOutOfBodyAnchor(this)){this.managedElement.parentNode!==document.documentElement&&document.documentElement.appendChild(this.managedElement);break}'
+               'this.anchor.element.parentNode.insertBefore(this.managedElement,this.anchor.element.nextSibling);break;')
+    mov_old = 'case"below":this.managedElement.previousSibling!=this.anchor.element&&this._injectManagedElement();break;'
+    mov_new = ('case"below":(__noirOutOfBodyAnchor(this)?this.managedElement.parentNode!==document.documentElement'
+               ':this.managedElement.previousSibling!=this.anchor.element)&&this._injectManagedElement();break;')
+    if patched.count(inj_old) != 1 or patched.count(mov_old) != 1:
+        raise RuntimeError(f"[{label}] Patch 16 failed: WNBaseStyleManager below-anchor injection not found exactly once")
+    patched = patched.replace(inj_old, inj_new, 1).replace(mov_old, mov_new, 1)
+
     # Prepend the WeakMap-cached multi-color brand SVG helper
-    patched = MULTI_COLOR_SVG_HELPER + "\n" + BG_LONGHAND_HELPER + "\n" + patched
+    patched = MULTI_COLOR_SVG_HELPER + "\n" + BG_LONGHAND_HELPER + "\n" + OUT_OF_BODY_HELPER + "\n" + patched
     return patched
 
 

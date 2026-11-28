@@ -1,4 +1,4 @@
-# STATE — Noir 2026.2.4 patched build   (updated 2026-11-28, OLED-audit-suite round)
+# STATE — Noir 2026.2.4 patched build   (updated 2026-11-28, Safari-report round 2)
 
 ## Goal
 Zero-lag, zero-pop-in OLED dark mode across macOS Extension.appex, Mac Extension.appex and the
@@ -12,29 +12,48 @@ unsigned iOS .ipa, never less legible than without Noir. Invariants: CLAUDE.md.
 - Real Safari (stripe.com, Mac Extension): bento card titles, hero headline + "Pricing" nav now legible
   (screenshots); heading over light art inked #111; WebGL card/globe adapted; hero wave dimmed under text.
 
-## User Safari-report round (2026-11-28, 7e00102) — IN PROGRESS
-Repro: `.build/reported.txt` (9 URLs) via `NOIR_CAPTURE_OUT=.build/reported python3 tools/capture.py --list …`;
-contact sheets `tools/triage.py`. Probe templates: .build/probe_txt.tpl.js (colour chain + author colour),
-.build/probe_under.tpl.js (hit-test stack + covering media), .build/p_stall.js (scroll-step hang detector).
-FIXED (committed 7e00102, 76/76 gates): stripe/startups image-filled hero words (Core patch 2 inline clip); AirPods
-"Get the highlights" (clipped sibling video no longer counts as raster); AirPods battery cards + squarespace hero/cards
-(hit-test raster detection, editorial cards >=200x120); persol pages 0; badge-on-own-pill guard; slice 0.83 ms.
-A re-check loop that froze stripe/startups was caught by the stall probe before shipping (snapshot iteration).
-OPEN (user screenshots; next session):
- 1. stripe.com/startups hero: WebGL gradient canvas stays WHITE -> nav/paragraph lightened onto it (1.28:1). Either
-    dim the canvas (bridge lum grid / canvas-dim) or ink nav via raster rule (hit-test sees canvas when in view).
- 2. Apple ribbon covered by a black band in captures (transient at load; probe at +1.5 s shows ribbon fine). Apple
-    play-pause button wrongly tagged data-noir-swatch (SWATCH_SELECTOR too broad).
- 3. Stripe enterprise URBN / Le Monde logo badges: light-grey container + white knocked-out glyphs (locate the <img>
-    in EnterpriseHubTicker rows; probe scroll missed it).
- 4. Dark wordmarks over dark: supabase (stripe customer cards), old.reddit wordmark + "MY SUBREDDITS" (old.reddit is a
-    bot wall in the harness — use user screenshots), Lovable/Instacart fine.
- 5. Persol sticky header: transparent header over bright product cards on scroll (nav text collides).
- 6. The Verge: giant white display SVG wordmark overlapping nav — check without Noir first (may be site design).
- 7. Vision Pro scroll-scrubbed section: dark headline over darkened blur + white bar at top.
- 8. Product tile glare (Nike/Persol studio-gray mats at full luminance) — design option (dim mats ~0.85?).
- 9. Nike sidebar / old.reddit stacked bars: #000-on-#000 boundary collapse.
-10. "Pages load slowly, piece by piece, bg colour flips late" — measure Core-vs-enhance first paint timeline.
+## User Safari-report round (2026-11-28) — 10 open items CLOSED (round 2, after d50c955)
+Repro: `.build/reported.txt` (9 URLs), `NOIR_CAPTURE_OUT=.build/r2cap python3 tools/capture.py --list …`; probes in .build/r2/
+(p_*.js; `.build/r2/mkdev.py` builds dev bundles, `.build/r2/mut2.py` = round-2 mutants). Gates: fixtures/gates/report-round2.html
++ fixtures/probe-report-round2.js in `runAuditRoundGates` (11 new, each mutation-checked; JSC B4 updated).
+ 1. stripe/startups hero white -> FIXED. Root cause: the wave leaves an offscreen FBO bound after every frame, so the bridge
+    skipped every sample. Bridge now binds null for the read and restores the page's binding (READ_FRAMEBUFFER on WebGL2).
+    Follow-ons: image-filled words (bg-clip:text + url art, "Start. Scale. Grow.") are inverted (hue kept) when the author
+    backdrop was light and the painted backdrop is now dark (adapted canvas / darkened section); the raster-ink rule no longer
+    treats an adapted/dimmed canvas as an author raster, and re-validates inked text when a canvas verdict lands (stripe/
+    enterprise card titles were inked #0a0a0a on the adapted wave — a 7e00102 regression exposed by this fix).
+ 2. Apple ribbon black band -> FIXED: sticky #ac-localnav (content translated out of its clipped box) got header-opaque.
+    Headers are made opaque only while they show text/media inside their own box. Play/pause "swatch" -> FIXED:
+    aria-label counts only as a short colour NAME with no icon inside (isSwatchLike).
+ 3. Stripe URBN/Le Monde badges: knock-out logos (evenodd plate path, fill var(--userLogoColor) slate 2.7:1 on black) are now
+    lifted by the item-4 fix (svg-icon invert). The exact "light plate + white glyphs" look was not reproducible in the
+    harness (marquee transform); verify in Safari.
+ 4. Dark wordmarks -> FIXED for SVG: "invisible dark paint" now includes low-chroma marks < 3:1 on black (WCAG 1.4.11),
+    and the class-name "payment" exclusion is replaced by a structural light-backdrop check (Alipay/Link/Klarna/Amazon on
+    stripe/enterprise cards, Supabase on stripe/startups). Raster wordmarks (stripe.com case-study PNGs) unchanged by design.
+    old.reddit: bot wall in harness — not verifiable; needs the user's Safari.
+ 5. Persol sticky header transparent -> FIXED (Core patch 15): Core hard-coded Shopify's `.gradient {background:
+    var(--gradient-background)}` (WebKit serializes it as EMPTY longhands) to `background: transparent`; now
+    `var(--noir-bg-gradient-background, transparent)`. Header is black over cards on scroll-up.
+ 6. The Verge giant wordmark -> SITE DESIGN (identical without Noir, r2cap side_0).
+ 7. Vision Pro scrub section -> BY DESIGN, documented: the "white bar" is the hero's opaque studio JPEG (light bg baked in)
+    above the frosted overlay; Noir never alters photos (native Dim Images does). The faded "Vision Pro" headline is the
+    author's mid-transition state (same fade without Noir). Possible follow-up: optional edge-blend for light studio photos.
+ 8. Product-tile glare -> studio-gray mat #d8dce2 -> #c4c8ce (~18% less luminance; products still ~10:1). Opaque product
+    photos (Nike) are author content: Dim Images.
+ 9. Nike #000-on-#000 -> FIXED: overlay scroll thumbs (thin near-black ::before/element on a Noir-dark surface) get
+    rgb(140,140,140) (data-noir-pseudo-*="mark", data-noir-mark); transparent role=menu menubar no longer gets Noir's
+    edge/elevation (boxes beside the nav); solid-white switch knob no longer loses to surface=card (specificity).
+10. "Slow, piece by piece, late colour flips" -> ROOT CAUSE FIXED (Core patch 16): Core inserted its rewritten copy of every
+    in-<body> author <style> as the next SIBLING — inside React trees (emotion/styled-jsx SSR). Hydration failed
+    (#418/#423/#425, with Noir only) and React re-rendered the whole app client-side. Copies now go to the end of <html>.
+    nike.com 3 -> 0 and theverge.com 4 -> 0 React errors; bisect: prepaint-only 0, prepaint+Core 3/4.
+Verified (final build): `patch_noir_all.py && verify_all.py` exit 0 (Core contracts incl. patches 15/16, JSC B4, SHA parity,
+codesign); `./.build/test_webkit "$PWD"` 87/87 gates, quick legibility matrix 12 fixtures x 6 combos -> 0 regressions; audit-round
+22/22; 12 mutants (`.build/r2/mut2.py`) each fail their gate. Re-capture `.build/r2cap_final` (9 pages): 2 pixel flags total
+(were 29), both pre-existing: AirPods "AirPods Max 2" over hero video + Core-darkened scrim; stripe/startups ".env" chip.
+React errors with Noir 0 on all 9. Stall probe (.build/p_stall.js) on all 9: max step lag 42 ms (verge), no hang.
+Residual / for real Safari: old.reddit (bot wall); stripe URBN plate look; AirPods "AirPods Max 2" (video + scrim mix).
 
 ## Deep-crawl round (2026-11-28, after 0ac7c15)
 - `tools/crawl.py seeds.txt --per-site 6 --menus --workers 4`: links per seed (test_webkit --links), ~6 internal pages per
@@ -141,6 +160,8 @@ OPEN (user screenshots; next session):
   `Noir-2026.2.4-Fixed-iOS-2026-11-28-c83275b.ipa` (current). Earlier: 8d202e2 pair. Older Drive builds (~70 files) left untouched.
 
 ## Dead ends (don't repeat)
+- Hydration bisect for "slow loads": the prepaint `@layer` <style> before <head> is NOT the cause (A/B identical); Core's
+  in-body managed styles are. Trade-off of patch 16: those copies now cascade after ALL author sheets.
 - Observing body style/class; prepaint release inside WNHost.enable(); per-axis 256 clamp; syncVariantSwatchCohort
   in write loops; light-mat sync on every mutation; CORS re-fetch; transitionend re-audit.
 - Killing the Mac Extension process to reload scripts (Safari caches them until relaunch).

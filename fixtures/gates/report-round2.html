@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Safari-report round 2 gates</title>
+<style>
+  :root { --gradient-background: #ffffff; }
+  body { margin: 0; font: 16px/1.4 -apple-system, Helvetica, sans-serif; background: #fff; color: #111; }
+  /* Shopify Dawn: WebKit serializes this as EMPTY background longhands (Core patch 15). */
+  .gradient { background: var(--gradient-background); background-attachment: fixed; }
+  .payment-methods { background: #ffffff; padding: 20px; display: flex; gap: 30px; --logo-color: rgb(66, 84, 102); --logo-ink: #000000; }
+  .sb-thumb::before { content: ""; position: absolute; inset: 0; background: #000; opacity: .5; border-radius: 4px; }
+</style></head>
+<body>
+  <!-- Apple local nav before it sticks: content translated out of its own clipped box (item 2). -->
+  <nav id="hdr-hidden" style="position:sticky;top:0;height:52px;overflow:hidden;z-index:5"><div style="transform:translateY(-66px)"><a href="#">Hidden local nav</a></div></nav>
+  <header id="hdr-shown" style="position:sticky;top:52px;height:60px;z-index:4;padding:0 20px"><a href="#" style="color:#222">Visible header link</a></header>
+
+  <!-- Stripe hero: WebGL scene cleared TRANSPARENT, light art drawn, frame ends with an offscreen FBO bound (item 1). -->
+  <section id="wg-sec" style="position:relative;height:300px;background:#ffffff">
+    <canvas id="wg" width="1280" height="300" style="position:absolute;left:0;top:0;width:100%;height:300px"></canvas>
+    <h2 id="wg-title" style="position:relative;margin:0;padding:30px 40px 10px;color:#0a2540;font-size:28px">Dark title over light WebGL art</h2>
+    <h1 id="fill-word" style="position:relative;display:inline-block;margin:0 40px;font-size:72px;font-weight:800;color:transparent;-webkit-background-clip:text;background-clip:text;background-image:url(&quot;data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10'%3E%3Crect width='10' height='10' fill='%231a1f5c'/%3E%3C/svg%3E&quot;);background-size:cover">Grow.</h1>
+  </section>
+
+  <div style="display:flex;gap:24px;padding:20px;align-items:flex-start">
+    <!-- Media control whose label MENTIONS colours (not a swatch) + a real swatch (item 2). -->
+    <button id="pp" aria-label="Pause button to control animation of the headphones in five colors" style="width:36px;height:36px;border:0;border-radius:50%;background:rgba(210,210,215,.64)"><svg width="12" height="12" viewBox="0 0 12 12"><rect width="4" height="12" fill="#000"/><rect x="8" width="4" height="12" fill="#000"/></svg></button>
+    <span id="sw-real" aria-label="Midnight color" style="display:inline-block;width:20px;height:20px;border-radius:50%;background:#2a3139"></span>
+
+    <!-- Transparent role=menu menubar in a white header (item 9, nike). -->
+    <div style="background:#ffffff;padding:0 10px"><ul id="menubar" role="menu" style="display:flex;gap:16px;list-style:none;margin:0;padding:0;width:420px;height:60px;align-items:center"><li role="menuitem" style="background:#fff">Men</li><li role="menuitem" style="background:#fff">Women</li><li role="menuitem" style="background:#fff">Kids</li></ul></div>
+
+    <!-- Overlay scroll thumb: black ::before at 50% opacity (item 9, nike sidebar). -->
+    <div style="position:relative;width:200px;height:160px;background:#ffffff"><div id="thumb" class="sb-thumb" style="position:absolute;right:2px;top:10px;width:7px;height:120px"></div></div>
+  </div>
+
+  <!-- Logo marks on a white card whose class says "payment" (item 4): slate single-colour + blue/black wordmark. -->
+  <div class="payment-methods" id="pay-card">
+    <svg id="logo-slate" width="120" height="30" viewBox="0 0 120 30"><path d="M0 0h120v30H0zM10 8h20v14H10z" fill-rule="evenodd" fill="var(--logo-color, #000)"/></svg>
+    <svg id="logo-wordmark" width="120" height="30" viewBox="0 0 120 30"><rect width="20" height="20" fill="#1677ff"/><path id="logo-wordmark-text" d="M30 2h80v18H30z" fill="var(--logo-ink, #000)"/></svg>
+  </div>
+
+  <!-- Shopify sticky header painted only by .gradient (item 5) + CSS-in-JS SSR <style> inside the app root (item 10). -->
+  <div id="grad-hdr" class="gradient" style="height:40px;padding:10px 20px">Gradient header</div>
+  <div id="react-root"><style>.inbody-card { background: #ffffff; color: #111111; }</style><div class="inbody-card" id="inbody" style="padding:10px">In-body styled card</div></div>
+<script>
+(function () {
+  var cv = document.getElementById("wg"), gl = cv.getContext("webgl2", { preserveDrawingBuffer: false, premultipliedAlpha: true });
+  if (!gl) return;
+  function sh(t, src) { var s = gl.createShader(t); gl.shaderSource(s, src); gl.compileShader(s); return s; }
+  var p = gl.createProgram();
+  gl.attachShader(p, sh(gl.VERTEX_SHADER, "#version 300 es\nvoid main(){ vec2 q = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2)); gl_Position = vec4(q * 2.0 - 1.0, 0.0, 1.0); }"));
+  gl.attachShader(p, sh(gl.FRAGMENT_SHADER, "#version 300 es\nprecision mediump float; uniform vec4 u; out vec4 o; void main(){ o = u; }"));
+  gl.linkProgram(p); gl.useProgram(p);
+  var u = gl.getUniformLocation(p, "u");
+  var tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tex); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 64, 64, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  var fbo = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+  function frame() {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, cv.width, cv.height);
+    gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);            // transparent clear: clearColor says nothing
+    gl.uniform4f(u, 0.97, 0.97, 0.98, 1.0); gl.drawArrays(gl.TRIANGLES, 0, 3);   // light art on the canvas
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); gl.viewport(0, 0, 64, 64);   // next pass's scratch target, left bound
+    gl.uniform4f(u, 0.02, 0.02, 0.02, 1.0); gl.drawArrays(gl.TRIANGLES, 0, 3);
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body></html>

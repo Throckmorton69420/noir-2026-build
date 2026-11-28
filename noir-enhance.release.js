@@ -15,6 +15,7 @@
     "data-noir-surface",
     "data-noir-text",
     "data-noir-pseudo-before",
+    "data-noir-mark",
     "data-noir-pseudo-after",
     "data-noir-svg-icon",
     "data-noir-timg",
@@ -53,6 +54,7 @@
     "data-noir-table-collapse",
     "data-noir-canvas-adapt",
     "data-noir-canvas-dim",
+    "data-noir-fill-invert",
     "data-noir-svg-lift",
     "data-noir-on-light-mat",
     "data-noir-dark-btn",
@@ -67,7 +69,19 @@
   var MATH_SELECTOR = ".katex, mjx-container, math";
   var PROTECTED_WIDGET_SELECTOR = '[class*="captcha" i], [id*="captcha" i], [class*="turnstile" i], .g-recaptcha, .h-captcha, [class*="StripeElement" i], flt-glass-pane, flutter-view, [data-flutter-view]';
   var MAP_SELECTOR = ".gm-style, .mapboxgl-map, .leaflet-container, .ol-viewport";
-  var SWATCH_SELECTOR = '[class*="swatch" i], [class*="color-option" i], [class*="color_option" i], [class*="colorpicker" i], [data-color], [aria-label*="color" i]';
+  var SWATCH_SELECTOR = '[class*="swatch" i], [class*="color-option" i], [class*="color_option" i], [class*="colorpicker" i], [data-color]';
+  // aria-label is a weak signal: it must NAME a colour ("Midnight color", "Color: Blue"), not be a sentence that
+  // mentions colours (live: apple.com hero "Pause button to control animation of … in five colors" was pinned as a
+  // swatch), and an icon inside means a control, not a chip of colour.
+  function isSwatchLike(el) {
+    try {
+      if (!el.matches) return false;
+      if (el.matches(SWATCH_SELECTOR)) return true;
+      if (!el.matches('[aria-label*="color" i], [aria-label*="colour" i]')) return false;
+      var lbl = (el.getAttribute("aria-label") || "").trim();
+      return lbl.length <= 32 && lbl.split(/\s+/).length <= 4 && !(el.querySelector && el.querySelector("svg, img, picture, video, canvas"));
+    } catch (_) { return false; }
+  }
   var PRODUCT_CONTAINER_SELECTOR = '[class*="product" i], [class*="card" i], [class*="tile" i], [class*="item" i], [class*="grid" i], [class*="gallery" i], [class*="catalog" i], [class*="plp" i], [class*="pdp" i], [class*="media" i], [class*="carousel" i], [class*="slider" i], [class*="swiper" i], [class*="detail" i], [class*="zoom" i], [class*="stage" i], [class*="eyewear" i], [class*="frame" i], [class*="merch" i], [class*="shop" i], [class*="listing" i], [data-product], [data-sku], [data-media-id], figure, article, li';
   var ECOMM_CDN_PATTERN = /\/is\/image\/|\/cdn\/shop\/|cdn-record-files|impolicy=|imwidth=|scene7|shopify|catalog|merch|sku/i;
   // "QR code" (spaced), "qr-code", "qrcode", "qr_code", standalone "QR" tokens, barcodes & 2FA artwork
@@ -1024,7 +1038,8 @@
       "input[type=\"color\"], [data-noir-swatch=\"1\"] { box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.28) !important; filter: none !important; }\n" +
       "[data-noir-swatch-bg=\"1\"] { background-color: var(--noir-enh-swatch-bg) !important; background-image: none !important; }\n" +
       // Switch thumbs Core darkened onto an equally dark track: the on/off state must stay visible.
-      "[data-noir-switch-thumb=\"1\"] { background-image: none !important; background-color: #d9d9d9 !important; }\n" +
+      // Doubled attribute = higher specificity: a white knob is also tagged surface=card, whose rule comes later.
+      "[data-noir-switch-thumb=\"1\"][data-noir-switch-thumb] { background-image: none !important; background-color: #d9d9d9 !important; }\n" +
       "body[bgcolor], table[bgcolor], tr[bgcolor], td[bgcolor], th[bgcolor] { background-color: var(--noir-enh-surface-base); }\n" +
       "font[color] { color: " + vars.text + "; }\n" +
       "[data-noir-surface=\"base\"] { background-color: var(--noir-enh-surface-base) !important; }\n" +
@@ -1057,6 +1072,7 @@
       "[data-noir-border-img-reset=\"1\"] { border-image-source: none !important; }\n" +
       "[data-noir-pseudo-before=\"1\"]::before { background-color: var(--noir-enh-surface-card) !important; background-image: none !important; }\n" +
       "[data-noir-pseudo-after=\"1\"]::after { background-color: var(--noir-enh-surface-card) !important; background-image: none !important; }\n" +
+      "[data-noir-pseudo-before=\"mark\"]::before, [data-noir-pseudo-after=\"mark\"]::after, [data-noir-mark=\"1\"] { background-color: rgb(140, 140, 140) !important; }\n" +
       "[data-noir-pseudo-before=\"fade\"]::before { background-image: var(--noir-enh-fade-before, linear-gradient(transparent, " + vars.bg + ")) !important; }\n" +
       "[data-noir-pseudo-after=\"fade\"]::after { background-image: var(--noir-enh-fade-after, linear-gradient(transparent, " + vars.bg + ")) !important; }\n" +
       "[data-noir-callout=\"1\"] { background-color: var(--noir-enh-callout-bg) !important; border-left: 3px solid var(--noir-enh-callout-border) !important; border-color: var(--noir-enh-callout-border) !important; }\n" +
@@ -1078,7 +1094,9 @@
       "[data-noir-mask-invert=\"1\"] { background-color: #e5e5e5 !important; }\n" +
       "[data-noir-filter-invert=\"1\"] { filter: var(--noir-enh-filter, brightness(0) invert(1)) !important; }\n" +
       // Classifier (D): Shared Media Slot Wrapper, All 7 Transparent-Image Modes & Light-Mat Overlay Contrast (ZERO opacity override on <img>!)
-      (isShadow ? rootSel + " " : "html body ") + "[data-noir-timg-slot=\"studio-gray\"] { background-color: #d8dce2 !important; background-image: none !important; border-radius: 10px !important; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08) !important; }\n" +
+      // Studio-gray mat #c4c8ce (was #d8dce2): ~18% less luminance — full-luminance mats glared as a grid of light tiles on
+      // true black (user report: nike/persol product grids); dark product parts still clear ~10:1 against it.
+      (isShadow ? rootSel + " " : "html body ") + "[data-noir-timg-slot=\"studio-gray\"] { background-color: #c4c8ce !important; background-image: none !important; border-radius: 10px !important; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08) !important; }\n" +
       (isShadow ? rootSel + " " : "html body ") + "[data-noir-timg-slot=\"light-pill\"] { background-color: #e6e8ec !important; background-image: none !important; border-radius: 10px !important; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08) !important; }\n" +
       (isShadow ? rootSel + " " : "html body ") + "[data-noir-timg-slot=\"white-mat\"] { background-color: #ffffff !important; background-image: none !important; border-radius: 10px !important; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08) !important; }\n" +
       (isShadow ? rootSel + " " : "html body ") + "[data-noir-timg-slot=\"neutral-pad\"] { background-color: #2c2f36 !important; background-image: none !important; border-radius: 10px !important; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14) !important; }\n" +
@@ -1091,13 +1109,13 @@
       (isShadow ? rootSel + " " : ":root:not(#_):not(#_):not(#_) ") + "[data-noir-on-light-mat=\"1\"] svg:not([data-noir-dark-btn=\"1\"]):not([data-noir-dark-btn=\"1\"] *) [stroke]:not([stroke=\"none\"]):not([stroke=\"transparent\"]):not([stroke^=\"url(\"]), " + (isShadow ? rootSel + " " : ":root:not(#_):not(#_):not(#_) ") + "svg[data-noir-on-light-mat=\"1\"] [stroke]:not([stroke=\"none\"]):not([stroke=\"transparent\"]):not([stroke^=\"url(\"]) { stroke: #111111 !important; }\n" +
       rootSel + " [data-noir-timg=\"smart-invert\"], html body img[data-noir-timg=\"smart-invert\"] { filter: invert(1) hue-rotate(180deg) brightness(1.12) !important; background-color: transparent !important; }\n" +
       rootSel + " [data-noir-timg=\"smart-halo\"], " + rootSel + " [data-noir-timg=\"halo\"], html body img[data-noir-timg=\"halo\"] { filter: drop-shadow(0 0 0.65px rgba(255, 255, 255, 0.92)) !important; background-color: transparent !important; }\n" +
-      rootSel + " [data-noir-timg=\"studio-gray\"], html body img[data-noir-timg=\"studio-gray\"] { background-color: #d8dce2 !important; background-image: none !important; border-radius: 10px !important; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08) !important; box-sizing: border-box !important; filter: none !important; mix-blend-mode: normal !important; }\n" +
+      rootSel + " [data-noir-timg=\"studio-gray\"], html body img[data-noir-timg=\"studio-gray\"] { background-color: #c4c8ce !important; background-image: none !important; border-radius: 10px !important; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08) !important; box-sizing: border-box !important; filter: none !important; mix-blend-mode: normal !important; }\n" +
       rootSel + " [data-noir-timg=\"light-pill\"], html body img[data-noir-timg=\"light-pill\"] { background-color: #e6e8ec !important; background-image: none !important; border-radius: 10px !important; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08) !important; padding: 4px 6px !important; box-sizing: border-box !important; filter: none !important; mix-blend-mode: normal !important; }\n" +
       rootSel + " [data-noir-timg=\"white-mat\"], html body img[data-noir-timg=\"white-mat\"] { background-color: #ffffff !important; background-image: none !important; border-radius: 10px !important; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08) !important; padding: 4px 6px !important; box-sizing: border-box !important; filter: none !important; mix-blend-mode: normal !important; }\n" +
       rootSel + " [data-noir-timg=\"smart-cutout\"], " + rootSel + " [data-noir-timg=\"neutral-pad\"], html body img[data-noir-timg=\"neutral-pad\"] { background-color: #2c2f36 !important; background-image: none !important; border-radius: 10px !important; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16) !important; box-sizing: border-box !important; filter: none !important; mix-blend-mode: normal !important; }\n" +
       // CSS background-image cutouts: the mat is the element's OWN background-color, painted beneath its image
       (isShadow ? rootSel + " " : "html body ") + "[data-noir-timg-bg-restore=\"1\"] { background-image: var(--noir-enh-bg-orig) !important; }\n" +
-      (isShadow ? rootSel + " " : "html body ") + "[data-noir-timg-bg=\"studio-gray\"] { background-color: #d8dce2 !important; border-radius: 10px !important; }\n" +
+      (isShadow ? rootSel + " " : "html body ") + "[data-noir-timg-bg=\"studio-gray\"] { background-color: #c4c8ce !important; border-radius: 10px !important; }\n" +
       (isShadow ? rootSel + " " : "html body ") + "[data-noir-timg-bg=\"light-pill\"] { background-color: #e6e8ec !important; border-radius: 10px !important; }\n" +
       (isShadow ? rootSel + " " : "html body ") + "[data-noir-timg-bg=\"white-mat\"] { background-color: #ffffff !important; border-radius: 10px !important; }\n" +
       (isShadow ? rootSel + " " : "html body ") + "[data-noir-timg-bg=\"neutral-pad\"], " + (isShadow ? rootSel + " " : "html body ") + "[data-noir-timg-bg=\"smart-cutout\"] { background-color: #2c2f36 !important; border-radius: 10px !important; }\n" +
@@ -1106,6 +1124,7 @@
       "[data-noir-qr=\"1\"] { background-color: #ffffff !important; padding: 8px !important; border: 2px solid #ffffff !important; border-radius: 6px !important; filter: none !important; box-sizing: content-box !important; }\n" +
       rootSel + " canvas[data-noir-canvas-adapt=\"1\"], canvas[data-noir-canvas-adapt=\"1\"] { filter: invert(0.92) hue-rotate(180deg) brightness(0.94) contrast(1.06) !important; }\n" +
       "canvas[data-noir-canvas-dim=\"1\"]:not([data-noir-canvas-adapt=\"1\"]) { filter: brightness(0.55) !important; }\n" +
+      "[data-noir-fill-invert=\"1\"] { filter: invert(1) hue-rotate(180deg) !important; }\n" +
       "input[type=\"checkbox\"]:not(:checked), input[type=\"radio\"]:not(:checked) { background-color: var(--noir-enh-control-fill) !important; border: 1.5px solid var(--noir-enh-control-border) !important; outline: 1px solid var(--noir-enh-control-border); outline-offset: -1px; }\n" +
       "hr { border-color: var(--noir-enh-border-salient) !important; opacity: 0.9; }\n" +
       "table { border-color: var(--noir-enh-border-salient); }\n" +
@@ -1397,6 +1416,11 @@
   // Returns the covering sibling's opaque colour, or null.
   // Is a raster (photo/video/canvas or url() background) painted behind the point? Walks ancestors until the first
   // opaque colour; checks url() backgrounds and covering positioned media siblings of the nearest ancestors.
+  // A canvas the bridge adapted (inverted) or dimmed is Noir-darkened paint, not the author's raster: author-dark
+  // text over it must NOT be inked (live: stripe.com/enterprise card titles inked #0a0a0a over the adapted hero wave).
+  function noirDarkenedCanvas(m) {
+    return !!(m && m.localName === "canvas" && (m.getAttribute("data-noir-canvas-adapt") === "1" || m.getAttribute("data-noir-canvas-dim") === "1"));
+  }
   function rasterBehind(el, px, py, win, ctx) {
     var nearMediaInView = false;
     // Hit-test first: media painted directly under the text (in-flow <img> card art, <canvas> waves) before any real
@@ -1421,7 +1445,7 @@
         var nm = near.querySelectorAll("img, picture, video, canvas");
         var oc = { cs: new WeakMap(), rect: new WeakMap(), clipped: new WeakMap() };
         for (var mi = 0; mi < nm.length && mi < 8; mi++) {
-          if (el.contains(nm[mi])) continue;
+          if (el.contains(nm[mi]) || noirDarkenedCanvas(nm[mi])) continue;
           var mr = getVisibleClippedRect(nm[mi], win, oc);
           if (mr && mr.width >= 120 && mr.height >= 60 && px >= mr.left && px <= mr.right && py >= mr.top && py <= mr.bottom) return true;
         }
@@ -1436,6 +1460,7 @@
           var he = hit[hi];
           if (he === el || (el.contains && el.contains(he))) continue;
           var htag = he.tagName ? he.tagName.toLowerCase() : "";
+          if (noirDarkenedCanvas(he)) continue;        // Noir's own dark paint: whatever lies beneath decides
           if (htag === "img" || htag === "picture" || htag === "video" || htag === "canvas") {
             var hr = he.getBoundingClientRect();
             if (hr.width >= 120 && hr.height >= 60) return true;
@@ -1474,7 +1499,7 @@
         for (var s = cur.previousElementSibling; s && n < 8; s = s.previousElementSibling, n++) {
           var st = s.tagName ? s.tagName.toLowerCase() : "";
           var media = (st === "img" || st === "picture" || st === "video" || st === "canvas") ? s : (s.querySelector ? s.querySelector("img, picture, video") : null);
-          if (!media) continue;
+          if (!media || noirDarkenedCanvas(media)) continue;
           var scs = getPassCS(s, win, ctx);
           if (!scs || (scs.position !== "absolute" && scs.position !== "fixed" && scs.position !== "relative") || scs.display === "none") continue;
           // Visible part only: a previous section's tall background video is clipped by its own section and must not
@@ -1491,7 +1516,7 @@
 
   // Author-dark text Core lightened over a raster (photo heroes: "Ergo Series" dark on a light photo -> white, 15.5 ->
   // 1.1:1). The raster is unchanged by Noir, so the author's own dark colour is the legible one. Batched author read.
-  var rasterInkVerdict = new WeakMap(), pendingRasterText = [];
+  var rasterInkVerdict = new WeakMap(), pendingRasterText = [], rasterInkedEls = new Set();
   var offscreenRasterCands = new Set(), offscreenRasterTimer = null, offscreenRasterScrollHooked = false, inOffscreenRecheck = false;
   var rasterRecheckedOnce = new WeakSet();
   function scheduleOffscreenRasterCheck(delayMs) {
@@ -1537,9 +1562,39 @@
     try {
       for (var i = 0; i < els.length; i++) {
         rasterInkVerdict.set(els[i], !!dark[i]);
-        if (dark[i]) { els[i].setAttribute("data-noir-text", "ink"); els[i].removeAttribute("data-noir-fg"); }
+        if (dark[i]) { els[i].setAttribute("data-noir-text", "ink"); els[i].removeAttribute("data-noir-fg"); if (rasterInkedEls.size < 400) rasterInkedEls.add(els[i]); }
       }
     } finally { isFlushingWrites = prevFlush; }
+  }
+
+  // A canvas verdict arriving AFTER text over it was inked (the bridge samples 250 ms+ after the first draw; audits
+  // can run earlier) turns that ink into dark-on-dark. Re-check inked text that is in view now; drop stale verdicts and
+  // let the normal floor re-plan it.
+  function revalidateRasterInk() {
+    if (!rasterInkedEls.size) return;
+    var vh = window.innerHeight || 0, vw = window.innerWidth || 0, dropped = [];
+    rasterInkedEls.forEach(function (el) {
+      if (!el.isConnected) { rasterInkedEls.delete(el); return; }
+      var r = el.getClientRects ? el.getClientRects()[0] : null;
+      if (!r) return;
+      var cx = r.left + Math.min(r.width / 2, 12), cy = r.top + r.height / 2;
+      if (cx < 0 || cy < 0 || cx > vw || cy > vh) return;       // judged when it is on screen
+      if (!rasterBehind(el, cx, cy, window, null)) dropped.push(el);
+    });
+    if (!dropped.length) return;
+    var prevFlush = isFlushingWrites;
+    isFlushingWrites = true;
+    try {
+      for (var i = 0; i < dropped.length; i++) {
+        var el = dropped[i];
+        rasterInkedEls.delete(el);
+        rasterInkVerdict.delete(el);
+        rasterRecheckedOnce.add(el);
+        if (el.getAttribute("data-noir-text") === "ink") el.removeAttribute("data-noir-text");
+        nodeAuditSig.delete(el); dirtyAttrNodes.add(el);
+      }
+    } finally { isFlushingWrites = prevFlush; }
+    scheduleRepair(false);
   }
 
   function coveringPositionedSibling(node, px, py, win, ctx) {
@@ -1866,7 +1921,7 @@
     return null;
   }
 
-  // Sibling Variant Swatch Cohort Consistency: ensures all sibling thumbnails in a PDP/PLP swatch strip share the exact same product-cutout mat (zero mixed #000/#fff/#d8dce2 siblings)
+  // Sibling Variant Swatch Cohort Consistency: ensures all sibling thumbnails in a PDP/PLP swatch strip share the exact same product-cutout mat (zero mixed #000/#fff/#c4c8ce siblings)
   function isAuthOrFormOnlyModal(el) {
     try {
       var dlg = el && el.closest ? el.closest('dialog, [role="dialog"], [role="alertdialog"], [class*="modal" i]') : null;
@@ -2165,7 +2220,7 @@
     var isOptionControl = tag === "button" || tag === "label" || role === "button" || role === "option" || role === "tab" || role === "radio" || role === "checkbox" || role === "switch";
     if (!isOptionControl && tag !== "a" && tag !== "li") return null;
     if (el.disabled || el.getAttribute("aria-disabled") === "true") return null;
-    try { if (el.matches && el.matches(SWATCH_SELECTOR)) return null; } catch (_) {}
+    if (isSwatchLike(el)) return null;
 
     var ap = el.getAttribute("aria-pressed"), as = el.getAttribute("aria-selected"), ac = el.getAttribute("aria-checked");
     if (ap === "false" || as === "false" || ac === "false") return null;
@@ -2243,10 +2298,21 @@
 
   // Paint that vanishes on black: dark achromatic, OR so dark that hue no longer matters (<~1.6:1 against black —
   // stripe.com's navy wordmark rgb(6,27,49) has OKLCH C 0.055, just over the achromatic cut, yet reads 1.2:1).
+  // Also low-chroma mid-darks under 3:1 against black (WCAG 1.4.11 graphics): stripe.com's slate customer-logo
+  // marquee rgb(66,84,102) reads 2.7:1 on black (7.8:1 on the author's white).
   function isInvisibleDarkPaint(c) {
     if (!c || c.a < 0.2) return false;
-    var ok = rgbToOklch(c.r, c.g, c.b);
-    return (ok.L < 0.35 && ok.C < 0.05) || relativeLuminance(c) < 0.03;
+    var ok = rgbToOklch(c.r, c.g, c.b), lum = relativeLuminance(c);
+    return (ok.L < 0.35 && ok.C < 0.05) || lum < 0.03 || (ok.C < 0.08 && lum < 0.1);
+  }
+  // A mark that still sits on a LIGHT backdrop after Noir (a card-brand chip, a white logo tile Core left light) keeps
+  // its dark paint. Structural, replacing the old class-name exclusion ("payment") that also skipped wordmarks on
+  // Core-darkened cards (live: stripe.com/enterprise Alipay / Link / Klarna wordmarks black on black).
+  function svgOnLightBackdrop(svg, win, passCtx) {
+    try {
+      var under = getEffectiveBackground(svg.parentElement || svg, win, { r: 0, g: 0, b: 0, a: 1 }, passCtx);
+      return !!under && relativeLuminance(under) > 0.35;
+    } catch (_) { return false; }
   }
   // A light shape is a PLATE (the mark already sits on its own light background) only if it covers most of the mark;
   // small light details (shopify's white "S" on the bag, highlights) are not plates.
@@ -2265,8 +2331,7 @@
   // coloured icon: shopify.com's black text + green bag in a logo strip) disappear on black. Lift only those shapes —
   // what the brands' own dark-mode logo variants do. Not for illustrations (size/shape caps) or anything on a light plate.
   function liftDarkPartsOfMultiChroma(svg, win, writeQueue, passCtx) {
-    if (!logoSizedSvg(svg) || svg.querySelector("image")) return;
-    try { if (svg.closest && svg.closest('[class*="payment" i], [class*="pay-" i], [class*="card-icon" i]')) return; } catch (_) {}
+    if (!logoSizedSvg(svg) || svg.querySelector("image") || svgOnLightBackdrop(svg, win, passCtx)) return;
     var shapes = svg.querySelectorAll("path, circle, rect, polygon, polyline, ellipse, text");
     if (!shapes.length || shapes.length > 60) return;
     var lift = [], svgRect = svg.getBoundingClientRect();
@@ -2276,7 +2341,7 @@
       if (!fc || fc.a < 0.2) continue;
       var ok = rgbToOklch(fc.r, fc.g, fc.b), tg = shapes[i].tagName ? shapes[i].tagName.toLowerCase() : "";
       if ((tg === "rect" || tg === "path") && ok.L > 0.82 && ok.C < 0.04 && isLightPlateShape(shapes[i], svgRect)) return;   // own light plate
-      if (ok.L < 0.3 && ok.C < 0.05) lift.push(shapes[i]);
+      if (isInvisibleDarkPaint(fc)) lift.push(shapes[i]);
     }
     for (var k = 0; k < lift.length; k++) writeQueue.push({ el: lift[k], attrs: { "data-noir-svg-lift": "1" } });
   }
@@ -2350,7 +2415,7 @@
       try { return !sh.closest("defs, symbol, mask, clipPath, clippath, pattern, marker"); } catch (_) { return true; }
     });
     if (!shapes.length || shapes.length > 40) return;
-    try { if (svg.closest && svg.closest('[class*="payment" i], [class*="pay-" i], [class*="card-icon" i]')) return; } catch (_) {}
+    if (svgOnLightBackdrop(svg, win, passCtx)) return;
 
     var checked = 0, darkLowSat = 0, hasLightBackdropShape = false;
     for (var i = 0; i < shapes.length; i++) {
@@ -2475,6 +2540,40 @@
     });
   }
   // Returns true when `el` is a background-image cutout candidate (handled here; skip surface classifiers).
+  // A fixed/sticky header is made opaque only while it actually SHOWS something: collapsed / not-yet-stuck bars keep
+  // their content translated out of their own clipped box (live: apple.com local nav at the top of the page — an
+  // empty transparent sticky bar that Noir painted black over the promo ribbon beneath it).
+  // A thin near-black mark (scroll thumb, indicator bar: black at ~50% opacity reads as grey on a light page) sitting on
+  // a surface Noir made dark vanishes — black on black (live: nike.com filter-sidebar scroll thumb). Thin = <= 16 px
+  // across and >= 24 px long; dark themes only.
+  function isDarkMarkOnDark(fill, opacity, el, win, themeVars, passCtx, getRect) {
+    // Opacity is ignored on purpose: such thumbs fade in on hover/scroll (opacity 0 -> .5), and must be ready then.
+    if (themeVars.isLightTheme || !fill || fill.a < 0.5 || relativeLuminance(fill) > 0.03) return false;
+    var r = getRect();
+    if (!r || Math.min(r.width, r.height) > 16 || Math.max(r.width, r.height) < 24 || Math.min(r.width, r.height) < 1) return false;
+    var under = getEffectiveBackground(el.parentElement || el, win, themeVars.bgRgb, passCtx);
+    return !!under && relativeLuminance(under) < 0.06;
+  }
+
+  function headerShowsContent(el, hr) {
+    try {
+      var hit = function (n) {
+        if (typeof n.checkVisibility === "function" && !n.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false;
+        var r = n.getBoundingClientRect();
+        return r.width >= 1 && r.height >= 1 && r.bottom > hr.top + 2 && r.top < hr.bottom - 2 && r.right > hr.left && r.left < hr.right;
+      };
+      var tw = (el.ownerDocument || document).createTreeWalker(el, NodeFilter.SHOW_TEXT, null), t, n = 0;
+      while ((t = tw.nextNode()) && n < 40) {
+        if (!t.nodeValue || !t.nodeValue.trim() || !t.parentElement) continue;
+        n++;
+        if (hit(t.parentElement)) return true;
+      }
+      var media = el.querySelectorAll("svg, img, input, button");
+      for (var i = 0; i < media.length && i < 24; i++) if (hit(media[i])) return true;
+      return false;
+    } catch (_) { return true; }
+  }
+
   function planBackgroundCutout(el, tag, cs, win, writeQueue, passCtx) {
     if (textFloorOnly || nativeDarkFloorOnly) return false;
     var shown = firstBackgroundUrl(cs.backgroundImage);
@@ -2869,7 +2968,7 @@
       writeQueue.push({ el: el, attrs: attrs });
       return true;
     }
-    if (!hasDirectText(el) && !(el.querySelector && el.querySelector("img, picture")) && el.matches && el.matches(SWATCH_SELECTOR)) {
+    if (!hasDirectText(el) && !(el.querySelector && el.querySelector("img, picture")) && isSwatchLike(el)) {
       var swBg = parseColor(cs.backgroundColor);
       if (swBg && swBg.a >= 0.6) {
         var swRect = el.getBoundingClientRect();
@@ -2887,6 +2986,7 @@
     if (bgClip === "text") {
       removeAttrs.push("data-noir-bg-grad");
       if (planGradientText(cs, attrs, props)) hasWrite = true;
+      else if (cs.backgroundImage && cs.backgroundImage.indexOf("url(") !== -1 && !(extractGradientColors(cs.backgroundImage) || []).length) queueFillTextCheck(el);
       if (hasWrite || removeAttrs.length) writeQueue.push({ el: el, attrs: attrs, removeAttrs: removeAttrs, props: props });
       return true;
     }
@@ -2909,8 +3009,10 @@
     } else if (pos === "fixed" || pos === "sticky") {
       if (tag === "header" || tag === "nav" || el.getAttribute("role") === "banner" || /header|nav|toolbar|topbar|masthead/i.test(clsStr + " " + (el.id || ""))) {
         var hr = getRect();
-        if (hr.top <= 120 && hr.height >= 28 && hr.height <= 160 && hr.width >= vw * 0.5 && (!bg || bg.a < 0.78)) {
+        if (hr.top <= 120 && hr.height >= 28 && hr.height <= 160 && hr.width >= vw * 0.5 && (!bg || bg.a < 0.78) && headerShowsContent(el, hr)) {
           attrs["data-noir-header-opaque"] = "1"; hasWrite = true;
+        } else if (el.getAttribute("data-noir-header-opaque") === "1" && !headerShowsContent(el, hr)) {
+          removeAttrs.push("data-noir-header-opaque"); hasWrite = true;
         }
       }
     }
@@ -3029,7 +3131,9 @@
     if (themeVars.isTrueBlack && !isInsideMath(el, passCtx) && !isNestedPillInput && tag !== "html" && tag !== "body" && tag !== "main") {
       var roleStr = roleLow;
       var isFormField = (tag === "input" || tag === "select" || tag === "textarea") && !isNestedPillInput;
-      var isFloatingOverlay = tag === "dialog" || roleStr === "dialog" || roleStr === "menu" || roleStr === "listbox" || el.hasAttribute("popover");
+      // Only an overlay that paints its OWN fill is a surface to elevate: a transparent role=menu list (live: nike.com
+      // header category menubar) got Noir's edge colour + ring, drawing boxes the author never had.
+      var isFloatingOverlay = (tag === "dialog" || roleStr === "dialog" || roleStr === "menu" || roleStr === "listbox" || el.hasAttribute("popover")) && !!(bg && bg.a >= 0.5);
       var hasDropShadow = (cs.boxShadow && cs.boxShadow !== "none" && cs.boxShadow.indexOf("inset") === -1) || (cs.filter && cs.filter.indexOf("drop-shadow") !== -1);
       var isOpaqueShadowCard = hasDropShadow && (pos === "absolute" || pos === "fixed") && tag !== "button" && tag !== "a" && roleStr !== "button" && !!(bg && bg.a >= 0.72);
       // In-flow cards (bento/KPI tiles: rounded, padded, shadowed): on true black the light-mode shadow is invisible
@@ -3092,6 +3196,8 @@
             var bBg = parseColor(bCs.backgroundColor);
             if ((bBg && bBg.a >= 0.5 && relativeLuminance(bBg) > LIGHT_PSEUDO_LUMINANCE) || hasLightGradient(bCs.backgroundImage)) {
               attrs["data-noir-pseudo-before"] = "1"; hasWrite = true;
+            } else if (isDarkMarkOnDark(bBg, bCs.opacity, el, win, themeVars, passCtx, getRect)) {
+              attrs["data-noir-pseudo-before"] = "mark"; hasWrite = true;
             }
           }
         }
@@ -3104,10 +3210,17 @@
             var aBg = parseColor(aCs.backgroundColor);
             if ((aBg && aBg.a >= 0.5 && relativeLuminance(aBg) > LIGHT_PSEUDO_LUMINANCE) || hasLightGradient(aCs.backgroundImage)) {
               attrs["data-noir-pseudo-after"] = "1"; hasWrite = true;
+            } else if (isDarkMarkOnDark(aBg, aCs.opacity, el, win, themeVars, passCtx, getRect)) {
+              attrs["data-noir-pseudo-after"] = "mark"; hasWrite = true;
             }
           }
         }
       } catch (_) {}
+    }
+
+    // The same thin dark mark painted by the element itself (positioned, empty: overlay scroll thumbs, indicators).
+    if (pos === "absolute" && !el.firstElementChild && !hasDirectText(el) && isDarkMarkOnDark(bg, "1", el, win, themeVars, passCtx, getRect)) {
+      attrs["data-noir-mark"] = "1"; hasWrite = true;
     }
 
     // WCAG 2.1 AA text floor (alpha-, opacity- and gradient-aware; skips Light-Mat Overlay-managed nodes)
@@ -3905,6 +4018,9 @@
     if (lightMatOverlayTimer) { clearTimeout(lightMatOverlayTimer); lightMatOverlayTimer = null; }
     if (lightMatScrollTimer) { clearTimeout(lightMatScrollTimer); lightMatScrollTimer = null; }
     if (canvasDimTimer) { clearTimeout(canvasDimTimer); canvasDimTimer = null; }
+    if (fillTextTimer) { clearTimeout(fillTextTimer); fillTextTimer = null; }
+    fillTextEls.clear();
+    rasterInkedEls.clear();
     lightMatOverlayRafPending = false;
     lastThemeKey = "";
     cachedCssKey = "";
@@ -4561,6 +4677,79 @@
       }
       if (dim) cv.setAttribute("data-noir-canvas-dim", "1");
     }
+    if (fillTextEls.size) queueFillTextCheck(null);   // a canvas verdict changes what image-filled text sits on
+    revalidateRasterInk();
+  }
+  // Image-filled text (background-clip:text + url() artwork, no gradient stops to lift): the artwork was made for the
+  // AUTHOR's backdrop. Where Noir turned that light backdrop dark — a Core-darkened section, or a light WebGL canvas the
+  // bridge adapted — dark artwork vanishes (live: stripe.com/startups "Scale. Grow.", navy on black once the hero wave
+  // was adapted). Its lightness is inverted (hue kept) only when the author backdrop was light AND what is painted
+  // behind it now is dark; rasters Noir leaves alone (photos, video, unadapted canvases) keep the author's design.
+  var fillTextEls = new Set(), fillTextTimer = null;
+  function queueFillTextCheck(el) {
+    if (el && fillTextEls.size < 200) fillTextEls.add(el);
+    if (!fillTextTimer) fillTextTimer = setTimeout(function () { fillTextTimer = null; try { flushFillTextChecks(); } catch (_) {} }, 150);
+  }
+  // What is painted behind the text NOW: { now: "dark"|"light", authorLight: true|undefined } or null (unknown raster).
+  function fillBackdropNow(el, win) {
+    var r = el.getClientRects ? el.getClientRects()[0] : null;
+    if (!r || r.width < 1) return null;
+    var px = r.left + Math.min(r.width / 2, 24), py = r.top + r.height / 2;
+    if (px >= 0 && py >= 0 && px <= (win.innerWidth || 0) && py <= (win.innerHeight || 0) && win.document.elementsFromPoint) {
+      var hit = win.document.elementsFromPoint(px, py);
+      for (var i = 0; i < hit.length && i < 14; i++) {
+        var he = hit[i];
+        if (he === el || el.contains(he)) continue;
+        var tag = he.localName;
+        if (tag === "canvas") {
+          if (he.getAttribute("data-noir-canvas-adapt") === "1") return { now: "dark", authorLight: true };
+          var g = he.getAttribute("data-noir-canvas-lum") || "", cr = he.getBoundingClientRect();
+          if (g.length !== 40 || cr.width < 1 || cr.height < 1 || he.hasAttribute("data-noir-canvas-dim")) return null;
+          var cx = Math.min(7, Math.max(0, Math.floor((px - cr.left) / cr.width * 8))), cy = Math.min(4, Math.max(0, Math.floor((py - cr.top) / cr.height * 5)));
+          var ch = g.charAt(cy * 8 + cx);
+          if (ch === "-") continue;                       // transparent there: whatever is below shows through
+          return parseInt(ch, 16) >= 9 ? { now: "light" } : null;
+        }
+        if (tag === "img" || tag === "picture" || tag === "video") { var mr = he.getBoundingClientRect(); if (mr.width >= 60 && mr.height >= 30) return null; continue; }
+        var hcs = win.getComputedStyle(he), hb = parseColor(hcs.backgroundColor);
+        if (hb && hb.a >= 0.72) return { now: relativeLuminance(hb) < 0.2 ? "dark" : (relativeLuminance(hb) > 0.4 ? "light" : null) };
+        if (hcs.backgroundImage && hcs.backgroundImage.indexOf("url(") !== -1) return null;   // raster backdrop: unknown
+      }
+    }
+    var eb = getEffectiveBackground(el.parentElement || el, win, getCanvasBackground(win, { r: 0, g: 0, b: 0, a: 1 }, null), null);
+    return eb ? { now: relativeLuminance(eb) < 0.2 ? "dark" : "light" } : null;
+  }
+  function flushFillTextChecks() {
+    if (!active || !fillTextEls.size) return;
+    var els = [], verdicts = [];
+    fillTextEls.forEach(function (e) { if (!e.isConnected) fillTextEls.delete(e); else els.push(e); });
+    for (var i = 0; i < els.length; i++) verdicts.push(fillBackdropNow(els[i], window));
+    // Author backdrop (Noir sheets off, one batch): first opaque background up the ancestor chain; none = white page.
+    var needAuthor = [];
+    for (var j = 0; j < els.length; j++) if (verdicts[j] && verdicts[j].now === "dark" && verdicts[j].authorLight === undefined) needAuthor.push(j);
+    if (needAuthor.length) {
+      try { withNoirSheetsOff(document, function () {
+        for (var n = 0; n < needAuthor.length; n++) {
+          var a = els[needAuthor[n]].parentElement, light = true;
+          for (var d = 0; a && a.nodeType === 1 && d < 24; a = a.parentElement, d++) {
+            var c = parseColor(window.getComputedStyle(a).backgroundColor);
+            if (c && c.a >= 0.72) { light = relativeLuminance(c) > 0.5; break; }
+          }
+          verdicts[needAuthor[n]].authorLight = light;
+        }
+      }); } catch (_) { return; }
+    }
+    var prevFlush = isFlushingWrites;
+    isFlushingWrites = true;
+    try {
+      for (var k = 0; k < els.length; k++) {
+        var v = verdicts[k];
+        if (!v) continue;                                 // unknown raster behind: keep the current state
+        var want = v.now === "dark" && v.authorLight === true;
+        if (want && els[k].getAttribute("data-noir-fill-invert") !== "1") els[k].setAttribute("data-noir-fill-invert", "1");
+        else if (!want && els[k].hasAttribute("data-noir-fill-invert")) els[k].removeAttribute("data-noir-fill-invert");
+      }
+    } finally { isFlushingWrites = prevFlush; }
   }
   function scheduleCanvasDim() {
     if (canvasDimTimer) return;

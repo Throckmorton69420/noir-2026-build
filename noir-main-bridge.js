@@ -236,7 +236,19 @@
   // Returns true when a sample was actually taken (skips don't consume the early schedule).
   function sampleGl(gl, cv, st) {
     if (typeof gl.isContextLost === "function" && gl.isContextLost()) return false;
-    if (!defaultFboBound(gl)) return false;
+    // Multi-pass scenes often leave an offscreen framebuffer bound after their final blit (stripe.com hero wave:
+    // every frame ends with an FBO bound, so the canvas was never classified and stayed white). Read the DEFAULT
+    // framebuffer (the canvas) anyway: bind null for reading, then restore the page's binding exactly.
+    var fbTarget = 0, prevFb = null;
+    try {
+      if (typeof gl.getParameter === "function") {
+        var useRead = gl.READ_FRAMEBUFFER !== undefined && gl.READ_FRAMEBUFFER_BINDING !== undefined;  // WebGL2 reads READ_FRAMEBUFFER
+        fbTarget = useRead ? gl.READ_FRAMEBUFFER : gl.FRAMEBUFFER;
+        prevFb = gl.getParameter(useRead ? gl.READ_FRAMEBUFFER_BINDING : gl.FRAMEBUFFER_BINDING);
+      }
+    } catch (_) { return false; }
+    if (prevFb !== null && prevFb !== undefined && (typeof gl.bindFramebuffer !== "function" || fbTarget === undefined)) return false;
+    if (prevFb === undefined) prevFb = null;
     // WebGL2: reading into a client array with a PIXEL_PACK_BUFFER bound is INVALID_OPERATION — never leave a GL
     // error for the page's own getError() to find.
     try { if (gl.PIXEL_PACK_BUFFER_BINDING !== undefined && gl.getParameter(gl.PIXEL_PACK_BUFFER_BINDING) !== null) return false; } catch (_) { return false; }
@@ -250,6 +262,8 @@
     // "-" = mostly transparent, else hex digit of luminance*15 — noir-enhance dims a canvas only where LIGHT text
     // actually sits on a bright cell (stripe.com hero wave under the headline / nav).
     var counted = 0, light = 0, grid = "";
+    if (prevFb !== null) gl.bindFramebuffer(fbTarget, null);
+    try {
     for (var gy = 0; gy < 5; gy++) {
       for (var gx = 0; gx < 8; gx++) {
         gl.readPixels(Math.floor((gx + 0.5) * w / 8), Math.max(0, h - 1 - Math.floor((gy + 0.5) * h / 5)), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px1);
@@ -266,6 +280,7 @@
         if (lum > 0.72 && sat < 0.25) light++;
       }
     }
+    } finally { if (prevFb !== null) { try { gl.bindFramebuffer(fbTarget, prevFb); } catch (_) {} } }
     publishLum(cv, grid);
     if (counted < 20) return true;                           // mostly transparent: keep the previous verdict
     var verdict = light / counted >= 0.5 ? true : (light / counted < 0.3 ? false : null);

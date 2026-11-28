@@ -1022,7 +1022,7 @@ final class Harness {
         let fb = try await call(#"function a(id){ var e = document.getElementById(id); return e ? e.getAttribute("data-noir-rel-surface") : "missing"; } return JSON.stringify({ pill: a("fill-pill"), arrow: a("icon-arrow") });"#, world: .page)
         gate("surface/filled-pill-with-transparent-border-elevated", (fb["pill"] as? String) == "1", fb)
         gate("surface/filled-icon-button-elevated", (fb["arrow"] as? String) == "1", fb)
-        let sw = try await call(#"var t = document.getElementById("sw-thumb"); var c = getComputedStyle(t); return JSON.stringify({ thumb: t.getAttribute("data-noir-switch-thumb"), bg: c.backgroundColor, img: c.backgroundImage });"#, world: .page)
+        let sw = try await call(#"var t = document.getElementById("sw-thumb"); var c = getComputedStyle(t); var t2 = document.getElementById("sw2-thumb"), c2 = getComputedStyle(t2); return JSON.stringify({ thumb: t.getAttribute("data-noir-switch-thumb"), bg: c.backgroundColor, img: c.backgroundImage, thumb2: t2.getAttribute("data-noir-switch-thumb"), bg2: c2.backgroundColor });"#, world: .page)
         // Repairs must not rewrite unchanged <meta>: a color-scheme meta write invalidates the WHOLE document's style
         // (live: ~20 rewrites per 3 s scroll, 60-100 ms each -> scroll p95 20 -> 100+ ms on stripe/ikea/wikipedia).
         let mw = try await call(#"""
@@ -1045,6 +1045,10 @@ final class Harness {
         let peak = (try? await call("return JSON.stringify(window.__noirEnhance && window.__noirEnhance.trackedCounts ? window.__noirEnhance.trackedCounts() : {});", world: noirWorld)) ?? [:]
         _ = try await call(#"window.__churnHosts.forEach(function(h){ h.remove(); }); var gone = window.__churnHosts.filter(function(h){ return !h.isConnected; }).length; window.__churnHosts = null; var p = document.createElement("p"); p.textContent = "trigger"; document.body.appendChild(p); await new Promise(function(r){ setTimeout(r, 2500); }); return JSON.stringify({});"#, world: .page)
         let after = (try? await call("return JSON.stringify(window.__noirEnhance && window.__noirEnhance.trackedCounts ? window.__noirEnhance.trackedCounts() : {});", world: noirWorld)) ?? [:]
+        // A solid white knob is ALSO a light surface (surface=card, painted dark later in the sheet): the thumb rule must win.
+        // Read late (after the churn test's waits): surface=card lands a few hundred ms after the switch-thumb tag.
+        let sw2 = try await call(#"var t2 = document.getElementById("sw2-thumb"); return JSON.stringify({ thumb2: t2.getAttribute("data-noir-switch-thumb"), surface: t2.getAttribute("data-noir-surface"), bg2: getComputedStyle(t2).backgroundColor });"#, world: .page)
+        gate("control/solid-white-switch-thumb-beats-surface-rule", (sw2["thumb2"] as? String) == "1" && (sw2["bg2"] as? String) == "rgb(217, 217, 217)", sw2)
         gate("memory/detached-shadow-roots-released", (peak["shadows"] as? Int ?? 0) > 0 && (after["shadows"] as? Int ?? 99) <= 2, ["churn": churn, "peak": peak, "after": after])
         // Slotted label inside a web component: painted with the SLOT's colour on a shadow part Core darkened.
         _ = try newWebView(noir: true, config: config(theme: "black"), width: 1280, height: 900)
@@ -1052,6 +1056,23 @@ final class Harness {
         await sleep(2400)
         let sl = try await call(try read((buildDir as NSString).appendingPathComponent("fixtures/probe-slotted-label.js")), world: .page)
         gate("shadow/slotted-label-floor-on-slot", (sl["ratio"] as? Double ?? 0) >= 4.5, sl)
+        // Safari-report round 2 (user screenshots, 2026-11-28): one fixture, one probe, every fix gated.
+        _ = try newWebView(noir: true, config: config(theme: "black"), width: 1280, height: 900)
+        try await load(html: try read((buildDir as NSString).appendingPathComponent("fixtures/gates/report-round2.html")), base: "http://\(siteHost)/report-round2.html")
+        await sleep(600)
+        let r2 = try await call(try read((buildDir as NSString).appendingPathComponent("fixtures/probe-report-round2.js")), world: .page)
+        func s2(_ k: String) -> String? { r2[k] as? String }
+        gate("webgl/light-canvas-classified-with-offscreen-fbo-bound", s2("canvasAdapt") == "1", r2)
+        gate("raster/author-dark-text-not-inked-over-adapted-canvas", r2["titleInk"] is NSNull && (r2["titleLum"] as? Double ?? 0) > 0.4, r2)
+        gate("text/image-filled-word-inverted-on-darkened-backdrop", s2("fillInvert") == "1", r2)
+        gate("header/hidden-sticky-bar-not-made-opaque", r2["hdrHidden"] is NSNull && s2("hdrHiddenBg") == "rgba(0, 0, 0, 0)" && s2("hdrShown") == "1", r2)
+        gate("swatch/media-control-mentioning-colors-not-swatch", r2["ppSwatch"] is NSNull && s2("realSwatch") == "1", r2)
+        gate("surface/transparent-menubar-not-elevated", r2["menubarEdge"] is NSNull && s2("menubarBg") == "rgba(0, 0, 0, 0)", r2)
+        gate("mark/thin-dark-scroll-thumb-lifted", s2("thumbMark") == "mark" && s2("thumbBg") == "rgb(140, 140, 140)", r2)
+        gate("svg/low-contrast-var-filled-logo-marks-lifted", (s2("logoSlate") ?? "").contains("1") && s2("wordmarkLift") == "1", r2)
+        gate("core/shopify-gradient-darkened-not-transparent", s2("gradBg") == "rgb(0, 0, 0)", r2)
+        gate("core/no-managed-styles-inside-body-hydration-safe", (r2["inBodyNoirStyles"] as? Int) == 0 && (r2["inBodyCardLum"] as? Double ?? 1) < 0.1, r2)
+        out["reportRound2"] = r2
         gate("surface/in-flow-shadow-cards-elevated", (kp["cards"] as? Int ?? 0) >= 3 && (kp["elevated"] as? Int) == (kp["cards"] as? Int) && kp["wrapper"] is NSNull, kp)
         out["kpi"] = kp
         return out
@@ -1212,7 +1233,7 @@ final class Harness {
                 gate("bg-cutout/original-mode-no-mat-no-negative", noNegative && items.allSatisfy { $0["mat"] is NSNull || $0["mat"] == nil }, r)
             } else {
                 gate("bg-cutout/\(mode)-mat-on-original-image", noNegative && items.count == 4 &&
-                     items.allSatisfy { ($0["mat"] as? String) == "studio-gray" && ($0["bg"] as? String) == "rgb(216, 220, 226)" }, r)
+                     items.allSatisfy { ($0["mat"] as? String) == "studio-gray" && ($0["bg"] as? String) == "rgb(196, 200, 206)" }, r)
             }
         }
         return out

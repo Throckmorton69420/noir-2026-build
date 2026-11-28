@@ -589,7 +589,7 @@ print("PASS 6-8: Modern CSS color spaces, mid-gray ramp, and clean teardown veri
   E.setTransparentMode("smart", "site"); drain();
   document.querySelectorAll = qsaMode; restore();
   var css3 = mockHead.querySelector("style[data-noir-enhance]").textContent;
-  assert(css3.indexOf('[data-noir-timg-bg="studio-gray"] { background-color: #d8dce2 !important;') !== -1 && css3.indexOf('[data-noir-timg-bg="studio-gray"] { background-color: #d8dce2 !important; background-image: none') === -1, "bg mat must paint beneath (never remove) the background image");
+  assert(css3.indexOf('[data-noir-timg-bg="studio-gray"] { background-color: #c4c8ce !important;') !== -1 && css3.indexOf('[data-noir-timg-bg="studio-gray"] { background-color: #c4c8ce !important; background-image: none') === -1, "bg mat must paint beneath (never remove) the background image");
   print("PASS 22: CSS background-image cutout modes verified");
 
   // 23. Raster layers are transparent to the floor: text inside a section with a url() background (e.g. a lazily

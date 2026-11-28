@@ -153,6 +153,8 @@ for label, core in (("shared.js", shared_rel), ("standalone.js", standalone_rel)
     assert 'DOMContentLoaded",()=>{try{this.mutationObserver&&this._styleAllInlineStyledElements(e)}' in core, f"Patch 12 late inline scan missing from {label}"
     assert core.count("__noirIsProtectedSvg") >= 3, f"Patches 2/3 QR/protected-SVG guard not wired in {label}"
     assert "this.enabled&&window.__noirCoreLifecycle?.onStylesUpdated?.()};" in core, f"Patch 13 onStyleDidComplete -> onStylesUpdated missing from {label}"
+    assert "if(__noirOutOfBodyAnchor(this)){" in core and "function __noirOutOfBodyAnchor(" in core, f"Patch 16 out-of-body managed styles missing from {label}"
+    assert 'updatedValue:"var(--noir-bg-gradient-background, transparent)"' in core and 'originalValue:"var(--gradient-background)",updatedValue:"transparent"' not in core, f"Patch 15 .gradient darkened variable missing from {label}"
 # noir-enhance / bridge root-cause fixes (2026-11-27 real-WebKit audit) + dev-hook strip
 for needle, why in (
     ("pendingWriteFlushes", "cancelled Phase-B writes must be tracked & re-queued"),
