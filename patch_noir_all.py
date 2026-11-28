@@ -257,6 +257,16 @@ def main():
     write_text(os.path.join(ios_ext, "dist/popup/style/popup.css"), ios_popup_css_str)
     write_text(os.path.join(ios_ext, "dist/background.js"), ios_bg_str)
 
+    # The base .ipa stores every file 0644 (extractall drops modes anyway): give Mach-O binaries their execute bit
+    # so the unsigned .ipa installs without relying on the sideloader to repair permissions.
+    MACHO = {b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe", b"\xca\xfe\xba\xbe", b"\xbe\xba\xfe\xca"}
+    for dp, _, fns in os.walk(os.path.join(ios_work, "Payload")):
+        for fn in fns:
+            fp = os.path.join(dp, fn)
+            with open(fp, "rb") as fh:
+                if fh.read(4) in MACHO:
+                    os.chmod(fp, 0o755)
+
     if os.path.exists(IOS_IPA_OUT):
         os.remove(IOS_IPA_OUT)
     subprocess.run(["zip", "-qr", IOS_IPA_OUT, "Payload"], cwd=ios_work, check=True)

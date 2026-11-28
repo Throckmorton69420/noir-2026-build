@@ -47,14 +47,31 @@ function rootBase(doc) {
 }
 // Background beneath `el`: walk the real paint stack at the text's centre (top document light DOM),
 // otherwise the ancestor chain (shadow roots / frames). null = raster content beneath → excluded.
+// elementsFromPoint() skips pointer-events:none elements, and decorative media frequently set it (device-frame
+// mock-ups, hero images). Collect those once so text over them is classified "over-media" like any raster.
+let peNoneMedia = null;
+function coveredByInertMedia(x, y) {
+  if (!peNoneMedia) {
+    peNoneMedia = [];
+    document.querySelectorAll("img, video, canvas, picture, svg image, iframe").forEach(m => {
+      const c = getComputedStyle(m);
+      if (c.pointerEvents !== "none" || c.display === "none" || c.visibility !== "visible" || parseFloat(c.opacity) === 0) return;
+      const r = m.getBoundingClientRect();
+      if (r.width > 1 && r.height > 1) peNoneMedia.push(r);
+    });
+  }
+  return peNoneMedia.some(r => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom);
+}
 function backgroundsFor(el, rect, doc) {
   const layers = [];
   let useStack = el.getRootNode() === document && doc === document && getComputedStyle(el).pointerEvents !== "none";
   if (useStack) {
     const px = rect.left + Math.min(rect.width / 2, 12), py = rect.top + rect.height / 2;
+    if (coveredByInertMedia(px, py)) return null;
     const stack = document.elementsFromPoint(px, py);
+    // The text's own element must be hit at its own point. If only an ANCESTOR is there, the text is clipped
+    // (overflow:hidden carousel slide, scrolled-out panel) or covered — not visible, so not measurable.
     let i = stack.indexOf(el);
-    if (i === -1) { for (let j = 0; j < stack.length; j++) if (stack[j].contains(el)) { i = j; break; } }
     if (i === -1) return { hidden: true };
     for (; i < stack.length; i++) {
       const it = stack[i];
@@ -64,6 +81,12 @@ function backgroundsFor(el, rect, doc) {
       if (ls.some(l => l.color && l.color[3] >= 0.999)) break;
     }
     return { cands: composite(layers, rootBase(document)) };
+  }
+  // Not hit-testable (pointer-events:none): the ancestor chain can't see a sibling raster painted beneath
+  // (device-frame mock-ups), so text over any inert media is over-media → excluded, as in the stack path.
+  if (el.getRootNode() === document && doc === document) {
+    const px = rect.left + Math.min(rect.width / 2, 12), py = rect.top + rect.height / 2;
+    if (coveredByInertMedia(px, py)) return null;
   }
   let n = el, d = doc;
   while (n) {

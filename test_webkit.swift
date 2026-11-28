@@ -3,6 +3,7 @@
 // Build:  mkdir -p .build && swiftc -O test_webkit.swift -o .build/test_webkit
 // Run:    ./.build/test_webkit [buildDir] [suiteDir]
 //         buildDir defaults to ".", suiteDir defaults to "../Noir and Dark Reader"
+//         --pixel list.txt : rendered-pixel contrast with vs without Noir (URLs or fixture paths) → pixel_report.json
 //
 // What it does (mirrors how Safari's Mac App Extension injects Noir):
 //   * Hosts each WKWebView in a borderless off-screen NSWindow (with WebKit's window-occlusion
@@ -70,6 +71,33 @@ final class ExtResourceHandler: NSObject, WKURLSchemeHandler {
         }
     }
     func webView(_ webView: WKWebView, stop task: WKURLSchemeTask) {}
+}
+
+/// Native side of Core Noir's App-Extension `fetch` message (cross-origin stylesheets and background images that
+/// page CORS hides from content scripts). Safari's Noir app performs this natively; without it Core cannot rewrite
+/// CDN-hosted CSS and live pages are under-represented. Response shape matches Core: { content } | { error }.
+final class NativeFetch: NSObject, WKScriptMessageHandlerWithReply {
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage,
+                               replyHandler: @escaping @MainActor @Sendable (Any?, String?) -> Void) {
+        guard let d = message.body as? [String: Any], let s = d["url"] as? String, let u = URL(string: s),
+              u.scheme == "https" || u.scheme == "http" else { replyHandler(["error": true, "message": "bad url"], nil); return }
+        let mode = (d["mode"] as? String) ?? "text"
+        var req = URLRequest(url: u, timeoutInterval: 15)
+        req.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15", forHTTPHeaderField: "User-Agent")
+        URLSession.shared.dataTask(with: req) { data, resp, err in
+            var out: [String: Any] = ["error": true, "message": "fetch failed"]
+            if let data = data, err == nil, (resp as? HTTPURLResponse).map({ $0.statusCode < 400 }) ?? true {
+                if mode == "dataURL" {
+                    let mime = (resp as? HTTPURLResponse)?.mimeType ?? "application/octet-stream"
+                    out = ["content": "data:\(mime);base64," + data.base64EncodedString()]
+                } else {
+                    out = ["content": String(decoding: data, as: UTF8.self)]
+                }
+            }
+            let reply = out
+            DispatchQueue.main.async { replyHandler(reply, nil) }
+        }.resume()
+    }
 }
 
 @MainActor
@@ -168,6 +196,12 @@ final class Harness {
     func measureURL(_ url: URL, noir: Bool, config cfg: [String: Any]) async throws -> [String: [String: Any]] {
         _ = try newWebView(noir: noir, config: cfg, width: 1280, height: 3200)
         guard let wv = webView, let n = nav else { return [:] }
+        // NOIR_LIVE_FREEZE=1: disable CSS animations/transitions in BOTH runs so perpetually animating pages
+        // (tickers, carousels) compare like-for-like instead of catching different mid-tween frames.
+        if ProcessInfo.processInfo.environment["NOIR_LIVE_FREEZE"] != nil {
+            let freeze = "(function(){var s=document.createElement('style');s.textContent='*,*::before,*::after{animation:none!important;transition:none!important}';(document.head||document.documentElement).appendChild(s);})();"
+            wv.configuration.userContentController.addUserScript(WKUserScript(source: freeze, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page))
+        }
         wv.load(URLRequest(url: url, timeoutInterval: 25))
         let loaded = Task { @MainActor in try await n.wait() }
         let watchdog = Task { @MainActor in try await Task.sleep(nanoseconds: 25_000_000_000); loaded.cancel() }
@@ -206,6 +240,147 @@ final class Harness {
             print("== live \(u): \(base.count) text elements, \(compared) comparisons → \(fails.count) regressions")
             for f in fails.prefix(10) { print("     \(f["combo"]!) \"\(f["text"]!)\" \(f["without"]!)→\(f["with"]!) with: \(f["fgWith"]!) on \(f["bgWith"]!) | without: \(f["fgWithout"]!) on \(f["bgWithout"]!)") }
             out[u] = ["elements": base.count, "compared": compared, "regressions": fails.count, "sample": Array(fails.prefix(40))]
+        }
+        return out
+    }
+
+    // MARK: - Pixel truth (text over rasters/gradients the DOM probe must exclude)
+
+    /// Tight glyph boxes of every visible text node in the viewport (page world; returns JSON).
+    let pixelCollectJS = #"""
+    var out=[], vw=innerWidth, vh=innerHeight, n=0;
+    var w=document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, null);
+    function key(el){var p=[];for(var e=el;e&&e.nodeType===1;e=e.parentElement){var i=1,s=e.previousElementSibling;while(s){if(s.localName===e.localName)i++;s=s.previousElementSibling;}p.push(e.localName+'['+i+']');}return p.reverse().join('/');}
+    while(w.nextNode() && n<700){var t=w.currentNode, s=t.nodeValue.trim(); if(s.length<2) continue;
+     var el=t.parentElement; if(!el) continue; var cs=getComputedStyle(el);
+     if(cs.visibility!=='visible') continue;
+     var r=document.createRange(); r.selectNodeContents(t); var rs=r.getClientRects(); if(!rs.length) continue; var b=rs[0];
+     if(b.width<6||b.height<6||b.top<2||b.bottom>vh-2||b.left<0||b.right>vw) continue;
+     var cx=b.left+Math.min(b.width/2,10), cy=b.top+b.height/2, hit=document.elementFromPoint(cx,cy);
+     if(cs.pointerEvents!=='none' && hit && hit!==el && !el.contains(hit) && !hit.contains(el)) continue;
+     var fs=parseFloat(cs.fontSize)||16, fw=parseInt(cs.fontWeight)||400;
+     out.push({k:key(el),t:s.slice(0,40),x:b.left,y:b.top,w:b.width,h:b.height,L:(fs>=24||(fs>=18.66&&fw>=700))?1:0}); n++;}
+    return JSON.stringify({vh:vh,sy:scrollY,boxes:out});
+    """#
+
+    static func lin(_ c: Double) -> Double { let v = c / 255; return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
+    static func lumOf(_ p: (Double, Double, Double)) -> Double { 0.2126 * lin(p.0) + 0.7152 * lin(p.1) + 0.0722 * lin(p.2) }
+    static func wcag(_ a: Double, _ b: Double) -> Double { (max(a, b) + 0.05) / (min(a, b) + 0.05) }
+
+    /// Rendered contrast of one glyph box: background = median luminance of a ring just outside the box,
+    /// ink = 97th-percentile contrast pixel inside it. `spread` = contrast across the ring (busy backdrop).
+    static func pixelContrast(_ px: UnsafePointer<UInt8>, w: Int, h: Int, x0: Int, y0: Int, x1: Int, y1: Int, ring: Int) -> (Double, Double, Double)? {
+        let X0 = max(0, x0), Y0 = max(0, y0), X1 = min(w - 1, x1), Y1 = min(h - 1, y1)
+        if X1 - X0 < 4 || Y1 - Y0 < 4 { return nil }
+        func L(_ x: Int, _ y: Int) -> Double { let o = (y * w + x) * 4; return lumOf((Double(px[o]), Double(px[o + 1]), Double(px[o + 2]))) }
+        var border: [Double] = []
+        let rx0 = max(0, X0 - ring), rx1 = min(w - 1, X1 + ring), ry0 = max(0, Y0 - ring), ry1 = min(h - 1, Y1 + ring)
+        var x = rx0; while x <= rx1 { border.append(L(x, ry0)); border.append(L(x, ry1)); x += 2 }
+        var y = ry0; while y <= ry1 { border.append(L(rx0, y)); border.append(L(rx1, y)); y += 2 }
+        border.sort()
+        let bg = border[border.count / 2]
+        let step = (X1 - X0) * (Y1 - Y0) > 60000 ? 2 : 1
+        var inner: [Double] = []
+        y = Y0; while y <= Y1 { x = X0; while x <= X1 { inner.append(wcag(L(x, y), bg)); x += step }; y += step }
+        inner.sort()
+        let ink = inner[min(inner.count - 1, Int(Double(inner.count) * 0.97))]
+        let spread = wcag(border[border.count / 10], border[border.count * 9 / 10])
+        return (ink, bg, spread)
+    }
+
+    /// Scroll a loaded page viewport by viewport; returns best on-screen pixel contrast per text key.
+    func pixelSweep() async throws -> [String: [String: Any]] {
+        guard let wv = webView else { return [:] }
+        var best: [String: [String: Any]] = [:]
+        let height = (try? await wv.evaluateJavaScript("Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0)") as? Double) ?? 900
+        var y = 0.0, shots = 0
+        while true {
+            _ = try? await wv.evaluateJavaScript("window.scrollTo(0,\(Int(y))); 0")
+            await sleep(700)
+            let info = try await call(pixelCollectJS, world: .page)
+            let snapCfg = WKSnapshotConfiguration()
+            let img = try await wv.takeSnapshot(configuration: snapCfg)
+            guard let cg = img.cgImage(forProposedRect: nil, context: nil, hints: nil) else { break }
+            let W = cg.width, H = cg.height
+            var buf = [UInt8](repeating: 0, count: W * H * 4)
+            let ok: Bool = buf.withUnsafeMutableBytes { raw in
+                guard let ctx = CGContext(data: raw.baseAddress, width: W, height: H, bitsPerComponent: 8, bytesPerRow: W * 4,
+                                          space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+                ctx.draw(cg, in: CGRect(x: 0, y: 0, width: W, height: H)); return true
+            }
+            if !ok { break }
+            let scale = Double(W) / Double(wv.bounds.width)
+            buf.withUnsafeBufferPointer { bp in
+                for b in (info["boxes"] as? [[String: Any]]) ?? [] {
+                    guard let bx = b["x"] as? Double, let by = b["y"] as? Double, let bw = b["w"] as? Double, let bh = b["h"] as? Double,
+                          let k = b["k"] as? String, let t = b["t"] as? String else { continue }
+                    guard let m = Harness.pixelContrast(bp.baseAddress!, w: W, h: H, x0: Int(bx * scale), y0: Int(by * scale),
+                                                        x1: Int((bx + bw) * scale), y1: Int((by + bh) * scale), ring: Int(3 * scale)) else { continue }
+                    let id = k + "|" + t
+                    if let prev = best[id], (prev["r"] as? Double ?? 0) >= m.0 { continue }
+                    best[id] = ["t": t, "r": (m.0 * 100).rounded() / 100, "bgL": (m.1 * 1000).rounded() / 1000,
+                                "spread": (m.2 * 100).rounded() / 100, "L": b["L"] ?? 0, "y": Int(y + by)]
+                }
+            }
+            shots += 1
+            y += 900 * 0.85
+            if y >= height || y > 24000 || shots > 40 { break }
+        }
+        _ = try? await wv.evaluateJavaScript("window.scrollTo(0,0); 0")
+        return best
+    }
+
+    func pixelLoad(_ entry: String, noir: Bool, config cfg: [String: Any]) async throws -> [String: [String: Any]] {
+        let wv = try newWebView(noir: noir, config: cfg, width: 1280, height: 900)
+        guard let n = nav else { return [:] }
+        if ProcessInfo.processInfo.environment["NOIR_LIVE_FREEZE"] != nil {
+            let freeze = "(function(){var s=document.createElement('style');s.textContent='*,*::before,*::after{animation:none!important;transition:none!important}';(document.head||document.documentElement).appendChild(s);})();"
+            wv.configuration.userContentController.addUserScript(WKUserScript(source: freeze, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page))
+        }
+        if entry.hasPrefix("http"), let url = URL(string: entry) {
+            wv.load(URLRequest(url: url, timeoutInterval: 25))
+            let loaded = Task { @MainActor in try await n.wait() }
+            let watchdog = Task { @MainActor in try await Task.sleep(nanoseconds: 25_000_000_000); loaded.cancel() }
+            _ = try? await loaded.value
+            watchdog.cancel()
+            await sleep(UInt64(ProcessInfo.processInfo.environment["NOIR_LIVE_SETTLE_MS"] ?? "4000") ?? 4000)
+        } else {
+            let path = entry.hasPrefix("/") ? entry : (buildDir as NSString).appendingPathComponent(entry)
+            try await load(html: try read(path), base: "http://\(siteHost)/\((path as NSString).lastPathComponent)")
+            await sleep(1800)
+        }
+        return try await pixelSweep()
+    }
+
+    /// Pixel invariant per entry (URL or fixture path): rendered contrast with Noir must be
+    /// >= min(without, 4.5 | 3.0 large) * 0.85 (pixel-measurement tolerance). Report-only.
+    func runPixel(listFile: String) async throws -> [String: Any] {
+        let entries = try read(listFile).split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty && !$0.hasPrefix("#") }
+        let combos = [Combo(theme: "black", mode: "smart", antiSmear: false, hdr: true),
+                      Combo(theme: "defaultTheme", mode: "studio-gray", antiSmear: false, hdr: true)]
+        var out: [String: Any] = [:]
+        for e in entries {
+            let base = try await pixelLoad(e, noir: false, config: [:])
+            var fails: [[String: Any]] = []
+            var compared = 0
+            for c in combos {
+                let got = try await pixelLoad(e, noir: true, config: comboConfig(c))
+                for (id, b) in base {
+                    guard let br = b["r"] as? Double, let g = got[id], let nr = g["r"] as? Double else { continue }
+                    // < 1.5:1 without Noir = not legible text to begin with (mid fade-in, decorative ghost text).
+                    if br < 1.5 { continue }
+                    compared += 1
+                    let req = min(br, (b["L"] as? Int ?? 0) == 1 ? 3.0 : 4.5)
+                    if nr < req * 0.85 {
+                        fails.append(["combo": c.label, "text": b["t"] ?? "", "without": br, "with": nr, "bgLWithout": b["bgL"] ?? 0, "bgLWith": g["bgL"] ?? 0,
+                                      "spreadWith": g["spread"] ?? 0, "pageY": g["y"] ?? 0, "key": id])
+                    }
+                }
+            }
+            fails.sort { ($0["with"] as? Double ?? 0) < ($1["with"] as? Double ?? 0) }
+            print("== pixel \(e): \(base.count) on-screen text boxes, \(compared) comparisons → \(fails.count) regressions")
+            for f in fails.prefix(15) { print("     \(f["combo"]!) \"\(f["text"]!)\" \(f["without"]!)→\(f["with"]!)  bgL \(f["bgLWithout"]!)→\(f["bgLWith"]!) spread \(f["spreadWith"]!) y=\(f["pageY"]!)") }
+            out[e] = ["boxes": base.count, "compared": compared, "regressions": fails.count, "sample": Array(fails.prefix(60))]
         }
         return out
     }
@@ -291,7 +466,12 @@ final class Harness {
                 if (!cb) return;
                 var resp = {};
                 if (name === "getConfig") resp = { config: JSON.stringify(CFG) };
-                else if (name === "fetch") resp = { error: true, message: "harness: network disabled" };
+                else if (name === "fetch") {
+                  var nf = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.noirFetch;
+                  var deliver = function (r) { listeners.forEach(function(fn){ try { fn({ name: "response", message: { callbackID: cb, response: r } }); } catch (_) {} }); };
+                  if (nf) { nf.postMessage({ url: info.url, mode: info.mode || "text" }).then(deliver, function () { deliver({ error: true, message: "fetch failed" }); }); return; }
+                  resp = { error: true, message: "harness: network disabled" };
+                }
                 else if (name === "getActiveTabURL") resp = { rawURL: topHref() };
                 else if (name === "getBrowserPrivateModeActive") resp = { result: false };
                 setTimeout(function(){
@@ -337,11 +517,27 @@ final class Harness {
         cfg.setURLSchemeHandler(handler, forURLScheme: Harness.extScheme)
         extHandler = handler
         let ucc = WKUserContentController()
+        if noir { ucc.addScriptMessageHandler(NativeFetch(), contentWorld: noirWorld, name: "noirFetch") }
         if noir {
             // NOIR_STANDALONE=<file> swaps in a dev bundle (e.g. unstripped forensics) for probe sessions.
             let standalone = try read(ProcessInfo.processInfo.environment["NOIR_STANDALONE"] ?? (buildDir as NSString).appendingPathComponent("standalone.js"))
             let src = bridgeMock(config: config) + "\n;" + standalone
             ucc.addUserScript(WKUserScript(source: src, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: noirWorld))
+        }
+        if noir {
+            // Safari loads the bridge's web_accessible_resources fallback (<script src=safari-web-extension://…>)
+            // even under a strict page CSP and on https pages; WebKit here blocks our noir-ext:// equivalent as mixed
+            // content. Emulate the exemption: if prepaint left a pending src bridge script, run the bridge in the
+            // page world now (its __noirMainBridgeLoaded guard prevents a double run where the real load works).
+            let bridge = try read((buildDir as NSString).appendingPathComponent("noir-main-bridge.js"))
+            // User scripts of different worlds have no guaranteed order: wait for prepaint's element if needed.
+            let emu = "(function(){ function run(){ if (window.__noirMainBridgeLoaded) return;\n" + bridge + "\n}" +
+                " function pending(){ return document.querySelector('script[data-noir-bridge][src]'); }" +
+                " if (pending()) { run(); return; }" +
+                " var mo = new MutationObserver(function(){ if (pending()) { mo.disconnect(); run(); } });" +
+                " mo.observe(document, { childList: true, subtree: true });" +
+                " document.addEventListener('DOMContentLoaded', function(){ mo.disconnect(); }, { once: true }); })();"
+            ucc.addUserScript(WKUserScript(source: emu, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page))
         }
         ucc.addUserScript(WKUserScript(source: frameRecorder, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page))
         // Debug aid: NOIR_TRACE_JS=<file> injects a page-world document-start tracing script (probe runs only).
@@ -625,7 +821,7 @@ final class Harness {
                 let tall = ProcessInfo.processInfo.environment["NOIR_PROBE_TALL"] != nil
                 _ = try newWebView(noir: true, config: config(theme: theme), width: 1280, height: tall ? 3200 : 900)
                 if let pu = ProcessInfo.processInfo.environment["NOIR_PROBE_URL"], let u = URL(string: pu), let wv = webView, let n = nav {
-                    wv.load(URLRequest(url: u, timeoutInterval: 25)); _ = try? await n.wait(); await sleep(3000)
+                    wv.load(URLRequest(url: u, timeoutInterval: 25)); _ = try? await n.wait(); await sleep(UInt64(ProcessInfo.processInfo.environment["NOIR_PROBE_SETTLE_MS"] ?? "3000") ?? 3000)
                 } else {
                     try await load(html: html, base: "http://\(siteHost)/torture-test.html")
                     await sleep(2200)
@@ -732,6 +928,10 @@ if let i = args.firstIndex(of: "--probe"), i + 1 < args.count {
     if i + 2 < args.count, !args[i + 2].hasPrefix("/") { probeTheme = args[i + 2]; args.remove(at: i + 2) }
     args.removeSubrange(i...(i + 1))
 }
+var dumpURL: String? = nil, dumpOut: String? = nil
+if let i = args.firstIndex(of: "--dump-control"), i + 2 < args.count { dumpURL = args[i + 1]; dumpOut = args[i + 2]; args.removeSubrange(i...(i + 2)) }
+var pixelList: String? = nil
+if let i = args.firstIndex(of: "--pixel"), i + 1 < args.count { pixelList = args[i + 1]; args.removeSubrange(i...(i + 1)) }
 var liveList: String? = nil
 if let i = args.firstIndex(of: "--live"), i + 1 < args.count { liveList = args[i + 1]; args.removeSubrange(i...(i + 1)) }
 var legibilityMode: String? = nil
@@ -748,7 +948,7 @@ let suiteDir = args.count > 2 ? args[2] : ((buildDir as NSString).deletingLastPa
 
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
-let globalTimeout: Double = (legibilityMode == "full" || liveList != nil) ? 3600 : 900
+let globalTimeout: Double = (legibilityMode == "full" || liveList != nil || pixelList != nil) ? 3600 : 900
 DispatchQueue.main.asyncAfter(deadline: .now() + globalTimeout) {
     print("HARNESS ERROR: global timeout (\(Int(globalTimeout)) s)")
     exit(2)
@@ -756,7 +956,18 @@ DispatchQueue.main.asyncAfter(deadline: .now() + globalTimeout) {
 Task { @MainActor in
     let h = Harness(buildDir: buildDir, suiteDir: suiteDir)
     let code: Int32
-    if let pf = probeFile { code = await h.runProbe(file: pf, theme: probeTheme) }
+    if let du = dumpURL, let dout = dumpOut, let u = URL(string: du) {
+        do {
+            let recs = try await h.measureURL(u, noir: false, config: [:])
+            let d = try JSONSerialization.data(withJSONObject: recs, options: [.sortedKeys])
+            try d.write(to: URL(fileURLWithPath: dout)); print("dumped \(recs.count) records → \(dout)"); code = 0
+        } catch { print("HARNESS ERROR: \(error)"); code = 2 }
+    }
+    else if let pf = probeFile { code = await h.runProbe(file: pf, theme: probeTheme) }
+    else if let pl = pixelList {
+        do { h.report["pixel"] = try await h.runPixel(listFile: pl); h.writeReport(name: "pixel_report.json"); code = 0 }
+        catch { print("HARNESS ERROR: \(error)"); code = 2 }
+    }
     else if let ll = liveList {
         do { h.report["live"] = try await h.runLive(listFile: ll); h.writeReport(name: "live_report.json"); code = 0 }
         catch { print("HARNESS ERROR: \(error)"); code = 2 }

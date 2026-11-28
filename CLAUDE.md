@@ -12,7 +12,7 @@ Patched **Noir 2026.2.4** Safari dark-mode extension unifying Core Noir (`WNHost
 
 ## Source vs. Generated Files
 - **Edit only source files:**
-  - `tools/patch_core_engine.py` — 12 surgical Core Noir webpack patches (+ QR/protected-SVG guard) applied cleanly to `base_core/shared.core.js` and `base_core/standalone.core.js`.
+  - `tools/patch_core_engine.py` — 13 surgical Core Noir webpack patches (+ QR/protected-SVG guard) applied cleanly to `base_core/shared.core.js` and `base_core/standalone.core.js`.
   - `noir-prepaint.js` — `document_start` FOUC shield, Stage 0 cutout mat CSS, inline `noir-main-bridge.js` loader, `window.__noirPrepaintRelease`.
   - `noir-main-bridge.js` — MAIN-world bridge (closed Shadow DOM, throttled incremental `__noir_cssom_mutated`, non-Noir `adoptedStyleSheets` identity diff, pastel WebGL canvas adaptation).
   - `noir-enhance.js` — Unified perceptual OLED & transparent-image engine (3-stage cutout pipeline, 5-signal 64×32 pixel classifier, light-mat overlay LCA contrast pass, OKLab/OKLCH + WCAG 2.1 classifiers, `window.__noirCoreLifecycle`).
@@ -32,6 +32,7 @@ python3 patch_noir_all.py && python3 verify_all.py
   `mkdir -p .build && swiftc -O test_webkit.swift -o .build/test_webkit && ./.build/test_webkit "$PWD"` → exit 0 = all gates pass; report in `.build/webkit_scorecard.json`.
 - Legibility invariant (never less legible than without Noir), full settings matrix — 6 themes incl. custom dark+Dim Images and custom light × 7 transparent modes × antiSmear/hdrLimit — over `fixtures/*.html` + torture page (~15 min):
   `./.build/test_webkit --legibility full "$PWD"` (or `quick`, optional fixture-name filter) → report in `.build/legibility_report.json`. The default run includes the quick matrix.
+- Live-site report (report-only, real network; Core's native `fetch` is emulated): `NOIR_LIVE_SETTLE_MS=5000 ./.build/test_webkit --live urls.txt "$PWD"` → `.build/live_report.json`; `NOIR_LIVE_FREEZE=1` disables CSS animations in both runs.
 - **Legibility rule:** every text element's WCAG contrast with Noir must be ≥ min(contrast without Noir, 4.5 normal / 3.0 large). Fix regressions in `planTextContrast`/background modelling, never by special-casing fixtures.
 - Edge-case torture suite (11 graded cards, driven by `test_webkit`) (sibling folder on external SSD, quote path): `"/Volumes/Samsung PSSD T9 Media/Noir/Noir and Dark Reader/torture-test.html"` and `"/Volumes/Samsung PSSD T9 Media/Noir/Noir and Dark Reader/noir-audit-grader.js"`.
 

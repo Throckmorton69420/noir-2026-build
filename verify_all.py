@@ -152,6 +152,7 @@ for label, core in (("shared.js", shared_rel), ("standalone.js", standalone_rel)
     assert re.search(r'performance\.now\(\)-\w+>=3\)', core) and "performance.now()-a>=1e3/60" not in core, f"Patch 11 3ms rAF budget missing from {label}"
     assert 'DOMContentLoaded",()=>{try{this.mutationObserver&&this._styleAllInlineStyledElements(e)}' in core, f"Patch 12 late inline scan missing from {label}"
     assert core.count("__noirIsProtectedSvg") >= 3, f"Patches 2/3 QR/protected-SVG guard not wired in {label}"
+    assert "this.enabled&&window.__noirCoreLifecycle?.onStylesUpdated?.()};" in core, f"Patch 13 onStyleDidComplete -> onStylesUpdated missing from {label}"
 # noir-enhance / bridge root-cause fixes (2026-11-27 real-WebKit audit) + dev-hook strip
 for needle, why in (
     ("pendingWriteFlushes", "cancelled Phase-B writes must be tracked & re-queued"),
@@ -171,6 +172,15 @@ for needle, why in (
     ("var textFloorOnly", "light-theme text-only floor"),
     ("prefers-contrast: more", "OS Increase Contrast -> WCAG AAA floor"),
     ("function planBackgroundCutout", "CSS background-image transparent-image modes"),
+    ("onStylesUpdated: function", "re-audit after Core's asynchronous stylesheet rewrites (Patch 13)"),
+    ('stylesRescanPendingHidden', "no re-audits while the page is hidden (battery)"),
+    ("function markTextDirty", "elements that gain text (childList text / characterData) are re-audited"),
+    ("function mergeIntoInflightFull", "in-flight full passes absorb new work instead of restarting (no starvation)"),
+    ("OVERLAY_ON_LIGHT_SURFACE", "light-mat inking limited to text actually on the mat"),
+    ("if (c && c.a >= 0.99) { base = c; break; }", "translucent layers composited over the real underlying surface"),
+    ("function writeChangesDescendantContrast", "text under background-changing writes is re-checked"),
+    ("function getCanvasBackground", "painted-canvas fallback (light theme on natively dark pages)"),
+    ("if (compOp < 0.05) { compOp = 1;", "invisible / reveal-animated text judged as revealed"),
     ("function coreOriginalFromInverted", "unwrap Core's inverted background to classify the original"),
     ('[data-noir-timg-bg-restore=\\"1\\"] { background-image: var(--noir-enh-bg-orig) !important; }', "pinned original background beneath mats"),
     ('text[data-noir-text=\\"boost\\"], tspan[data-noir-text=\\"boost\\"] { fill:', "SVG text fill boost"),
@@ -184,7 +194,7 @@ for leak in ("__noirDevHooks", "devPassLog", "data-noir-dev-watch"):
 assert "queueMicrotask(applyLater)" in bridge_src, "Bridge must defer closed-root sheet past root.innerHTML templates"
 assert 'if (currentShadowCss && !sr.querySelector("style[data-noir-enhance]"))' in bridge_src, "Bridge must re-ensure closed-root sheet after re-renders"
 print("STATIC CONTRACT, DELETION LEDGER & TELEMETRY STRIP OK")
-print("CORE PATCH CONTRACTS 4c/8/9/10/11/12 + QR GUARD OK")
+print("CORE PATCH CONTRACTS 4c/8/9/10/11/12/13 + QR GUARD OK")
 
 # 3b. Manifest, background.js CSP handler, popup.html wiring & standalone.js fault-injection checks
 import json
@@ -239,6 +249,9 @@ with zipfile.ZipFile(ipa, "r") as z:
     assert z.testzip() is None, "IPA zip integrity failed"
     ios_popup = z.read("Payload/Noir.app/PlugIns/Extension.appex/dist/popup/popup.html").decode("utf-8")
     assert "./js/noir-diag-bar.js" in ios_popup, "iOS popup.html missing noir-diag-bar.js!"
+    for exe in ("Payload/Noir.app/Noir", "Payload/Noir.app/PlugIns/Extension.appex/Extension"):
+        mode = (z.getinfo(exe).external_attr >> 16) & 0o777
+        assert mode & 0o111, f"{exe} has no execute bit in the .ipa (mode {oct(mode)})"
     ios_mf = json.loads(z.read("Payload/Noir.app/PlugIns/Extension.appex/manifest.json").decode("utf-8"))
     assert "scripting" in ios_mf.get("permissions", []), "iOS manifest.json missing scripting permission!"
     for src_name, rel in files:

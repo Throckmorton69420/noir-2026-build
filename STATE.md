@@ -1,46 +1,59 @@
-# STATE — Noir 2026.2.4 patched build   (updated 2026-11-27, final)
+# STATE — Noir 2026.2.4 patched build   (updated 2026-11-27, Stripe / pixel-truth round)
 
 ## Goal
 Zero-lag, zero-pop-in OLED dark mode across macOS Extension.appex, Mac Extension.appex and the
-unsigned iOS .ipa, with one owner pipeline (Core Noir + prepaint/bridge/enhance). Invariants: CLAUDE.md.
+unsigned iOS .ipa, never less legible than without Noir. Invariants: CLAUDE.md.
 
-## Verified (command → result)  — final run 2026-11-27 14:16
-- `python3 patch_noir_all.py && python3 verify_all.py` → exit 0: 7/7 JSC syntax; Tier-1 16 sections
-  (incl. lifecycle, write re-queue, hidden reveal, mask ink, Dark-theme AA boost, onSubContainer,
-  srcset swap); Tier-1b bridge + Core QR guard; Tier-2 TP=59 TN=41 FP=0 FN=0, CutoutPopInFrames=0,
-  maxSliceMs 1.13 ms; Core patch contracts 4c/8/9/10/11/12; 3-way SHA-256 parity; archives; codesign.
-- `./.build/test_webkit "$PWD"` (real WebKit) → exit 0, 26/26 gates: Black/Dark/Gray 11/11 grader +
-  3x stability each, offscreen-iframe repaired without scroll, lifecycle 14/14, popup round-trip,
-  Sepia sanity. Control (no Noir) 2/11. Baseline before fixes: Black 8/11, Dark 7/11, Gray 10/11, 16/20 gates.
-- New regression tests were mutation-checked (each fix reverted → its test fails).
-- Rollback backup: `../backups/Patched-Noir.app.bak` (signature verified).
+## Verified (command → result) — final build of this round
+- `python3 patch_noir_all.py && python3 verify_all.py` → exit 0 (JSC tiers incl. tests 26-29, bridge B1-B4,
+  Core contracts, 3-way SHA parity, archives, codesign, .ipa executables now 0755).
+- `./.build/test_webkit "$PWD"` → 48/48 gates; quick legibility matrix 0 regressions on all 9 pages.
+- New tests mutation-checked: 28 (heading over mat), 29 (canvas dim), B4 (WebGL sampling).
+- Real Safari (stripe.com, Mac Extension): bento card titles, hero headline + "Pricing" nav now legible
+  (screenshots); heading over light art inked #111; WebGL card/globe adapted; hero wave dimmed under text.
 
-## In progress / next  (updated 2026-11-27 evening)
-- Committed: legibility floor (all themes), bg-image cutout modes, Increase Contrast AAA, Core Patch 14
-  (onStyleDidComplete -> re-audit), raster layers transparent to the floor, invisible/stagger text judged as
-  revealed, script-filled text re-audited (childList text + characterData), canvas-bg fallback, full-depth walk.
-- Verified after LAST edit: verify_all.py exit 0 (TP=59 TN=41, maxSlice 0.49 ms, parity, codesign).
-- NOT re-run after the last 4 fixes: test_webkit default run (48/48 before), full 42-combo matrix (0 before),
-  live report (Black/Dark 0 on 8 sites; Sepia: GitHub/Python 0, Apple 74→6 → last fix targets those 6;
-  final Apple check was a network failure, 0 elements loaded). Next: rerun those three, then commit STATE.
-- Real Safari (macOS/iOS) spot-check not done. No Drive upload of this build (ask first).
+## This round's engine fixes (all generic)
+- Light-mat overlay: text candidates now include h1-h6/label/strong/td/... (headings over light art were
+  never inked). Cap 260 → 400.
+- Bridge WebGL detection from DRAWN pixels (microtask after the page's draw = before compositing): 8x5 grid,
+  >=50% alpha counted, pixels outrank clearColor, 2-sample hysteresis, re-sampled every 4 s on screen,
+  re-armed on activation, FBO/PIXEL_PACK_BUFFER safe (never leaves a GL error).
+- Canvas dim: bridge publishes `data-noir-canvas-lum`; noir-enhance dims (brightness .55) a non-adapted canvas
+  only where LIGHT text sits on a bright cell (bounded hit-tests, throttled 600 ms). Dark themes only.
+- .ipa packaging: Mach-O files get 0755 (base .ipa stored 0644).
 
-## Known limits (not defects)
-- Sepia is a light theme: dark-mode grader thresholds don't apply (gated separately).
-- Harness page uses http:// origin: WebKit blocks custom-scheme scripts on https pages as mixed
-  content, whereas Safari exempts its extension scheme (needed for Noir's own dist/noirhelper.js).
+## Tooling added
+- `legibility-probe.js`: element not hit at its own point = hidden (clipped slides); pointer-events:none text
+  over inert media excluded.
+- `test_webkit --pixel list.txt` → `.build/pixel_report.json`: rendered-pixel contrast with vs without Noir
+  per text box (sees text over images/canvas). Report-only.
+- Harness emulates Safari's CSP/mixed-content exemption for the bridge's src fallback (bridge now runs on https).
+- `tools/safari_legibility.py`, `tools/safari_pixel_check.py` (needs Screen Recording for the shell — not granted),
+  `tools/safari_relaunch.py` (saves/reopens tabs).
 
-## Dead ends (don't repeat) — see also CLAUDE.md / prompt history
-- Observing body style/class; prepaint release inside WNHost.enable(); per-axis 256 canvas clamp;
-  syncVariantSwatchCohort in write loops; light-mat sync on every mutation; CORS re-fetch.
-- Assuming flaky WebKit failures are harness noise: every one traced to a real race
-  (dropped write flush, innerHTML wiping closed-root sheet, rAF suspended in offscreen iframes).
+## Known limits / harness fidelity
+- Harness can't read cross-origin <img> pixels (Safari's extension world can) → cross-origin images fall back to
+  "opaque" there; pixel-mode flags over such images (stripe.com: "Embed payments", URL bar) are harness-only.
+  Remaining stripe.com pixel flags (22) were each checked in Safari: legible.
+- iOS Simulator: retagged copy (vtool platform 7 + ad-hoc sign, in .build/ipa_check/sim) INSTALLS; enabling the
+  extension not reached (fresh sim: Settings search indexing, Safari slow first launch). iOS JS = macOS JS (SHA).
+- Safari relaunch disables the unsigned extension until the user runs their script + password → never relaunch
+  without asking; batch real-Safari checks.
 
-## Key commands / debug aids
+## Next
+- Real-Safari sweep of other live sites with this build (one coordinated relaunch).
+- Optional: finish Simulator path (Settings → Apps → Safari → Extensions → Noir → Allow).
+- Drive upload of this build only if asked.
+
+## Dead ends (don't repeat)
+- Observing body style/class; prepaint release inside WNHost.enable(); per-axis 256 clamp; syncVariantSwatchCohort
+  in write loops; light-mat sync on every mutation; CORS re-fetch; transitionend re-audit.
+- Killing the Mac Extension process to reload scripts (Safari caches them until relaunch).
+- Treating "Noir inactive right after Safari launch" as an engine bug (it's the unsigned-extension toggle).
+
+## Key commands
 - Build+verify: `python3 patch_noir_all.py && python3 verify_all.py`
-- WebKit: `mkdir -p .build && swiftc -O test_webkit.swift -o .build/test_webkit && ./.build/test_webkit "$PWD"`
-  → report `.build/webkit_scorecard.json`; failing grader runs print a `diag:` line.
-- Probe: `./.build/test_webkit --probe file.js [theme] "$PWD"` (body returns a JSON string);
-  env `NOIR_PROBE_REPEAT=N`, `NOIR_TRACE_JS=file` (page-world doc-start), `NOIR_STANDALONE=file`
-  (e.g. dev bundle with forensics; `__noirDumpForensics().perf.passLog`,
-  `<html data-noir-dev-watch="selector">` logs classifier/apply/clean for one element).
+- WebKit: `swiftc -O test_webkit.swift -o .build/test_webkit && ./.build/test_webkit "$PWD"`
+- Pixel: `NOIR_LIVE_SETTLE_MS=7000 ./.build/test_webkit --pixel list.txt "$PWD"`
+- Probe: `NOIR_PROBE_URL=… ./.build/test_webkit --probe f.js black "$PWD"`; dev bundle: build
+  `.build/standalone.dev.js` (unstripped enhance) and pass `NOIR_STANDALONE=` for `__noirDevHooks`.

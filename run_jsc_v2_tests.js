@@ -626,8 +626,142 @@ print("PASS 6-8: Modern CSS color spaces, mid-gray ramp, and clean teardown veri
     H.collectMutation({ type: "characterData", target: price.firstChild });
     H.runIncrementalPass([]); drain();
     assert(price.attrs["data-noir-text"] === "boost", "span whose text node changed (characterData) must be re-audited");
+    // A plain value change of already-audited text (ticker) must NOT re-dirty it.
+    delete price.attrs["data-noir-text"]; price.style._p = {};
+    H.collectMutation({ type: "characterData", target: price.firstChild, oldValue: "From $1899" });
+    H.collectMutation({ type: "childList", target: price, addedNodes: [{ nodeType: 3, nodeValue: "From $2099" }], removedNodes: [{ nodeType: 3, nodeValue: "From $1999" }] });
+    H.runIncrementalPass([]); drain();
+    assert(!price.attrs["data-noir-text"], "text value changes (tickers) must not flood re-audits");
   });
   print("PASS 25: script-filled text re-audited (childList text nodes + characterData)");
+})();
+
+// ============================================================================
+// 26-28. Live-site round: resumable full pass, translucent compositing, overlay-on-own-card rule.
+// ============================================================================
+(function liveRound() {
+  var H = window.__noirDevHooks, E = window.__noirEnhance;
+  var rafSeq3 = 0, rafMap3 = {};
+  window.requestAnimationFrame = function (fn) { var id = ++rafSeq3; rafMap3[id] = fn; rafQueue.push(id); return id; };
+  window.cancelAnimationFrame = function (id) { delete rafMap3[id]; };
+  function drain() { var g = 0; while (rafQueue.length && g++ < 2000) { var id = rafQueue.shift(); var fn = typeof id === "function" ? id : rafMap3[id]; delete rafMap3[id]; if (fn) fn(performance.now()); } }
+  var origQsa4 = document.querySelectorAll;
+  function only(nodes) { document.querySelectorAll = function (sel) { return sel === "*" ? nodes : origQsa4(sel); }; }
+  function restore() { document.querySelectorAll = origQsa4; }
+  function passLog() { return window.__noirDumpForensics().perf.passLog; }
+
+  // 26. A full pass chunked across frames is never restarted by ordinary triggers: new dirty work is MERGED
+  //     into it (live: stripe.com started 23 full passes and completed none).
+  var many = [];
+  for (var m = 0; m < 60; m++) many.push(makeMockEl("DIV", "row-" + m, "Row " + m, "rgb(255, 255, 255)", 300, 20));
+  var late = makeMockEl("P", "late", "Arrived mid-pass", "rgba(0, 0, 0, 0)", 200, 20); late._fg = "rgb(40, 40, 40)";
+  only(many);
+  var realNow = window.performance.now, fakeT = 0;
+  window.performance.now = function () { fakeT += 1; return fakeT; };     // every read costs 1 ms -> forces chunking
+  var startsBefore = passLog().filter(function (e) { return e.ev === "start" && e.full; }).length;
+  E.repairNow();                                                          // full pass begins; continuation pending
+  H.collectMutation({ type: "childList", target: mockRoot, addedNodes: [late], removedNodes: [] });
+  H.runIncrementalPass([]);                                               // must merge, not restart
+  var startsMid = passLog().filter(function (e) { return e.ev === "start" && e.full; }).length;
+  drain();
+  window.performance.now = realNow;
+  var log = passLog();
+  var doneAfter = log.filter(function (e) { return e.ev === "done" && e.full; });
+  assert(startsMid === startsBefore + 1, "a trigger during an in-flight full pass must not start another pass (" + (startsMid - startsBefore) + " starts)");
+  assert(doneAfter.length > 0, "the chunked full pass must complete");
+  assert(late.attrs["data-noir-text"] === "boost", "work merged into the in-flight pass must be processed");
+  assert(many[59].attrs["data-noir-surface"] === "card", "the in-flight full pass must reach its last element");
+  restore();
+  print("PASS 26: in-flight full pass resumes and absorbs new work (no restart starvation)");
+
+  // 27. Translucent layers composite over what is really beneath (URL bar 38% white on 82% black glass on a
+  //     WHITE section = mid grey) — not over the page canvas.
+  var section = makeMockEl("SECTION", "section", "", "rgb(255, 255, 255)", 1000, 600);
+  var glass = makeMockEl("DIV", "window", "", "rgba(0, 0, 0, 0.82)", 600, 400); glass.parentElement = section;
+  var urlBox = makeMockEl("DIV", "url-box", "", "rgba(255, 255, 255, 0.38)", 300, 24); urlBox.parentElement = glass;
+  var url = makeMockEl("SPAN", "url", "shop.example.com/checkout", "rgba(0, 0, 0, 0)", 200, 16); url._fg = "rgb(80, 97, 122)"; url.parentElement = urlBox;
+  only([url]); E.repairNow(); drain();
+  var trueBg = { r: 126, g: 126, b: 126 };
+  var got = E.parseColor(url.style._p["--noir-enh-fg"] || "") || { r: 80, g: 97, b: 122 };
+  assert(url.attrs["data-noir-text"] === "boost" && E.contrastRatio(got, trueBg) >= 4.5, "translucent stack mis-composited: " + url.style._p["--noir-enh-fg"] + " on true grey 126");
+  restore();
+  print("PASS 27: translucent glass/scrim layers composited over the real underlying surface");
+
+  // 28. Light-mat overlay inking applies to text ON the mat, never to text on its own opaque card above it.
+  function mkNode(tag, rect, cs) {
+    var attrs = {}, node = { nodeType: 1, tagName: tag.toUpperCase(), isConnected: true, children: [], parentElement: null, firstChild: null, nextSibling: null, childElementCount: 0,
+      getAttribute: function (k) { return attrs[k] !== undefined ? attrs[k] : null; }, setAttribute: function (k, v) { attrs[k] = String(v); },
+      removeAttribute: function (k) { delete attrs[k]; }, hasAttribute: function (k) { return attrs[k] !== undefined; },
+      getBoundingClientRect: function () { return rect; }, contains: function (o) { var c = o; while (c) { if (c === node) return true; c = c.parentElement; } return false; },
+      closest: function () { return null; },
+      _cs: Object.assign({ display: "block", visibility: "visible", opacity: "1", overflow: "visible", overflowX: "visible", overflowY: "visible", position: "static", backgroundColor: "rgba(0, 0, 0, 0)", borderTopWidth: "0px", borderTopStyle: "none" }, cs || {}),
+      appendChild: function (ch) { ch.parentElement = node; if (node.children.length) node.children[node.children.length - 1].nextSibling = ch; else node.firstChild = ch; node.children.push(ch); node.childElementCount = node.children.length; return ch; },
+      querySelectorAll: function (sel) { var out = []; (function walk(n) { for (var i = 0; i < n.children.length; i++) { var ch = n.children[i], t = ch.tagName.toLowerCase(), hit = false;
+        if (sel.indexOf("data-noir-timg") !== -1 && ch.getAttribute("data-noir-timg") === "studio-gray") hit = true;
+        else if (sel.indexOf("data-noir-on-light-mat") !== -1 && ch.hasAttribute("data-noir-on-light-mat")) hit = true;
+        else if (sel.indexOf("button") !== -1 && (t === "button" || t === "a" || t === "svg")) hit = true;
+        else if (sel.indexOf("span") !== -1 && (t === "span" || t === "p" || t === "div" || t === "li" || (sel.indexOf(t) !== -1 && /^h[1-6]$/.test(t)))) hit = true;
+        if (hit) out.push(ch); walk(ch); } })(node); return out; } };
+    return node;
+  }
+  var tile = mkNode("div", { left: 0, top: 0, right: 400, bottom: 500, width: 400, height: 500 });
+  var device = mkNode("img", { left: 0, top: 0, right: 400, bottom: 500, width: 400, height: 500 });
+  device.setAttribute("data-noir-timg", "studio-gray");
+  var card = mkNode("div", { left: 40, top: 60, right: 360, bottom: 200, width: 320, height: 140 }, { position: "absolute", backgroundColor: "rgb(255, 255, 255)" });
+  var onCard = mkNode("span", { left: 60, top: 80, right: 200, bottom: 100, width: 140, height: 20 });
+  onCard.firstChild = { nodeType: 3, nodeValue: "Total $5.46", nextSibling: null };
+  var onMat = mkNode("span", { left: 300, top: 440, right: 360, bottom: 470, width: 60, height: 30 }, { position: "absolute" });
+  onMat.firstChild = { nodeType: 3, nodeValue: "1 / 6", nextSibling: null };
+  var heading = mkNode("h3", { left: 20, top: 10, right: 380, bottom: 50, width: 360, height: 40 });
+  heading.firstChild = { nodeType: 3, nodeValue: "Accept payments globally", nextSibling: null };
+  card.appendChild(onCard); tile.appendChild(heading); tile.appendChild(device); tile.appendChild(card); tile.appendChild(onMat);
+  E.syncLightMatOverlays(tile, { getComputedStyle: function (el) { return el._cs; } });
+  assert(onMat.getAttribute("data-noir-on-light-mat") === "1", "text directly on the light mat must be inked");
+  assert(onCard.getAttribute("data-noir-on-light-mat") === null, "text on its own opaque card above the mat must NOT be inked");
+  assert(heading.getAttribute("data-noir-on-light-mat") === "1", "a HEADING over the light mat must be inked like any other text (stripe.com bento card title)");
+  print("PASS 28: light-mat overlay inking limited to text actually on the mat");
+})();
+
+// ============================================================================
+// 29. Colourful WebGL art under Core-lightened text (stripe.com hero wave under the headline): dim the canvas
+//     only where LIGHT text sits on a BRIGHT cell of the bridge's luminance grid.
+// ============================================================================
+(function canvasDim() {
+  var E = window.__noirEnhance;
+  var origQsa = document.querySelectorAll, origEfp = document.elementFromPoint;
+  // Bright cells only in row 1, columns 4-7 (the wave on the right); dark elsewhere.
+  var grid = "22222222" + "2222cccc" + "22222222" + "22222222" + "22222222";
+  var cv = makeMockEl("CANVAS", "hero-wave", "", "rgba(0, 0, 0, 0)", 800, 500);
+  cv.attrs["data-noir-canvas-lum"] = grid;
+  cv.getBoundingClientRect = function () { return { left: 0, top: 0, right: 800, bottom: 500, width: 800, height: 500 }; };
+  var heading = makeMockEl("H1", "hero-title", "Financial infrastructure to grow your revenue", "rgba(0, 0, 0, 0)", 700, 60);
+  heading.contains = function (o) { return o === heading; };
+  var other = makeMockEl("P", "elsewhere", "Unrelated copy", "rgba(0, 0, 0, 0)", 300, 20);
+  other.contains = function (o) { return o === other; };
+  document.querySelectorAll = function (sel) {
+    if (sel.indexOf("canvas[data-noir-canvas-lum]") === 0) return cv.attrs["data-noir-canvas-dim"] ? [] : [cv];
+    return origQsa ? origQsa.call(document, sel) : [];
+  };
+  function run(textOverBright, fg) {
+    delete cv.attrs["data-noir-canvas-dim"];
+    heading._fg = fg; other._fg = "rgb(234, 234, 234)";
+    document.elementFromPoint = function (x, y) {
+      var inBright = y >= 100 && y < 200 && x >= 400;
+      if (inBright) return textOverBright ? heading : cv;
+      return y < 100 ? other : cv;                                   // light text over a DARK cell
+    };
+    E.syncCanvasDim();
+    return cv.attrs["data-noir-canvas-dim"] === "1";
+  }
+  assert(run(true, "rgb(234, 234, 234)") === true, "light headline over the bright wave must dim the canvas");
+  assert(run(false, "rgb(234, 234, 234)") === false, "light text only over DARK cells must not dim the canvas");
+  assert(run(true, "rgb(17, 17, 17)") === false, "dark text over bright art is already legible: no dim");
+  cv.attrs["data-noir-canvas-adapt"] = "1";
+  document.querySelectorAll = function (sel) { return sel.indexOf("canvas[data-noir-canvas-lum]") === 0 ? [] : (origQsa ? origQsa.call(document, sel) : []); };
+  assert(run(true, "rgb(234, 234, 234)") === false, "an inverted (pastel-adapted) canvas is already dark: never also dimmed");
+  delete cv.attrs["data-noir-canvas-adapt"];
+  document.querySelectorAll = origQsa; document.elementFromPoint = origEfp;
+  print("PASS 29: bright WebGL art dimmed only under light text (grid-located, adapt-exclusive)");
 })();
 
 // Guard: the per-element try/catch in processElementChunks must never be hiding a real bug.

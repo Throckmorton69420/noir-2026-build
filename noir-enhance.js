@@ -50,6 +50,7 @@
     "data-noir-colrule",
     "data-noir-table-collapse",
     "data-noir-canvas-adapt",
+    "data-noir-canvas-dim",
     "data-noir-on-light-mat",
     "data-noir-dark-btn",
     "data-noir-text-opacity",
@@ -70,7 +71,7 @@
   var QR_PATTERN = /qr[-_\s]?code|(?:^|[^a-z0-9])qr(?:$|[^a-z0-9])|barcode|authenticator|2fa|totp|datamatrix/i;
 
   // Hard 120Hz ProMotion Performance Budgets
-  var MAX_ELEMENTS_PER_PASS = 4000;
+  var MAX_ELEMENTS_PER_PASS = 12000;
   var CHUNK_BUDGET_MS = 2.8; // Target <= 2.5-3.2ms per rAF slice (fail > 4.5ms)
   var MAX_SHADOW_ROOTS = 40;
   var DEBOUNCE_MS = 120; // 120ms trailing debounce for external <style>/CSSOM mutations
@@ -157,7 +158,24 @@
   var idleDivSweepTimer = null;
   var varRescanTimer = null;
   var cssomDebounceTimer = null;
-  var stylesRescanTimer = null, lastStylesRescanAt = -1e9, stylesRescanCount = 0;
+  var stylesRescanTimer = null, lastStylesRescanAt = -1e9, stylesRescanCount = 0, stylesRescanPendingHidden = false;
+  function runStylesRescan() {
+    stylesRescanTimer = null;
+    if (!active) return;
+    lastStylesRescanAt = performance.now ? performance.now() : Date.now();
+    stylesRescanCount++;
+    nodeAuditSig = new WeakMap();
+    fullScanNeeded = true;
+    scheduleRepair(true);
+  }
+  try {
+    document.addEventListener("visibilitychange", function () {
+      if (document.visibilityState !== "hidden" && stylesRescanPendingHidden && active && !stylesRescanTimer) {
+        stylesRescanPendingHidden = false;
+        stylesRescanTimer = setTimeout(runStylesRescan, 120);
+      }
+    }, { passive: true });
+  } catch (_) {}
   var active = false;
   var nativeDarkFloorOnly = false;
   // Light Noir themes (Sepia, custom light): Core owns the palette; noir-enhance runs ONLY the text-contrast
@@ -228,6 +246,11 @@
   var writeRafId = 0;
   // Every deferred Phase-B flush still waiting for its frame ({ h: frame handle, q: planned writes }).
   var pendingWriteFlushes = [];
+  // The main-document full pass currently being chunked across frames. Ordinary triggers MERGE into it instead
+  // of restarting it: on large, busy pages (continuous animation mutations, Core style completions) a restart on
+  // every trigger meant no full pass ever completed (observed live: 23 starts, 0 completions on stripe.com).
+  // { passId, list, pos: Map(el -> list index), cursor, sigGen, rescanAfter }
+  var inflightFull = null;
   var swatchSyncRafId = 0;
   var pendingSwatchSyncs = [];
   var queuedImages = new WeakSet();
@@ -236,6 +259,7 @@
   var lightMatScrollTimer = null;
   function cancelScheduledPassRafs() {
     cancelFrame(chunkRafId); chunkRafId = 0;
+    inflightFull = null;
     // Pending WRITE flushes are cancelled but never dropped: their nodes were already audit-stamped at read
     // time, so discarding them would strand those nodes until the next full scan. Invalidate + mark dirty;
     // runRepair() calls this BEFORE collecting dirtyAttrNodes, so the superseding pass re-reads them.
@@ -675,6 +699,8 @@
           for (var r2 = 0; r2 < roots.length; r2++) {
             syncLightMatOverlays(roots[r2], (roots[r2].defaultView || window));
           }
+          if (!canvasDimPending && document.querySelector('canvas[data-noir-canvas-lum]')) canvasDimPending = true;
+          if (canvasDimPending) scheduleCanvasDim();
         } finally { isFlushingWrites = prevFlushing; }
       });
     }
@@ -1045,6 +1071,7 @@
       (isShadow ? rootSel + " " : "html body ") + "[data-noir-timg-bg=\"halo\"], " + (isShadow ? rootSel + " " : "html body ") + "[data-noir-timg-bg=\"smart-halo\"] { filter: drop-shadow(0 0 0.65px rgba(255, 255, 255, 0.92)) !important; }\n" +
       "[data-noir-qr=\"1\"] { background-color: #ffffff !important; padding: 8px !important; border: 2px solid #ffffff !important; border-radius: 6px !important; filter: none !important; box-sizing: content-box !important; }\n" +
       rootSel + " canvas[data-noir-canvas-adapt=\"1\"], canvas[data-noir-canvas-adapt=\"1\"] { filter: invert(0.92) hue-rotate(180deg) brightness(0.94) contrast(1.06) !important; }\n" +
+      "canvas[data-noir-canvas-dim=\"1\"]:not([data-noir-canvas-adapt=\"1\"]) { filter: brightness(0.55) !important; }\n" +
       "input[type=\"checkbox\"]:not(:checked), input[type=\"radio\"]:not(:checked) { background-color: var(--noir-enh-control-fill) !important; border: 1.5px solid var(--noir-enh-control-border) !important; outline: 1px solid var(--noir-enh-control-border); outline-offset: -1px; }\n" +
       "hr { border-color: var(--noir-enh-border-salient) !important; opacity: 0.9; }\n" +
       "table { border-color: var(--noir-enh-border-salient); }\n" +
@@ -1390,7 +1417,10 @@
           if (stops && stops.length) layers.push({ stops: stops.slice(0, 6) });
         }
         var c = parseColor(cs.backgroundColor);
-        if (c && c.a >= 0.72) { base = c.a >= 0.99 ? c : blendOver(c, c.a, fallbackBg); break; }
+        // Only a fully opaque layer ends the walk; translucent ones (glass, scrims, rgba chips) are composited over
+        // whatever is really beneath — blending them with the canvas fallback mis-estimated e.g. a 38%-white URL
+        // bar on an 82%-black glass window on a WHITE section (live: stripe.com, picked light text on mid-grey).
+        if (c && c.a >= 0.99) { base = c; break; }
         if (c && c.a > 0.02) layers.push({ color: c });
       }
       cur = cur.parentElement || (cur.getRootNode && cur.getRootNode().host) || null;
@@ -2314,6 +2344,9 @@
       if (dwt && el.matches && el.matches(dwt)) devPassLog({ ev: "floor", t: Math.round(performance.now()), text: (el.textContent || "").trim().slice(0, 20), fg: cs.color, alpha: effAlpha, bgs: bgs.slice(0, 3).map(function (b) { return [b.r, b.g, b.b]; }), ratio: +ratio.toFixed(2), min: minRatio, light: !!themeVars.isLightTheme });
     } catch (_) {}
     /*__NOIR_DEV_FORENSICS_END__*/
+    /*__NOIR_DEV_FORENSICS_START__*/
+    try { el.__noirDevFloor = { r: +ratio.toFixed(2), bg: bgs.slice(0, 2).map(function (b) { return [b.r, b.g, b.b]; }), t: Math.round(performance.now()), fg: cs.color }; } catch (_) {}
+    /*__NOIR_DEV_FORENSICS_END__*/
     if (ratio >= minRatio && !isMuddyMidGrayOnBlack) return false;
 
     var isLowOpDisabled = !!(lowOpTarget && (lowOpTarget.disabled || (lowOpTarget.getAttribute && lowOpTarget.getAttribute("aria-disabled") === "true") || (lowOpTarget.closest && lowOpTarget.closest('[disabled], [aria-disabled="true"], [inert]'))));
@@ -2350,6 +2383,10 @@
   function readElementPlan(el, win, themeVars, vw, vh, writeQueue, passCtx) {
     if (!el || el.nodeType !== 1) return false;
     var tag = el.tagName ? el.tagName.toLowerCase() : "";
+    /*__NOIR_DEV_FORENSICS_START__*/
+    try { var dwe = document.documentElement.getAttribute("data-noir-dev-watch"); if (dwe && el.matches && el.matches(dwe)) devPassLog({ ev: "enter", t: Math.round(performance.now()), tag: tag, full: !!(passCtx && passCtx.isFullScan), nd: nativeDarkFloorOnly, tfo: textFloorOnly }); } catch (_) {}
+    try { el.__noirDevSeen = (el.__noirDevSeen || 0) + 1; el.__noirDevSeenAt = Math.round(performance.now()); } catch (_) {}
+    /*__NOIR_DEV_FORENSICS_END__*/
     if (!tag || SKIP_TAGS[tag]) return false;
 
     var clsStr = typeof el.className === "string" ? el.className : "";
@@ -2376,7 +2413,6 @@
     // Light Noir theme: text-contrast floor only (Core owns surfaces; no mats/overlays/image work)
     if (textFloorOnly) {
       if (tag === "iframe" || tag === "img" || tag === "svg" || tag === "video" || tag === "canvas" || tag === "picture") return false;
-      if (isInsideProtectedZone(el, passCtx)) return false;
       var lcs = getPassCS(el, win, passCtx);
       if (!lcs || lcs.display === "none") { nodeAuditSig.delete(el); return false; }
       var la = {}, lr = [], lp = {};
@@ -2477,7 +2513,15 @@
     }
 
     if (tag === "svg") { readSvgPlan(el, win, themeVars, writeQueue, passCtx); return true; }
-    if (isInsideProtectedZone(el, passCtx)) return false;
+    if (isInsideProtectedZone(el, passCtx)) {
+      // Protected widgets keep their own styling — EXCEPT legibility: Core still rewrites their colours, and the
+      // floor only ever raises contrast that fell below AA (observed live: Shiki code turned brown-on-dark in Sepia).
+      var pcs = getPassCS(el, win, passCtx);
+      if (!pcs || pcs.display === "none") return false;
+      var pa = {}, pr = [], pp = {};
+      if (planTextContrast(el, tag, pcs, win, themeVars, null, pa, pr, pp, writeQueue, passCtx)) writeQueue.push({ el: el, attrs: pa, removeAttrs: pr, props: pp });
+      return true;
+    }
 
     var cs = getPassCS(el, win, passCtx);
     if (!cs || cs.display === "none") { nodeAuditSig.delete(el); return false; }
@@ -2782,6 +2826,15 @@
     } catch (_) {}
   }
 
+  // Attributes whose CSS changes the colour or the surface that descendant text is painted on.
+  var CONTRAST_AFFECTING_ATTRS = ["data-noir-text", "data-noir-surface", "data-noir-callout", "data-noir-drawer", "data-noir-rel-surface",
+    "data-noir-rel-edge", "data-noir-bg-grad", "data-noir-input-transparent", "data-noir-skeleton", "data-noir-glass",
+    "data-noir-header-opaque", "data-noir-timg-bg", "data-noir-timg-slot", "data-noir-selected"];
+  function writeChangesDescendantContrast(attrs) {
+    for (var i = 0; i < CONTRAST_AFFECTING_ATTRS.length; i++) if (attrs[CONTRAST_AFFECTING_ATTRS[i]]) return true;
+    return false;
+  }
+
   function applyWriteQueueNow(writeQueue, themeVars, passId) {
     if (!writeQueue.length) return;
     if (passId && passId !== activePassId) { if (active) requeueSupersededWrites(writeQueue); return; }
@@ -2828,11 +2881,14 @@
         if (item.bgCutoutKind !== undefined) {
           try { applyBgCutoutKind(el, item.bgCutoutKind); if (el.hasAttribute("data-noir-timg-bg")) bgMatTouched = true; } catch (_) {}
         }
-        if (item.attrs && item.attrs["data-noir-text"] && el.querySelectorAll) {
-          // Descendants inherit the new colour but were read before it landed: invalidate and re-check them.
+        if (item.attrs && el.querySelectorAll && writeChangesDescendantContrast(item.attrs)) {
+          // Descendant text was read BEFORE this write landed — it now inherits a new colour (text boost) or sits
+          // on a new surface (surface/callout/drawer/mat/transparency writes). Re-check it (excluding `el` itself).
           var tkids = el.querySelectorAll("*");
-          for (var tk = 0, tq = 0; tk < tkids.length && tq < 40; tk++) {
-            if (hasDirectText(tkids[tk])) { nodeAuditSig.delete(tkids[tk]); dirtyAttrNodes.add(tkids[tk]); tq++; textRecheck = true; }
+          for (var tk = 0, tq = 0; tk < tkids.length; tk++) {
+            if (!hasDirectText(tkids[tk])) continue;
+            if (tq >= 200) { fullScanNeeded = true; textRecheck = true; break; }
+            nodeAuditSig.delete(tkids[tk]); dirtyAttrNodes.add(tkids[tk]); tq++; textRecheck = true;
           }
         }
         if (item.syncSwatchCohort) { scheduleSwatchCohortSync(el, item.syncSwatchCohort); }
@@ -2853,7 +2909,7 @@
       }
       if (touchedMat || bgMatTouched) scheduleLightMatOverlaySync(document, window);
     } finally { isFlushingWrites = false; }
-    if (textRecheck && active) scheduleRepair(false);
+    if (textRecheck && active) scheduleRepair(fullScanNeeded);
   }
 
   var hasActiveLightMats = false;
@@ -2877,6 +2933,11 @@
     return r;
   }
 
+  // An opaque surface between a text and the mat means the text is painted on THAT surface, not on the mat.
+  // Returns the dark surface element (handled as a dark button), OVERLAY_ON_LIGHT_SURFACE for a light opaque
+  // ANCESTOR (the text's own badge background is fine to ink), or null when the text really sits on the mat.
+  // (Live: stripe.com mock-up cards — white at overlay time, darkened later — were inked #111 and ended on black.)
+  var OVERLAY_ON_LIGHT_SURFACE = { lightSurface: true };
   function findOpaqueDarkOverlayAncestor(el, matEl, stopAt, win, cache) {
     var cur = el;
     for (var d = 0; cur && cur !== stopAt && cur.nodeType === 1 && d < 10; d++) {
@@ -2884,6 +2945,7 @@
       var cs = getCachedCs(cur, win, cache);
       var bg = cs ? parseColor(cs.backgroundColor) : null;
       if (bg && bg.a >= 0.65 && relativeLuminance(bg) < 0.25) return cur;
+      if (bg && bg.a >= 0.65 && cur !== el) return OVERLAY_ON_LIGHT_SURFACE;
       cur = cur.parentElement;
     }
     return null;
@@ -2965,6 +3027,7 @@
     return false;
   }
 
+  var LIGHT_MAT_TEXT_SEL = 'span, p, div, li, h1, h2, h3, h4, h5, h6, label, strong, em, b, i, small, td, th, dt, dd, figcaption, blockquote, cite, time, code';
   function syncLightMatOverlays(root, win) {
     if (!root || !root.querySelectorAll || !win) return;
     var LIGHT_MAT_SEL = '[data-noir-timg-slot="studio-gray"], [data-noir-timg-slot="light-pill"], [data-noir-timg-slot="white-mat"], img[data-noir-timg="studio-gray"], img[data-noir-timg="light-pill"], img[data-noir-timg="white-mat"], [data-noir-timg-bg="studio-gray"], [data-noir-timg-bg="light-pill"], [data-noir-timg-bg="white-mat"]';
@@ -3013,6 +3076,7 @@
           if (cRect && cRect.hasLayout && (cRect.width < 2 || cRect.height < 2) && !isPositionedOverlay) return;
           if (!rectsOverlapMat(cRect, matRect, matEl, ctrl, cs)) return;
           var darkAnc = findOpaqueDarkOverlayAncestor(ctrl, matEl, scope, win, ovCache);
+          if (darkAnc === OVERLAY_ON_LIGHT_SURFACE) return;   // on its own card, not on the mat: leave to the floor
           if (darkAnc) {
             keepDarkBtns.add(darkAnc);
             return;
@@ -3036,8 +3100,10 @@
         // Query interactive & icon controls FIRST so carousel slide <div>s never starve them
         var interactiveCands = scope.querySelectorAll ? scope.querySelectorAll('button, a, [role="button"], svg') : [];
         for (var j1 = 0; j1 < Math.min(interactiveCands.length, 160); j1++) inspectCandidate(interactiveCands[j1]);
-        var textCands = scope.querySelectorAll ? scope.querySelectorAll('span, p, div, li') : [];
-        for (var j2 = 0; j2 < Math.min(textCands.length, 260); j2++) {
+        // Every text-bearing tag, not just span/p/div/li: a card HEADING over the mat (stripe.com bento cards) was
+        // never inked and stayed Core-lightened (#eaeaea) on the light art.
+        var textCands = scope.querySelectorAll ? scope.querySelectorAll(LIGHT_MAT_TEXT_SEL) : [];
+        for (var j2 = 0; j2 < Math.min(textCands.length, 400); j2++) {
           var tc = textCands[j2];
           if (tc && tc.childElementCount > 4 && !hasDirectText(tc)) continue;
           inspectCandidate(tc);
@@ -3190,6 +3256,7 @@
         flushWriteQueue(writeQueue, themeVars, false, passId);
         var nextIdx = i + 1;
         var nextTotal = scanned;
+        if (inflightFull && inflightFull.passId === passId && inflightFull.list === list) inflightFull.cursor = nextIdx;
         chunkRafId = nextFrame(function () {
           chunkRafId = 0;
           if (active && (!passId || passId === activePassId)) processElementChunks(list, win, themeVars, nextIdx, nextTotal, passFlags);
@@ -3201,7 +3268,15 @@
     var dt2 = (performance.now ? performance.now() : Date.now()) - t0;
     devPerfStats.slices++; devPerfStats.totalSliceMs += dt2; if (dt2 > devPerfStats.maxSliceMs) devPerfStats.maxSliceMs = dt2;
     /*__NOIR_DEV_FORENSICS_END__*/
-    if (passFlags && passFlags.isFullScan && passFlags.isMainDoc && (!passId || passId === activePassId)) fullScanNeeded = false;
+    if (passFlags && passFlags.isFullScan && passFlags.isMainDoc && (!passId || passId === activePassId)) {
+      fullScanNeeded = false;
+      var hitCap = i < list.length;
+      if (inflightFull && inflightFull.list === list) {
+        var again = inflightFull.rescanAfter || hitCap;
+        inflightFull = null;
+        if (again) { fullScanNeeded = true; scheduleRepair(true); }
+      } else if (hitCap) { fullScanNeeded = true; scheduleRepair(true); }
+    }
     /*__NOIR_DEV_FORENSICS_START__*/
     devPassLog({ ev: "done", id: passId, full: !!(passFlags && passFlags.isFullScan), scanned: scanned, n: list.length, writes: writeQueue.length, t: Math.round(performance.now()) });
     /*__NOIR_DEV_FORENSICS_END__*/
@@ -3222,7 +3297,7 @@
             }
           }
         });
-        sObs.observe(sr, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["style"] });
+        sObs.observe(sr, { childList: true, subtree: true, characterData: true, characterDataOldValue: true, attributes: true, attributeFilter: ["style"] });
         shadowObservers.set(sr, sObs);
       }
     }
@@ -3244,6 +3319,9 @@
     // Deletion Ledger #8: ZERO querySelectorAll("*") outside initial chunked scan fallback!
     if (!fullScanNeeded && !isShadow && !hasTargets) return;
     var list = [];
+    // A big subtree inserted after the full pass (framework hydration, SPA route swaps) exceeds the incremental
+    // caps; truncating it silently left most of it unaudited (observed live: Stripe's hydrated navigation).
+    var subtreeOverflow = false;
     try {
       if (!fullScanNeeded && hasTargets) {
         var seen = new Set();
@@ -3259,6 +3337,7 @@
             if (!tn || !tn.isConnected || tn.nodeType !== 1) continue;
             if (!seen.has(tn)) { seen.add(tn); list.push(tn); }
             var kids = tn.querySelectorAll ? tn.querySelectorAll("img, svg, input, textarea, button, label, dialog, [popover], [role]") : [];
+            if (kids.length > 200) subtreeOverflow = true;
             for (var c = 0; c < Math.min(kids.length, 200); c++) {
               if (!seen.has(kids[c])) { seen.add(kids[c]); list.push(kids[c]); }
             }
@@ -3267,7 +3346,8 @@
               if (subDoc && typeof subDoc.createTreeWalker === "function" && typeof NodeFilter !== "undefined") {
                 var stw = subDoc.createTreeWalker(tn, NodeFilter.SHOW_TEXT, null);
                 var stn, subCnt = 0;
-                while ((stn = stw.nextNode()) && subCnt < 120) {
+                while ((stn = stw.nextNode())) {
+                  if (subCnt >= 120) { subtreeOverflow = true; break; }
                   if (stn.nodeValue && stn.nodeValue.trim().length > 0) {
                     var spe = stn.parentElement;
                     if (spe && spe.nodeType === 1 && !seen.has(spe)) {
@@ -3293,14 +3373,15 @@
         try {
           var docForWalk = root.ownerDocument || (root.nodeType === 9 ? root : null);
           var mainRoot = root.querySelector ? root.querySelector('main, [role="main"]') : null;
-          var walkRoots = mainRoot ? [mainRoot, root.body || root] : [root.body || root];
+          // Document order (header/nav first — they are on screen at load), not <main> first.
+          var walkRoots = [root.body || root];
           if (docForWalk && typeof docForWalk.createTreeWalker === "function" && typeof NodeFilter !== "undefined") {
             var textCount = 0;
-            for (var wr = 0; wr < walkRoots.length && textCount < 2000; wr++) {
+            for (var wr = 0; wr < walkRoots.length && textCount < 6000; wr++) {
               if (!walkRoots[wr]) continue;
               var tw = docForWalk.createTreeWalker(walkRoots[wr], NodeFilter.SHOW_TEXT, null);
               var tn;
-              while ((tn = tw.nextNode()) && textCount < 2000) {
+              while ((tn = tw.nextNode()) && textCount < 6000) {
                 if (tn.nodeValue && tn.nodeValue.trim().length > 0) {
                   var pe = tn.parentElement;
                   if (pe && pe.nodeType === 1 && !seenAll.has(pe)) {
@@ -3328,11 +3409,17 @@
         for (var al = 0; al < scanNodes.length; al++) { if (!seenAll.has(scanNodes[al])) { seenAll.add(scanNodes[al]); list.push(scanNodes[al]); } }
       }
     } catch (_) { return; }
+    if (subtreeOverflow && !isShadow && root === document) { fullScanNeeded = true; scheduleRepair(true); }
     if (!list.length) {
-      if (!isShadow && root === document && fullScanNeeded) fullScanNeeded = false;
+      if (!isShadow && root === document && fullScanNeeded && !subtreeOverflow) fullScanNeeded = false;
       return;
     }
     var passCtx = { hasProtected: true, hasMath: true, isFullScan: !!fullScanNeeded, isMainDoc: (!isShadow && root === document), passId: passId || activePassId };
+    if (passCtx.isFullScan && passCtx.isMainDoc) {
+      var posMap = new Map();
+      for (var lp = 0; lp < list.length; lp++) posMap.set(list[lp], lp);
+      inflightFull = { passId: passCtx.passId, list: list, pos: posMap, cursor: 0, sigGen: nodeAuditSig, rescanAfter: false };
+    }
     /*__NOIR_DEV_FORENSICS_START__*/
     devPassLog({ ev: "start", id: passCtx.passId, full: passCtx.isFullScan, main: passCtx.isMainDoc, n: list.length, t: Math.round(performance.now()) });
     /*__NOIR_DEV_FORENSICS_END__*/
@@ -3407,8 +3494,10 @@
     if (varRescanTimer) { clearTimeout(varRescanTimer); varRescanTimer = null; }
     if (cssomDebounceTimer) { clearTimeout(cssomDebounceTimer); cssomDebounceTimer = null; }
     if (stylesRescanTimer) { clearTimeout(stylesRescanTimer); stylesRescanTimer = null; }
+    stylesRescanPendingHidden = false;
     if (lightMatOverlayTimer) { clearTimeout(lightMatOverlayTimer); lightMatOverlayTimer = null; }
     if (lightMatScrollTimer) { clearTimeout(lightMatScrollTimer); lightMatScrollTimer = null; }
+    if (canvasDimTimer) { clearTimeout(canvasDimTimer); canvasDimTimer = null; }
     lightMatOverlayRafPending = false;
     lastThemeKey = "";
     cachedCssKey = "";
@@ -3459,6 +3548,31 @@
     }, DEBOUNCE_MS);
   }
 
+  // Merge pending dirty work into the in-flight full pass (see inflightFull). Returns true when merged.
+  function mergeIntoInflightFull() {
+    var f = inflightFull;
+    if (!f || f.passId !== activePassId || !chunkRafId) return false;
+    if (f.sigGen !== nodeAuditSig) f.rescanAfter = true;          // style generation changed mid-pass
+    var add = function (n) {
+      if (!n || n.nodeType !== 1 || n.isConnected === false) return;
+      var at = f.pos.get(n);
+      if (at === undefined || at < f.cursor) { f.pos.set(n, f.list.length); f.list.push(n); }
+    };
+    dirtyAttrNodes.forEach(add);
+    dirtyNodes.forEach(function (n) {
+      add(n);
+      try {
+        var k = n.querySelectorAll ? n.querySelectorAll("*") : [];
+        if (k.length > 400) { f.rescanAfter = true; return; }
+        for (var q = 0; q < k.length; q++) add(k[q]);
+      } catch (_) {}
+    });
+    dirtyNodes.clear();
+    dirtyAttrNodes.clear();
+    dirtyHasImages = false;
+    return true;
+  }
+
   function runRepair() {
     repairTimer = null;
     repairTimerIsFast = false;
@@ -3495,6 +3609,7 @@
         window.__noirPrepaint.removeShield();
         window.__noirPrepaint.restoreMeta();
       }
+      if (!lightChanged && mergeIntoInflightFull()) return;
       var lightPassId = ++activePassId;
       cancelScheduledPassRafs();
       var lightFull = fullScanNeeded;
@@ -3535,6 +3650,7 @@
       window.__noirPrepaint.ensureMeta("color-scheme", "dark");
     }
 
+    if (!themeChanged && mergeIntoInflightFull()) return;
     var currentPassId = ++activePassId;
     cancelScheduledPassRafs();
     var wasFull = fullScanNeeded;
@@ -3681,14 +3797,24 @@
   function collectDirtyFromMutation(m, cutoutBatch) {
     if (dirtyNodes.size + dirtyAttrNodes.size >= 600) { fullScanNeeded = true; return; }
     if (m.type === "characterData") {
+      // Only blank -> text transitions matter (the element was skipped as text-less); value changes of text that
+      // was already audited (tickers, counters, live tables) must not flood the dirty set.
       var cdp = m.target && m.target.parentElement;
-      if (cdp && m.target.nodeValue && m.target.nodeValue.trim()) markTextDirty(cdp);
+      if (cdp && m.target.nodeValue && m.target.nodeValue.trim() && !(m.oldValue && m.oldValue.trim())) markTextDirty(cdp);
       return;
     }
     if (m.type === "childList" && m.addedNodes && m.addedNodes.length) {
       for (var j = 0; j < m.addedNodes.length; j++) {
         var added = m.addedNodes[j];
-        if (added && added.nodeType === 3 && added.nodeValue && added.nodeValue.trim()) { markTextDirty(m.target); continue; }
+        if (added && added.nodeType === 3 && added.nodeValue && added.nodeValue.trim()) {
+          var hadText = false;
+          if (m.removedNodes) for (var rn = 0; rn < m.removedNodes.length; rn++) {
+            var rnode = m.removedNodes[rn];
+            if (rnode && rnode.nodeType === 3 && rnode.nodeValue && rnode.nodeValue.trim()) { hadText = true; break; }
+          }
+          if (!hadText) markTextDirty(m.target);   // gained text; a plain text replacement was already audited
+          continue;
+        }
         if (added && added.nodeType === 1) {
           dirtyNodes.add(added);
           if (added.tagName === "IMG") {
@@ -3805,7 +3931,7 @@
         if (found && (active || isNoirActiveInDoc(document))) scheduleRepair(false);
       });
       // Do NOT observe "style" or "class" across the entire body (prevents animation/hover/Noir-inline-style mutation storms!)
-      bodyObserver.observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["open", "hidden", "aria-hidden", "aria-expanded", "data-open", "src", "srcset", "data-src", "data-lazy-src", "aria-selected", "aria-pressed", "aria-checked", "aria-current", "data-selected", "data-active", "data-checked", "data-state"] });
+      bodyObserver.observe(document.body, { childList: true, subtree: true, characterData: true, characterDataOldValue: true, attributes: true, attributeFilter: ["open", "hidden", "aria-hidden", "aria-expanded", "data-open", "src", "srcset", "data-src", "data-lazy-src", "aria-selected", "aria-pressed", "aria-checked", "aria-current", "data-selected", "data-active", "data-checked", "data-state"] });
     }
 
     // Deletion Ledger #4: Full peer-group re-sync on change / input / click for radios, tabs, options, and filter pills
@@ -3993,6 +4119,50 @@
     }
   } catch (_) {}
 
+  // Colourful WebGL art (not pastel, so not inverted) under Core-LIGHTENED text: the headline crosses black and a
+  // bright wave, and no single text colour clears both (stripe.com hero, nav). The bridge publishes each canvas's
+  // sampled luminance as an 8x5 grid (data-noir-canvas-lum); where light text actually sits on a bright cell, the
+  // canvas is dimmed (brightness 0.55: a 0.5-luminance pink drops to ~0.13, so #eaeaea text clears 4.5:1).
+  // Canvases with no light text over their bright paint are never touched. Bounded: 4 hit-tests per bright cell.
+  var canvasDimTimer = null, canvasDimPending = false, canvasDimLastRun = 0;
+  function syncCanvasDim() {
+    canvasDimLastRun = Date.now();
+    if (!active || nativeDarkFloorOnly || textFloorOnly) return;
+    var cvs = document.querySelectorAll('canvas[data-noir-canvas-lum]:not([data-noir-canvas-adapt="1"]):not([data-noir-canvas-dim="1"])');
+    canvasDimPending = cvs.length > 0;
+    for (var i = 0; i < cvs.length && i < 12; i++) {
+      var cv = cvs[i], grid = cv.getAttribute("data-noir-canvas-lum") || "";
+      if (grid.length !== 40) continue;
+      var r = cv.getBoundingClientRect();
+      if (!r || r.width < 40 || r.height < 40) continue;
+      var dim = false;
+      for (var c = 0; c < 40 && !dim; c++) {
+        var ch = grid.charAt(c);
+        if (ch === "-" || parseInt(ch, 16) < 6) continue;          // composited luminance < 0.4: light text is fine
+        var cx = c % 8, cy = (c / 8) | 0;
+        for (var q = 0; q < 4 && !dim; q++) {
+          var x = r.left + (cx + (q % 2 ? 0.7 : 0.3)) * r.width / 8, y = r.top + (cy + (q < 2 ? 0.3 : 0.7)) * r.height / 5;
+          if (x < 0 || y < 0 || x >= window.innerWidth || y >= window.innerHeight) continue;
+          var hit = document.elementFromPoint(x, y);
+          for (var d = 0; hit && hit !== cv && d < 3 && !dim; d++, hit = hit.parentElement) {
+            if (!hasDirectText(hit) || hit.contains(cv)) continue;
+            var hcs = getComputedStyle(hit), fg = parseColor(hcs.webkitTextFillColor || hcs.color) || parseColor(hcs.color);
+            if (fg && fg.a >= 0.5 && relativeLuminance(fg) > 0.4) dim = true;
+          }
+        }
+      }
+      if (dim) cv.setAttribute("data-noir-canvas-dim", "1");
+    }
+  }
+  function scheduleCanvasDim() {
+    if (canvasDimTimer) return;
+    var wait = Math.max(120, 600 - (Date.now() - canvasDimLastRun));
+    canvasDimTimer = setTimeout(function () { canvasDimTimer = null; try { syncCanvasDim(); } catch (_) {} }, wait);
+  }
+  document.addEventListener("__noir_canvas_lum", function () { if (active) { canvasDimPending = true; scheduleCanvasDim(); } }, { passive: true });
+  // Text over a canvas scrolls into place long after the grid was published (<= 1 run per 600 ms while scrolling).
+  window.addEventListener("scroll", function () { if (active && canvasDimPending) scheduleCanvasDim(); }, { passive: true });
+
   // 120ms trailing debounce for __noir_cssom_mutated (incremental updates skip full 4000-node rescans)
   document.addEventListener("__noir_cssom_mutated", function (ev) {
     if (!active) return;
@@ -4038,23 +4208,18 @@
       } catch (_) {}
     },
     // Core finished (re)writing a stylesheet: computed colours changed without any element mutation, so earlier
-    // audit verdicts may be stale. Trailing 120 ms debounce, >= 300 ms between forced re-audits, backing off to 2 s
-    // only after 30 of them (CSS-in-JS pages can complete styles continuously). Passes are chunked (<= 2.8 ms).
+    // audit verdicts may be stale. Trailing 120 ms debounce; the gap between forced re-audits backs off
+    // (300 ms -> 1 s -> 3 s -> 10 s) because CSS-in-JS apps can complete styles indefinitely, and nothing runs
+    // while the page is hidden (one catch-up audit on becoming visible) — battery matters on iOS.
     onStylesUpdated: function () {
       try {
         if (!active || stylesRescanTimer) return;
+        if (document.visibilityState === "hidden") { stylesRescanPendingHidden = true; return; }
         var now = performance.now ? performance.now() : Date.now();
-        var minGap = stylesRescanCount >= 30 ? 2000 : 300;
+        var n = stylesRescanCount;
+        var minGap = n < 10 ? 300 : n < 30 ? 1000 : n < 60 ? 3000 : 10000;
         var wait = Math.max(120, minGap - (now - lastStylesRescanAt));
-        stylesRescanTimer = setTimeout(function () {
-          stylesRescanTimer = null;
-          if (!active) return;
-          lastStylesRescanAt = performance.now ? performance.now() : Date.now();
-          stylesRescanCount++;
-          nodeAuditSig = new WeakMap();
-          fullScanNeeded = true;
-          scheduleRepair(true);
-        }, wait);
+        stylesRescanTimer = setTimeout(runStylesRescan, wait);
       } catch (_) {}
     },
     onSubContainer: function (subRoot) {
@@ -4097,6 +4262,7 @@
     resolveTimgAttr: resolveTimgAttr,
     isProductCutoutHeuristic: isProductCutoutHeuristic,
     syncLightMatOverlays: syncLightMatOverlays,
+    syncCanvasDim: syncCanvasDim,
     normalizeHost: normalizeHost,
     detectNativeDarkMode: function () { return detectNativeDarkMode(document, window); },
     trackedCounts: function () { return { shadows: trackedShadowRoots.size, frames: trackedFrameDocs.size, colorCache: colorCache.size, imgCache: imageUrlCache.size }; },

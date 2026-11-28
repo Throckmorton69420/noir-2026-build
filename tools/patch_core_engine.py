@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Unified Core Engine Patcher for Noir 2026.2.4.
-Applies 12 surgical root-cause & integration patches directly to Noir's core engine in BOTH:
+Applies 13 surgical root-cause & integration patches directly to Noir's core engine in BOTH:
   - standalone.js (used by macOS Mac Extension.appex)
   - shared.js     (used by macOS Extension.appex and iOS/iPadOS Extension.appex)
 
@@ -18,7 +18,7 @@ Patches:
  10. WNContainer sub-container handoff bridge (Shadow DOM & srcdoc iframes -> __noirCoreLifecycle.onSubContainer)
  11. WNImageManager 120Hz ProMotion frame budget (3.0ms) & aspect-preserving 256x256 (256KB) iOS scratch canvas cap
  12. WNInlineStyleManager late-parse DOMContentLoaded inline scan (srcdoc iframes & frames enabled before <body>)
- 14. WNHost.onStyleDidComplete forwards to __noirCoreLifecycle.onStylesUpdated (re-audit after async Core styling)
+ 13. WNHost.onStyleDidComplete forwards to __noirCoreLifecycle.onStylesUpdated (re-audit after async Core styling)
  (+) Patches 2/3 also exempt QR / 2D-barcode SVGs via window.__noirIsQrSvg (metadata + structural detector)
 """
 import os
@@ -436,14 +436,14 @@ def patch_core_js(src, label):
     )
     patched = patched.replace(inl_old, inl_new, 1)
 
-    # --- PATCH 14: WNHost.onStyleDidComplete -> __noirCoreLifecycle.onStylesUpdated ---
+    # --- PATCH 13: WNHost.onStyleDidComplete -> __noirCoreLifecycle.onStylesUpdated ---
     # Core rewrites page colours by inserting rules into its own sheets as each stylesheet resolves (often after
     # noir-enhance's first pass). That mutates no element, so enhance's audit signatures would keep stale verdicts
     # (observed live: a light theme left text brown-on-black at 1.97:1). Forward the completion so enhance can
     # re-audit (throttled on its side).
     sdc_old = 'e.containsBackgroundImages&&(this.status.pageContainsBackgroundImages=!0),this.sendStatusToPopupIfNeeded()};'
     if patched.count(sdc_old) != 1:
-        raise RuntimeError(f"[{label}] Patch 14 failed: WNHost.onStyleDidComplete tail not found exactly once")
+        raise RuntimeError(f"[{label}] Patch 13 failed: WNHost.onStyleDidComplete tail not found exactly once")
     patched = patched.replace(
         sdc_old,
         'e.containsBackgroundImages&&(this.status.pageContainsBackgroundImages=!0),this.sendStatusToPopupIfNeeded(),'

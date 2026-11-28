@@ -64,6 +64,22 @@ document.createElement = mkEl;
 document.addEventListener = function (t, fn) { (docListeners[t] = docListeners[t] || []).push(fn); };
 document.dispatchEvent = function (ev) { events.push(ev); (docListeners[ev.type] || []).forEach(function (fn) { fn(ev); }); };
 
+// Minimal WebGL mock: the drawing buffer is one solid colour (`fill`, premultiplied RGBA bytes).
+var glReads = 0, glErrors = 0;
+function GLCtx(canvas) { this.canvas = canvas; this.drawingBufferWidth = 400; this.drawingBufferHeight = 300; this.fbo = null; this.packBuf = null; this.fill = [0, 0, 0, 0]; }
+GLCtx.prototype.FRAMEBUFFER_BINDING = 0x8CA6;
+GLCtx.prototype.RGBA = 0x1908; GLCtx.prototype.UNSIGNED_BYTE = 0x1401;
+GLCtx.prototype.getParameter = function (p) { return p === 0x8CA6 ? this.fbo : (p === 0x88ED ? this.packBuf : null); };
+GLCtx.prototype.isContextLost = function () { return false; };
+GLCtx.prototype.clearColor = function () {};
+GLCtx.prototype.drawArrays = function () {};
+GLCtx.prototype.drawElements = function () {};
+GLCtx.prototype.readPixels = function (x, y, w, h, f, t, out) { if (this.packBuf) { glErrors++; return; } glReads++; for (var i = 0; i < 4; i++) out[i] = this.fill[i]; };
+globalThis.WebGLRenderingContext = GLCtx;
+globalThis.WebGL2RenderingContext = function (canvas) { GLCtx.call(this, canvas); };
+WebGL2RenderingContext.prototype = Object.create(GLCtx.prototype);
+WebGL2RenderingContext.prototype.PIXEL_PACK_BUFFER_BINDING = 0x88ED;
+
 load(BUILD + "/noir-main-bridge.js");
 assert(window.__noirMainBridgeLoaded === true, "bridge did not load");
 
@@ -123,6 +139,54 @@ nowMs += 1000;
 document.adoptedStyleSheets = [s1, n1]; drainRaf();
 assert(cssomEvents().length === 0, "adding only a Noir-owned adopted sheet must NOT emit");
 print("PASS B3: adoptedStyleSheets non-Noir identity diff verified");
+
+
+// ---------------------------------------------------------------- B4. WebGL light-canvas detection from DRAWN pixels
+// stripe.com "Create a card" bento: WebGL clears transparent, then draws light art; clearColor alone never
+// classified it, so the art stayed light under Core-lightened text (#eaeaea on near-white).
+(function () {
+  function frame(gl) { gl.clearColor(0, 0, 0, 0); gl.drawArrays(4, 0, 6); flushMicrotasks(); }
+  var cvA = mkEl("canvas"), glA = new GLCtx(cvA);
+  glA.fill = [242, 244, 247, 255];                                   // near-white art, opaque
+  frame(glA);                                                        // first draw: t0, no sample yet
+  assert(glReads === 0, "must not sample before the first scheduled delay");
+  nowMs += 300; frame(glA);
+  assert(glReads > 0 && glReads <= 40, "sampled grid must be at most 40 single-pixel reads, got " + glReads);
+  assert(cvA.getAttribute("data-noir-canvas-adapt") === "1", "light art drawn after a transparent clear must be adapted");
+  var readsAfter = glReads;
+  for (var f = 0; f < 50; f++) { nowMs += 16; frame(glA); }
+  assert(glReads - readsAfter <= 40, "sampling must be rate-limited (sparse schedule), got " + (glReads - readsAfter) + " reads in 50 frames");
+  assert(/^[0-9a-f-]{40}$/.test(cvA.getAttribute("data-noir-canvas-lum") || "") && cvA.getAttribute("data-noir-canvas-lum").charAt(0) === "e",
+         "bridge must publish the 8x5 composited-luminance grid for noir-enhance (got " + cvA.getAttribute("data-noir-canvas-lum") + ")");
+  assert(events.some(function (e) { return e.type === "__noir_canvas_lum"; }), "publishing a new grid must signal noir-enhance");
+  // Scroll-revealed scene change long after load: the canvas turns dark → un-adapt after TWO agreeing samples.
+  glA.fill = [10, 10, 14, 255];
+  nowMs += 5000; var rA = glReads; frame(glA);                       // exactly one (periodic) sample
+  assert(glReads > rA, "periodic re-sample must run on an on-screen canvas");
+  assert(cvA.getAttribute("data-noir-canvas-adapt") === "1", "one dark sample must not flip a light verdict (hysteresis)");
+  nowMs += 5000; frame(glA);
+  assert(cvA.getAttribute("data-noir-canvas-adapt") === null, "periodic re-sampling must follow a scene that turned dark");
+  // 65%-alpha white over the page (Noir-darkened beneath) still reads as a light field.
+  var cvE = mkEl("canvas"), glE = new GLCtx(cvE); glE.fill = [166, 166, 166, 166];
+  frame(glE); nowMs += 300; frame(glE);
+  assert(cvE.getAttribute("data-noir-canvas-adapt") === "1", "translucent (>=50% alpha) white art must be adapted");
+
+  var cvB = mkEl("canvas"), glB = new GLCtx(cvB);                    // light clear colour, but the drawn scene is dark
+  glB.fill = [20, 22, 30, 255];
+  glB.clearColor(1, 1, 1, 1);
+  assert(cvB.getAttribute("data-noir-canvas-adapt") === "1", "light clearColor alone still classifies (fallback)");
+  glB.drawArrays(4, 0, 6); flushMicrotasks(); nowMs += 300; glB.drawArrays(4, 0, 6); flushMicrotasks();
+  assert(cvB.getAttribute("data-noir-canvas-adapt") === null, "sampled dark pixels must outrank a light clear colour");
+
+  var cvC = mkEl("canvas"), glC = new GLCtx(cvC); glC.fill = [255, 255, 255, 255]; glC.fbo = {};
+  var r0 = glReads; glC.drawArrays(4, 0, 6); flushMicrotasks(); nowMs += 300; glC.drawArrays(4, 0, 6); flushMicrotasks();
+  assert(glReads === r0, "must never read while an offscreen framebuffer is bound");
+
+  var cvD = mkEl("canvas"), glD = new WebGL2RenderingContext(cvD); glD.fill = [255, 255, 255, 255]; glD.packBuf = {};
+  glD.drawArrays(4, 0, 6); flushMicrotasks(); nowMs += 300; glD.drawArrays(4, 0, 6); flushMicrotasks();
+  assert(glErrors === 0, "readPixels with a PIXEL_PACK_BUFFER bound would leave a GL error for the page");
+})();
+print("PASS B4: WebGL light canvases detected from drawn pixels (rate-limited, FBO/pack-buffer safe, pixels outrank clear colour)");
 
 // ---------------------------------------------------------------- C. Core Noir QR / protected-SVG guard
 var shared = read(BUILD + "/shared.js");

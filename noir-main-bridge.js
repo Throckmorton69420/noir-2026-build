@@ -173,6 +173,109 @@
       if (c && c.isConnected) c.removeAttribute("data-noir-canvas-adapt");
       else pastelWebGLCanvases.delete(c);
     });
+    lumCanvases.forEach(function (c) { if (c) c.removeAttribute("data-noir-canvas-lum"); });
+    lumCanvases.clear();
+  }
+
+
+  // ---- WebGL light-canvas detection (clearColor + sampled pixels) ----
+  var glStates = new WeakMap();
+  var sampledGlStates = new Set();   // states only (no canvas refs): bounded by canvases ever drawn
+  // ms after a canvas's first draw; then every SAMPLE_EVERY ms while it keeps drawing ON SCREEN (scroll-revealed
+  // scenes change long after load). One batch = one GPU sync at the end of a frame the page already rendered.
+  var SAMPLE_AT = [250, 1000, 3000];
+  var SAMPLE_EVERY = 4000;
+  function glState(cv) {
+    var st = glStates.get(cv);
+    if (!st) { st = { clear: false, pixel: null, pend: null, n: 0, t0: 0, last: 0, pending: false }; glStates.set(cv, st); if (sampledGlStates.size < 256) sampledGlStates.add(st); }
+    return st;
+  }
+  function defaultFboBound(gl) {
+    try {
+      if (typeof gl.getParameter !== "function") return true;
+      if (gl.FRAMEBUFFER_BINDING !== undefined && gl.getParameter(gl.FRAMEBUFFER_BINDING) !== null) return false;
+    } catch (_) {}
+    return true;
+  }
+  function applyPastel(cv, st) {
+    // Sampled pixels (what was really drawn) outrank the clear colour once a verdict exists.
+    var want = st.pixel !== null ? st.pixel : !!st.clear;
+    if (want === pastelWebGLCanvases.has(cv)) return;
+    if (want) {
+      pastelWebGLCanvases.add(cv);
+      if (bridgeActive && cv.getAttribute("data-noir-canvas-adapt") !== "1") cv.setAttribute("data-noir-canvas-adapt", "1");
+    } else {
+      pastelWebGLCanvases.delete(cv);
+      if (cv.hasAttribute("data-noir-canvas-adapt")) cv.removeAttribute("data-noir-canvas-adapt");
+    }
+  }
+  function scheduleGlSample(gl) {
+    var cv = gl && gl.canvas;
+    if (!cv || cv.tagName !== "CANVAS") return;          // OffscreenCanvas: never on screen directly
+    var st = glState(cv);
+    if (st.pending) return;
+    var now = performance.now();
+    if (!st.t0) st.t0 = now;
+    if (st.n < SAMPLE_AT.length ? (now - st.t0 < SAMPLE_AT[st.n]) : (now - st.last < SAMPLE_EVERY)) return;
+    st.pending = true;
+    Promise.resolve().then(function () {
+      st.pending = false;
+      st.last = performance.now();
+      try { if (sampleGl(gl, cv, st)) st.n++; } catch (_) {}
+    });
+  }
+  var lumCanvases = new Set();
+  function publishLum(cv, grid) {
+    if (!bridgeActive || /^-*$/.test(grid)) return;
+    if (cv.getAttribute("data-noir-canvas-lum") === grid) return;
+    cv.setAttribute("data-noir-canvas-lum", grid);
+    lumCanvases.add(cv);
+    try { document.dispatchEvent(new CustomEvent("__noir_canvas_lum")); } catch (_) {}
+  }
+  var px1 = new Uint8Array(4);
+  // Returns true when a sample was actually taken (skips don't consume the early schedule).
+  function sampleGl(gl, cv, st) {
+    if (typeof gl.isContextLost === "function" && gl.isContextLost()) return false;
+    if (!defaultFboBound(gl)) return false;
+    // WebGL2: reading into a client array with a PIXEL_PACK_BUFFER bound is INVALID_OPERATION — never leave a GL
+    // error for the page's own getError() to find.
+    try { if (gl.PIXEL_PACK_BUFFER_BINDING !== undefined && gl.getParameter(gl.PIXEL_PACK_BUFFER_BINDING) !== null) return false; } catch (_) { return false; }
+    var w = gl.drawingBufferWidth | 0, h = gl.drawingBufferHeight | 0;
+    if (w < 32 || h < 32) return false;
+    if (st.n >= SAMPLE_AT.length && typeof cv.getBoundingClientRect === "function") {
+      var vr = cv.getBoundingClientRect(), vh = window.innerHeight || 0;
+      if (vh && (vr.bottom < 0 || vr.top > vh)) return false;  // off screen: nothing to keep legible
+    }
+    // 8x5 grid, rows top-down (GL rows are bottom-up). Each cell -> one char of data-noir-canvas-lum:
+    // "-" = mostly transparent, else hex digit of luminance*15 — noir-enhance dims a canvas only where LIGHT text
+    // actually sits on a bright cell (stripe.com hero wave under the headline / nav).
+    var counted = 0, light = 0, grid = "";
+    for (var gy = 0; gy < 5; gy++) {
+      for (var gx = 0; gx < 8; gx++) {
+        gl.readPixels(Math.floor((gx + 0.5) * w / 8), Math.max(0, h - 1 - Math.floor((gy + 0.5) * h / 5)), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px1);
+        var al = px1[3] / 255;
+        // >= 50% coverage dominates what's seen: 65%-alpha white over Noir's black is still a light-grey field
+        // under Core-lightened text (stripe.com "Create a card" render). Below that the page shows through.
+        if (al < 0.5) { grid += "-"; continue; }
+        counted++;
+        var r = px1[0] / 255 / al, g = px1[1] / 255 / al, b = px1[2] / 255 / al;   // un-premultiply
+        var lum = 0.2126 * r + 0.7152 * g + 0.0722 * b, sat = Math.max(r, g, b) - Math.min(r, g, b);
+        // Composited luminance over Noir's black base decides what text on it competes with.
+        var seen = Math.min(1, lum * al);
+        grid += Math.min(15, Math.round(seen * 15)).toString(16);
+        if (lum > 0.72 && sat < 0.25) light++;
+      }
+    }
+    publishLum(cv, grid);
+    if (counted < 20) return true;                           // mostly transparent: keep the previous verdict
+    var verdict = light / counted >= 0.5 ? true : (light / counted < 0.3 ? false : null);
+    if (verdict === null) return true;
+    // First verdict applies at once; a flip needs two consecutive agreeing samples (animated scenes).
+    if (st.pixel === null || verdict === st.pixel) { st.pend = null; st.pixel = verdict; }
+    else if (st.pend === verdict) { st.pend = null; st.pixel = verdict; }
+    else st.pend = verdict;
+    applyPastel(cv, st);
+    return true;
   }
 
   function syncPastelWebGLCanvases() {
@@ -198,6 +301,10 @@
         return;
       }
       if (typeof detail.css === "string" && detail.css.length <= 65536) {
+        if (!bridgeActive) {
+          // Samples taken before activation published nothing: re-arm so the next frame publishes at once.
+          sampledGlStates.forEach(function (st) { st.last = 0; if (st.n < SAMPLE_AT.length) st.t0 = 1; });
+        }
         bridgeActive = true;
         currentShadowCss = detail.css;
         pruneClosedRoots();
@@ -318,32 +425,35 @@
       var wrappedClear = function (r, g, b, a) {
         try {
           var cv = this && this.canvas;
-          if (cv && cv.tagName === "CANVAS" && typeof cv.setAttribute === "function") {
-            var isDefaultFbo = true;
-            try { if (typeof this.getParameter === "function" && this.FRAMEBUFFER_BINDING !== undefined && this.getParameter(this.FRAMEBUFFER_BINDING) !== null) isDefaultFbo = false; } catch (_) {}
-            if (isDefaultFbo) {
-              var cr = Math.max(0, Math.min(1, Number(r) || 0));
-              var cg = Math.max(0, Math.min(1, Number(g) || 0));
-              var cb = Math.max(0, Math.min(1, Number(b) || 0));
-              var ca = a === undefined ? 1 : Math.max(0, Math.min(1, Number(a)));
-              var lum = 0.2126 * cr + 0.7152 * cg + 0.0722 * cb;
-              var sat = Math.max(cr, cg, cb) - Math.min(cr, cg, cb);
-              var wantPastel = (ca >= 0.8 && lum > 0.72 && sat < 0.18);
-              var wasPastel = pastelWebGLCanvases.has(cv);
-              if (wantPastel !== wasPastel) {
-                if (wantPastel) {
-                  pastelWebGLCanvases.add(cv);
-                  if (bridgeActive && cv.getAttribute("data-noir-canvas-adapt") !== "1") cv.setAttribute("data-noir-canvas-adapt", "1");
-                } else {
-                  pastelWebGLCanvases.delete(cv);
-                  if (cv.hasAttribute("data-noir-canvas-adapt")) cv.removeAttribute("data-noir-canvas-adapt");
-                }
-              }
-            }
+          if (cv && cv.tagName === "CANVAS" && typeof cv.setAttribute === "function" && defaultFboBound(this)) {
+            var cr = Math.max(0, Math.min(1, Number(r) || 0));
+            var cg = Math.max(0, Math.min(1, Number(g) || 0));
+            var cb = Math.max(0, Math.min(1, Number(b) || 0));
+            var ca = a === undefined ? 1 : Math.max(0, Math.min(1, Number(a)));
+            var lum = 0.2126 * cr + 0.7152 * cg + 0.0722 * cb;
+            var sat = Math.max(cr, cg, cb) - Math.min(cr, cg, cb);
+            var st = glState(cv);
+            st.clear = (ca >= 0.8 && lum > 0.72 && sat < 0.18);
+            applyPastel(cv, st);
           }
         } catch (_) {}
         return origClear.apply(this, arguments);
       };
+      // A canvas that clears TRANSPARENT and then draws light art (stripe.com card render) never reveals itself
+      // through clearColor. Sample what was actually drawn: a microtask queued by the page's draw call runs once
+      // its synchronous frame code finishes — before compositing, so the drawing buffer is still intact even
+      // without preserveDrawingBuffer. Sparse 5x4 grid of 1x1 reads, at most SAMPLE_AT.length times per canvas.
+      ["drawArrays", "drawElements", "drawArraysInstanced", "drawElementsInstanced", "drawRangeElements"].forEach(function (m) {
+        var orig = proto[m];
+        if (typeof orig !== "function" || orig.__noirMainPatched) return;
+        var wrappedDraw = function () {
+          var res = orig.apply(this, arguments);
+          try { scheduleGlSample(this); } catch (_) {}
+          return res;
+        };
+        wrappedDraw.__noirMainPatched = true;
+        proto[m] = wrappedDraw;
+      });
       wrappedClear.__noirMainPatched = true;
       proto.clearColor = wrappedClear;
     });
