@@ -173,7 +173,7 @@
       if (c && c.isConnected) c.removeAttribute("data-noir-canvas-adapt");
       else pastelWebGLCanvases.delete(c);
     });
-    lumCanvases.forEach(function (c) { if (c) c.removeAttribute("data-noir-canvas-lum"); });
+    lumCanvases.forEach(function (c) { if (c) { c.removeAttribute("data-noir-canvas-lum"); c.removeAttribute("data-noir-webgl"); } });
     lumCanvases.clear();
   }
 
@@ -212,6 +212,7 @@
   function scheduleGlSample(gl) {
     var cv = gl && gl.canvas;
     if (!cv || cv.tagName !== "CANVAS") return;          // OffscreenCanvas: never on screen directly
+    if (bridgeActive && cv.getAttribute("data-noir-webgl") !== "1") { try { cv.setAttribute("data-noir-webgl", "1"); lumCanvases.add(cv); } catch (_) {} }
     var st = glState(cv);
     if (st.pending) return;
     var now = performance.now();
@@ -258,10 +259,12 @@
       var vr = cv.getBoundingClientRect(), vh = window.innerHeight || 0;
       if (vh && (vr.bottom < 0 || vr.top > vh)) return false;  // off screen: nothing to keep legible
     }
+    // Mark WebGL canvas so noir-enhance distinguishes unsampled WebGL canvases from 2D canvases.
+    try { if (bridgeActive && cv.getAttribute("data-noir-webgl") !== "1") { cv.setAttribute("data-noir-webgl", "1"); lumCanvases.add(cv); } } catch (_) {}
     // 8x5 grid, rows top-down (GL rows are bottom-up). Each cell -> one char of data-noir-canvas-lum:
     // "-" = mostly transparent, else hex digit of luminance*15 — noir-enhance dims a canvas only where LIGHT text
     // actually sits on a bright cell (stripe.com hero wave under the headline / nav).
-    var counted = 0, light = 0, grid = "";
+    var counted = 0, light = 0, colorful = 0, grid = "";
     if (prevFb !== null) gl.bindFramebuffer(fbTarget, null);
     try {
     for (var gy = 0; gy < 5; gy++) {
@@ -278,12 +281,14 @@
         var seen = Math.min(1, lum * al);
         grid += Math.min(15, Math.round(seen * 15)).toString(16);
         if (lum > 0.72 && sat < 0.25) light++;
+        else if (sat >= 0.25 && lum > 0.12 && lum < 0.88) colorful++;
       }
     }
     } finally { if (prevFb !== null) { try { gl.bindFramebuffer(fbTarget, prevFb); } catch (_) {} } }
     publishLum(cv, grid);
     if (counted < 20) return true;                           // mostly transparent: keep the previous verdict
-    var verdict = light / counted >= 0.5 ? true : (light / counted < 0.3 ? false : null);
+    // Never photo-negative colorful 3D product renders or maps (>= 15% chromatic pixels) on a light WebGL backdrop.
+    var verdict = (light / counted >= 0.5 && colorful / counted < 0.15) ? true : ((light / counted < 0.3 || colorful / counted >= 0.15) ? false : null);
     if (verdict === null) return true;
     // First verdict applies at once; a flip needs two consecutive agreeing samples (animated scenes).
     if (st.pixel === null || verdict === st.pixel) { st.pend = null; st.pixel = verdict; }
@@ -447,6 +452,7 @@
             var ca = a === undefined ? 1 : Math.max(0, Math.min(1, Number(a)));
             var lum = 0.2126 * cr + 0.7152 * cg + 0.0722 * cb;
             var sat = Math.max(cr, cg, cb) - Math.min(cr, cg, cb);
+            if (bridgeActive && cv.getAttribute("data-noir-webgl") !== "1") { cv.setAttribute("data-noir-webgl", "1"); lumCanvases.add(cv); }
             var st = glState(cv);
             st.clear = (ca >= 0.8 && lum > 0.72 && sat < 0.18);
             applyPastel(cv, st);

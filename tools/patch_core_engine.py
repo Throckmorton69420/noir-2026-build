@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Unified Core Engine Patcher for Noir 2026.2.4.
-Applies 16 surgical root-cause & integration patches directly to Noir's core engine in BOTH:
+Applies 17 surgical root-cause & integration patches directly to Noir's core engine in BOTH:
   - standalone.js (used by macOS Mac Extension.appex)
   - shared.js     (used by macOS Extension.appex and iOS/iPadOS Extension.appex)
 
@@ -22,6 +22,7 @@ Patches:
  14. WNStyleDeclaration.updatedPropertiesText: background shorthand -> longhand when image/color-only (preserves background-clip: text)
  15. Shopify .gradient special case: var(--noir-bg-gradient-background, transparent) instead of bare transparent
  16. In-<body> managed styles appended to <html> outside React hydration trees (prevents React #418/#423/#425)
+ 17. WNImageAnalyzerV2 opaque-photograph protection: never photo-negative opaque B&W/grayscale/low-sat photos
 """
 import os
 import re
@@ -535,6 +536,34 @@ def patch_core_js(src, label):
     if patched.count(inj_old) != 1 or patched.count(mov_old) != 1:
         raise RuntimeError(f"[{label}] Patch 16 failed: WNBaseStyleManager below-anchor injection not found exactly once")
     patched = patched.replace(inj_old, inj_new, 1).replace(mov_old, mov_new, 1)
+
+    # --- PATCH 17: WNImageAnalyzerV2 opaque-photograph protection ---
+    # Core's WNImageAnalyzerV2.shouldInvertImage blindly photo-negatives ANY non-saturated, non-white raster
+    # (including opaque B&W portraits, grayscale editorial photos, and low-saturation product photos) via
+    # <filter id="noir-inverted-image-filter">. Restrict inversion to genuinely transparent dark logos/icons
+    # (transparentRatio >= 5%, or >= 18% for large >360x140 images) and tiny <=48px monochrome UI icons.
+    m_img_inv = re.search(
+        r'shouldInvertImage\((\w+),(\w+)\)\{if\(!\1\)return!1;if\(\2&&\2\.width<=2\)return!1;'
+        r'const (\w+)=this\._analyzeImage\(\1\);return!!\3&&\(!!\3\.hasData&&\(!\3\.isSaturated&&!\3\.isWhite\)\)\}'
+        r'_analyzeImage\((\w+)\)\{(.*?)const (\w+)=(\w+)/4,(\w+)=\6-(\w+);'
+        r'return\{hasData:\9<\6,isWhite:(\w+)/\8>=\.7,isSaturated:(\w+)/\8>=\.05\}\}',
+        patched,
+    )
+    if not m_img_inv:
+        raise RuntimeError(f"[{label}] Patch 17 failed: WNImageAnalyzerV2.shouldInvertImage pattern not found")
+    g1, g2, g3, g4, g5, g6, g7, g8, g9, g10, g11 = m_img_inv.groups()
+    new_img_inv = (
+        f'shouldInvertImage({g1},{g2}){{if(!{g1})return!1;if({g2}&&{g2}.width<=2)return!1;'
+        f'const {g3}=this._analyzeImage({g1});'
+        f'if(!{g3}||!{g3}.hasData||{g3}.isSaturated||{g3}.isWhite)return!1;'
+        f'const _tr={g3}.transparentRatio||0,_big=!!({g2}&&({g2}.width>48||{g2}.height>48));'
+        f'if(_tr<.05&&(!{g2}||_big))return!1;'
+        f'if({g2}&&({g2}.width>360||{g2}.height>140)&&_tr<.18)return!1;'
+        f'return!0}}'
+        f'_analyzeImage({g4}){{{g5}const {g6}={g7}/4,{g8}={g6}-{g9};'
+        f'return{{hasData:{g9}<{g6},isWhite:{g10}/{g8}>=.7,isSaturated:{g11}/{g8}>=.05,transparentRatio:{g6}?{g9}/{g6}:0}}}}'
+    )
+    patched = patched[:m_img_inv.start()] + new_img_inv + patched[m_img_inv.end():]
 
     # Prepend the WeakMap-cached multi-color brand SVG helper
     patched = MULTI_COLOR_SVG_HELPER + "\n" + BG_LONGHAND_HELPER + "\n" + OUT_OF_BODY_HELPER + "\n" + patched

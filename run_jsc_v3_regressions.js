@@ -228,4 +228,52 @@ var smallIcon = svg(24, 24, [shape("path", "#111111")], { "aria-hidden": "true",
 assert(!window.__noirIsDecorativeWatermarkSvg(smallIcon), "small 24x24 icon must NOT be treated as a giant decorative watermark");
 print("PASS C: Core QR/protected-SVG & decorative-watermark guard (metadata, grid, dense path, streaming, negatives)");
 
+// ---------------------------------------------------------------- B5. WebGL chromatic guard & data-noir-webgl tag
+(function () {
+  var cvColor = mkEl("canvas"), glColor = new GLCtx(cvColor);
+  var cellIdx = 0;
+  glColor.readPixels = function (x, y, w, h, f, t, out) {
+    glReads++;
+    // 60% white backdrop + 40% vibrant blue 3D product render -> colorful/counted = 0.40 >= 0.15
+    var src = (cellIdx++ % 5 < 3) ? [245, 245, 245, 255] : [20, 90, 230, 255];
+    for (var i = 0; i < 4; i++) out[i] = src[i];
+  };
+  glColor.clearColor(1, 1, 1, 1);
+  glColor.drawArrays(4, 0, 6); flushMicrotasks();
+  nowMs += 300;
+  glColor.drawArrays(4, 0, 6); flushMicrotasks();
+  assert(cvColor.getAttribute("data-noir-webgl") === "1", "WebGL canvas must be tagged data-noir-webgl=1");
+  assert(cvColor.getAttribute("data-noir-canvas-adapt") === null, "colorful 3D WebGL scene on white backdrop must NOT be photo-negatived");
+  assert(/^[0-9a-f-]{40}$/.test(cvColor.getAttribute("data-noir-canvas-lum") || ""), "colorful WebGL canvas must still publish its 8x5 luminance grid");
+  document.dispatchEvent(new CustomEvent("__noir_shadow_css_sync", { detail: { teardown: true, nonce: "nonce-test" } }));
+  assert(cvColor.getAttribute("data-noir-webgl") === null && cvColor.getAttribute("data-noir-canvas-lum") === null, "teardown must clean up data-noir-webgl and data-noir-canvas-lum");
+})();
+print("PASS B5: WebGL chromatic guard blocks blind photo-negation of colorful 3D scenes & cleans up data-noir-webgl");
+
+// ---------------------------------------------------------------- D. Core Patch 17: WNImageAnalyzerV2 opaque-photo protection
+(function () {
+  var m = shared.match(/WNImageAnalyzerV2:(class\{[\s\S]*?_analyzeImage\([\s\S]*?transparentRatio:[^}]+\}\}\})/);
+  assert(m, "Patched WNImageAnalyzerV2 with transparentRatio not found in shared.js");
+  var Analyzer = (0, eval)("(" + m[1] + ")");
+  var analyzer = new Analyzer();
+  function mkPx(totalPx, transparentCount, rgb) {
+    var d = new Uint8ClampedArray(totalPx * 4);
+    for (var i = 0; i < totalPx; i++) {
+      var o = i * 4;
+      if (i < transparentCount) { d[o] = 0; d[o + 1] = 0; d[o + 2] = 0; d[o + 3] = 0; }
+      else { d[o] = rgb[0]; d[o + 1] = rgb[1]; d[o + 2] = rgb[2]; d[o + 3] = 255; }
+    }
+    return d;
+  }
+  // 1. Opaque 200x200 B&W portrait (0% transparent) -> MUST NOT invert
+  assert(analyzer.shouldInvertImage(mkPx(100, 0, [50, 50, 50]), { width: 200, height: 200 }) === false, "opaque B&W photo must NOT be inverted");
+  // 2. Large 600x400 rounded-corner B&W editorial photo (8% transparent < 18%) -> MUST NOT invert
+  assert(analyzer.shouldInvertImage(mkPx(100, 8, [60, 60, 60]), { width: 600, height: 400 }) === false, "large rounded-corner B&W photo (8% transparent) must NOT be inverted");
+  // 3. Transparent 200x60 dark wordmark logo (50% transparent) -> MUST still invert
+  assert(analyzer.shouldInvertImage(mkPx(100, 50, [20, 20, 20]), { width: 200, height: 60 }) === true, "transparent dark wordmark logo must still be inverted");
+  // 4. Tiny 32x32 monochrome UI icon (0% transparent, <= 48px) -> MUST still invert
+  assert(analyzer.shouldInvertImage(mkPx(100, 0, [25, 25, 25]), { width: 32, height: 32 }) === true, "tiny <=48px monochrome UI icon must still be inverted");
+})();
+print("PASS D: Core Patch 17 WNImageAnalyzerV2 opaque-photograph protection verified");
+
 print("ALL TIER-1B BRIDGE & CORE-GUARD REGRESSIONS PASSED");

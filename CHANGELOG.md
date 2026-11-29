@@ -11,6 +11,32 @@ All notable changes to the patched Noir 2026.2.4 Safari extension (macOS WebExte
 
 ---
 
+## [2026.2.4-r4] — 2026-11-29 (Deep Regression Audit, Photo-Negation Protection & Dual-System Hardening)
+
+### Fixed (Core Photo-Negation, `r3` Regressions & Edge-Case Gaps)
+- **Core Patch 17 — Opaque Photograph Protection (`tools/patch_core_engine.py`):** Extended `WNImageAnalyzerV2._analyzeImage` to return `transparentRatio` and guarded `WNImageAnalyzerV2.shouldInvertImage` so Core Noir never photo-negatives opaque B&W portraits, grayscale editorial photos, or low-saturation product photographs (`transparentRatio < 0.05` for images `> 48px`, or `transparentRatio < 0.18` for large images `> 360×140px`). Genuine transparent dark logos/wordmarks and tiny `<= 48px` monochrome UI icons still invert cleanly.
+- **WebGL Chromatic Guard & Immediate Tagging (`noir-main-bridge.js`):**
+  - Added a chromatic pixel guard (`colorful / counted < 0.15` where `sat >= 0.25 && lum > 0.12 && lum < 0.88`) to `data-noir-canvas-adapt="1"` so colorful 3D product renders and maps on white WebGL backdrops are never blindly photo-negatived while still publishing their 8×5 `data-noir-canvas-lum` grid.
+  - Tagged WebGL canvases with `data-noir-webgl="1"` immediately on first draw (`scheduleGlSample`) and `clearColor`, with full cleanup on teardown in `removeCssFromClosedRoots()`.
+- **2D `<canvas>` Luminance Restoration (`noir-enhance.js`):** Restored 2D `<canvas>` support in `canvasIsLightAt()` via `sample2dCanvasGrid()` (1s-TTL `WeakMap` cache on `sharedSampleCanvas`, `try/catch` for tainted canvases) while keeping unsampled WebGL canvases (`data-noir-webgl="1"`) safely gated.
+- **Selective Gradient-Only Pill Input Reset (`noir-enhance.js`):** Replaced the `r3` blanket `[data-noir-input-transparent="1"]:not([data-noir-fade-mask="1"]) { background-image: none !important; }` rule (which stripped `url()` magnifying-glass icons inside search inputs) with selective `data-noir-bg-grad="1"` tagging on nested pill inputs/wrappers whose `backgroundImage` contains `gradient(` without `url(`.
+- **Multi-Line Wrapped Heading Protection (`noir-enhance.js`):** Upgraded `rasterCoversText()` to verify ALL wrapped line boxes (`el.getClientRects()`, up to 6 lines) via `rasterCoversRect()`, preventing multi-line headings that wrap off a photo onto `#000000` black from being inked `#0a0a0a`.
+- **CSS Sprite-Sheet Logo Handling (`noir-enhance.js`):** Added `parseSpriteOffsetPx()` and `sampleSpriteDrawable()` (with clamped source coordinates to prevent `IndexSizeError`) in `planBackgroundCutout()`, keyed sprite caches by `url#bgPos#WxH`, and mapped sprite-sheet logos to `"colorful-art"` (`halo`) instead of padding-altering `light-pill`/`white-mat`.
+- **External-CSS Giant Decorative SVG Watermark Dimming (`noir-enhance.js`):** Added `data-noir-svg-watermark="1"` (`opacity: 0.16 !important;`) in `readSvgPlan()` for giant decorative header/banner/`aria-hidden` SVGs (`>= 320×120px`) whose external-CSS fill was Core-lightened (`L > 0.55`).
+- **`withNoirSheetsOff()` Mutation Feedback Guard (`noir-enhance.js`):** Wrapped `withNoirSheetsOff()` with `isFlushingWrites = true` and drained `headObserver.takeRecords()` in `finally` before restoring `isFlushingWrites`, preventing toggling `.disabled` on `style.noir` from triggering `headObserver` -> `scheduleRepair(true)` loops.
+- **`isEditorialMat` Product-Cutout Narrowing (`noir-enhance.js`):** Excluded `data-noir-timg-kind="product-cutout"` from `isEditorialMat` in `syncLightMatOverlays()` so overlays on `object-fit: cover` product cutouts still receive dark inking.
+
+### Added / Updated
+- **Regression tests:** Updated PASS 33 in `run_jsc_v2_tests.js` (selective gradient reset + `url()` search-icon preservation + watermark CSS), and added PASS B5 (WebGL chromatic guard + `data-noir-webgl` teardown) and PASS D (Core Patch 17 `WNImageAnalyzerV2.shouldInvertImage` opaque-photo protection) in `run_jsc_v3_regressions.js`.
+- **Documentation:** Updated `CLAUDE.md` Core patch count (16 → 17) and `CHANGELOG.md`.
+
+### Verification Metrics (`2026.2.4-r4`)
+- `python3 patch_noir_all.py`: exit 0 (`standalone.core.patched.js` 1,375,592 B; `shared.js` 251,061 B; `Noir-2026.2.4-Fixed-macOS.zip` 12,613,633 B; `Noir-2026.2.4-Fixed-iOS.ipa` 15,454,072 B).
+- `python3 verify_all.py`: exit 0 — Tier 1 (PASS 1–33 + zero swallowed exceptions), Tier 1B (B1–B5 + C + D), Tier 2 Torture Suite **100/100** (`TP=59 TN=41 FP=0 FN=0`, `CutoutPopInFrames=0`, `maxSliceMs=1.57ms`), PDP/LCA/Fault-Injection, Syntax, Static Contracts, Core Patch Contracts, 3-Way SHA-256 Parity (`6a2f54d0d883` / `ccd4369eb5a5` / `426f3bd80ed2` / `6c819a9280d3` / `419817fb9032` / `1bb64822334a`), Archive Integrity, and `CODESIGN DEEP STRICT OK`.
+- `swiftc -O test_webkit.swift -o .build/test_webkit`: exit 0 (runtime execution of `.build/test_webkit` remains blocked inside the agent Seatbelt sandbox by `com.apple.coreservices.launchservicesd` XPC denial; run `./.build/test_webkit --legibility quick "$PWD"` directly in host Terminal for live WebKit verification).
+
+---
+
 ## [2026.2.4-r3] — 2026-11-28 (Forensic Audit & Direct Fix Takeover)
 
 ### Fixed (Real-Safari Regressions & Dual-System Conflicts)

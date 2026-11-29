@@ -807,12 +807,29 @@ print("PASS 6-8: Modern CSS color spaces, mid-gray ramp, and clean teardown veri
   print("PASS 31-32: straddling text & white SVG wordmarks on photo cards protected from false inking");
 })();
 
-// PASS 33: CSS contract for dark-plate badge halo & input-transparent background-image reset
+// PASS 33: CSS contract for dark-plate badge halo, watermark dimming, and selective gradient-only input reset (preserving url() search icons)
 (function () {
   var st = document.querySelector("style[data-noir-enhance]");
-  assert(st && st.textContent.indexOf('[data-noir-input-transparent="1"]:not([data-noir-fade-mask="1"]) { background-image: none !important; }') !== -1, "input-transparent must clear non-fade background-image gradients");
+  assert(st && st.textContent.indexOf('[data-noir-input-transparent="1"]:not([data-noir-fade-mask="1"]) { background-image: none !important; }') === -1, "input-transparent must NOT blanket-strip url() search icons via background-image: none");
   assert(st && st.textContent.indexOf('[data-noir-svg-badge="1"]') !== -1, "dark-plate SVG badge halo rule must be emitted");
-  print("PASS 33: input-transparent gradient reset & dark-plate SVG badge CSS rules verified");
+  assert(st && st.textContent.indexOf('svg[data-noir-svg-watermark="1"] { opacity: 0.16 !important; }') !== -1, "giant decorative SVG watermark dimming rule must be emitted");
+  var shell = makeMockEl("DIV", "search-pill", "", "rgb(48, 49, 52)", 420, 48);
+  shell._rad = "24px";
+  var gradInput = makeMockEl("INPUT", "search-grad", "", "rgb(13, 13, 13)", 320, 34);
+  gradInput.parentElement = shell; gradInput._rad = "0px"; gradInput._bgImg = "linear-gradient(to bottom, #ffffff, #f3f4f6)";
+  var iconInput = makeMockEl("INPUT", "search-icon", "", "rgb(13, 13, 13)", 320, 34);
+  iconInput.parentElement = shell; iconInput._rad = "0px"; iconInput._bgImg = 'url("data:image/svg+xml,%3Csvg%3E%3C/svg%3E")';
+  var origQsa33 = document.querySelectorAll, origRaf33 = window.requestAnimationFrame;
+  document.querySelectorAll = function (sel) { return sel === "*" ? [shell, gradInput, iconInput] : origQsa33(sel); };
+  rafQueue = [];
+  window.requestAnimationFrame = function (fn) { rafQueue.push(fn); return rafQueue.length; };
+  window.__noirEnhance.repairNow();
+  while (rafQueue.length) { var item = rafQueue.shift(); if (typeof item === "function") item(); }
+  document.querySelectorAll = origQsa33;
+  window.requestAnimationFrame = origRaf33;
+  assert(gradInput.attrs["data-noir-input-transparent"] === "1" && gradInput.attrs["data-noir-bg-grad"] === "1", "nested pill input with CSS gradient must get data-noir-bg-grad=1");
+  assert(iconInput.attrs["data-noir-input-transparent"] === "1" && !iconInput.attrs["data-noir-bg-grad"], "nested pill input with url() search icon must NOT get data-noir-bg-grad=1");
+  print("PASS 33: selective gradient-only input reset (url() icon preserved), dark-plate SVG badge & watermark CSS verified");
 })();
 
 // Guard: the per-element try/catch in processElementChunks must never be hiding a real bug.

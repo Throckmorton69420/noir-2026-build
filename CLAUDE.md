@@ -12,7 +12,7 @@ Patched **Noir 2026.2.4** Safari dark-mode extension unifying Core Noir (`WNHost
 
 ## Source vs. Generated Files
 - **Edit only source files:**
-  - `tools/patch_core_engine.py` — 16 surgical Core Noir webpack patches (+ QR/protected-SVG & giant decorative watermark guards) applied cleanly to `base_core/shared.core.js` and `base_core/standalone.core.js`.
+  - `tools/patch_core_engine.py` — 17 surgical Core Noir webpack patches (+ QR/protected-SVG, giant decorative watermark, and opaque-photograph guards) applied cleanly to `base_core/shared.core.js` and `base_core/standalone.core.js`.
   - `noir-prepaint.js` — `document_start` FOUC shield, Stage 0 cutout mat CSS, inline `noir-main-bridge.js` loader, `window.__noirPrepaintRelease`.
   - `noir-main-bridge.js` — MAIN-world bridge (closed Shadow DOM, throttled incremental `__noir_cssom_mutated`, non-Noir `adoptedStyleSheets` identity diff, pastel WebGL canvas adaptation).
   - `noir-enhance.js` — Unified perceptual OLED & transparent-image engine (3-stage cutout pipeline, 5-signal 64×32 pixel classifier, light-mat overlay LCA contrast pass, OKLab/OKLCH + WCAG 2.1 classifiers, `window.__noirCoreLifecycle`).

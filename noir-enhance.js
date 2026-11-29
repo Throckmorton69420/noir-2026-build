@@ -57,6 +57,7 @@
     "data-noir-fill-invert",
     "data-noir-svg-lift",
     "data-noir-svg-badge",
+    "data-noir-svg-watermark",
     "data-noir-on-light-mat",
     "data-noir-dark-btn",
     "data-noir-text-opacity",
@@ -1052,7 +1053,6 @@
       "[data-noir-surface=\"button\"] { background-color: var(--noir-enh-surface-button) !important; color: #ededed !important; }\n" +
       "[data-noir-surface=\"input\"] { background-color: var(--noir-enh-surface-input) !important; color: " + vars.text + " !important; border-color: var(--noir-enh-border-salient) !important; }\n" +
       "[data-noir-input-transparent=\"1\"] { background-color: transparent !important; border-color: transparent !important; box-shadow: none !important; }\n" +
-      "[data-noir-input-transparent=\"1\"]:not([data-noir-fade-mask=\"1\"]) { background-image: none !important; }\n" +
       // Classifier (C): 3 Control Archetypes (replaces deleted global white outline)
       "[data-noir-selected=\"pill-chip\"] { background-color: var(--noir-surface-2, #1a1a1a) !important; color: #ffffff !important; -webkit-text-fill-color: #ffffff !important; border-color: rgba(255, 255, 255, 0.42) !important; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.42) !important; font-weight: 600 !important; }\n" +
       "[data-noir-selected=\"pill-chip\"] * { color: #ffffff !important; -webkit-text-fill-color: #ffffff !important; }\n" +
@@ -1097,6 +1097,7 @@
       "[data-noir-svg-icon=\"1\"] { filter: invert(1) hue-rotate(180deg) brightness(1.12) !important; }\n" +
       "[data-noir-svg-lift=\"1\"] { fill: #e8e8e8 !important; }\n" +
       "[data-noir-svg-badge=\"1\"] { filter: drop-shadow(0 0 1px rgba(255, 255, 255, 0.28)) !important; }\n" +
+      "svg[data-noir-svg-watermark=\"1\"] { opacity: 0.16 !important; }\n" +
       "[data-noir-mask-invert=\"1\"] { background-color: #e5e5e5 !important; }\n" +
       "[data-noir-filter-invert=\"1\"] { filter: var(--noir-enh-filter, brightness(0) invert(1)) !important; }\n" +
       // Classifier (D): Shared Media Slot Wrapper, All 7 Transparent-Image Modes & Light-Mat Overlay Contrast (ZERO opacity override on <img>!)
@@ -1427,13 +1428,49 @@
   function noirDarkenedCanvas(m) {
     return !!(m && m.localName === "canvas" && (m.getAttribute("data-noir-canvas-adapt") === "1" || m.getAttribute("data-noir-canvas-dim") === "1"));
   }
-  // A WebGL/2D canvas only counts as a light raster behind (px, py) when the bridge's 8x5 luminance grid confirms
-  // that exact cell is opaque and bright (>= 8/15). Transparent ('-'), dark, or unsampled canvases must NOT trigger
-  // black #0a0a0a text inking over #000000 (prevents Stripe Billing / hero headlines turning dark-on-black).
+  // Cache 8x5 luminance grids sampled directly from untainted 2D canvases (1s TTL) so 2D canvases work without
+  // breaking the WebGL unsampled-canvas guard (bridge sets data-noir-webgl="1" on WebGL contexts).
+  var canvas2dLumCache = new WeakMap();
+  function sample2dCanvasGrid(cv) {
+    var now = typeof performance !== "undefined" ? performance.now() : Date.now();
+    var cached = canvas2dLumCache.get(cv);
+    if (cached && now - cached.t < 1000) return cached.g;
+    var grid = "";
+    try {
+      var cw = cv.width | 0, ch = cv.height | 0;
+      if (cw >= 32 && ch >= 32) {
+        if (!sharedSampleCanvas) {
+          sharedSampleCanvas = (cv.ownerDocument || document).createElement("canvas");
+          sharedSampleCanvas.width = 64; sharedSampleCanvas.height = 32;
+          sharedSampleCtx = sharedSampleCanvas.getContext ? sharedSampleCanvas.getContext("2d", { willReadFrequently: true }) : null;
+        }
+        if (sharedSampleCtx) {
+          sharedSampleCtx.clearRect(0, 0, 8, 5);
+          sharedSampleCtx.drawImage(cv, 0, 0, 8, 5);
+          var d = sharedSampleCtx.getImageData(0, 0, 8, 5).data;
+          for (var i = 0; i < 40; i++) {
+            var al = d[i * 4 + 3] / 255;
+            if (al < 0.5) { grid += "-"; continue; }
+            var lum = 0.2126 * (d[i * 4] / 255) + 0.7152 * (d[i * 4 + 1] / 255) + 0.0722 * (d[i * 4 + 2] / 255);
+            grid += Math.min(15, Math.round(Math.min(1, lum * al) * 15)).toString(16);
+          }
+        }
+      }
+    } catch (_) { grid = ""; }
+    canvas2dLumCache.set(cv, { g: grid, t: now });
+    return grid;
+  }
+  // A WebGL/2D canvas only counts as a light raster behind (px, py) when an 8x5 luminance grid confirms
+  // that exact cell is opaque and bright (>= 8/15). Transparent ('-'), dark, or unsampled WebGL canvases must NOT
+  // trigger black #0a0a0a text inking over #000000 (prevents Stripe Billing / hero headlines turning dark-on-black).
   function canvasIsLightAt(cv, px, py) {
     if (!cv || noirDarkenedCanvas(cv)) return false;
     var g = cv.getAttribute ? (cv.getAttribute("data-noir-canvas-lum") || "") : "";
-    if (g.length !== 40) return false;
+    if (g.length !== 40) {
+      if (cv.getAttribute && cv.getAttribute("data-noir-webgl") === "1") return false;
+      g = sample2dCanvasGrid(cv);
+      if (g.length !== 40) return false;
+    }
     var cr = cv.getBoundingClientRect ? cv.getBoundingClientRect() : null;
     if (!cr || cr.width < 1 || cr.height < 1) return false;
     var cx = Math.min(7, Math.max(0, Math.floor((px - cr.left) / cr.width * 8)));
@@ -1441,7 +1478,7 @@
     var ch = g.charAt(cy * 8 + cx);
     return ch !== "-" && parseInt(ch, 16) >= 8;
   }
-  function rasterCoversText(el, r, win, ctx) {
+  function rasterCoversRect(el, r, win, ctx) {
     if (!r || r.width <= 0 || r.height <= 0) return false;
     var rRight = r.right !== undefined ? r.right : (r.left + r.width);
     var cy = r.top + r.height / 2;
@@ -1454,6 +1491,23 @@
     }
     if (r.width > 120 && !rasterBehind(el, r.left + r.width / 2, cy, win, ctx)) return false;
     return true;
+  }
+  // Require ALL wrapped line boxes (up to 6 lines) to sit over the raster so multi-line headings that wrap
+  // off a photo onto #000000 black are never inked #0a0a0a.
+  function rasterCoversText(el, r, win, ctx) {
+    var rects = null;
+    try { rects = el.getClientRects ? el.getClientRects() : null; } catch (_) {}
+    if (rects && rects.length > 1) {
+      var checked = 0;
+      for (var i = 0; i < rects.length && checked < 6; i++) {
+        var lr = rects[i];
+        if (!lr || lr.width <= 0 || lr.height <= 0) continue;
+        checked++;
+        if (!rasterCoversRect(el, lr, win, ctx)) return false;
+      }
+      return checked > 0;
+    }
+    return rasterCoversRect(el, r, win, ctx);
   }
   function rasterBehind(el, px, py, win, ctx) {
     var nearMediaInView = false;
@@ -2415,6 +2469,20 @@
     var w = rect.width || parseFloat(svg.getAttribute("width")) || 0;
     var h = rect.height || parseFloat(svg.getAttribute("height")) || 0;
     var isLogoSized = (w >= 8 && h >= 8 && w <= 240 && h <= 120);
+    // Giant decorative header/banner/aria-hidden watermarks styled by external CSS (e.g. The Verge): Core's
+    // WNStyleManager rewrites external-CSS fills with text polarity (near-white). Tone them down so nav text
+    // in front stays crisp.
+    if (!isLogoSized && w >= 320 && h >= 120 && (svg.getAttribute("aria-hidden") === "true" || !!(svg.closest && svg.closest('header, nav, [role="banner"]')))) {
+      var wmShapes = svg.querySelectorAll("path, rect, polygon, circle, text");
+      var brightWm = 0;
+      for (var wi = 0; wi < wmShapes.length && wi < 12; wi++) {
+        var wcs = getPassCS(wmShapes[wi], win, passCtx);
+        var wfc = wcs ? parseColor(wcs.fill) : null;
+        if (wfc && wfc.a >= 0.3 && relativeLuminance(wfc) > 0.55) { brightWm++; break; }
+      }
+      if (brightWm > 0) writeQueue.push({ el: svg, attrs: { "data-noir-svg-watermark": "1" } });
+      return;
+    }
 
     // Only rewrite dark inline <style> fills on logo/icon-sized SVGs (never giant decorative background watermarks).
     if (isLogoSized) {
@@ -2649,6 +2717,31 @@
     } catch (_) { return true; }
   }
 
+  function parseSpriteOffsetPx(bgPos) {
+    if (!bgPos) return null;
+    var m = String(bgPos).trim().match(/^(-?\d+(?:\.\d+)?)px\s+(-?\d+(?:\.\d+)?)px$/i);
+    if (!m) return null;
+    var ox = parseFloat(m[1]), oy = parseFloat(m[2]);
+    return { sx: ox < 0 ? -ox : 0, sy: oy < 0 ? -oy : 0, nonZero: (ox !== 0 || oy !== 0) };
+  }
+  function sampleSpriteDrawable(sourceImg, doc, isSmallLogo, w, h, maybeCutout, sx, sy) {
+    var sw = 64, sh = 32;
+    if (!sharedSampleCanvas) {
+      sharedSampleCanvas = (doc || document).createElement("canvas");
+      sharedSampleCanvas.width = sw; sharedSampleCanvas.height = sh;
+      sharedSampleCtx = sharedSampleCanvas.getContext ? sharedSampleCanvas.getContext("2d", { willReadFrequently: true }) : null;
+    }
+    if (!sharedSampleCtx) return "opaque";
+    var natW = sourceImg.naturalWidth || w, natH = sourceImg.naturalHeight || h;
+    var csx = Math.max(0, Math.min(sx, Math.max(0, natW - 1)));
+    var csy = Math.max(0, Math.min(sy, Math.max(0, natH - 1)));
+    var srcW = Math.max(1, Math.min(w, natW - csx));
+    var srcH = Math.max(1, Math.min(h, natH - csy));
+    sharedSampleCtx.clearRect(0, 0, sw, sh);
+    sharedSampleCtx.drawImage(sourceImg, csx, csy, srcW, srcH, 0, 0, sw, sh);
+    var data = sharedSampleCtx.getImageData(0, 0, sw, sh).data;
+    return classifyPixelsByClusters(data, sw, sh, isSmallLogo, w, h, !!maybeCutout);
+  }
   function planBackgroundCutout(el, tag, cs, win, writeQueue, passCtx) {
     if (textFloorOnly || nativeDarkFloorOnly) return false;
     var shown = firstBackgroundUrl(cs.backgroundImage);
@@ -2675,40 +2768,51 @@
       var isHiddenImgReplacement = isSmallChromeLogo && (ti <= -999 || fs === 0);
       if (!isHiddenImgReplacement) return false;
     }
+    var bgPosStr = String(cs.backgroundPosition || "").trim();
+    var spritePos = parseSpriteOffsetPx(bgPosStr);
+    var isLikelySprite = !!(spritePos && spritePos.nonZero) || (bgPosStr !== "" && !/^(0(?:px|%)?\s+0(?:px|%)?|left\s+top|center(?:\s+center)?)$/i.test(bgPosStr));
+    var cacheKey = isLikelySprite ? (url + "#" + bgPosStr + "#" + Math.round(r.width) + "x" + Math.round(r.height)) : url;
     var inProduct = !!(el.closest && el.closest(PRODUCT_CONTAINER_SELECTOR)) || el.getAttribute("role") === "img";
-    if (bgKindByUrl.has(url)) {
-      var knownKind = bgKindByUrl.get(url);
-      if (bgSampledUrls.has(url) || knownKind) bgOrigByEl.set(el, url);
+    if (bgKindByUrl.has(cacheKey)) {
+      var knownKind = bgKindByUrl.get(cacheKey);
+      if (bgSampledUrls.has(cacheKey) || knownKind) bgOrigByEl.set(el, url);
       writeQueue.push({ el: el, bgCutoutKind: knownKind });   // idempotent write
       return true;
     }
     if (!isSameOriginOrDataUrl(url)) {
       var logoMeta = ((el.id || "") + " " + (typeof el.className === "string" ? el.className : "") + " " + url).toLowerCase();
-      var structural = (inProduct && looksAlphaCapable(url)) ? "product-cutout" : ((isSmallChromeLogo && looksAlphaCapable(url) && /logo|brand|wordmark|header[-_]?img|sprite/i.test(logoMeta)) ? "mixed-dark" : null);
-      bgKindByUrl.set(url, structural);
+      var isSpriteLogo = isSmallChromeLogo && (isLikelySprite || /sprite/i.test(logoMeta));
+      // Use colorful-art (halo) for CSS sprite sheets so padding/background-position coordinates never shift.
+      var structural = (inProduct && looksAlphaCapable(url)) ? "product-cutout" : ((isSmallChromeLogo && looksAlphaCapable(url) && /logo|brand|wordmark|header[-_]?img|sprite/i.test(logoMeta)) ? (isSpriteLogo ? "colorful-art" : "mixed-dark") : null);
+      bgKindByUrl.set(cacheKey, structural);
       if (structural) bgOrigByEl.set(el, url);
       writeQueue.push({ el: el, bgCutoutKind: structural });
       return true;
     }
-    if (bgWaiters.has(url)) { bgWaiters.get(url).push(el); return true; }
+    if (bgWaiters.has(cacheKey)) { bgWaiters.get(cacheKey).push(el); return true; }
     if (bgKindByUrl.size + bgWaiters.size >= BG_MAX_URLS || typeof Image === "undefined") return false;
-    bgWaiters.set(url, [el]);
+    bgWaiters.set(cacheKey, [el]);
     var probe = new Image();
     probe.decoding = "async";
     var w = r.width, h = r.height;
     probe.onload = function () {
       var kind = null;
       try {
-        var k = sampleDrawable(probe, document, isSmallChromeLogo, w, h, inProduct);
+        var isSheet = isLikelySprite || (isSmallChromeLogo && ((probe.naturalWidth || 0) > w * 1.5 || (probe.naturalHeight || 0) > h * 1.5));
+        var k = isSheet
+          ? sampleSpriteDrawable(probe, document, isSmallChromeLogo, w, h, inProduct, spritePos ? spritePos.sx : 0, spritePos ? spritePos.sy : 0)
+          : sampleDrawable(probe, document, isSmallChromeLogo, w, h, inProduct);
+        // For sprite sheets, prefer halo (colorful-art) over padding-altering light-pill/white-mat.
+        if (isSheet && k === "mixed-dark") k = "colorful-art";
         kind = (k && k !== "opaque") ? k : null;
       } catch (_) { kind = null; }
       probe.onload = probe.onerror = null;
-      bgKindByUrl.set(url, kind);
-      bgSampledUrls.add(url);
-      (bgWaiters.get(url) || []).forEach(function (wel) { bgOrigByEl.set(wel, url); });
-      flushBgWaiters(url, kind);
+      bgKindByUrl.set(cacheKey, kind);
+      bgSampledUrls.add(cacheKey);
+      (bgWaiters.get(cacheKey) || []).forEach(function (wel) { bgOrigByEl.set(wel, url); });
+      flushBgWaiters(cacheKey, kind);
     };
-    probe.onerror = function () { probe.onload = probe.onerror = null; bgKindByUrl.set(url, null); flushBgWaiters(url, null); };
+    probe.onerror = function () { probe.onload = probe.onerror = null; bgKindByUrl.set(cacheKey, null); flushBgWaiters(cacheKey, null); };
     probe.src = url;
     return true;
   }
@@ -3169,6 +3273,9 @@
     /*__NOIR_DEV_FORENSICS_END__*/
     if (isNestedPillInput) {
       attrs["data-noir-input-transparent"] = "1";
+      if (cs.backgroundImage && cs.backgroundImage.indexOf("gradient(") !== -1 && cs.backgroundImage.indexOf("url(") === -1 && !isGradientFadeOut(cs.backgroundImage)) {
+        attrs["data-noir-bg-grad"] = "1";
+      }
       removeAttrs.push("data-noir-surface", "data-noir-rel-surface");
       hasWrite = true;
       var mid = el.parentElement;
@@ -3176,9 +3283,11 @@
         try {
           var mcs = getPassCS(mid, win, passCtx);
           var mbg = mcs ? parseColor(mcs.backgroundColor) : null;
-          var hasMidGrad = !!(mcs && mcs.backgroundImage && mcs.backgroundImage !== "none" && mcs.backgroundImage.indexOf("gradient(") !== -1);
+          var hasMidGrad = !!(mcs && mcs.backgroundImage && mcs.backgroundImage !== "none" && mcs.backgroundImage.indexOf("gradient(") !== -1 && mcs.backgroundImage.indexOf("url(") === -1);
           if ((mbg && mbg.a >= 0.05) || hasMidGrad) {
-            writeQueue.push({ el: mid, attrs: { "data-noir-input-transparent": "1" }, removeAttrs: ["data-noir-surface", "data-noir-rel-surface"] });
+            var midAttrs = { "data-noir-input-transparent": "1" };
+            if (hasMidGrad) midAttrs["data-noir-bg-grad"] = "1";
+            writeQueue.push({ el: mid, attrs: midAttrs, removeAttrs: ["data-noir-surface", "data-noir-rel-surface"] });
           }
         } catch (_) {}
         mid = mid.parentElement;
@@ -3582,11 +3691,15 @@
   function withNoirSheetsOff(doc, fn) {
     var sheets = doc.querySelectorAll("style.noir, style[data-noir-enhance], style[data-noir-prepaint], style[data-noir-layer-order]");
     var prev = [];
+    var prevFlushing = isFlushingWrites;
+    isFlushingWrites = true;
     try {
       for (var s0 = 0; s0 < sheets.length; s0++) { prev.push(sheets[s0].disabled); sheets[s0].disabled = true; }
       return fn();
     } finally {
       for (var s1 = 0; s1 < prev.length; s1++) { try { sheets[s1].disabled = prev[s1]; } catch (_) {} }
+      try { if (headObserver && headObserver.takeRecords) headObserver.takeRecords(); } catch (_) {}
+      isFlushingWrites = prevFlushing;
     }
   }
 
@@ -3712,7 +3825,7 @@
         // it); author-light text stays light (live: white heading on a wood photo was inked #111 -> 2.5:1, while
         // the dark heading on the neighbouring snow photo needs the ink). Re-checked here: classification may
         // predate hydration.
-        var isEditorialMat = matEl.tagName === "IMG" && !!matCs && matCs.objectFit === "cover";
+        var isEditorialMat = matEl.tagName === "IMG" && !!matCs && matCs.objectFit === "cover" && matEl.getAttribute("data-noir-timg-kind") !== "product-cutout";
         var scope = matEl;
         var cur = matEl.parentElement;
         for (var up = 0; cur && cur.nodeType === 1 && up < 8; up++) {
