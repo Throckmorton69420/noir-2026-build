@@ -56,6 +56,7 @@
     "data-noir-canvas-dim",
     "data-noir-fill-invert",
     "data-noir-svg-lift",
+    "data-noir-svg-badge",
     "data-noir-on-light-mat",
     "data-noir-dark-btn",
     "data-noir-text-opacity",
@@ -1051,6 +1052,7 @@
       "[data-noir-surface=\"button\"] { background-color: var(--noir-enh-surface-button) !important; color: #ededed !important; }\n" +
       "[data-noir-surface=\"input\"] { background-color: var(--noir-enh-surface-input) !important; color: " + vars.text + " !important; border-color: var(--noir-enh-border-salient) !important; }\n" +
       "[data-noir-input-transparent=\"1\"] { background-color: transparent !important; border-color: transparent !important; box-shadow: none !important; }\n" +
+      "[data-noir-input-transparent=\"1\"]:not([data-noir-fade-mask=\"1\"]) { background-image: none !important; }\n" +
       // Classifier (C): 3 Control Archetypes (replaces deleted global white outline)
       "[data-noir-selected=\"pill-chip\"] { background-color: var(--noir-surface-2, #1a1a1a) !important; color: #ffffff !important; -webkit-text-fill-color: #ffffff !important; border-color: rgba(255, 255, 255, 0.42) !important; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.42) !important; font-weight: 600 !important; }\n" +
       "[data-noir-selected=\"pill-chip\"] * { color: #ffffff !important; -webkit-text-fill-color: #ffffff !important; }\n" +
@@ -1094,6 +1096,7 @@
       (isShadow ? rootSel + " " : ":root:not(#_):not(#_) ") + "[data-noir-text-opacity=\"1\"], [data-noir-text-opacity=\"1\"][data-noir-text-opacity=\"1\"] { opacity: 0.88 !important; }\n" +
       "[data-noir-svg-icon=\"1\"] { filter: invert(1) hue-rotate(180deg) brightness(1.12) !important; }\n" +
       "[data-noir-svg-lift=\"1\"] { fill: #e8e8e8 !important; }\n" +
+      "[data-noir-svg-badge=\"1\"] { filter: drop-shadow(0 0 1px rgba(255, 255, 255, 0.28)) !important; }\n" +
       "[data-noir-mask-invert=\"1\"] { background-color: #e5e5e5 !important; }\n" +
       "[data-noir-filter-invert=\"1\"] { filter: var(--noir-enh-filter, brightness(0) invert(1)) !important; }\n" +
       // Classifier (D): Shared Media Slot Wrapper, All 7 Transparent-Image Modes & Light-Mat Overlay Contrast (ZERO opacity override on <img>!)
@@ -1424,6 +1427,34 @@
   function noirDarkenedCanvas(m) {
     return !!(m && m.localName === "canvas" && (m.getAttribute("data-noir-canvas-adapt") === "1" || m.getAttribute("data-noir-canvas-dim") === "1"));
   }
+  // A WebGL/2D canvas only counts as a light raster behind (px, py) when the bridge's 8x5 luminance grid confirms
+  // that exact cell is opaque and bright (>= 8/15). Transparent ('-'), dark, or unsampled canvases must NOT trigger
+  // black #0a0a0a text inking over #000000 (prevents Stripe Billing / hero headlines turning dark-on-black).
+  function canvasIsLightAt(cv, px, py) {
+    if (!cv || noirDarkenedCanvas(cv)) return false;
+    var g = cv.getAttribute ? (cv.getAttribute("data-noir-canvas-lum") || "") : "";
+    if (g.length !== 40) return false;
+    var cr = cv.getBoundingClientRect ? cv.getBoundingClientRect() : null;
+    if (!cr || cr.width < 1 || cr.height < 1) return false;
+    var cx = Math.min(7, Math.max(0, Math.floor((px - cr.left) / cr.width * 8)));
+    var cy = Math.min(4, Math.max(0, Math.floor((py - cr.top) / cr.height * 5)));
+    var ch = g.charAt(cy * 8 + cx);
+    return ch !== "-" && parseInt(ch, 16) >= 8;
+  }
+  function rasterCoversText(el, r, win, ctx) {
+    if (!r || r.width <= 0 || r.height <= 0) return false;
+    var rRight = r.right !== undefined ? r.right : (r.left + r.width);
+    var cy = r.top + r.height / 2;
+    var inset = Math.min(r.width * 0.15, 12);
+    var xL = r.left + inset;
+    if (!rasterBehind(el, xL, cy, win, ctx)) return false;
+    if (r.width > 40) {
+      var xR = rRight - inset;
+      if (!rasterBehind(el, xR, cy, win, ctx)) return false;
+    }
+    if (r.width > 120 && !rasterBehind(el, r.left + r.width / 2, cy, win, ctx)) return false;
+    return true;
+  }
   function rasterBehind(el, px, py, win, ctx) {
     var nearMediaInView = false;
     // Hit-test first: media painted directly under the text (in-flow <img> card art, <canvas> waves) before any real
@@ -1449,6 +1480,7 @@
         var oc = { cs: new WeakMap(), rect: new WeakMap(), clipped: new WeakMap() };
         for (var mi = 0; mi < nm.length && mi < 8; mi++) {
           if (el.contains(nm[mi]) || noirDarkenedCanvas(nm[mi])) continue;
+          if (nm[mi].localName === "canvas" && !canvasIsLightAt(nm[mi], px, py)) continue;
           var mr = getVisibleClippedRect(nm[mi], win, oc);
           if (mr && mr.width >= 120 && mr.height >= 60 && px >= mr.left && px <= mr.right && py >= mr.top && py <= mr.bottom) return true;
         }
@@ -1464,7 +1496,14 @@
           if (he === el || (el.contains && el.contains(he))) continue;
           var htag = he.tagName ? he.tagName.toLowerCase() : "";
           if (noirDarkenedCanvas(he)) continue;        // Noir's own dark paint: whatever lies beneath decides
-          if (htag === "img" || htag === "picture" || htag === "video" || htag === "canvas") {
+          if (htag === "canvas") {
+            if (canvasIsLightAt(he, px, py)) {
+              var cr0 = he.getBoundingClientRect();
+              if (cr0.width >= 120 && cr0.height >= 60) return true;
+            }
+            continue;
+          }
+          if (htag === "img" || htag === "picture" || htag === "video") {
             var hr = he.getBoundingClientRect();
             if (hr.width >= 120 && hr.height >= 60) return true;
           }
@@ -1503,6 +1542,7 @@
           var st = s.tagName ? s.tagName.toLowerCase() : "";
           var media = (st === "img" || st === "picture" || st === "video" || st === "canvas") ? s : (s.querySelector ? s.querySelector("img, picture, video") : null);
           if (!media || noirDarkenedCanvas(media)) continue;
+          if (media.localName === "canvas" && !canvasIsLightAt(media, px, py)) continue;
           var scs = getPassCS(s, win, ctx);
           if (!scs || (scs.position !== "absolute" && scs.position !== "fixed" && scs.position !== "relative") || scs.display === "none") continue;
           // Visible part only: a previous section's tall background video is clipped by its own section and must not
@@ -1545,7 +1585,7 @@
           var cx = r.left + Math.min(r.width / 2, 12), cy = r.top + r.height / 2;
           if (cy < 0 || cy > vh2 || cx < 0 || cx > vw2) continue;   // still off-screen: keep waiting
           offscreenRasterCands.delete(el);
-          if (rasterBehind(el, cx, cy, window, null)) queueRasterTextCheck(el);
+          if (rasterCoversText(el, r, window, null)) queueRasterTextCheck(el);
         }
       } finally { inOffscreenRecheck = false; }
     }, delayMs || 160);
@@ -1582,7 +1622,7 @@
       if (!r) return;
       var cx = r.left + Math.min(r.width / 2, 12), cy = r.top + r.height / 2;
       if (cx < 0 || cy < 0 || cx > vw || cy > vh) return;       // judged when it is on screen
-      if (!rasterBehind(el, cx, cy, window, null)) dropped.push(el);
+      if (!rasterCoversText(el, r, window, null)) dropped.push(el);
     });
     if (!dropped.length) return;
     var prevFlush = isFlushingWrites;
@@ -1783,17 +1823,20 @@
     }
 
     // Signal 4 (C_card) + Signal 3 (H_lum > 3.2 bits) + Signal 1/2/5: catalog cutouts & variant thumbs ALWAYS get studio-gray, NEVER mixed-dark/white-mat!
+    // Non-ecommerce decorative transparent artwork with near-zero dark pixels (bright colorful gradients/illustrations)
+    // is already legible on #000 and must NOT receive an opaque studio-gray mat.
+    var hasDarkContent = darkRatio >= 0.05 || fDarkEdge >= 0.12 || hasDarkCluster;
     var minCutW = maybeCutout ? 32 : 55;
     var minCutH = maybeCutout ? 16 : 40;
     var minCutVis = maybeCutout ? 10 : 16;
     if (maybeCutout && !isSmallLogo && w >= minCutW && h >= minCutH && visible >= minCutVis) return "product-cutout";
-    if (!isSmallLogo && hLum > 3.2 && fBorderTrans >= 0.30 && w >= minCutW && h >= minCutH) return "product-cutout";
+    if (!isSmallLogo && hasDarkContent && hLum > 3.2 && fBorderTrans >= 0.30 && w >= minCutW && h >= minCutH) return "product-cutout";
     if (isSmallLogo && darkRatio >= 0.72 && lowSatRatio >= 0.75) return "mono-dark";
     if (isSmallLogo && colorfulRatio >= 0.22 && !hasPureDarkTextCluster) {
       return darkLowSatRatio >= 0.03 ? "colorful-art" : "opaque";
     }
     if (hasDarkCluster && isSmallLogo && (fSemiAlpha < 0.35 || hLum <= 3.2)) return "mixed-dark";
-    if (w >= minCutW && h >= minCutH && visible >= minCutVis && (fBorderTrans >= 0.20 || fDarkEdge >= 0.20 || fSemiAlpha >= 0.02)) return "product-cutout";
+    if (hasDarkContent && w >= minCutW && h >= minCutH && visible >= minCutVis && (fBorderTrans >= 0.20 || fDarkEdge >= 0.20 || fSemiAlpha >= 0.02)) return "product-cutout";
     if (darkRatio >= 0.65 && lowSatRatio >= 0.70) return "mono-dark";
     return "opaque";
   }
@@ -2325,6 +2368,14 @@
       return sa > 0 && (r.width * r.height) >= 0.5 * sa;
     } catch (_) { return true; }
   }
+  // A dark shape covering >= 45% of the SVG is a dark badge PLATE (e.g., black rounded square with white glyphs).
+  // Lifting a dark plate to #e8e8e8 destroys contrast against its white foreground lettering (white-on-light-gray).
+  function isDarkPlateShape(shape, svgRect) {
+    try {
+      var r = shape.getBoundingClientRect(), sa = (svgRect.width || 0) * (svgRect.height || 0);
+      return sa > 0 && (r.width * r.height) >= 0.45 * sa;
+    } catch (_) { return false; }
+  }
   function logoSizedSvg(svg) {
     var r = svg.getBoundingClientRect ? svg.getBoundingClientRect() : { width: 0, height: 0 };
     var w = r.width || parseFloat(svg.getAttribute("width")) || 0, h = r.height || parseFloat(svg.getAttribute("height")) || 0;
@@ -2337,15 +2388,20 @@
     if (!logoSizedSvg(svg) || svg.querySelector("image") || svgOnLightBackdrop(svg, win, passCtx)) return;
     var shapes = svg.querySelectorAll("path, circle, rect, polygon, polyline, ellipse, text");
     if (!shapes.length || shapes.length > 60) return;
-    var lift = [], svgRect = svg.getBoundingClientRect();
+    var lift = [], svgRect = svg.getBoundingClientRect(), hasDarkPlate = false, hasLightFg = false;
     for (var i = 0; i < shapes.length; i++) {
       var cs = getPassCS(shapes[i], win, passCtx);
       var fc = cs ? parseColor(cs.fill) : null;
       if (!fc || fc.a < 0.2) continue;
       var ok = rgbToOklch(fc.r, fc.g, fc.b), tg = shapes[i].tagName ? shapes[i].tagName.toLowerCase() : "";
       if ((tg === "rect" || tg === "path") && ok.L > 0.82 && ok.C < 0.04 && isLightPlateShape(shapes[i], svgRect)) return;   // own light plate
-      if (isInvisibleDarkPaint(fc)) lift.push(shapes[i]);
+      if (ok.L > 0.65) hasLightFg = true;
+      if (isInvisibleDarkPaint(fc)) {
+        if ((tg === "rect" || tg === "path" || tg === "circle" || tg === "polygon") && isDarkPlateShape(shapes[i], svgRect)) hasDarkPlate = true;
+        else lift.push(shapes[i]);
+      }
     }
+    if (hasDarkPlate && hasLightFg) { writeQueue.push({ el: svg, attrs: { "data-noir-svg-badge": "1" } }); return; }
     for (var k = 0; k < lift.length; k++) writeQueue.push({ el: lift[k], attrs: { "data-noir-svg-lift": "1" } });
   }
 
@@ -2355,11 +2411,19 @@
     // Multi-chroma brand marks (>= 2 hues with C > 0.05, Δh >= 25°) keep their colours; only near-black parts lift.
     if (isMultiChromaSvg(svg, win, passCtx)) { liftDarkPartsOfMultiChroma(svg, win, writeQueue, passCtx); return; }
 
-    var svgStyles = svg.querySelectorAll("style");
-    for (var stIdx = 0; stIdx < svgStyles.length; stIdx++) {
-      var stEl = svgStyles[stIdx], txt = stEl.textContent || "";
-      if (txt && !stEl.hasAttribute("data-noir-orig-svg-style") && /(?:fill|stroke)\s*:\s*(?:#0{3,6}|#111|#222|#333|#444|#555|black|rgb\(\s*[0-8]\d?\s*,\s*[0-8]\d?\s*,\s*[0-8]\d?\s*\))/i.test(txt)) {
-        writeQueue.push({ el: stEl, svgStyleOrig: txt, svgStyleNew: txt.replace(/(fill|stroke)(\s*:\s*)(?:#0{3,6}|#111|#222|#333|#444|#555|black|rgb\(\s*[0-8]\d?\s*,\s*[0-8]\d?\s*,\s*[0-8]\d?\s*\))/gi, "$1$2#e5e5e5") });
+    var rect = svg.getBoundingClientRect ? svg.getBoundingClientRect() : { width: 0, height: 0 };
+    var w = rect.width || parseFloat(svg.getAttribute("width")) || 0;
+    var h = rect.height || parseFloat(svg.getAttribute("height")) || 0;
+    var isLogoSized = (w >= 8 && h >= 8 && w <= 240 && h <= 120);
+
+    // Only rewrite dark inline <style> fills on logo/icon-sized SVGs (never giant decorative background watermarks).
+    if (isLogoSized) {
+      var svgStyles = svg.querySelectorAll("style");
+      for (var stIdx = 0; stIdx < svgStyles.length; stIdx++) {
+        var stEl = svgStyles[stIdx], txt = stEl.textContent || "";
+        if (txt && !stEl.hasAttribute("data-noir-orig-svg-style") && /(?:fill|stroke)\s*:\s*(?:#0{3,6}|#111|#222|#333|#444|#555|black|rgb\(\s*[0-8]\d?\s*,\s*[0-8]\d?\s*,\s*[0-8]\d?\s*\))/i.test(txt)) {
+          writeQueue.push({ el: stEl, svgStyleOrig: txt, svgStyleNew: txt.replace(/(fill|stroke)(\s*:\s*)(?:#0{3,6}|#111|#222|#333|#444|#555|black|rgb\(\s*[0-8]\d?\s*,\s*[0-8]\d?\s*,\s*[0-8]\d?\s*\))/gi, "$1$2#e5e5e5") });
+        }
       }
     }
 
@@ -2407,10 +2471,7 @@
       }
     }
     if (svg.getAttribute("data-noir-svg-icon") || svg.querySelector("image")) return;
-    var rect = svg.getBoundingClientRect ? svg.getBoundingClientRect() : { width: 0, height: 0 };
-    var w = rect.width || parseFloat(svg.getAttribute("width")) || 0;
-    var h = rect.height || parseFloat(svg.getAttribute("height")) || 0;
-    if (w < 8 || h < 8 || w > 240 || h > 120) return;
+    if (!isLogoSized) return;
 
     // Shapes inside templates (<defs>/<symbol>/<mask>/...) are never painted directly and compute the default black
     // fill; counting them made currentColor glyph sprites (MathJax: <defs><path/></defs><use/>) read as "all dark".
@@ -2420,7 +2481,7 @@
     if (!shapes.length || shapes.length > 40) return;
     if (svgOnLightBackdrop(svg, win, passCtx)) return;
 
-    var checked = 0, darkLowSat = 0, hasLightBackdropShape = false;
+    var checked = 0, darkLowSat = 0, hasLightBackdropShape = false, hasDarkPlateShape = false, hasLightForeground = false;
     for (var i = 0; i < shapes.length; i++) {
       var cs = getPassCS(shapes[i], win, passCtx);
       if (!cs) continue;
@@ -2433,16 +2494,27 @@
         checked++;
         var ok = rgbToOklch(c.r, c.g, c.b);
         if (j === 0 && (shTag === "rect" || shTag === "path") && ok.L > 0.82 && ok.C < 0.04 && isLightPlateShape(shapes[i], rect)) hasLightBackdropShape = true;
-        if (isInvisibleDarkPaint(c)) darkLowSat++;
+        if (ok.L > 0.65) hasLightForeground = true;
+        if (isInvisibleDarkPaint(c)) {
+          darkLowSat++;
+          if (j === 0 && (shTag === "rect" || shTag === "path" || shTag === "circle" || shTag === "polygon") && isDarkPlateShape(shapes[i], rect)) hasDarkPlateShape = true;
+        }
       }
     }
     if (hasLightBackdropShape) return;
+    // Dark-plate badge with light/white foreground glyphs (e.g. URBN / Le Monde): keep dark plate + white glyphs
+    // intact with a subtle edge halo instead of lifting the plate to #e8e8e8 (white-on-light-gray).
+    if (hasDarkPlateShape && hasLightForeground) {
+      writeQueue.push({ el: svg, attrs: { "data-noir-svg-badge": "1" } });
+      return;
+    }
     if (checked > 0 && darkLowSat === checked) {
       writeQueue.push({ el: svg, attrs: { "data-noir-svg-icon": "1" } });
     } else if (darkLowSat > 0) {
       for (var k = 0; k < shapes.length; k++) {
         var scs = getPassCS(shapes[k], win, passCtx);
         if (!scs) continue;
+        if (isDarkPlateShape(shapes[k], rect)) continue;
         // Attribute + stylesheet rule (not an inline fill): teardown strips data-noir-* so nothing outlives Noir.
         if (isInvisibleDarkPaint(parseColor(scs.fill))) writeQueue.push({ el: shapes[k], attrs: { "data-noir-svg-lift": "1" } });
       }
@@ -2592,8 +2664,17 @@
     if (String(cs.backgroundRepeat || "").indexOf("no-repeat") === -1) return false; // tiled textures/patterns
     var r = el.getBoundingClientRect();
     var vw = win.innerWidth || 1024, vh = win.innerHeight || 768;
-    if (r.width < BG_CUTOUT_MIN_PX || r.height < BG_CUTOUT_MIN_PX || r.width * r.height > vw * vh * 0.6) return false;
-    if (hasDirectText(el) || (el.textContent && el.textContent.trim().length > 0)) return false;          // text cards / heroes
+    var inChrome = !!(el.closest && el.closest('header, nav, #header, [role="banner"], .logo, [class*="logo" i], [class*="brand" i]'));
+    var isSmallChromeLogo = inChrome && r.width >= 24 && r.height >= 16 && r.width <= 320 && r.height <= 100;
+    if (!isSmallChromeLogo && (r.width < BG_CUTOUT_MIN_PX || r.height < BG_CUTOUT_MIN_PX || r.width * r.height > vw * vh * 0.6)) return false;
+    var hasVisibleText = hasDirectText(el) || (el.textContent && el.textContent.trim().length > 0);
+    if (hasVisibleText) {
+      // Allow classic CSS image-replacement logos (text-indent: -9999px or font-size: 0px) inside header/nav chrome.
+      var ti = parseFloat(cs.textIndent) || 0;
+      var fs = parseFloat(cs.fontSize); if (isNaN(fs)) fs = 16;
+      var isHiddenImgReplacement = isSmallChromeLogo && (ti <= -999 || fs === 0);
+      if (!isHiddenImgReplacement) return false;
+    }
     var inProduct = !!(el.closest && el.closest(PRODUCT_CONTAINER_SELECTOR)) || el.getAttribute("role") === "img";
     if (bgKindByUrl.has(url)) {
       var knownKind = bgKindByUrl.get(url);
@@ -2602,7 +2683,8 @@
       return true;
     }
     if (!isSameOriginOrDataUrl(url)) {
-      var structural = (inProduct && looksAlphaCapable(url)) ? "product-cutout" : null;
+      var logoMeta = ((el.id || "") + " " + (typeof el.className === "string" ? el.className : "") + " " + url).toLowerCase();
+      var structural = (inProduct && looksAlphaCapable(url)) ? "product-cutout" : ((isSmallChromeLogo && looksAlphaCapable(url) && /logo|brand|wordmark|header[-_]?img|sprite/i.test(logoMeta)) ? "mixed-dark" : null);
       bgKindByUrl.set(url, structural);
       if (structural) bgOrigByEl.set(el, url);
       writeQueue.push({ el: el, bgCutoutKind: structural });
@@ -2617,7 +2699,7 @@
     probe.onload = function () {
       var kind = null;
       try {
-        var k = sampleDrawable(probe, document, false, w, h, inProduct);
+        var k = sampleDrawable(probe, document, isSmallChromeLogo, w, h, inProduct);
         kind = (k && k !== "opaque") ? k : null;
       } catch (_) { kind = null; }
       probe.onload = probe.onerror = null;
@@ -2742,7 +2824,7 @@
     if (rv === undefined && !slotRetarget && !themeVars.isLightTheme && relativeLuminance(fg) > 0.45) {
       try {
         var rr0 = el.getClientRects ? el.getClientRects()[0] : null;
-        if (rr0 && rr0.width > 0 && rasterBehind(el, rr0.left + Math.min(rr0.width / 2, 12), rr0.top + rr0.height / 2, win, passCtx)) queueRasterTextCheck(el);
+        if (rr0 && rr0.width > 0 && rasterCoversText(el, rr0, win, passCtx)) queueRasterTextCheck(el);
       } catch (_) {}
     }
     // Text that is (still) invisible — opacity ~0 or visibility:hidden, typically a scroll-reveal / stagger
@@ -3094,7 +3176,8 @@
         try {
           var mcs = getPassCS(mid, win, passCtx);
           var mbg = mcs ? parseColor(mcs.backgroundColor) : null;
-          if (mbg && mbg.a >= 0.05) {
+          var hasMidGrad = !!(mcs && mcs.backgroundImage && mcs.backgroundImage !== "none" && mcs.backgroundImage.indexOf("gradient(") !== -1);
+          if ((mbg && mbg.a >= 0.05) || hasMidGrad) {
             writeQueue.push({ el: mid, attrs: { "data-noir-input-transparent": "1" }, removeAttrs: ["data-noir-surface", "data-noir-rel-surface"] });
           }
         } catch (_) {}
@@ -3467,9 +3550,20 @@
     var mw = matRect ? (matRect.width || 0) : 0;
     var mh = matRect ? (matRect.height || 0) : 0;
     if (cw > 0 && ch > 0 && mw > 0 && mh > 0) {
-      var ix = Math.max(0, Math.min(ctrlRect.right, matRect.right) - Math.max(ctrlRect.left, matRect.left));
-      var iy = Math.max(0, Math.min(ctrlRect.bottom, matRect.bottom) - Math.max(ctrlRect.top, matRect.top));
-      return (ix * iy) >= 0.45 * (cw * ch);
+      var cRight = ctrlRect.right !== undefined ? ctrlRect.right : (ctrlRect.left + cw);
+      var mRight = matRect.right !== undefined ? matRect.right : (matRect.left + mw);
+      var cBottom = ctrlRect.bottom !== undefined ? ctrlRect.bottom : (ctrlRect.top + ch);
+      var mBottom = matRect.bottom !== undefined ? matRect.bottom : (matRect.top + mh);
+      var ix = Math.max(0, Math.min(cRight, mRight) - Math.max(ctrlRect.left, matRect.left));
+      var iy = Math.max(0, Math.min(cBottom, mBottom) - Math.max(ctrlRect.top, matRect.top));
+      var overlapRatio = (ix * iy) / (cw * ch);
+      // Wide text/controls (> 140px) that straddle black canvas + mat must NOT be inked #111 across the black half.
+      if (cw > 140) {
+        if (overlapRatio < 0.78) return false;
+        if (ctrlRect.left < matRect.left - 12 || cRight > mRight + 12) return false;
+        return true;
+      }
+      return overlapRatio >= 0.55;
     }
     if (matEl.contains && matEl.contains(ctrl)) return true;
     // Only fall back to positioned-overlay heuristic in mock DOMs without layout metrics (when neither element has layout rects)
@@ -3538,9 +3632,26 @@
       for (var n = 0; n < need.length; n++) {
         var el = els[need[n]], dark;
         if (el.tagName && el.tagName.toLowerCase() === "svg") {
-          var scs = win.getComputedStyle(el);
-          var sc = parseColor(scs.fill && scs.fill.indexOf("url(") !== 0 ? scs.fill : scs.color);
-          dark = !!(sc && sc.a >= 0.3 && relativeLuminance(sc) < 0.2);
+          // Inspect actual painted child shapes rather than <svg>'s default fill:rgb(0,0,0), which misclassified
+          // white SVG wordmarks (<svg><path fill="#fff"/></svg>) as dark and forced filter:brightness(0).
+          var painted = el.querySelectorAll ? Array.prototype.filter.call(el.querySelectorAll("path, circle, rect, polygon, line, polyline, ellipse, text"), function (sh) {
+            try { return !sh.closest("defs, symbol, mask, clipPath, clippath, pattern, marker"); } catch (_) { return true; }
+          }) : [];
+          if (painted.length > 0) {
+            var dCnt = 0, lCnt = 0;
+            for (var pi = 0; pi < painted.length && pi < 40; pi++) {
+              var pcs = win.getComputedStyle(painted[pi]);
+              var pVal = (pcs && pcs.fill && pcs.fill !== "none" && pcs.fill.indexOf("url(") !== 0) ? pcs.fill : (pcs && pcs.stroke && pcs.stroke !== "none" && pcs.stroke.indexOf("url(") !== 0 ? pcs.stroke : null);
+              var pc = pVal ? parseColor(pVal) : null;
+              if (!pc || pc.a < 0.2) continue;
+              if (relativeLuminance(pc) < 0.2) dCnt++; else lCnt++;
+            }
+            dark = dCnt > 0 && dCnt > lCnt;
+          } else {
+            var scs = win.getComputedStyle(el);
+            var sc = parseColor(scs.color);
+            dark = !!(sc && sc.a >= 0.3 && relativeLuminance(sc) < 0.2);
+          }
         } else {
           // Judge the text actually painted: the ink rule cascades to descendants, and a dark-coloured wrapper
           // <a> can hold an author-WHITE label (live: CTA button inside a link on a photo tile).
@@ -3601,7 +3712,7 @@
         // it); author-light text stays light (live: white heading on a wood photo was inked #111 -> 2.5:1, while
         // the dark heading on the neighbouring snow photo needs the ink). Re-checked here: classification may
         // predate hydration.
-        var isEditorialMat = matEl.tagName === "IMG" && !!matCs && matCs.objectFit === "cover" && hasTextOverImage(matEl);
+        var isEditorialMat = matEl.tagName === "IMG" && !!matCs && matCs.objectFit === "cover";
         var scope = matEl;
         var cur = matEl.parentElement;
         for (var up = 0; cur && cur.nodeType === 1 && up < 8; up++) {
@@ -4704,7 +4815,7 @@
   var canvasDimTimer = null, canvasDimPending = false, canvasDimLastRun = 0;
   function syncCanvasDim() {
     canvasDimLastRun = Date.now();
-    if (!active || nativeDarkFloorOnly || textFloorOnly) return;
+    if (!active || nativeDarkFloorOnly || textFloorOnly) { revalidateRasterInk(); return; }
     var cvs = document.querySelectorAll('canvas[data-noir-canvas-lum]:not([data-noir-canvas-adapt="1"]):not([data-noir-canvas-dim="1"])');
     canvasDimPending = cvs.length > 0;
     for (var i = 0; i < cvs.length && i < 12; i++) {

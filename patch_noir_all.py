@@ -228,10 +228,10 @@ def main():
     subprocess.run(["codesign", "--verify", "--deep", "--strict", APP_PATH], check=True)
     print("OK: macOS Patched-Noir.app updated and codesign verified")
 
-    # 4. Package macOS zip
+    # 4. Package macOS zip (--norsrc avoids embedding ._ FinderInfo resource forks that break codesign --verify)
     if os.path.exists(MAC_ZIP_OUT):
         os.remove(MAC_ZIP_OUT)
-    subprocess.run(["ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", APP_PATH, MAC_ZIP_OUT], check=True)
+    subprocess.run(["ditto", "-c", "-k", "--norsrc", "--keepParent", APP_PATH, MAC_ZIP_OUT], check=True)
     print(f"OK: Packaged {MAC_ZIP_OUT} ({os.path.getsize(MAC_ZIP_OUT)} bytes)")
 
     # 5. Patch & repackage iOS IPA (unsigned for Feather)

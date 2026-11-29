@@ -222,6 +222,10 @@ Array.prototype.push.apply(stream, blacks(7));
 assert(window.__noirIsQrSvg(streamSvg), "streaming parse: QR must be re-evaluated once more modules arrive (no sticky negative)");
 var brand = svg(32, 32, [shape("path", "#2563eb"), shape("path", "#ec4899")]);
 assert(window.__noirIsProtectedSvg(brand) && !window.__noirIsQrSvg(brand), "multi-hue brand SVG protected via multi-color guard, not QR");
-print("PASS C: Core QR/protected-SVG guard (metadata, grid, dense path, streaming, negatives)");
+var watermark = svg(960, 240, [shape("path", "#3c2459")], { "aria-hidden": "true", width: "960", height: "240" });
+assert(window.__noirIsDecorativeWatermarkSvg(watermark) && window.__noirIsProtectedSvg(watermark), "giant decorative aria-hidden header watermark must be protected from Core bright-white inversion");
+var smallIcon = svg(24, 24, [shape("path", "#111111")], { "aria-hidden": "true", width: "24", height: "24" });
+assert(!window.__noirIsDecorativeWatermarkSvg(smallIcon), "small 24x24 icon must NOT be treated as a giant decorative watermark");
+print("PASS C: Core QR/protected-SVG & decorative-watermark guard (metadata, grid, dense path, streaming, negatives)");
 
 print("ALL TIER-1B BRIDGE & CORE-GUARD REGRESSIONS PASSED");

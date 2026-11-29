@@ -764,6 +764,57 @@ print("PASS 6-8: Modern CSS color spaces, mid-gray ramp, and clean teardown veri
   print("PASS 29: bright WebGL art dimmed only under light text (grid-located, adapt-exclusive)");
 })();
 
+// PASS 30: Bright colorful decorative transparent PNG (zero dark pixels) must NOT get studio-gray mat
+(function () {
+  var decPx = new Uint8ClampedArray(64 * 32 * 4);
+  for (var y = 4; y < 28; y++) {
+    for (var x = 16; x < 60; x++) {
+      var idx = (y * 64 + x) * 4;
+      decPx[idx] = 196; decPx[idx + 1] = 88; decPx[idx + 2] = 245; decPx[idx + 3] = 255; // bright magenta/purple
+    }
+  }
+  assert(window.__noirEnhance.classifyPixelsByClusters(decPx, 64, 32, false, 320, 220, false) === "opaque", "bright colorful decorative transparent PNG must stay opaque/unmatted");
+  print("PASS 30: bright colorful decorative transparent PNG stays unmatted (zero false studio-gray)");
+})();
+
+// PASS 31 & 32: Wide text straddling black + mat NOT inked; white SVG wordmark on cover-fit photo NOT inverted to black
+(function () {
+  var mRect = { left: 200, top: 0, width: 300, height: 240, right: 500, bottom: 240 };
+  var card = { nodeType: 1, tagName: "DIV", isConnected: true, parentElement: null, getBoundingClientRect: function () { return { left: 0, top: 0, width: 500, height: 240, right: 500, bottom: 240 }; } };
+  var matImg = { nodeType: 1, tagName: "IMG", isConnected: true, parentElement: card, attrs: { "data-noir-timg": "studio-gray" }, _fit: "cover",
+    getAttribute: function (k) { return this.attrs[k] || null; }, setAttribute: function (k, v) { this.attrs[k] = v; }, removeAttribute: function (k) { delete this.attrs[k]; }, hasAttribute: function (k) { return k in this.attrs; },
+    getBoundingClientRect: function () { return mRect; } };
+  var straddleP = { nodeType: 1, tagName: "P", isConnected: true, parentElement: card, childElementCount: 0, firstChild: { nodeType: 3, nodeValue: "Straddling black and mat", nextSibling: null }, attrs: {}, _bg: "rgba(0,0,0,0)",
+    getAttribute: function (k) { return this.attrs[k] || null; }, setAttribute: function (k, v) { this.attrs[k] = v; }, removeAttribute: function (k) { delete this.attrs[k]; }, hasAttribute: function (k) { return k in this.attrs; },
+    getBoundingClientRect: function () { return { left: 50, top: 40, width: 300, height: 40, right: 350, bottom: 80 }; }, querySelectorAll: function () { return []; } };
+  var whitePath = { nodeType: 1, tagName: "path", _fill: "rgb(255, 255, 255)", closest: function () { return null; }, getAttribute: function (k) { return k === "fill" ? "#ffffff" : null; } };
+  var whiteLogoSvg = { nodeType: 1, tagName: "SVG", isConnected: true, parentElement: card, attrs: {}, _fill: "rgb(0, 0, 0)", _color: "rgb(255, 255, 255)",
+    getAttribute: function (k) { return this.attrs[k] || null; }, setAttribute: function (k, v) { this.attrs[k] = v; }, removeAttribute: function (k) { delete this.attrs[k]; }, hasAttribute: function (k) { return k in this.attrs; },
+    getBoundingClientRect: function () { return { left: 240, top: 20, width: 100, height: 28, right: 340, bottom: 48 }; },
+    querySelectorAll: function () { return [whitePath]; } };
+  card.querySelectorAll = function (sel) { return sel.indexOf("svg") !== -1 ? [whiteLogoSvg] : [straddleP]; };
+  var root = { querySelectorAll: function (sel) {
+    if (sel.indexOf("data-noir-timg") !== -1) return [matImg];
+    if (sel.indexOf("data-noir-on-light-mat") !== -1) return [straddleP, whiteLogoSvg].filter(function (x) { return x.hasAttribute("data-noir-on-light-mat"); });
+    return [];
+  } };
+  var win = { innerHeight: 900, getComputedStyle: function (el) {
+    return { display: "block", visibility: "visible", opacity: "1", objectFit: el._fit || "fill", backgroundColor: el._bg || "rgba(0,0,0,0)", fill: el._fill || "none", stroke: "none", color: el._color || "rgb(255,255,255)", position: "relative", borderTopWidth: "0px", borderTopStyle: "none" };
+  } };
+  window.__noirEnhance.syncLightMatOverlays(root, win);
+  assert(!straddleP.hasAttribute("data-noir-on-light-mat"), "wide <p> straddling #000 black + mat must NOT be inked #111");
+  assert(!whiteLogoSvg.hasAttribute("data-noir-on-light-mat"), "white SVG wordmark over cover-fit editorial photo must NOT be inverted to black");
+  print("PASS 31-32: straddling text & white SVG wordmarks on photo cards protected from false inking");
+})();
+
+// PASS 33: CSS contract for dark-plate badge halo & input-transparent background-image reset
+(function () {
+  var st = document.querySelector("style[data-noir-enhance]");
+  assert(st && st.textContent.indexOf('[data-noir-input-transparent="1"]:not([data-noir-fade-mask="1"]) { background-image: none !important; }') !== -1, "input-transparent must clear non-fade background-image gradients");
+  assert(st && st.textContent.indexOf('[data-noir-svg-badge="1"]') !== -1, "dark-plate SVG badge halo rule must be emitted");
+  print("PASS 33: input-transparent gradient reset & dark-plate SVG badge CSS rules verified");
+})();
+
 // Guard: the per-element try/catch in processElementChunks must never be hiding a real bug.
 var swallowed = window.__noirDumpForensics().perf.elementErrors || 0;
 assert(swallowed === 0, swallowed + " element plan exception(s) were swallowed: " + JSON.stringify(window.__noirDumpForensics().perf.passLog.filter(function (e) { return e.ev === "elementError"; }).slice(0, 2)));

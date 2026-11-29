@@ -1,0 +1,67 @@
+# Changelog — Noir 2026.2.4 Patched Build
+
+All notable changes to the patched Noir 2026.2.4 Safari extension (macOS WebExtension, macOS App Extension, and iOS/iPadOS `.ipa`) are documented here in reverse-chronological order.
+
+## Nomenclature Standard
+- **Release tags / changelog versions:** `<upstream_version>-r<revision>` (e.g., `2026.2.4-r3`).
+- **Release archives (Samsung T9 repo root):** `Noir-<upstream_version>-Fixed-macOS.zip` and `Noir-<upstream_version>-Fixed-iOS.ipa`.
+- **Rollback backups:** `"/Volumes/Samsung PSSD T9 Media/Noir/backups/Patched-Noir.app.bak"` (clean baseline) and `Patched-Noir.app.<YYYYMMDD-HHMM>.bak` for dated snapshots.
+- **Core engine patches (`tools/patch_core_engine.py`):** Strictly sequential integer IDs (`Patch 1`..`Patch N`) kept in sync with the module docstring and `CLAUDE.md`.
+- **Git commits:** Conventional scoped format `<type>(<scope>): <concise summary>` (e.g., `fix(enhance): ...`, `fix(core): ...`, `build(packaging): ...`, `docs(changelog): ...`).
+
+---
+
+## [2026.2.4-r3] — 2026-11-28 (Forensic Audit & Direct Fix Takeover)
+
+### Fixed (Real-Safari Regressions & Dual-System Conflicts)
+- **Dark-plate SVG badges (`noir-enhance.js`):** Added `isDarkPlateShape()` (`>= 45%` SVG area) in `readSvgPlan` and `liftDarkPartsOfMultiChroma`. Dark-plate badges with light/white foreground glyphs (e.g., Stripe Enterprise URBN / Le Monde black rounded squares) are no longer lifted to `#e8e8e8` (which produced illegible white-on-light-gray); they now keep their dark plate + white glyphs intact with a subtle `data-noir-svg-badge="1"` edge halo.
+- **Decorative colorful transparent PNGs (`noir-enhance.js`):** Tightened `classifyPixelsByClusters` so non-ecommerce transparent artwork with near-zero dark pixels (`darkRatio < 0.05 && fDarkEdge < 0.12 && !hasDarkCluster`, e.g., Stripe Startups purple-pink diagonal graphic) stays `"opaque"` instead of receiving an opaque `#c4c8ce` `studio-gray` mat.
+- **Straddling text & white SVG wordmarks on photo cards (`noir-enhance.js`):**
+  - Tightened `rectsOverlapMat` for wide text blocks (`cw > 140px`) from `0.45` to `0.78` area overlap plus 12px horizontal edge containment, preventing text straddling `#000000` black + a light mat from being inked `#111111` over black.
+  - Fixed `authorTextIsDark` for `<svg>` elements to inspect painted child shapes (`path, circle, rect, polygon, ...` outside `<defs>/<symbol>/<mask>`) instead of the `<svg>` root's default `fill: rgb(0, 0, 0)`, which had misclassified white SVG wordmarks (e.g., Runway, Supabase, Linear, ElevenLabs) as dark and inverted them to pitch black via `filter: brightness(0)`.
+  - Widened `isEditorialMat` in `syncLightMatOverlays` to any `object-fit: cover` `<img>` so cover-fit photo cards with SVG wordmarks always verify author darkness before inking.
+- **False-positive `rasterBehind` / `data-noir-text="ink"` (`noir-enhance.js`):**
+  - Added `canvasIsLightAt(cv, px, py)` consulting the bridge's 8×5 `data-noir-canvas-lum` grid so transparent (`-`), dark (`< 8/15`), or unsampled WebGL canvases never prematurely ink hero headlines `#0a0a0a` on `#000000` (e.g., Stripe Billing hero).
+  - Added `rasterCoversText(el, r, win, ctx)` verifying both left and right endpoints (plus center for `width > 120px`) so headings spanning `#000000` black + a raster (e.g., Apple Vision Pro `" Vision"`) are never inked black-on-black.
+  - Ensured `syncCanvasDim` always calls `revalidateRasterInk()` even on early return.
+- **Small dark CSS `background-image` header logos (`noir-enhance.js`):** Added a dedicated header/nav chrome branch in `planBackgroundCutout` (`24×16`–`320×100px`) supporting CSS image-replacement logos (`text-indent <= -999` or `font-size: 0px`, e.g., old.reddit `#header-img` wordmark).
+- **Giant decorative header watermarks (`noir-enhance.js` + `tools/patch_core_engine.py`):**
+  - Gated `readSvgPlan`'s inline `<style>` dark-fill rewrite behind `isLogoSized` (`<= 240×120px`) so giant decorative background SVGs (e.g., The Verge header watermark) are not turned bright `#e5e5e5`.
+  - Added `window.__noirIsDecorativeWatermarkSvg` (with `viewBox.baseVal` fallback) to Core Patch 3 (`__noirIsProtectedSvg`) so Core Noir does not blast giant `aria-hidden` / header-banner watermarks to bright white behind white nav text.
+- **Composer pill light gradients (`noir-enhance.js`):** Added `[data-noir-input-transparent="1"]:not([data-noir-fade-mask="1"]) { background-image: none !important; }` and extended the `isNestedPillInput` intermediate-wrapper loop to catch gradient-bearing wrappers (e.g., ChatGPT `"Ask anything"` composer pill).
+- **macOS codesign & zip cleanliness (`patch_noir_all.py`):** Switched `ditto` from `--sequesterRsrc` to `--norsrc` so packaged macOS zips do not embed `._` / `FinderInfo` resource forks that fail `codesign --verify --deep --strict`.
+
+### Added / Updated
+- **Regression tests:** Added PASS 30–33 in `run_jsc_v2_tests.js` and decorative watermark tests in `run_jsc_v3_regressions.js`.
+- **Documentation & nomenclature:** Created `CHANGELOG.md`, updated `tools/patch_core_engine.py` docstring (13 → 16 patches), and documented the changelog & nomenclature standard in `CLAUDE.md`.
+
+### Verification Metrics (`2026.2.4-r3`)
+- `python3 patch_noir_all.py`: exit 0 (`Noir-2026.2.4-Fixed-macOS.zip` 12,604,110 B; `Noir-2026.2.4-Fixed-iOS.ipa` 15,449,277 B).
+- `python3 verify_all.py`: exit 0 — Tier 1 (PASS 1–33 + zero swallowed exceptions), Tier 1B (B1–B4 + C), Tier 2 Torture Suite **100/100** (`TP=59 TN=41 FP=0 FN=0`, `CutoutPopInFrames=0`, `maxSliceMs=0.58ms`), PDP/LCA/Fault-Injection, Syntax, Static Contracts, Core Patch Contracts, 3-Way SHA-256 Parity, Archive Integrity, and `CODESIGN DEEP STRICT OK`.
+- `swiftc -O test_webkit.swift -o .build/test_webkit`: exit 0 (runtime execution of `.build/test_webkit` is blocked inside the agent Seatbelt sandbox by `com.apple.coreservices.launchservicesd` XPC denial; run directly in Terminal on host macOS for live WebKit grading).
+
+---
+
+## [2026.2.4-r2] — 2026-11-27 to 2026-11-28 (Claude Code Multi-Session: `b485e21..0e608ce`)
+
+### Kept (Verified Improvements)
+- **Core Noir Patches 12–16 (`tools/patch_core_engine.py`):** Late-parse `DOMContentLoaded` inline scan (Patch 12), `WNHost.onStyleDidComplete` -> `onStylesUpdated` bridge (Patch 13), `background` shorthand → longhand rewrite preserving `background-clip: text` (Patch 14), Shopify `.gradient` `var(--noir-bg-gradient-background, transparent)` (Patch 15), and out-of-`<body>` managed `<style>` placement fixing React hydration `#418/#423/#425` (Patch 16).
+- **Core QR / 2D-barcode SVG guard (`__noirIsQrSvg`):** Shared metadata + structural black/white module-grid detector across Core and Enhance.
+- **Perceptual legibility & Cascade (`noir-enhance.js`, `noir-prepaint.js`):** `@layer noir-floor` cascade layer, adaptive OKLCH legibility floor across all themes (Black/Dark/Gray/Sepia/custom), CSS `background-image` cutout mode pipeline, subframe `rAF` + 50ms fallback, and in-flight full-pass merging (preventing restart starvation).
+- **MAIN-world bridge (`noir-main-bridge.js`):** Microtask-deferred closed Shadow DOM sheet injection (surviving `innerHTML` re-renders) and FBO-safe rate-limited WebGL `readPixels` 8×5 luminance grid.
+- **Test tooling:** Fixed `test_webkit.swift` (`WKErrorDomain Code=5`), added `run_jsc_v3_regressions.js`, `legibility-probe.js`, `tools/capture.py`, `tools/crawl.py`, and `tools/triage.py`.
+
+### Regressions / Issues Introduced (Repaired in `2026.2.4-r3`)
+- Dark-plate SVG badges lifted to white-on-light-gray (`readSvgPlan`).
+- Bright decorative transparent PNGs given `studio-gray` mats (`classifyPixelsByClusters`).
+- Wide text straddling `#000` + mat inked `#111` (`rectsOverlapMat` at `0.45`), and white SVG wordmarks over photo cards inverted to black (`authorTextIsDark` reading `<svg>` default black fill).
+- Single-point `rasterBehind` over unsampled/dark WebGL canvases inking hero headlines dark-on-black.
+- Giant decorative header watermark inverted to bright white behind white nav text.
+- Nested composer pill gradient left visible (`[data-noir-input-transparent="1"]` missing `background-image: none`).
+- `noir-enhance.js` grew from 3,636 → 5,017 lines; `.build/` grew to 5.4 GB of scratch captures; `/Applications/Patched-Noir.app` failed `codesign --verify --deep --strict` due to FinderInfo/fpfs xattrs; `tools/patch_core_engine.py` docstring drifted (still listed 13 of 16 patches).
+
+---
+
+## [2026.2.4-r1] — 2026-11-27 (Pre-Transfer Baseline: `b485e21`)
+
+- Initial unified Noir 2026.2.4 patched architecture: 11 Core Noir patches in `tools/patch_core_engine.py`, zero-thrash `noir-enhance.js` (3,636 lines) / `noir-prepaint.js` / `noir-main-bridge.js`, 100/100 Tier 2 fixtures (`CutoutPopInFrames=0`, `maxSliceMs=1.03ms`), 3-way SHA-256 parity across `Extension.appex` / `Mac Extension.appex` / `Noir-2026.2.4-Fixed-iOS.ipa`, and `codesign --verify --deep --strict` clean.

@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """
 Unified Core Engine Patcher for Noir 2026.2.4.
-Applies 13 surgical root-cause & integration patches directly to Noir's core engine in BOTH:
+Applies 16 surgical root-cause & integration patches directly to Noir's core engine in BOTH:
   - standalone.js (used by macOS Mac Extension.appex)
   - shared.js     (used by macOS Extension.appex and iOS/iPadOS Extension.appex)
 
 Patches:
   1. OLED surface tiers (#000000 / #0e1014 / #161920) in WNColor._modifyBGHSL
-  2. background-clip: text & -webkit-mask-image foreground polarity + currentColor/multi-color SVG guard in WNStyleDeclaration._parseDeclaration
-  3. Multi-color brand SVG & currentColor exemption in WNInlineStyleManager._styleInlineStyledElement (WeakMap-cached OKLCH classifier)
+  2. background-clip: text & -webkit-mask-image foreground polarity + currentColor/protected SVG guard in WNStyleDeclaration._parseDeclaration
+  3. Protected SVG (multi-color brand, QR/2D-barcode, giant decorative watermark) & currentColor exemption in WNInlineStyleManager._styleInlineStyledElement
   4. Borderless <textarea>/<input> transparency, OLED surface tokens, imageFilter & light-mat svg text scoping in WNRootStyleManager
   5. Native dark-mode bailout (G_native_dark) in WNHost.pageHasActiveDarkMode (ignoring Noir's own prepaint tags)
   6. WNInitStyleManager exclusion for transparent-image slots/mats & light-mat overlays
@@ -19,7 +19,9 @@ Patches:
  11. WNImageManager 120Hz ProMotion frame budget (3.0ms) & aspect-preserving 256x256 (256KB) iOS scratch canvas cap
  12. WNInlineStyleManager late-parse DOMContentLoaded inline scan (srcdoc iframes & frames enabled before <body>)
  13. WNHost.onStyleDidComplete forwards to __noirCoreLifecycle.onStylesUpdated (re-audit after async Core styling)
- (+) Patches 2/3 also exempt QR / 2D-barcode SVGs via window.__noirIsQrSvg (metadata + structural detector)
+ 14. WNStyleDeclaration.updatedPropertiesText: background shorthand -> longhand when image/color-only (preserves background-clip: text)
+ 15. Shopify .gradient special case: var(--noir-bg-gradient-background, transparent) instead of bare transparent
+ 16. In-<body> managed styles appended to <html> outside React hydration trees (prevents React #418/#423/#425)
 """
 import os
 import re
@@ -95,7 +97,12 @@ MULTI_COLOR_SVG_HELPER = (
     + "if(f==='x'){bad++;break;}if(f==='b'){b++;if(n.tagName.toLowerCase()==='path'&&(n.getAttribute('d')||'').length>600)dense++;}else if(f==='w')wh++;}"
     + "r=bad===0&&(b>=6&&wh>=1||dense>=1&&wh>=1);}}"
     + "_q.set(svg,{r:r,n:cnt});return r;}catch(_){return false;}};"
-    + "window.__noirIsProtectedSvg=function(el){return window.__noirIsMultiColorSvg(el)||window.__noirIsQrSvg(el);};"
+    + "window.__noirIsDecorativeWatermarkSvg=function(el){try{if(!el||typeof SVGElement==='undefined')return false;"
+    + "const svg=el.tagName&&el.tagName.toLowerCase()==='svg'?el:(el.ownerSVGElement||(el.closest&&el.closest('svg')));"
+    + "if(!svg)return false;const r=svg.getBoundingClientRect?svg.getBoundingClientRect():null;const vb=svg.viewBox&&svg.viewBox.baseVal;"
+    + "const w=(r&&r.width)||parseFloat(svg.getAttribute('width'))||(vb&&vb.width)||0,h=(r&&r.height)||parseFloat(svg.getAttribute('height'))||(vb&&vb.height)||0;"
+    + "return (w>=320&&h>=120)&&(svg.getAttribute('aria-hidden')==='true'||!!(svg.closest&&svg.closest('header,nav,[role=\"banner\"]')));}catch(_){return false;}};"
+    + "window.__noirIsProtectedSvg=function(el){return window.__noirIsMultiColorSvg(el)||window.__noirIsQrSvg(el)||window.__noirIsDecorativeWatermarkSvg(el);};"
     + "};"
 )
 

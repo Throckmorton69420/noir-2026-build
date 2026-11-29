@@ -12,7 +12,7 @@ Patched **Noir 2026.2.4** Safari dark-mode extension unifying Core Noir (`WNHost
 
 ## Source vs. Generated Files
 - **Edit only source files:**
-  - `tools/patch_core_engine.py` — 13 surgical Core Noir webpack patches (+ QR/protected-SVG guard) applied cleanly to `base_core/shared.core.js` and `base_core/standalone.core.js`.
+  - `tools/patch_core_engine.py` — 16 surgical Core Noir webpack patches (+ QR/protected-SVG & giant decorative watermark guards) applied cleanly to `base_core/shared.core.js` and `base_core/standalone.core.js`.
   - `noir-prepaint.js` — `document_start` FOUC shield, Stage 0 cutout mat CSS, inline `noir-main-bridge.js` loader, `window.__noirPrepaintRelease`.
   - `noir-main-bridge.js` — MAIN-world bridge (closed Shadow DOM, throttled incremental `__noir_cssom_mutated`, non-Noir `adoptedStyleSheets` identity diff, pastel WebGL canvas adaptation).
   - `noir-enhance.js` — Unified perceptual OLED & transparent-image engine (3-stage cutout pipeline, 5-signal 64×32 pixel classifier, light-mat overlay LCA contrast pass, OKLab/OKLCH + WCAG 2.1 classifiers, `window.__noirCoreLifecycle`).
@@ -48,3 +48,9 @@ python3 patch_noir_all.py && python3 verify_all.py
 - **Zero-gap prepaint handoff:** Release `#noir-prepaint-shield` in `WNHost.disable()`/`destroy()` only; on `enable()`, let `noir-enhance.js` inject `style[data-noir-enhance]` first and then remove the shield so cutouts never flash black for 1 frame.
 - **Theme & mode fidelity:** Support all Noir themes (`Black`, `Dark`, `Sepia`, `Gray`, custom), all 7 transparent-image modes (`smart`, `studio-gray`, `light-pill`, `white-mat`, `neutral-pad`, `halo`, `original`), `antiSmear` (`#010101`), `hdrLimit`, native `Dim Images`, and per-site disable.
 - **Confirmation boundary:** Ask before uploading builds to external services or deleting non-temporary user files.
+
+## Standing Changelog & Nomenclature Standard
+- **Changelog:** Record every verified release/fix batch in reverse-chronological order in `CHANGELOG.md` using `<upstream_version>-r<revision>` (e.g., `2026.2.4-r3`) with root causes and exact verification metrics.
+- **Git commits:** Use scoped conventional commits (`fix(enhance): ...`, `fix(core): ...`, `feat(bridge): ...`, `build(packaging): ...`, `test(jsc): ...`, `docs(changelog): ...`).
+- **Core patches (`tools/patch_core_engine.py`):** Number patches sequentially (`Patch 1`..`Patch N`) and keep the file docstring and `CLAUDE.md` patch count synchronized.
+- **Backups & release archives (external SSD only):** Keep baseline rollback at `"/Volumes/Samsung PSSD T9 Media/Noir/backups/Patched-Noir.app.bak"` (dated snapshots as `Patched-Noir.app.<YYYYMMDD-HHMM>.bak`), and package releases as `Noir-<upstream_version>-Fixed-macOS.zip` (with `ditto --norsrc`) and `Noir-<upstream_version>-Fixed-iOS.ipa`.
