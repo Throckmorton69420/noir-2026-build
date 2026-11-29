@@ -217,7 +217,10 @@
     if (st.pending) return;
     var now = performance.now();
     if (!st.t0) st.t0 = now;
-    if (st.n < SAMPLE_AT.length ? (now - st.t0 < SAMPLE_AT[st.n]) : (now - st.last < SAMPLE_EVERY)) return;
+    // If clearColor already marked this canvas light, verify its first drawn frame immediately via microtask
+    // so static/on-demand colorful 3D WebGL renders are never left photo-negatived waiting for a 250ms draw.
+    var urgentVerify = !!(st.clear && st.pixel === null && st.n === 0);
+    if (!urgentVerify && (st.n < SAMPLE_AT.length ? (now - st.t0 < SAMPLE_AT[st.n]) : (now - st.last < SAMPLE_EVERY))) return;
     st.pending = true;
     Promise.resolve().then(function () {
       st.pending = false;

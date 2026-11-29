@@ -11,6 +11,22 @@ All notable changes to the patched Noir 2026.2.4 Safari extension (macOS WebExte
 
 ---
 
+## [2026.2.4-r5] — 2026-11-29 (Adversarial Review Hardening & Frame-1 WebGL / Canvas Taint Isolation)
+
+### Fixed (Caught via 4-Lens Hostile Adversarial Review)
+- **Frame-1 static/on-demand WebGL chromatic guard (`noir-main-bridge.js`):** In `scheduleGlSample()`, added an `urgentVerify` fast path (`st.clear && st.pixel === null && st.n === 0`) so light-cleared WebGL canvases sample their first drawn frame immediately via microtask before frame 1 composites. Eliminates the 250ms flash—and permanent photo-negation on static/on-demand 3D product viewers—when a colorful 3D scene clears white.
+- **Tainted 2D `<canvas>` isolation (`noir-enhance.js`):** Moved `sample2dCanvasGrid()` off `sharedSampleCanvas` onto a dedicated 8×5 `canvas2dSampleCanvas` that is discarded immediately on `SecurityError` and freed in `teardownAll()`/`pagehide`. Prevents a single cross-origin-tainted 2D canvas (e.g., map tile or ad canvas) from permanently poisoning `sharedSampleCanvas` for all logo and product-cutout classification on the page.
+- **Retina `@2x` CSS sprite-sheet cropping (`noir-enhance.js`):** Extended `sampleSpriteDrawable()` to scale `sx`/`sy`/`w`/`h` by `naturalWidth / backgroundSizePx` when `background-size` uses explicit pixel dimensions.
+- **Dynamic stale-attribute cleanup (`noir-enhance.js`):** Cleared stale `data-noir-svg-watermark` when a giant decorative SVG shrinks or its fill darkens, and cleared stale `data-noir-bg-grad` on intermediate nested pill wrappers when `!hasMidGrad`.
+- **Patch 17 maintainability (`tools/patch_core_engine.py`):** Documented the empirical rationale for the `48px` / `5%` / `360×140` / `18%` opaque-photograph thresholds.
+
+### Verification Metrics (`2026.2.4-r5`)
+- `python3 patch_noir_all.py`: exit 0 (`Noir-2026.2.4-Fixed-macOS.zip` 12,615,827 B; `Noir-2026.2.4-Fixed-iOS.ipa` 15,455,164 B).
+- `python3 verify_all.py`: exit 0 — Tier 1 (PASS 1–33 + zero swallowed exceptions), Tier 1B (B1–B5 incl. frame-1 static WebGL chromatic guard + C + D), Tier 2 Torture Suite **100/100** (`TP=59 TN=41 FP=0 FN=0`, `CutoutPopInFrames=0`, `maxSliceMs=0.95ms`), 3-Way SHA-256 Parity (`626c6502079a` / `b721f82e9346` / `ec5f7f84b6b3` / `6c819a9280d3` / `a87556e25620` / `1bb64822334a`), Archive Integrity, and `CODESIGN DEEP STRICT OK`.
+- Real WebKit (`./.build/test_webkit --legibility quick "$PWD"`, user host run on `r4`): **24/24 gates passed, 0 regressions** across all 12 fixture suites (`app-dynamic`, `cascade-edges`, `dashboard`, `docs-code`, `ecommerce`, `email-inline`, `forms-auth`, `logos`, `native-dark`, `news-article`, `oled-torture`, `torture`).
+
+---
+
 ## [2026.2.4-r4] — 2026-11-29 (Deep Regression Audit, Photo-Negation Protection & Dual-System Hardening)
 
 ### Fixed (Core Photo-Negation, `r3` Regressions & Edge-Case Gaps)

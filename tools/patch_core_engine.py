@@ -540,8 +540,10 @@ def patch_core_js(src, label):
     # --- PATCH 17: WNImageAnalyzerV2 opaque-photograph protection ---
     # Core's WNImageAnalyzerV2.shouldInvertImage blindly photo-negatives ANY non-saturated, non-white raster
     # (including opaque B&W portraits, grayscale editorial photos, and low-saturation product photos) via
-    # <filter id="noir-inverted-image-filter">. Restrict inversion to genuinely transparent dark logos/icons
-    # (transparentRatio >= 5%, or >= 18% for large >360x140 images) and tiny <=48px monochrome UI icons.
+    # <filter id="noir-inverted-image-filter">. Threshold rationale:
+    #   - <= 48px: standard monochrome UI icon ceiling (allowed even at 0% alpha)
+    #   - < 5% transparentRatio (> 48px): opaque photograph / product card (never invert)
+    #   - < 18% transparentRatio (> 360x140px): large rounded-corner B&W editorial photo whose corner mask yields ~3-12% alpha
     m_img_inv = re.search(
         r'shouldInvertImage\((\w+),(\w+)\)\{if\(!\1\)return!1;if\(\2&&\2\.width<=2\)return!1;'
         r'const (\w+)=this\._analyzeImage\(\1\);return!!\3&&\(!!\3\.hasData&&\(!\3\.isSaturated&&!\3\.isWhite\)\)\}'

@@ -239,16 +239,15 @@ print("PASS C: Core QR/protected-SVG & decorative-watermark guard (metadata, gri
     for (var i = 0; i < 4; i++) out[i] = src[i];
   };
   glColor.clearColor(1, 1, 1, 1);
-  glColor.drawArrays(4, 0, 6); flushMicrotasks();
-  nowMs += 300;
+  // Single static frame (NO nowMs advance!): urgentVerify must sample immediately via microtask and clear data-noir-canvas-adapt before frame 1 composites.
   glColor.drawArrays(4, 0, 6); flushMicrotasks();
   assert(cvColor.getAttribute("data-noir-webgl") === "1", "WebGL canvas must be tagged data-noir-webgl=1");
-  assert(cvColor.getAttribute("data-noir-canvas-adapt") === null, "colorful 3D WebGL scene on white backdrop must NOT be photo-negatived");
+  assert(cvColor.getAttribute("data-noir-canvas-adapt") === null, "static single-frame colorful 3D WebGL scene on white backdrop must NOT be photo-negatived");
   assert(/^[0-9a-f-]{40}$/.test(cvColor.getAttribute("data-noir-canvas-lum") || ""), "colorful WebGL canvas must still publish its 8x5 luminance grid");
   document.dispatchEvent(new CustomEvent("__noir_shadow_css_sync", { detail: { teardown: true, nonce: "nonce-test" } }));
   assert(cvColor.getAttribute("data-noir-webgl") === null && cvColor.getAttribute("data-noir-canvas-lum") === null, "teardown must clean up data-noir-webgl and data-noir-canvas-lum");
 })();
-print("PASS B5: WebGL chromatic guard blocks blind photo-negation of colorful 3D scenes & cleans up data-noir-webgl");
+print("PASS B5: WebGL chromatic guard blocks blind photo-negation on frame 1 (static & animated) & cleans up data-noir-webgl");
 
 // ---------------------------------------------------------------- D. Core Patch 17: WNImageAnalyzerV2 opaque-photo protection
 (function () {

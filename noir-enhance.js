@@ -264,6 +264,8 @@
   var cspBlockedInlineStyle = false;
   var sharedSampleCanvas = null;
   var sharedSampleCtx = null;
+  var canvas2dSampleCanvas = null;
+  var canvas2dSampleCtx = null;
   var lastHoverCard = null;
   var activePassId = 0;
   var chunkRafId = 0;
@@ -1439,15 +1441,16 @@
     try {
       var cw = cv.width | 0, ch = cv.height | 0;
       if (cw >= 32 && ch >= 32) {
-        if (!sharedSampleCanvas) {
-          sharedSampleCanvas = (cv.ownerDocument || document).createElement("canvas");
-          sharedSampleCanvas.width = 64; sharedSampleCanvas.height = 32;
-          sharedSampleCtx = sharedSampleCanvas.getContext ? sharedSampleCanvas.getContext("2d", { willReadFrequently: true }) : null;
+        // Use a dedicated 8x5 scratch canvas so a tainted cross-origin 2D canvas never poisons sharedSampleCanvas.
+        if (!canvas2dSampleCanvas) {
+          canvas2dSampleCanvas = (cv.ownerDocument || document).createElement("canvas");
+          canvas2dSampleCanvas.width = 8; canvas2dSampleCanvas.height = 5;
+          canvas2dSampleCtx = canvas2dSampleCanvas.getContext ? canvas2dSampleCanvas.getContext("2d", { willReadFrequently: true }) : null;
         }
-        if (sharedSampleCtx) {
-          sharedSampleCtx.clearRect(0, 0, 8, 5);
-          sharedSampleCtx.drawImage(cv, 0, 0, 8, 5);
-          var d = sharedSampleCtx.getImageData(0, 0, 8, 5).data;
+        if (canvas2dSampleCtx) {
+          canvas2dSampleCtx.clearRect(0, 0, 8, 5);
+          canvas2dSampleCtx.drawImage(cv, 0, 0, 8, 5);
+          var d = canvas2dSampleCtx.getImageData(0, 0, 8, 5).data;
           for (var i = 0; i < 40; i++) {
             var al = d[i * 4 + 3] / 255;
             if (al < 0.5) { grid += "-"; continue; }
@@ -1456,7 +1459,11 @@
           }
         }
       }
-    } catch (_) { grid = ""; }
+    } catch (_) {
+      grid = "";
+      // Discard tainted scratch canvas immediately so subsequent untainted 2D canvases still sample cleanly.
+      canvas2dSampleCanvas = null; canvas2dSampleCtx = null;
+    }
     canvas2dLumCache.set(cv, { g: grid, t: now });
     return grid;
   }
@@ -2481,8 +2488,10 @@
         if (wfc && wfc.a >= 0.3 && relativeLuminance(wfc) > 0.55) { brightWm++; break; }
       }
       if (brightWm > 0) writeQueue.push({ el: svg, attrs: { "data-noir-svg-watermark": "1" } });
+      else if (svg.hasAttribute("data-noir-svg-watermark")) writeQueue.push({ el: svg, removeAttrs: ["data-noir-svg-watermark"] });
       return;
     }
+    if (svg.hasAttribute("data-noir-svg-watermark")) writeQueue.push({ el: svg, removeAttrs: ["data-noir-svg-watermark"] });
 
     // Only rewrite dark inline <style> fills on logo/icon-sized SVGs (never giant decorative background watermarks).
     if (isLogoSized) {
@@ -2724,7 +2733,7 @@
     var ox = parseFloat(m[1]), oy = parseFloat(m[2]);
     return { sx: ox < 0 ? -ox : 0, sy: oy < 0 ? -oy : 0, nonZero: (ox !== 0 || oy !== 0) };
   }
-  function sampleSpriteDrawable(sourceImg, doc, isSmallLogo, w, h, maybeCutout, sx, sy) {
+  function sampleSpriteDrawable(sourceImg, doc, isSmallLogo, w, h, maybeCutout, sx, sy, bgSizeStr) {
     var sw = 64, sh = 32;
     if (!sharedSampleCanvas) {
       sharedSampleCanvas = (doc || document).createElement("canvas");
@@ -2733,10 +2742,18 @@
     }
     if (!sharedSampleCtx) return "opaque";
     var natW = sourceImg.naturalWidth || w, natH = sourceImg.naturalHeight || h;
-    var csx = Math.max(0, Math.min(sx, Math.max(0, natW - 1)));
-    var csy = Math.max(0, Math.min(sy, Math.max(0, natH - 1)));
-    var srcW = Math.max(1, Math.min(w, natW - csx));
-    var srcH = Math.max(1, Math.min(h, natH - csy));
+    var scaleX = 1, scaleY = 1;
+    if (bgSizeStr) {
+      var sm = String(bgSizeStr).trim().match(/^(\d+(?:\.\d+)?)px(?:\s+(\d+(?:\.\d+)?)px)?$/i);
+      if (sm && parseFloat(sm[1]) > 0) {
+        scaleX = natW / parseFloat(sm[1]);
+        scaleY = sm[2] && parseFloat(sm[2]) > 0 ? (natH / parseFloat(sm[2])) : scaleX;
+      }
+    }
+    var csx = Math.max(0, Math.min(sx * scaleX, Math.max(0, natW - 1)));
+    var csy = Math.max(0, Math.min(sy * scaleY, Math.max(0, natH - 1)));
+    var srcW = Math.max(1, Math.min(w * scaleX, natW - csx));
+    var srcH = Math.max(1, Math.min(h * scaleY, natH - csy));
     sharedSampleCtx.clearRect(0, 0, sw, sh);
     sharedSampleCtx.drawImage(sourceImg, csx, csy, srcW, srcH, 0, 0, sw, sh);
     var data = sharedSampleCtx.getImageData(0, 0, sw, sh).data;
@@ -2794,13 +2811,13 @@
     bgWaiters.set(cacheKey, [el]);
     var probe = new Image();
     probe.decoding = "async";
-    var w = r.width, h = r.height;
+    var w = r.width, h = r.height, bgSizeStr = String(cs.backgroundSize || "").trim();
     probe.onload = function () {
       var kind = null;
       try {
         var isSheet = isLikelySprite || (isSmallChromeLogo && ((probe.naturalWidth || 0) > w * 1.5 || (probe.naturalHeight || 0) > h * 1.5));
         var k = isSheet
-          ? sampleSpriteDrawable(probe, document, isSmallChromeLogo, w, h, inProduct, spritePos ? spritePos.sx : 0, spritePos ? spritePos.sy : 0)
+          ? sampleSpriteDrawable(probe, document, isSmallChromeLogo, w, h, inProduct, spritePos ? spritePos.sx : 0, spritePos ? spritePos.sy : 0, bgSizeStr)
           : sampleDrawable(probe, document, isSmallChromeLogo, w, h, inProduct);
         // For sprite sheets, prefer halo (colorful-art) over padding-altering light-pill/white-mat.
         if (isSheet && k === "mixed-dark") k = "colorful-art";
@@ -3286,8 +3303,10 @@
           var hasMidGrad = !!(mcs && mcs.backgroundImage && mcs.backgroundImage !== "none" && mcs.backgroundImage.indexOf("gradient(") !== -1 && mcs.backgroundImage.indexOf("url(") === -1);
           if ((mbg && mbg.a >= 0.05) || hasMidGrad) {
             var midAttrs = { "data-noir-input-transparent": "1" };
+            var midRem = ["data-noir-surface", "data-noir-rel-surface"];
             if (hasMidGrad) midAttrs["data-noir-bg-grad"] = "1";
-            writeQueue.push({ el: mid, attrs: midAttrs, removeAttrs: ["data-noir-surface", "data-noir-rel-surface"] });
+            else midRem.push("data-noir-bg-grad");
+            writeQueue.push({ el: mid, attrs: midAttrs, removeAttrs: midRem });
           }
         } catch (_) {}
         mid = mid.parentElement;
@@ -4317,6 +4336,11 @@
       sharedSampleCanvas = null;
       sharedSampleCtx = null;
     }
+    if (canvas2dSampleCanvas) {
+      try { canvas2dSampleCanvas.width = 0; canvas2dSampleCanvas.height = 0; } catch (_) {}
+      canvas2dSampleCanvas = null;
+      canvas2dSampleCtx = null;
+    }
     removeCspFallbackCss();
     cleanRoot(document);
     trackedShadowRoots.forEach(function (sr) { cleanRoot(sr); });
@@ -5062,6 +5086,11 @@
       try { sharedSampleCanvas.width = 0; sharedSampleCanvas.height = 0; } catch (_) {}
       sharedSampleCanvas = null;
       sharedSampleCtx = null;
+    }
+    if (canvas2dSampleCanvas) {
+      try { canvas2dSampleCanvas.width = 0; canvas2dSampleCanvas.height = 0; } catch (_) {}
+      canvas2dSampleCanvas = null;
+      canvas2dSampleCtx = null;
     }
   }, { passive: true });
 
