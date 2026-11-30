@@ -528,7 +528,11 @@ final class Harness {
             let base = try await call(scrollPerfJS, world: .page)
             try await loadEntry(e, noir: true, config: comboConfig(Combo(theme: "black", mode: "smart", antiSmear: false, hdr: true)))
             let f0 = (try? await call("return JSON.stringify(window.__noirDumpForensics ? window.__noirDumpForensics(false).perf : {});", world: noirWorld)) ?? [:]
+            // Dev profiling bundle (.build/r9/mkprof.py): per-function + per-callback engine time, load vs scroll window.
+            let profDump = "return JSON.stringify(window.__noirProf ? window.__noirProf.dump(true) : null);"
+            let profLoad = (try? await call(profDump, world: noirWorld)) ?? [:]
             let got = try await call(scrollPerfJS, world: .page)
+            let profScroll = (try? await call(profDump, world: noirWorld)) ?? [:]
             _ = try? await webView?.evaluateJavaScript("window.scrollTo(0,0); 0")
             await sleep(1500)
             let f1 = (try? await call("return JSON.stringify(window.__noirDumpForensics ? window.__noirDumpForensics(false).perf : {});", world: noirWorld)) ?? [:]
@@ -537,14 +541,16 @@ final class Harness {
             let passesIdle = ((f2["passLog"] as? [Any])?.count ?? 0) - ((f1["passLog"] as? [Any])?.count ?? 0)
             func dbl(_ d: [String: Any], _ k: String) -> Double { (d[k] as? Double) ?? Double(d[k] as? Int ?? 0) }
             let maxSlice = dbl(f2, "maxSliceMs"), total = dbl(f2, "totalSliceMs"), slices = dbl(f2, "slices")
+            // r9 dev bundles split each slice: page-pending style recalc taken first vs engine time (maxSliceMs).
+            let maxIncl = dbl(f2, "maxSliceInclPendingMs"), maxPend = dbl(f2, "maxPendingStyleMs"), pendTotal = dbl(f2, "pendingStyleMs")
             var flags: [String] = []
             if dbl(got, "p95") > dbl(base, "p95") + 8 { flags.append("scroll p95 +\(Int(dbl(got, "p95") - dbl(base, "p95")))ms") }
             if dbl(got, "over50") > dbl(base, "over50") + 2 { flags.append("long frames \(Int(dbl(base, "over50")))→\(Int(dbl(got, "over50")))") }
             if maxSlice > 3.2 { flags.append("enhance slice \(String(format: "%.1f", maxSlice))ms > 3.2ms budget") }
             if (idle["noirMutations"] as? Int ?? 0) > 0 { flags.append("Noir mutated DOM \(idle["noirMutations"]!)× while idle") }
-            print("== perf \(e): scroll p95 \(base["p95"] ?? "?")→\(got["p95"] ?? "?")ms, >50ms frames \(base["over50"] ?? "?")→\(got["over50"] ?? "?"), load \(base["load"] ?? "?")→\(got["load"] ?? "?")ms; enhance \(Int(slices)) slices, max \(String(format: "%.2f", maxSlice))ms, total \(Int(total))ms; idle: \(idle["noirMutations"] ?? "?") Noir mutations, \(passesIdle) passes\(flags.isEmpty ? "" : "  ⚠ " + flags.joined(separator: "; "))")
-            out[e] = ["without": base, "with": got, "enhanceBeforeScroll": f0["totalSliceMs"] ?? 0, "maxSliceMs": maxSlice, "totalSliceMs": total, "slices": slices,
-                      "idle": idle, "idlePasses": passesIdle, "flags": flags]
+            print("== perf \(e): scroll p95 \(base["p95"] ?? "?")→\(got["p95"] ?? "?")ms, >50ms frames \(base["over50"] ?? "?")→\(got["over50"] ?? "?"), load \(base["load"] ?? "?")→\(got["load"] ?? "?")ms; enhance \(Int(slices)) slices, max \(String(format: "%.2f", maxSlice))ms (incl. pending style \(String(format: "%.0f", maxIncl))ms, max pending \(String(format: "%.0f", maxPend))ms, pending total \(Int(pendTotal))ms), total \(Int(total))ms; idle: \(idle["noirMutations"] ?? "?") Noir mutations, \(passesIdle) passes\(flags.isEmpty ? "" : "  ⚠ " + flags.joined(separator: "; "))")
+            out[e] = ["without": base, "with": got, "enhanceBeforeScroll": f0["totalSliceMs"] ?? 0, "maxSliceMs": maxSlice, "maxSliceInclPendingMs": maxIncl, "maxPendingStyleMs": maxPend, "pendingStyleMs": pendTotal, "totalSliceMs": total, "slices": slices,
+                      "idle": idle, "idlePasses": passesIdle, "flags": flags, "profLoad": profLoad, "profScroll": profScroll]
         }
         return out
     }
@@ -1086,6 +1092,23 @@ final class Harness {
         gate("r8/raster-ink-requires-vertical-coverage", r8["badgeInk"] is NSNull, r8)
         gate("r8/corner-badge-label-keeps-cutout-mat", (s8("cut1") ?? "").hasPrefix("studio-gray"), r8)
         out["auditR8"] = r8
+        // r9: light translucent scrim over hero media (Core flips it) gets an alpha that guarantees the flipped text;
+        // an author DARK scrim is left alone; a 2-line corner badge keeps its card's cutout mat (and the cohort).
+        try await load(html: try read((buildDir as NSString).appendingPathComponent("fixtures/gates/r9.html")), base: "http://\(siteHost)/r9.html")
+        await sleep(600)
+        let r9 = try await call(try read((buildDir as NSString).appendingPathComponent("fixtures/probe-r9.js")), world: .page)
+        func s9(_ k: String) -> String? { r9[k] as? String }
+        let scrimA = (r9["scrimLightAlpha"] as? Double) ?? 0
+        gate("r9/light-scrim-over-media-raised-for-flipped-text", ["78", "86", "92"].contains(s9("scrimLight") ?? "") && scrimA >= 0.76 && s9("heroInk") != "ink" && s9("ebInk") != "ink" && s9("scrimMask") == "1", r9)
+        gate("r9/author-dark-scrim-untouched", r9["scrimDark"] is NSNull && abs(((r9["scrimDarkAlpha"] as? Double) ?? 0) - 0.45) < 0.02, r9)
+        gate("r9/two-line-badge-keeps-cutout-mat-and-cohort", ["pc0", "pc1", "pc2"].allSatisfy { (s9($0) ?? "").contains("studio-gray") }, r9)
+        let chevL: Double = {
+            guard let s = s9("chevBg"), let m = try? NSRegularExpression(pattern: "[0-9.]+").matches(in: s, range: NSRange(s.startIndex..., in: s)), m.count >= 3 else { return 0 }
+            let v = m.prefix(3).map { Double((s as NSString).substring(with: $0.range)) ?? 0 }
+            return (0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]) / 255
+        }()
+        gate("r9/masked-pseudo-glyph-not-repainted-as-surface", s9("chevAttr") != "1" && chevL > 0.45, r9)
+        out["r9"] = r9
         gate("surface/in-flow-shadow-cards-elevated", (kp["cards"] as? Int ?? 0) >= 3 && (kp["elevated"] as? Int) == (kp["cards"] as? Int) && kp["wrapper"] is NSNull, kp)
         out["kpi"] = kp
         return out

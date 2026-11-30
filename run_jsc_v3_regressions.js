@@ -6,6 +6,7 @@ function flushMicrotasks() { if (typeof drainMicrotasks === "function") drainMic
 
 // ---------------------------------------------------------------- minimal MAIN-world DOM mocks
 globalThis.window = globalThis;
+window.__noirTestSyncPostPaint = true;   // post-paint passes run inside the mocked rAF drain
 window.top = window;
 var nowMs = 1000;
 globalThis.performance = { now: function () { return nowMs; } };

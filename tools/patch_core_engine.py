@@ -8,7 +8,10 @@ Applies 17 surgical root-cause & integration patches directly to Noir's core eng
 Patches:
   1. OLED surface tiers (#000000 / #0e1014 / #161920) in WNColor._modifyBGHSL
   2. background-clip: text & url() -webkit-mask-image foreground polarity (gradient fade masks keep bg polarity) + currentColor/protected SVG guard in WNStyleDeclaration._parseDeclaration
+     (r9: the inline clip probe reads computed style only for inline url()/gradient backgrounds, memoized per element;
+     the protected-SVG test is lazy — both forced a style/layout flush per inline declaration inside Core's observer)
   3. Protected SVG (multi-color brand, QR/2D-barcode, giant masthead watermark) & currentColor exemption in WNInlineStyleManager._styleInlineStyledElement
+     (r9: masthead selector test precedes the watermark's getBoundingClientRect)
   4. Borderless <textarea>/<input> transparency, OLED surface tokens, imageFilter & light-mat svg text scoping in WNRootStyleManager
   5. Native dark-mode bailout (G_native_dark) in WNHost.pageHasActiveDarkMode (ignoring Noir's own prepaint tags)
   6. WNInitStyleManager exclusion for transparent-image slots/mats & light-mat overlays
@@ -100,7 +103,9 @@ MULTI_COLOR_SVG_HELPER = (
     + "_q.set(svg,{r:r,n:cnt});return r;}catch(_){return false;}};"
     + "window.__noirIsDecorativeWatermarkSvg=function(el){try{if(!el||typeof SVGElement==='undefined')return false;"
     + "const svg=el.tagName&&el.tagName.toLowerCase()==='svg'?el:(el.ownerSVGElement||(el.closest&&el.closest('svg')));"
-    + "if(!svg)return false;const r=svg.getBoundingClientRect?svg.getBoundingClientRect():null;const vb=svg.viewBox&&svg.viewBox.baseVal;"
+    # Masthead test FIRST (a selector match, no layout): the rect read below forced a reflow for every inline-styled SVG
+    # shape Core restyled (r9 measured: nike 159 ms, yahoo 209 ms of forced layout inside Core's observer).
+    + "if(!svg||!(svg.closest&&svg.closest('header,nav,[role=\"banner\"]')))return false;const r=svg.getBoundingClientRect?svg.getBoundingClientRect():null;const vb=svg.viewBox&&svg.viewBox.baseVal;"
     + "const w=(r&&r.width)||parseFloat(svg.getAttribute('width'))||(vb&&vb.width)||0,h=(r&&r.height)||parseFloat(svg.getAttribute('height'))||(vb&&vb.height)||0;"
     # Masthead context only: aria-hidden alone also marks decorative ILLUSTRATIONS, whose light plates Core must still
     # darken (r3 kept them light on black). Watermarks elsewhere are handled by noir-enhance's author-relative check.
@@ -179,19 +184,24 @@ def patch_core_js(src, label):
         f'const _nc=(({e_arg}.getPropertyValue("-webkit-background-clip")||{e_arg}.getPropertyValue("background-clip")||"").trim().toLowerCase()==="text")'
         # Inline declarations rarely carry the clip (it lives in a class rule): ask the element (live: stripe.com/startups
         # hero words are url()-image-filled text; the inline image was cleared and the glyphs vanished).
-        f'||!!(this.context&&this.context.origin==="inline"&&this.context.element&&(function(_el){{try{{var _c=getComputedStyle(_el);return((_c.webkitBackgroundClip||_c.backgroundClip||"")+"").toLowerCase()==="text"}}catch(_){{return false}}}})(this.context.element));'
+        # Only when the inline declaration itself paints a background IMAGE (url()/gradient) — the only case the answer
+        # changes — and once per element: an unconditional getComputedStyle here forced a full style recalc for every
+        # inline style Core parsed, interleaved with its own writes (measured r9: nike 496 ms, persol 405 ms,
+        # yahoo 412 ms of forced recalcs inside Core's MutationObserver, single flushes up to 292 ms).
+        f'||!!(this.context&&this.context.origin==="inline"&&this.context.element&&/(?:url|gradient)\\(/i.test(({e_arg}.getPropertyValue("background-image")||"")+" "+({e_arg}.getPropertyValue("background")||""))&&(function(_el){{var _m=window.__noirClipTextMemo||(window.__noirClipTextMemo=new WeakMap());if(_m.has(_el))return _m.get(_el);var _v=false;try{{var _c=getComputedStyle(_el);_v=((_c.webkitBackgroundClip||_c.backgroundClip||"")+"").toLowerCase()==="text"}}catch(_){{}}_m.set(_el,_v);return _v}})(this.context.element));'
         f'const _nm=(({e_arg}.getPropertyValue("-webkit-mask-image")||{e_arg}.getPropertyValue("mask-image")||"").trim().toLowerCase());'
         # Only an IMAGE mask (url(): icon glyph / wordmark) paints its background as foreground ink. A GRADIENT mask is a
         # fade on an ordinary surface (carousel edges): text polarity kept author-white containers white on black.
         f'const _nbp=(_nc||(_nm&&_nm!=="none"&&_nm.indexOf("url(")!==-1&&_nm.indexOf("gradient(")===-1))?"text":"bg";'
-        f'const _nSvgM=(this.context&&this.context.origin==="inline"&&this.context.element&&typeof window!=="undefined"&&window.__noirIsProtectedSvg&&window.__noirIsProtectedSvg(this.context.element));'
+        # Lazy: __noirIsProtectedSvg reads layout (getBoundingClientRect); only fill/stroke/stop-color declarations need it.
+        f'let _nSvgMv;const _nSvgM=()=>(_nSvgMv===undefined?(_nSvgMv=!!(this.context&&this.context.origin==="inline"&&this.context.element&&typeof window!=="undefined"&&window.__noirIsProtectedSvg&&window.__noirIsProtectedSvg(this.context.element))):_nSvgMv);'
         f'if({iter_fn}({e_arg},{prop_v}=>{{const {val_v}={e_arg}.getPropertyValue({prop_v}).trim();var {out_v};'
         f'if({val_v}){{if(_nc&&{prop_v}.indexOf("background")===0&&{val_v}.indexOf("url(")!==-1)return;'
         f'if({prop_v}.startsWith("--")){{if({prop_v}.startsWith("--noir-"))return;'
         f'const _pr={e_arg}.getPropertyPriority({prop_v});return void this._addVariableProperties({prop_v},{val_v},_pr)}}'
         f'if("color-scheme"==={prop_v}){out_v}="only dark";'
         f'else if({prop_v}.includes("color")&&"-webkit-print-color-adjust"!=={prop_v}||"fill"==={prop_v}||"stroke"==={prop_v}||"stop-color"==={prop_v}){{'
-        f'if(("fill"==={prop_v}||"stroke"==={prop_v}||"stop-color"==={prop_v})&&(_nSvgM||{val_v}.startsWith("url(")||"currentcolor"==={val_v}.toLowerCase()||"none"==={val_v}.toLowerCase()))return;'
+        f'if(("fill"==={prop_v}||"stroke"==={prop_v}||"stop-color"==={prop_v})&&(_nSvgM()||{val_v}.startsWith("url(")||"currentcolor"==={val_v}.toLowerCase()||"none"==={val_v}.toLowerCase()))return;'
         f'let {pol_v};{pol_v}={prop_v}.includes("background")?_nbp:{prop_v}.includes("border")||{prop_v}.includes("outline")||{prop_v}.includes("text-decoration")?"border":"text",'
         f'{out_v}=this._getModifiedColorString({val_v},{pol_v})}}'
         f'else if({prop_v}.includes("shadow")){out_v}=this._getModifiedDirtyString({val_v},"bg");'

@@ -11,6 +11,45 @@ All notable changes to the patched Noir 2026.2.4 Safari extension (macOS WebExte
 
 ---
 
+## [2026.2.4-r9] — 2026-11-30 (Real-Page Frame Budget, Light-Scrim Heroes, Product-Card Cohorts)
+
+r8 met its synthetic budget (maxSliceMs < 1 ms on fixtures) while real pages ran 12–33 ms slices and nike.com scrolled at +13–21 ms p95. r9 profiles real pages first. A dev profiler bundle (`.build/r9/mkprof2.py`) times every enhance function, every observer/timer/listener callback, and every forced style/layout flush (stacks for flushes of 5 ms or more), then attributes each flush to prepaint, Core or enhance.
+
+### Fixed — performance (root causes in order of measured cost, r8 profile)
+- **Core Patch 2 forced a style recalc per inline declaration (`tools/patch_core_engine.py`):** the background-clip probe called `getComputedStyle(el)` for every inline style Core parsed, interleaved with Core's own writes inside its MutationObserver (nike 496 ms, persol 405 ms, yahoo 412 ms of forced recalcs; single flushes up to 292 ms). It now runs only when the inline declaration paints a `url()`/gradient background, memoized per element; the protected-SVG test is lazy.
+- **Core Patch 3 watermark helper read layout for every inline-styled SVG shape:** the masthead selector test now precedes `getBoundingClientRect` (nike 124–159 ms, yahoo 209 ms of forced layout).
+- **Four separate Noir-sheet toggles (`withNoirSheetsOff`) → one author-read broker (`noir-enhance.js`):** author colours (editorial text, swatches, watermarks, image-filled text, scrims) are read in one toggle at most every 600 ms (2 s after 3 toggles within 10 s), cached per element and per structural signature. Raster-ink verdicts wait for the read instead of latching "not dark" (persol: 45 toggles / 510 ms during load → 15 / 167 ms).
+- **`readThemeVars` in observers/load handlers** forced a full-document recalc mid-task (up to 61 ms, 252 calls on nike): cached from `runRepair`, invalidated on teardown/prefs.
+- **Synchronous image decode inside `drawImage`:** large images are `img.decode()`d off-thread before sampling (nike scroll: sampling 1027 ms / 242 calls, max 25 ms → ~1 ms per image); origins whose pixels proved unreadable are memoized and skip the draw.
+- **Read/write thrash and in-frame reads:** image-queue writes are batched after each batch of jobs; image jobs, light-mat sync, chunk continuations and debounced repairs run right after paint (`nextFramePostPaint`, cancellable) so their reads find clean style/layout and rAF callbacks stay short. The chunk deadline is checked after every element (skipped elements also read styles).
+- Dev bundles now split each chunk slice into page-pending style/layout (taken first) and engine time.
+
+### Fixed — visual (each diagnosed from the live DOM/computed styles in real WebKit)
+- **V1 apple.com/airpods-max hero "AirPods Max 2" / "Listening. Remastered." (open since r6):** the author's light translucent scrim `rgba(255,255,255,.56)` (gradient-masked, over the hero video) is legible by construction for any frame; Core flipped it to `rgba(0,0,0,.56)` + light text → ~2:1 over a bright frame, and the eyebrow sat where the mask was ~4% opaque. Light scrims that Core flipped (author colour read through the broker) over media now get `data-noir-scrim` = the alpha guaranteeing ≥ 4.5:1 (3:1 large) for the flipped text against a white frame (78/86/92%), and a gradient mask is replaced by one that is fully opaque from the topmost line down. The in-view hit-test is authoritative in `rasterBehind`: a surface above the media ends the check, instead of the sibling walk inking text dark onto the dark scrim. Earlier rounds tuned `rasterBehind` thresholds, which was the wrong layer.
+- **V2 aesop.com carousel — one card of four without a mat:** a two-line corner badge (28 px tall) failed the `< 28 px` badge rule, so `hasTextOverImage` vetoed that card's cutout and excluded it from the card cohort. Badges may now be < 48 px tall (the area cap of 8% of the image is unchanged).
+- **aesop.com badge inked `#0a0a0a` on black:** raster ink treated an un-matted transparent image as a light raster (`isTransparentUnmattedImg`).
+- **aesop.com light footer icons on a light pill:** the tainted-image fallback guessed `mixed-dark` for any chrome SVG; it now checks the author backdrop first (dark author backdrop = already drawn for dark).
+- **aesop.com size-select chevrons invisible:** a pseudo-element painted through a `url()` mask (icon glyph) was treated as a light surface and repainted with the dark card colour (`isPseudoGlyph`).
+- **QR false positive on `data:` URIs:** the QR metadata regex scanned base64 payloads (`/qr+`), giving opaque images a white quiet-zone background.
+
+### Added
+- `fixtures/gates/r9.html` + `fixtures/probe-r9.js`, gates `r9/*` in `runAuditRoundGates`: light scrim raised + mask replaced + text not inked; author dark scrim untouched; 2-line badge keeps cutout mat and cohort; masked pseudo glyph not repainted. Each gate mutation-checked (scrim write, authoritative hit-test, mask replacement, badge rule, glyph guard: every mutant fails its gate).
+- `test_webkit.swift --perf` reports the slice split and per-phase profiler dumps (`profLoad` / `profScroll`) when a profiler bundle is loaded.
+
+### Verification Metrics (`2026.2.4-r9`)
+- `python3 patch_noir_all.py && python3 verify_all.py` -> exit 0: TP=59 TN=41 FP=0 FN=0, CutoutPopInFrames=0, 3-way SHA-256 parity (shared.js 8d083ad3b3ac, standalone.js aacdb93455a7), archive integrity + CODESIGN deep strict OK.
+- `./.build/test_webkit "$PWD"` -> **97/97 gates** (incl. 4 new r9 gates); default quick legibility matrix: 0 regressions across 12 fixture sets (torture 104 measured, 99% coverage). `gemini/typing-frame-p95-within-8ms-of-baseline` re-run isolated 2x: PASS (p95 16 vs 27 ms, 20 vs 20 ms).
+- Mutation checks: reverting the badge, scrim, surfaceOnTop, pseudo-glyph or mask fix each fails its r9 gate.
+- Perf (un-instrumented dev bundle, `--perf .build/r9/perf-sites.txt`, 2 runs): engine max slice persol 3/4 ms, nike 3/3 ms, yahoo 3/3 ms (r8: 24/19, 11/33, 19/14). Scroll p95 off->on: persol 18->19 / 19->19, nike 19->20 / 20->19 (r8 delta +21/+13 ms), yahoo 108->218 / 93->260 (Core-only bundle already +94/+98 ms). Idle: 0 Noir mutations on all three.
+- Live captures `.build/r9cap/final3/`: apple.com/airpods-max 0 pixel regressions over 291 text boxes (hero title + subtitle on the guaranteed scrim, checked visually in side_0.png); aesop curated-sets 0/110; persol sunglasses 0/220; stripe.com/startups 1/322 (pre-existing `.env` chip over a cross-origin image, harness-only structural fallback).
+
+### Not fixed / not reproducible (measured)
+- yahoo.com scroll p95: Core alone (prepaint + Core, no enhance) already adds +94/+98 ms over no-Noir; the full r9 build adds +82..+308 ms in the same noise (the no-Noir baseline alone varies 51–263 ms). Engine JS during the 3 s scroll is ~80 ms with 3–4 ms max slices. The remaining cost is style recalc over Core's rewritten sheets on a page that mutates every frame (Core architecture).
+- V3 stripe.com/startups: the live page no longer contains the GAMMA wordmark or the "Access financial benefits" card (full-page text/alt/aria search). The rest of the page captures clean apart from the pre-existing `.env` chip.
+- aesop.com: the inactive carousel dot (a button `::before` darkened onto black) and the back-to-top arrow are still faint.
+
+---
+
 ## [2026.2.4-r8] — 2026-11-29 (Independent Audit of r3–r7: 8 Confirmed Defects Fixed)
 
 Hostile audit of `0e608ce..862481d`. Each defect reproduced in real WebKit (`fixtures/gates/audit-r8.html` + `fixtures/probe-audit-r8.js`, live probes) and gated in `test_webkit.swift` `runAuditRoundGates` (`r8/*`); every gate mutation-checked (`.build/r8/mut8.py`: the gate fails with its fix reverted).

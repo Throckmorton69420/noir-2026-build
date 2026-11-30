@@ -12,6 +12,8 @@
   var STYLE_ATTR = "data-noir-enhance";
   var VAR_STYLE_ATTR = "data-noir-var-override";
   var DATA_ATTRS = [
+    "data-noir-scrim",
+    "data-noir-scrim-mask",
     "data-noir-surface",
     "data-noir-text",
     "data-noir-pseudo-before",
@@ -231,8 +233,18 @@
     task.to = setTimeout(run, SUBFRAME_FRAME_FALLBACK_MS);
     return -id;
   }
+  // Read passes run right AFTER a frame renders (rAF -> task): style/layout are clean then, so their reads force no
+  // synchronous recalc, and rAF callbacks (which delay the frame) stay short. Writes stay in rAF (flushWriteQueue).
+  // Returns a cancellable handle object (cancelFrame accepts it).
+  function nextFramePostPaint(fn) {
+    var h = { raf: 0, to: 0, dead: false };
+    
+    h.raf = nextFrame(function () { if (!h.dead) h.to = setTimeout(function () { if (!h.dead) { h.dead = true; fn(); } }, 0); });
+    return h;
+  }
   function cancelFrame(h) {
     if (!h) return;
+    if (typeof h === "object") { h.dead = true; cancelFrame(h.raf); if (h.to) clearTimeout(h.to); return; }
     if (h < 0) {
       var t = frameTasks[-h];
       if (!t) return;
@@ -284,6 +296,7 @@
   var swatchSyncRafId = 0;
   var pendingSwatchSyncs = [];
   var queuedImages = new WeakSet();
+  var decodedImgSrc = new WeakMap(), decodingImgSrc = new WeakMap(), fallbackBackdropPending = new WeakSet(), taintedImgOrigins = new Set();   // img -> src decoded off-thread (sampleDrawable)
   var syncedSwatchContainers = new WeakMap();
   var imgLastCurrentSrc = new WeakMap();
   var lightMatScrollTimer = null;
@@ -875,7 +888,20 @@
     return false;
   }
 
+  // Theme vars change only with Noir's own sheets / prefs; runRepair (rAF, after every Noir style lifecycle change)
+  // reads them fresh and refreshes this cache. Event/observer paths use the cache: a getComputedStyle(:root) there
+  // forced a full-document style recalc mid-task (measured: up to 44 ms per call, 252 calls on nike.com).
+  var themeVarsCache = null, themeVarsCacheSmear = null;
+  function cachedThemeVars(doc) {
+    if (doc === document && themeVarsCache && themeVarsCacheSmear === prefs.antiSmear) return themeVarsCache;
+    return readThemeVars(doc);
+  }
   function readThemeVars(doc) {
+    var tvOut = readThemeVarsFresh(doc);
+    if (doc === document) { themeVarsCache = tvOut; themeVarsCacheSmear = prefs.antiSmear; }
+    return tvOut;
+  }
+  function readThemeVarsFresh(doc) {
     try {
       var cs = doc.defaultView.getComputedStyle(doc.documentElement);
       var bg = (cs.getPropertyValue("--noir-base-bg") || cs.getPropertyValue("--noir-base-background") || "").trim();
@@ -1045,6 +1071,7 @@
       "apple-pay-button, [style*=\"-apple-pay-button\"], .apple-pay-button { -apple-pay-button-style: white-outline !important; }\n" +
       "input[type=\"color\"], [data-noir-swatch=\"1\"] { box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.28) !important; filter: none !important; }\n" +
       "[data-noir-swatch-bg=\"1\"] { background-color: var(--noir-enh-swatch-bg) !important; background-image: none !important; }\n" +
+      scrimCSS(vars) +
       // Switch thumbs Core darkened onto an equally dark track: the on/off state must stay visible.
       // Doubled attribute = higher specificity: a white knob is also tagged surface=card, whose rule comes later.
       "[data-noir-switch-thumb=\"1\"][data-noir-switch-thumb] { background-image: none !important; background-color: #d9d9d9 !important; }\n" +
@@ -1528,6 +1555,135 @@
     }
     return rasterCoversRect(el, r, win, ctx);
   }
+  // Light translucent scrims over media (author: rgba(255,255,255,.56) band over a hero video under #1d1d1f text) are
+  // legible by construction for ANY frame. Core flips the scrim to rgba(0,0,0,.56) and the text to light: over a
+  // bright frame that composites to mid-grey (live: apple.com/airpods-max hero, ~2:1). Raise the flipped scrim's
+  // alpha to the level that guarantees the flipped text >= 4.5:1 (3:1 large) against a worst-case WHITE frame.
+  // Only when the AUTHOR scrim was light (Core flipped it) — author dark scrims are the author's design.
+  var SCRIM_LEVELS = [78, 86, 92];
+  function scrimCSS(vars) {
+    var b = (vars && vars.bgRgb) || { r: 0, g: 0, b: 0 }, out = "";
+    for (var i = 0; i < SCRIM_LEVELS.length; i++) {
+      out += "[data-noir-scrim=\"" + SCRIM_LEVELS[i] + "\"][data-noir-scrim] { background-color: rgba(" + b.r + ", " + b.g + ", " + b.b + ", " + (SCRIM_LEVELS[i] / 100) + ") !important; }\n";
+    }
+    // A gradient-MASKED scrim fades out exactly where the topmost line sits (apple.com: eyebrow 8 px below the top of a
+    // transparent->black mask, effective alpha ~0.04): full opacity from that line down, the fade only above it.
+    var fadeMask = "linear-gradient(to bottom, transparent 0px, #000 var(--noir-scrim-fade, 0px))";
+    out += "[data-noir-scrim-mask=\"1\"][data-noir-scrim] { -webkit-mask-image: " + fadeMask + " !important; mask-image: " + fadeMask + " !important; -webkit-mask-size: 100% 100% !important; mask-size: 100% 100% !important; }\n";
+    return out;
+  }
+  var scrimChecked = new WeakSet(), scrimQueue = new Map(), scrimTimer = null;
+  function noteScrimOverMedia(scrim, textEl, hit, hi, win, ctx) {
+    if (scrimChecked.has(scrim) || scrimQueue.size > 40 || !scrim.isConnected) return;
+    for (var j = hi + 1; j < hit.length && j < 24; j++) {
+      var m = hit[j], mt = m.localName;
+      if (mt === "img" || mt === "picture" || mt === "video" || mt === "canvas") {
+        if (noirDarkenedCanvas(m)) continue;
+        var mr = m.getBoundingClientRect();
+        if (mr.width < 120 || mr.height < 60) continue;
+        var list = scrimQueue.get(scrim) || [];
+        if (list.indexOf(textEl) === -1 && list.length < 12) list.push(textEl);
+        scrimQueue.set(scrim, list);
+        if (!scrimTimer) scrimTimer = setTimeout(flushScrimChecks, 60);
+        return;
+      }
+      var mcs = getPassCS(m, win, ctx), mb = mcs ? parseColor(mcs.backgroundColor) : null;
+      if (mb && mb.a >= 0.9) return;                  // opaque surface below the scrim: not a scrim over media
+      if (mcs && isPhotoUrlBackground(m, mcs)) { scrimQueue.set(scrim, (scrimQueue.get(scrim) || []).concat([textEl]).slice(0, 12)); if (!scrimTimer) scrimTimer = setTimeout(flushScrimChecks, 60); return; }
+    }
+    // Nothing opaque and no media yet: hero video/poster often becomes hit-testable after the first audit. Re-test
+    // the same text point later (bounded: 2 retries per scrim).
+    var tries = scrimRetryCount.get(scrim) || 0;
+    if (tries < 2 && scrimRetries.length < 20) {
+      scrimRetryCount.set(scrim, tries + 1);
+      scrimRetries.push({ scrim: scrim, text: textEl });
+      if (!scrimRetryTimer) scrimRetryTimer = setTimeout(retryScrimChecks, tries ? 4000 : 1500);
+    }
+  }
+  var scrimRetryCount = new WeakMap(), scrimRetries = [], scrimRetryTimer = null;
+  function retryScrimChecks() {
+    scrimRetryTimer = null;
+    var jobs = scrimRetries.splice(0);
+    if (!active) return;
+    for (var i = 0; i < jobs.length; i++) {
+      var sc = jobs[i].scrim, te = jobs[i].text;
+      if (!sc.isConnected || !te.isConnected || scrimChecked.has(sc)) continue;
+      var r = te.getClientRects ? te.getClientRects()[0] : null;
+      if (!r || r.width <= 0) continue;
+      var px = r.left + Math.min(r.width * 0.15, 12), py = r.top + r.height / 2;
+      if (px < 0 || py < 0 || px > (window.innerWidth || 0) || py > (window.innerHeight || 0)) continue;
+      var hit = document.elementsFromPoint(px, py), at = hit.indexOf(sc);
+      if (at !== -1) noteScrimOverMedia(sc, te, hit, at, window, null);
+    }
+  }
+  function flushScrimChecks() {
+    scrimTimer = null;
+    if (!active || !scrimQueue.size) return;
+    var scrims = [], texts = [], authorBg = [];
+    scrimQueue.forEach(function (t, sc) { if (sc.isConnected) { scrims.push(sc); texts.push(t); scrimChecked.add(sc); } });
+    scrimQueue.clear();
+    if (!scrims.length) return;
+    requestAuthorRead({
+      read: function () { for (var i = 0; i < scrims.length; i++) authorBg.push(parseColor(window.getComputedStyle(scrims[i]).backgroundColor)); },
+      apply: function () {
+        var tv = cachedThemeVars(document);
+        if (!tv || tv.isLightTheme || authorBg.length !== scrims.length) return;
+        var Lb = relativeLuminance(tv.bgRgb), prevFlush = isFlushingWrites;
+        isFlushingWrites = true;
+        try {
+          for (var k = 0; k < scrims.length; k++) {
+            var ab = authorBg[k];
+            if (!ab || ab.a < 0.2 || ab.a >= 0.9 || relativeLuminance(ab) < 0.5) continue;   // author scrim was not light
+            var cur = parseColor(window.getComputedStyle(scrims[k]).backgroundColor);
+            if (!cur || cur.a >= 0.9 || relativeLuminance(cur) >= 0.2) continue;
+            var need = 0;
+            for (var t = 0; t < texts[k].length; t++) {
+              var te = texts[k][t];
+              if (!te.isConnected) continue;
+              var tcs = window.getComputedStyle(te), tc = parseColor(tcs.color);
+              if (!tc || tc.a < 0.3) continue;
+              var Lt = relativeLuminance(tc);
+              if (Lt < 0.5) continue;                     // inked/dark text: a darker scrim would hurt it
+              var fs = parseFloat(tcs.fontSize) || 16, fw = parseInt(tcs.fontWeight, 10) || 400;
+              var R = (fs >= 24 || (fs >= 18.66 && fw >= 700)) ? 3 : 4.5;
+              need = Math.max(need, (1.05 - (Lt + 0.05) / R) / Math.max(0.05, 1 - Lb));
+            }
+            var scs = window.getComputedStyle(scrims[k]), mk = String(scs.webkitMaskImage || scs.maskImage || "");
+            var gradMasked = mk.indexOf("gradient(") !== -1 && mk.indexOf("url(") === -1;
+            if (need <= cur.a && !gradMasked) continue;
+            var lvl = SCRIM_LEVELS[SCRIM_LEVELS.length - 1];
+            for (var q = 0; q < SCRIM_LEVELS.length; q++) if (SCRIM_LEVELS[q] / 100 >= Math.max(need, cur.a)) { lvl = SCRIM_LEVELS[q]; break; }
+            if (gradMasked) {
+              var sr = scrims[k].getBoundingClientRect(), topT = Infinity;
+              for (var t2 = 0; t2 < texts[k].length; t2++) if (texts[k][t2].isConnected) topT = Math.min(topT, texts[k][t2].getBoundingClientRect().top);
+              var fade = isFinite(topT) ? Math.max(0, Math.min(Math.round(topT - sr.top - 2), Math.round(sr.height * 0.6))) : 0;
+              scrims[k].style.setProperty("--noir-scrim-fade", fade + "px");
+              if (scrims[k].getAttribute("data-noir-scrim-mask") !== "1") scrims[k].setAttribute("data-noir-scrim-mask", "1");
+            }
+            if (scrims[k].getAttribute("data-noir-scrim") !== String(lvl)) scrims[k].setAttribute("data-noir-scrim", String(lvl));
+          }
+        } finally { isFlushingWrites = prevFlush; }
+      }
+    }, true);
+  }
+  // A sampled transparent image (cutout, logo, icon) with no light mat of Noir's: under text over it the PAGE shows
+  // through, not a raster (live: aesop.com badge over an un-matted cutout was inked #0a0a0a on black).
+  function isTransparentUnmattedImg(img) {
+    var k = img.getAttribute("data-noir-timg-kind") || imageUrlCache.get(img.currentSrc || img.getAttribute("src") || "");
+    if (!k || k === "opaque") return false;
+    var mat = img.getAttribute("data-noir-timg");
+    if (mat === "studio-gray" || mat === "light-pill" || mat === "white-mat" || mat === "neutral-pad") return false;
+    var sl = img.closest ? img.closest("[data-noir-timg-slot]") : null;
+    return !sl;
+  }
+  // A pseudo-element painted through an image mask (or showing a url() image) is an icon glyph — select chevrons,
+  // arrows. Core gives its background foreground polarity (light); repainting it as a dark "surface" erased the glyph
+  // (live: aesop.com size-select chevrons invisible).
+  function isPseudoGlyph(pcs) {
+    var mk = String(pcs.webkitMaskImage || pcs.maskImage || "");
+    if (mk.indexOf("url(") !== -1) return true;
+    return String(pcs.backgroundImage || "").indexOf("url(") !== -1 && (parseFloat(pcs.width) || 0) <= 48 && (parseFloat(pcs.height) || 0) <= 48;
+  }
   function isBlurredOrDimMedia(m, win, ctx) {
     var cur = m;
     for (var d = 0; cur && cur.nodeType === 1 && d < 3; d++, cur = cur.parentElement) {
@@ -1571,6 +1727,7 @@
   function rasterBehind(el, px, py, win, ctx) {
     var nearMediaInView = false;
     var hitUnsampledOrHiddenMedia = false;
+    var surfaceOnTop = false;
     // Hit-test first: media painted directly under the text (in-flow <img> card art, <canvas> waves) before any real
     // surface. Only where light text has media nearby (cheap gate: a media element within its 6 nearest ancestors).
     try {
@@ -1622,17 +1779,26 @@
           }
           if (htag === "img" || htag === "picture" || htag === "video") {
             if (isBlurredOrDimMedia(he, win, ctx)) { hitUnsampledOrHiddenMedia = true; continue; }
+            if (htag === "img" && isTransparentUnmattedImg(he)) continue;   // the page shows through it
             var hr = he.getBoundingClientRect();
             if (hr.width >= 120 && hr.height >= 60) return true;
           }
           var hcs = getPassCS(he, win, ctx);
           if (!hcs) continue;
           var hb = parseColor(hcs.backgroundColor);
-          if (hb && hb.a >= 0.3) break;                 // a real surface is on top of anything further down
+          if (hb && hb.a >= 0.3) {                      // a real surface is on top of anything further down
+            if (hb.a < 0.9 && relativeLuminance(hb) < 0.2) noteScrimOverMedia(he, el, hit, hi, win, ctx);
+            surfaceOnTop = true;
+            break;
+          }
           if (isPhotoUrlBackground(he, hcs)) return true;
         }
       }
     } catch (_) {}
+    // The in-view hit-test is authoritative: a surface (scrim, glass, chip plate) painted between the text and any
+    // media means the text sits on THAT surface. The DOM walks below would otherwise find the media under it and
+    // ink the text dark onto a dark scrim (r9 fixture: author light scrim over an <img>, Core-flipped to black .56).
+    if (surfaceOnTop) return false;
     // In view with media nearby or unsampled/pre-reveal hero media under text: canvases/lazy art are often drawn or
     // revealed after the first audit (live: stripe.com/startups hero canvas, apple.com/airpods-max/ hero media).
     if ((nearMediaInView || hitUnsampledOrHiddenMedia) && !inOffscreenRecheck && !rasterRecheckedOnce.has(el) && offscreenRasterCands.size < 600) {
@@ -1710,11 +1876,15 @@
   function flushRasterTextChecks() {
     var els = pendingRasterText.splice(0).filter(function (e) { return e.isConnected; });
     if (!els.length || !active) return;
-    var dark = authorTextIsDark(els, window);
+    withAuthorTextDark(els, window, function (dark) { applyRasterTextVerdicts(els, dark); });
+  }
+  function applyRasterTextVerdicts(els, dark) {
+    if (!active) return;
     var prevFlush = isFlushingWrites;
     isFlushingWrites = true;
     try {
       for (var i = 0; i < els.length; i++) {
+        if (!els[i].isConnected) continue;
         rasterInkVerdict.set(els[i], !!dark[i]);
         if (dark[i]) { els[i].setAttribute("data-noir-text", "ink"); els[i].removeAttribute("data-noir-fg"); if (rasterInkedEls.size < 400) rasterInkedEls.add(els[i]); }
       }
@@ -1840,7 +2010,10 @@
   function isQrOrBarcode(el) {
     if (!el) return false;
     // getAttribute("class") (not className): SVG className is an SVGAnimatedString, not the class list
-    var meta = (el.getAttribute("alt") || "") + " " + (el.getAttribute("src") || "") + " " + (el.getAttribute("class") || "") + " " + (el.id || "") + " " + (el.getAttribute("aria-label") || "");
+    // A data: URI's payload is base64 noise ("/qr+", "/2fa/" occur by chance): only its media-type prefix is metadata.
+    var srcAttr = el.getAttribute("src") || "";
+    if (srcAttr.slice(0, 5).toLowerCase() === "data:") srcAttr = srcAttr.slice(0, Math.max(0, srcAttr.indexOf(",")));
+    var meta = (el.getAttribute("alt") || "") + " " + srcAttr + " " + (el.getAttribute("class") || "") + " " + (el.id || "") + " " + (el.getAttribute("aria-label") || "");
     if (QR_PATTERN.test(meta)) return true;
     // Structural black/white module-grid detection shared with Core Noir (Patch 3 guard), so both engines agree
     var tg = el.tagName ? el.tagName.toLowerCase() : "";
@@ -2024,7 +2197,9 @@
           // A short single-line label in a corner of the image ("Best Seller", "Sustainable Materials") is a product
           // badge, not editorial copy: it must not cost a real cutout its mat.
           var cTxtLen = (hEl.textContent || "").trim().length;
-          var isBadgeLabel = !isSvgLogo && !/^h[1-6]$/.test(hTag) && cTxtLen < 32 && hr.height < 28 && hr.width * hr.height < 0.08 * r.width * r.height;
+          // Two short lines ("Beloved / formulation", 28 px) are still a badge: the area cap is what separates a badge
+          // from copy (live: aesop.com carousel card lost its mat and its cohort over a 2-line badge).
+          var isBadgeLabel = !isSvgLogo && !/^h[1-6]$/.test(hTag) && cTxtLen < 32 && hr.height < 48 && hr.width * hr.height < 0.08 * r.width * r.height;
           if (contained && !isBadgeLabel && (isSvgLogo || /^h[1-6]$/.test(hTag) || cTxtLen >= 10)) return true;
           if (overlap >= 0.25 && !isSvgLogo) {
             var txtLen = (hEl.textContent || "").trim().length;
@@ -2270,9 +2445,19 @@
       // Coalesce light-mat overlay sync to at most once per frame (eliminates 10x/frame O(N*M) layout-thrash storm!)
       scheduleLightMatOverlaySync(docRef, (docRef && docRef.defaultView) || window);
     };
-    if (immediate) apply();
-    else nextFrame(apply);
+    runImgWrite(apply, immediate);
   }
+
+  // Image-queue writes are collected while a batch of jobs runs and applied after it: applied inline, job N's
+  // attribute writes dirtied style and job N+1's getBoundingClientRect forced a full relayout (read/write thrash).
+  var imgWriteBatch = null;
+  function runImgWrite(fn, now) {
+    if (imgWriteBatch) imgWriteBatch.push(fn);
+    else if (now) fn();
+    else nextFrame(fn);
+  }
+  // After the frame that is about to render: layout is clean then, so the job's reads cost no forced reflow.
+  function afterNextPaint(fn) { nextFramePostPaint(fn); }
 
   // Deletion Ledger #8: Single reusable 64x32 canvas (8 KB total memory footprint, 0 CORS fetches)
   function sampleDrawable(sourceImg, doc, isSmallLogo, w, h, maybeCutout) {
@@ -2295,12 +2480,19 @@
     if (!active || !imageQueue.length) return;
     var t0 = performance.now ? performance.now() : Date.now();
     var processed = 0;
-    while (imageQueue.length && processed < 4) {
-      var job = imageQueue.shift();
-      if (job && job.img) queuedImages.delete(job.img);
-      processed++;
-      runAsyncImageJob(job.img, job.win, job.themeVars, true, !!job.fromPreview);
-      if ((performance.now ? performance.now() : Date.now()) - t0 >= 2.0) break;
+    imgWriteBatch = [];
+    try {
+      while (imageQueue.length && processed < 4) {
+        var job = imageQueue.shift();
+        if (job && job.img) queuedImages.delete(job.img);
+        processed++;
+        runAsyncImageJob(job.img, job.win, job.themeVars, true, !!job.fromPreview);
+        if ((performance.now ? performance.now() : Date.now()) - t0 >= 2.0) break;
+      }
+    } finally {
+      var writes = imgWriteBatch;
+      imgWriteBatch = null;
+      for (var wi = 0; wi < writes.length; wi++) { try { writes[wi](); } catch (_) {} }
     }
     if (imageQueue.length) scheduleImageQueue();
   }
@@ -2308,7 +2500,7 @@
   function scheduleImageQueue() {
     if (imageQueueRunning) return;
     imageQueueRunning = true;
-    nextFrame(processNextImages);
+    afterNextPaint(processNextImages);
   }
 
   // Stage 2: Post-decode 64x32 self-correction (0 CORS re-fetches!)
@@ -2320,7 +2512,7 @@
         img.removeAttribute("data-noir-timg-kind");
         img.setAttribute("data-noir-qr", "1");
       };
-      if (inRaf) setQr(); else nextFrame(setQr);
+      runImgWrite(setQr, inRaf);
       return;
     }
     if (img.classList && (img.classList.contains("mwe-math-fallback-image-inline") || img.classList.contains("mwe-math-fallback-image-display"))) {
@@ -2333,11 +2525,13 @@
     if (imageUrlCache.has(currentSrc)) {
       var cKind = imageUrlCache.get(currentSrc);
       if (cKind === "opaque" && img.hasAttribute("data-noir-timg-kind")) {
-        img.removeAttribute("data-noir-timg");
-        img.removeAttribute("data-noir-timg-kind");
-        var sl0 = findSharedMediaSlot(img);
-        if (sl0) sl0.removeAttribute("data-noir-timg-slot");
-        scheduleLightMatOverlaySync(img.ownerDocument || document, win || window);
+        runImgWrite(function () {
+          img.removeAttribute("data-noir-timg");
+          img.removeAttribute("data-noir-timg-kind");
+          var sl0 = findSharedMediaSlot(img);
+          if (sl0) sl0.removeAttribute("data-noir-timg-slot");
+          scheduleLightMatOverlaySync(img.ownerDocument || document, win || window);
+        }, true);
       } else {
         applyImgClassification(img, cKind, inRaf);
       }
@@ -2382,24 +2576,65 @@
         scheduleLightMatOverlaySync(img.ownerDocument || document, win || window);
       }
     };
+    // Decode OFF the main thread first: drawImage() of a not-yet-decoded image decodes it synchronously (measured:
+    // nike.com 1184-px lazy tiles, sampleDrawable 1027 ms over 242 calls during a 3 s scroll, max 25 ms per call;
+    // ~1 ms once decoded). img.decode() resolves after an async decode; the job is re-queued then.
+    var srcOrigin = "";
+    try { srcOrigin = new URL(currentSrc, location.href).origin; } catch (_) {}
+    if (nw * nh > 65536 && typeof img.decode === "function" && decodedImgSrc.get(img) !== currentSrc && !(srcOrigin && taintedImgOrigins.has(srcOrigin))) {
+      if (decodingImgSrc.get(img) !== currentSrc) {
+        decodingImgSrc.set(img, currentSrc);
+        var decodeSrc = currentSrc;
+        img.decode().then(function () {
+          if (decodingImgSrc.get(img) === decodeSrc) decodingImgSrc.delete(img);
+          decodedImgSrc.set(img, decodeSrc);
+          if (active && img.isConnected && (img.currentSrc || img.getAttribute("src") || "") === decodeSrc) enqueueImageJob(img, win, themeVars, fromPreview);
+        }, function () {
+          if (decodingImgSrc.get(img) === decodeSrc) decodingImgSrc.delete(img);
+        });
+      }
+      return;
+    }
     try {
-      var kind = sampleDrawable(img, img.ownerDocument, isSmallLogo, w, h, maybeCutout);
+      // An origin whose pixels were unreadable once stays unreadable in this context: skip the drawImage (a full
+      // decode+scale) and go straight to the structural fallback.
+      if (srcOrigin && taintedImgOrigins.has(srcOrigin)) throw new Error("tainted-origin");
+      var kind;
+      try { kind = sampleDrawable(img, img.ownerDocument, isSmallLogo, w, h, maybeCutout); }
+      catch (se) { if (se && se.name === "SecurityError" && srcOrigin && srcOrigin !== location.origin && taintedImgOrigins.size < 64) taintedImgOrigins.add(srcOrigin); throw se; }
       if (kind === "product-cutout" && !maybeCutout && hasTextOverImage(img, win, null)) kind = "opaque";
       cacheImgSet(currentSrc, kind);
       if (kind === "opaque") {
-        if (inRaf) clearStaleMat(); else nextFrame(clearStaleMat);
+        runImgWrite(clearStaleMat, inRaf);
       } else {
         applyImgClassification(img, kind, inRaf);
       }
     } catch (_) {
       // Cross-origin tainted canvas: ZERO CORS re-fetch — rely purely on structural classifier!
       var fallbackKind = ((inChrome || hasLogoHint) && w <= 600 && h <= 160 && (src.indexOf(".svg") !== -1 || hasLogoHint)) ? "mixed-dark" : (maybeCutout ? "product-cutout" : "opaque");
-      if (fallbackKind !== "opaque") {
+      if (fallbackKind === "mixed-dark") {
+        // Unreadable pixels: "dark logo" is only a guess. A mark the AUTHOR placed on a dark backdrop is already drawn
+        // for dark (live: aesop.com light #FFFEF2 footer icons got a light pill and vanished into it).
+        if (!fallbackBackdropPending.has(img)) {
+          fallbackBackdropPending.add(img);
+          var fbBg = null, fbSrc = currentSrc;
+          requestAuthorRead({
+            read: function () { if (img.isConnected) fbBg = authorBackdropOf(img, window); },
+            apply: function () {
+              fallbackBackdropPending.delete(img);
+              if (!fbBg || !img.isConnected) return;
+              var fk = relativeLuminance(fbBg) < 0.3 ? "opaque" : "mixed-dark";
+              cacheImgSet(fbSrc, fk);
+              if (fk !== "opaque") applyImgClassification(img, fk, true);
+            }
+          });
+        }
+      } else if (fallbackKind !== "opaque") {
         cacheImgSet(currentSrc, fallbackKind);
         applyImgClassification(img, fallbackKind, inRaf);
       } else if (img.getAttribute("data-noir-timg-kind") === "product-cutout") {
         cacheImgSet(currentSrc, "opaque");
-        if (inRaf) clearStaleMat(); else nextFrame(clearStaleMat);
+        runImgWrite(clearStaleMat, inRaf);
       }
     }
   }
@@ -2651,13 +2886,22 @@
       var p = watermarkPaints(els[i], window);
       cur.push(p.length >= 1 && p.length <= 2 ? { fill: p[0], bg: getEffectiveBackground(els[i].parentElement || els[i], window, { r: 0, g: 0, b: 0, a: 1 }, null) } : null);
     }
-    try { withNoirSheetsOff(document, function () {
-      for (var j = 0; j < els.length; j++) {
-        if (!cur[j]) { auth.push(null); continue; }
-        var ap = watermarkPaints(els[j], window);
-        auth.push(ap.length ? { fill: ap[0], bg: authorBackdropOf(els[j], window) } : null);
-      }
-    }); } catch (_) { return; }
+    requestAuthorRead({
+      read: function () {
+        for (var j = 0; j < els.length; j++) {
+          if (!cur[j]) { auth.push(null); continue; }
+          var ap = watermarkPaints(els[j], window);
+          auth.push(ap.length ? { fill: ap[0], bg: authorBackdropOf(els[j], window) } : null);
+        }
+      },
+      apply: function () { applyWatermarkVerdicts(els, cur, auth); }
+    });
+    // Core rewrites external sheets asynchronously: judge once more after it has had time to land.
+    if (++watermarkRuns < 2) watermarkTimer = setTimeout(flushWatermarkChecks, 1500);
+    else watermarkCands.clear();
+  }
+  function applyWatermarkVerdicts(els, cur, auth) {
+    if (auth.length !== els.length) return;
     var prevFlush = isFlushingWrites;
     isFlushingWrites = true;
     try {
@@ -2673,9 +2917,6 @@
         else if (!want && els[k].hasAttribute("data-noir-svg-watermark")) els[k].removeAttribute("data-noir-svg-watermark");
       }
     } finally { isFlushingWrites = prevFlush; }
-    // Core rewrites external sheets asynchronously: judge once more after it has had time to land.
-    if (++watermarkRuns < 2) watermarkTimer = setTimeout(flushWatermarkChecks, 1500);
-    else watermarkCands.clear();
   }
 
   function readSvgPlan(svg, win, themeVars, writeQueue, passCtx) {
@@ -3689,7 +3930,8 @@
             attrs["data-noir-pseudo-before"] = "fade"; hasWrite = true;
           } else {
             var bBg = parseColor(bCs.backgroundColor);
-            if ((bBg && bBg.a >= 0.5 && relativeLuminance(bBg) > LIGHT_PSEUDO_LUMINANCE) || hasLightGradient(bCs.backgroundImage)) {
+            if (isPseudoGlyph(bCs)) { /* masked / url() icon glyph (chevron, arrow): keep its foreground paint */ }
+            else if ((bBg && bBg.a >= 0.5 && relativeLuminance(bBg) > LIGHT_PSEUDO_LUMINANCE) || hasLightGradient(bCs.backgroundImage)) {
               attrs["data-noir-pseudo-before"] = "1"; hasWrite = true;
             } else if (isDarkMarkOnDark(bBg, bCs.opacity, el, win, themeVars, passCtx, getRect)) {
               attrs["data-noir-pseudo-before"] = "mark"; hasWrite = true;
@@ -3703,7 +3945,8 @@
             attrs["data-noir-pseudo-after"] = "fade"; hasWrite = true;
           } else {
             var aBg = parseColor(aCs.backgroundColor);
-            if ((aBg && aBg.a >= 0.5 && relativeLuminance(aBg) > LIGHT_PSEUDO_LUMINANCE) || hasLightGradient(aCs.backgroundImage)) {
+            if (isPseudoGlyph(aCs)) { /* masked / url() icon glyph (chevron, arrow): keep its foreground paint */ }
+            else if ((aBg && aBg.a >= 0.5 && relativeLuminance(aBg) > LIGHT_PSEUDO_LUMINANCE) || hasLightGradient(aCs.backgroundImage)) {
               attrs["data-noir-pseudo-after"] = "1"; hasWrite = true;
             } else if (isDarkMarkOnDark(aBg, aCs.opacity, el, win, themeVars, passCtx, getRect)) {
               attrs["data-noir-pseudo-after"] = "mark"; hasWrite = true;
@@ -3979,6 +4222,39 @@
     }
   }
 
+  // Author-read broker: every caller that needs AUTHOR (pre-Noir) computed values queues a job; one Noir-sheet toggle
+  // serves all pending jobs, at most once per AUTHOR_READ_GAP_MS. Each toggle costs two full style recalcs (measured
+  // r9: 25-50 ms on persol/nike/yahoo; persol made 45 toggles during load, 510 ms) — so it is batched, rate-limited and
+  // runs in its own task, never inside a frame callback. job = { read: fn (sheets off), apply: fn (sheets on) }.
+  // Gap backs off while a page keeps producing new candidates (hydrating grids): 600 ms, then 2 s once 3 toggles ran
+  // within 10 s. Verdicts are cached per element and per structural signature, so steady state makes no toggles.
+  // urgent = a verdict for text the user is looking at (raster ink, hero scrims): coalesced within ~100 ms, never
+  // backed off — a 2 s wait left scroll-revealed captions white on light card art (live: apple.com highlights).
+  var authorReadJobs = [], authorReadTimer = null, authorReadTimes = [], authorReadUrgentAt = 0;
+  function requestAuthorRead(job, urgent) {
+    authorReadJobs.push(job);
+    var nowT = Date.now();
+    while (authorReadTimes.length && nowT - authorReadTimes[0] > 10000) authorReadTimes.shift();
+    var last = authorReadTimes.length ? authorReadTimes[authorReadTimes.length - 1] : 0;
+    var wait = urgent ? Math.max(16, 100 - (nowT - last)) : Math.max(120, (authorReadTimes.length >= 3 ? 2000 : 600) - (nowT - last));
+    if (authorReadTimer) {
+      if (!urgent || (authorReadUrgentAt && authorReadUrgentAt <= nowT + wait)) return;
+      clearTimeout(authorReadTimer);
+    }
+    authorReadUrgentAt = urgent ? nowT + wait : 0;
+    authorReadTimer = setTimeout(flushAuthorReads, wait);
+  }
+  function flushAuthorReads() {
+    authorReadTimer = null; authorReadUrgentAt = 0;
+    var jobs = authorReadJobs.splice(0);
+    if (!jobs.length || !active) return;
+    authorReadTimes.push(Date.now());
+    var ok = true;
+    try { withNoirSheetsOff(document, function () { for (var i = 0; i < jobs.length; i++) { try { jobs[i].read(); } catch (_) {} } }); } catch (_) { ok = false; }
+    if (!ok || !active) return;
+    for (var k = 0; k < jobs.length; k++) { try { jobs[k].apply(); } catch (_) {} }
+  }
+
   // Colour swatches must show the product's real colour (Core darkened stylesheet-coloured ones: red 220 -> 174,
   // white -> black). The author colour is read once per swatch (batched) and pinned via a custom property.
   var swatchAuthorDone = new WeakSet(), pendingSwatchAuthor = [];
@@ -3986,17 +4262,18 @@
     if (swatchAuthorDone.has(el)) return;
     swatchAuthorDone.add(el);
     pendingSwatchAuthor.push(el);
-    if (pendingSwatchAuthor.length === 1) setTimeout(flushSwatchAuthorColours, 0);
-  }
-  function flushSwatchAuthorColours() {
-    var els = pendingSwatchAuthor.splice(0);
-    if (!els.length || !active) return;
-    var cols = [];
-    try {
-      withNoirSheetsOff(els[0].ownerDocument || document, function () {
-        for (var i = 0; i < els.length; i++) cols.push(els[i].isConnected ? window.getComputedStyle(els[i]).backgroundColor : null);
+    if (pendingSwatchAuthor.length === 1) {
+      var els = null, cols = [];
+      requestAuthorRead({
+        read: function () {
+          els = pendingSwatchAuthor.splice(0);
+          for (var i = 0; i < els.length; i++) cols.push(els[i].isConnected ? window.getComputedStyle(els[i]).backgroundColor : null);
+        },
+        apply: function () { if (els && els.length) applySwatchAuthorColours(els, cols); }
       });
-    } catch (_) { return; }
+    }
+  }
+  function applySwatchAuthorColours(els, cols) {
     var prevFlush = isFlushingWrites;
     isFlushingWrites = true;
     try {
@@ -4009,17 +4286,54 @@
     } finally { isFlushingWrites = prevFlush; }
   }
 
-  var authorDarkCache = new WeakMap();
+  var authorDarkCache = new WeakMap(), authorDarkSigCache = new Map(), authorDarkPending = new WeakSet();
+  // Structural signature of what decides a text's author colour (own + 4 ancestors' tag/class/inline style). Repeated
+  // cards share it, so a grid or carousel costs one author read, not one per batch of newly visible tiles.
+  function authorColourSig(el) {
+    if (!el || !el.tagName || el.tagName.toLowerCase() === "svg") return null;
+    var parts = [];
+    for (var a = el, d = 0; a && a.nodeType === 1 && d < 5; a = a.parentElement, d++) {
+      var tag = a.tagName.toLowerCase();
+      if (tag === "body" || tag === "html") break;
+      parts.push(tag + "." + String(a.className || "") + "#" + (a.getAttribute("style") || "") + "@" + (a.getAttribute("color") || ""));
+    }
+    var fc = el.firstElementChild;
+    if (fc) parts.push(">" + fc.tagName + "." + String(fc.className || "") + "#" + (fc.getAttribute("style") || ""));
+    return parts.join("|");
+  }
+  // Returns cached verdicts now (unknown = false: not inked yet) and queues the unknown ones for the broker; the
+  // light-mat sync re-runs when they land.
   function authorTextIsDark(els, win) {
     var out = new Array(els.length), need = [];
     for (var i = 0; i < els.length; i++) {
-      if (authorDarkCache.has(els[i])) out[i] = authorDarkCache.get(els[i]); else need.push(i);
+      if (authorDarkCache.has(els[i])) { out[i] = authorDarkCache.get(els[i]); continue; }
+      var sg = authorColourSig(els[i]);
+      if (sg !== null && authorDarkSigCache.has(sg)) { out[i] = authorDarkSigCache.get(sg); authorDarkCache.set(els[i], out[i]); continue; }
+      out[i] = false;
+      if (!authorDarkPending.has(els[i])) { authorDarkPending.add(els[i]); need.push(els[i]); }
     }
-    if (!need.length) return out;
-    var doc = els[need[0]].ownerDocument || document;
-    try { withNoirSheetsOff(doc, function () {
-      for (var n = 0; n < need.length; n++) {
-        var el = els[need[n]], dark;
+    if (need.length) requestAuthorRead({ read: function () { readAuthorTextDark(need, win); }, apply: function () { scheduleLightMatOverlaySync(document, win || window); } });
+    return out;
+  }
+  // Callback form for callers that must not latch an unknown verdict: cb(verdicts) runs now when every verdict is
+  // known, else after the broker's next author read.
+  function withAuthorTextDark(els, win, cb) {
+    var unknown = [];
+    for (var i = 0; i < els.length; i++) {
+      if (authorDarkCache.has(els[i])) continue;
+      var sg = authorColourSig(els[i]);
+      if (sg !== null && authorDarkSigCache.has(sg)) { authorDarkCache.set(els[i], authorDarkSigCache.get(sg)); continue; }
+      unknown.push(els[i]);
+    }
+    var finish = function () { var out = []; for (var k = 0; k < els.length; k++) out.push(!!authorDarkCache.get(els[k])); cb(out); };
+    if (!unknown.length) { finish(); return; }
+    requestAuthorRead({ read: function () { readAuthorTextDark(unknown, win); }, apply: finish }, true);
+  }
+  function readAuthorTextDark(need, win) {
+    for (var n = 0; n < need.length; n++) {
+        var el = need[n], dark;
+        authorDarkPending.delete(el);
+        if (!el.isConnected) continue;
         if (el.tagName && el.tagName.toLowerCase() === "svg") {
           // Inspect actual painted child shapes rather than <svg>'s default fill:rgb(0,0,0), which misclassified
           // white SVG wordmarks (<svg><path fill="#fff"/></svg>) as dark and forced filter:brightness(0).
@@ -4054,12 +4368,10 @@
           }
           if (!seenT) dark = false;
         }
-        out[need[n]] = dark;
         authorDarkCache.set(el, dark);
-      }
-    }); } catch (_) {}
-    for (var k = 0; k < out.length; k++) if (out[k] === undefined) out[k] = false;
-    return out;
+        var sg2 = authorColourSig(el);
+        if (sg2 !== null && authorDarkSigCache.size < 2000) authorDarkSigCache.set(sg2, dark);
+    }
   }
 
   function syncLightMatOverlays(root, win) {
@@ -4226,7 +4538,7 @@
       lightMatOverlayTimer = null;
       if (lightMatOverlayRafPending) return;
       lightMatOverlayRafPending = true;
-      nextFrame(function () {
+      afterNextPaint(function () {
         lightMatOverlayRafPending = false;
         if (active || (document.getElementById && document.getElementById("noir-prepaint-shield"))) {
           syncLightMatOverlays(pendingOverlayRoot || document, pendingOverlayWin || window);
@@ -4275,6 +4587,7 @@
       
       return;
     }
+    
     var t0 = performance.now ? performance.now() : Date.now();
     var vw = win.innerWidth || 1024, vh = win.innerHeight || 768;
     var writeQueue = [];
@@ -4296,13 +4609,15 @@
       } catch (planErr) {
         
       }
-      if ((sliceCount & 3) === 0 && sliceCount > 0 && (performance.now ? performance.now() : Date.now()) - t0 >= CHUNK_BUDGET_MS) {
+      // Deadline checked after EVERY element: skipped elements (readElementPlan false) also read styles, and the
+      // old every-4th-SCANNED-element check let long runs of them overrun the slice.
+      if ((performance.now ? performance.now() : Date.now()) - t0 >= CHUNK_BUDGET_MS && i + 1 < list.length) {
         
         flushWriteQueue(writeQueue, themeVars, false, passId);
         var nextIdx = i + 1;
         var nextTotal = scanned;
         if (inflightFull && inflightFull.passId === passId && inflightFull.list === list) inflightFull.cursor = nextIdx;
-        chunkRafId = nextFrame(function () {
+        chunkRafId = nextFramePostPaint(function () {
           chunkRafId = 0;
           if (active && (!passId || passId === activePassId)) processElementChunks(list, win, themeVars, nextIdx, nextTotal, passFlags);
         });
@@ -4514,6 +4829,7 @@
         for (var j = 0; j < DATA_ATTRS.length; j++) if (el.hasAttribute(DATA_ATTRS[j])) el.removeAttribute(DATA_ATTRS[j]);
         if (el.style) {
           el.style.removeProperty("--noir-enh-fg");
+          el.style.removeProperty("--noir-scrim-fade");
           el.style.removeProperty("--noir-enh-callout-bg");
           el.style.removeProperty("--noir-enh-callout-border");
           el.style.removeProperty("--noir-enh-filter");
@@ -4530,6 +4846,7 @@
 
   function teardownAll() {
     active = false;
+    themeVarsCache = null;
     activePassId++;
     cancelScheduledPassRafs();
     nativeDarkFloorOnly = false;
@@ -4552,7 +4869,10 @@
     watermarkCands.clear();
     pendingCanvasTextEls.clear();
     rasterInkVerdict = new WeakMap();
-    authorDarkCache = new WeakMap();
+    authorDarkCache = new WeakMap(); authorDarkSigCache = new Map(); authorDarkPending = new WeakSet();
+    scrimChecked = new WeakSet(); scrimQueue.clear(); if (scrimTimer) { clearTimeout(scrimTimer); scrimTimer = null; }
+    scrimRetryCount = new WeakMap(); scrimRetries.length = 0; if (scrimRetryTimer) { clearTimeout(scrimRetryTimer); scrimRetryTimer = null; }
+    authorReadJobs.length = 0; if (authorReadTimer) { clearTimeout(authorReadTimer); authorReadTimer = null; }
     rasterRecheckedOnce = new WeakSet();
     pendingRasterText.length = 0;
     swatchAuthorDone = new WeakSet();
@@ -4610,7 +4930,7 @@
     varRescanTimer = setTimeout(function () {
       varRescanTimer = null;
       if (!active || !isNoirActiveInDoc(document)) return;
-      var tv = readThemeVars(document);
+      var tv = cachedThemeVars(document);
       if (tv) scanStylesheetsForVars(document, tv);
     }, DEBOUNCE_MS);
   }
@@ -4753,7 +5073,7 @@
     repairTimer = setTimeout(function () {
       repairTimer = null;
       repairTimerIsFast = false;
-      nextFrame(runRepair);
+      nextFramePostPaint(runRepair);
     }, wantFast ? FAST_IMG_DEBOUNCE_MS : DEBOUNCE_MS);
   }
 
@@ -4818,7 +5138,7 @@
           (function (targetImg) {
             var enqueueStage2 = function () {
               if (!active) return;
-              var tv = readThemeVars(document);
+              var tv = cachedThemeVars(document);
               if (tv) enqueueImageJob(targetImg, window, tv, false);
             };
             if (targetImg.complete && (targetImg.naturalWidth || 0) >= 8) enqueueStage2();
@@ -4835,7 +5155,7 @@
     try {
       var imgs = container.tagName === "IMG" ? [container] : (container.querySelectorAll ? container.querySelectorAll("img") : []);
       if (!imgs || !imgs.length) return;
-      var tv = readThemeVars(document);
+      var tv = cachedThemeVars(document);
       var previewBatch = [];
       var anyUnclassified = false;
       var lim = Math.min(imgs.length, 24);
@@ -4904,7 +5224,7 @@
         mt.__noirImgHooked = false;
         queuedImages.delete(mt);
         if (cutoutBatch) collectFastCutoutCandidate(mt, cutoutBatch, true);
-        var tvSwap = active ? readThemeVars(document) : null;
+        var tvSwap = active ? cachedThemeVars(document) : null;
         if (tvSwap) enqueueImageJob(mt, window, tvSwap, true);
       }
       if (m.attributeName === "class") {
@@ -5012,7 +5332,7 @@
         if (prevSrc === curSrc) return;
         imgLastCurrentSrc.set(img, curSrc);
         if ((prevSrc && prevSrc !== curSrc) || img.hasAttribute("data-noir-timg-kind") || isProductCutoutHeuristic(img, window, img.naturalWidth || 0, img.naturalHeight || 0, curSrc.toLowerCase(), false)) {
-          var tvLoad = readThemeVars(document);
+          var tvLoad = cachedThemeVars(document);
           if (tvLoad) enqueueImageJob(img, window, tvLoad, false);
         }
       }, { capture: true, passive: true });
@@ -5139,7 +5459,7 @@
             var tgt = entries[i].target;
             if (tgt && tgt.tagName === "IMG") {
               try { intersectionObserver.unobserve(tgt); } catch (_) {}
-              if (!tv) tv = readThemeVars(document);
+              if (!tv) tv = cachedThemeVars(document);
               if (tv) enqueueImageJob(tgt, window, tv, false);
             } else {
               dirtyNodes.add(tgt);
@@ -5162,7 +5482,7 @@
       var patchedAttachShadow = function (init) {
         var sr = origAttachShadow.call(this, init);
         if (sr && active) {
-          var tv = readThemeVars(document);
+          var tv = cachedThemeVars(document);
           if (tv) attachShadowTracking(sr, window, tv);
         }
         return sr;
@@ -5296,17 +5616,24 @@
     var needAuthor = [];
     for (var j = 0; j < els.length; j++) if (verdicts[j] && verdicts[j].now === "dark" && verdicts[j].authorLight === undefined) needAuthor.push(j);
     if (needAuthor.length) {
-      try { withNoirSheetsOff(document, function () {
-        for (var n = 0; n < needAuthor.length; n++) {
-          var a = els[needAuthor[n]].parentElement, light = true;
-          for (var d = 0; a && a.nodeType === 1 && d < 24; a = a.parentElement, d++) {
-            var c = parseColor(window.getComputedStyle(a).backgroundColor);
-            if (c && c.a >= 0.72) { light = relativeLuminance(c) > 0.5; break; }
+      requestAuthorRead({
+        read: function () {
+          for (var n = 0; n < needAuthor.length; n++) {
+            var a = els[needAuthor[n]].parentElement, light = true;
+            for (var d = 0; a && a.nodeType === 1 && d < 24; a = a.parentElement, d++) {
+              var c = parseColor(window.getComputedStyle(a).backgroundColor);
+              if (c && c.a >= 0.72) { light = relativeLuminance(c) > 0.5; break; }
+            }
+            verdicts[needAuthor[n]].authorLight = light;
           }
-          verdicts[needAuthor[n]].authorLight = light;
-        }
-      }); } catch (_) { return; }
+        },
+        apply: function () { applyFillTextVerdicts(els, verdicts); }
+      });
+      return;
     }
+    applyFillTextVerdicts(els, verdicts);
+  }
+  function applyFillTextVerdicts(els, verdicts) {
     var prevFlush = isFlushingWrites;
     isFlushingWrites = true;
     try {
@@ -5395,7 +5722,7 @@
     onSubContainer: function (subRoot) {
       try {
         if (!active || !subRoot) return;
-        var tv = readThemeVars(document);
+        var tv = cachedThemeVars(document);
         if (!tv) return;
         if (typeof ShadowRoot !== "undefined" && subRoot instanceof ShadowRoot) {
           if (trackedShadowRoots.has(subRoot) || trackedShadowRoots.size < MAX_SHADOW_ROOTS) {

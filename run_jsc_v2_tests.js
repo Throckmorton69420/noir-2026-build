@@ -88,6 +88,7 @@ var mockHead = {
   querySelectorAll: function(){ return []; }
 };
 globalThis.window = globalThis;
+window.__noirTestSyncPostPaint = true;   // post-paint passes run inside the mocked rAF drain
 window.top = window;
 window.innerWidth = 1440;
 window.innerHeight = 900;

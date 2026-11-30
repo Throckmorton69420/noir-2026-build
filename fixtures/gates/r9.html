@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>r9 gates</title>
+<style>
+  body { margin: 0; font: 15px/1.4 -apple-system, Helvetica, sans-serif; background: #fff; color: #111; }
+  /* V1: hero media under an author LIGHT translucent scrim with dark text (apple.com/airpods-max pattern). */
+  .hero { position: relative; height: 380px; overflow: hidden; }
+  .hero img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .hero .scrim { position: absolute; left: 0; right: 0; bottom: 0; height: 150px; background-color: rgba(255, 255, 255, 0.56);
+    -webkit-mask-image: linear-gradient(transparent, #000 100%); mask-image: linear-gradient(transparent, #000 100%); }
+  .hero .eyebrow { position: absolute; left: 40px; bottom: 100px; margin: 0; font-size: 26px; color: #1d1d1f; }
+  .hero .scrim-dark { position: absolute; left: 0; right: 0; bottom: 0; height: 150px; background-color: rgba(0, 0, 0, 0.45); }
+  .hero h2 { position: absolute; left: 40px; bottom: 40px; margin: 0; font-size: 44px; color: #1d1d1f; }
+  .hero h2.on-dark { color: #ffffff; }
+  /* V2: product row, one card carries a TWO-line corner badge (aesop.com pattern). */
+  .grid { display: grid; grid-template-columns: repeat(3, 280px); gap: 16px; padding: 20px; }
+  .card { position: relative; background: #fffef2; padding: 12px; }
+  .card .media { height: 260px; display: flex; align-items: center; justify-content: center; }
+  .card .media img { width: 260px; height: 260px; }
+  /* Select chevron drawn as a MASKED ::after glyph (aesop.com pattern). */
+  .sel { position: relative; width: 260px; height: 40px; margin: 20px; border: 1px solid #999; }
+  .sel::after { content: ""; position: absolute; right: 12px; top: 13px; width: 14px; height: 14px; background-color: #333333;
+    -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='M1 4l6 6 6-6' stroke='black' stroke-width='2' fill='none'/%3E%3C/svg%3E");
+    mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='M1 4l6 6 6-6' stroke='black' stroke-width='2' fill='none'/%3E%3C/svg%3E"); }
+  .card .badge { position: absolute; top: 14px; left: 12px; width: 84px; font-size: 12px; line-height: 14px; color: #7a3d12; }
+</style></head>
+<body>
+  <section class="hero" id="hero-light"><img id="hero-img" alt=""><div class="scrim" id="scrim-light"></div><p class="eyebrow" id="hero-eb">AirPods Max 2</p><h2 id="hero-h">Listening. Remastered.</h2></section>
+  <section class="hero" id="hero-dark"><img id="hero-img2" alt=""><div class="scrim-dark" id="scrim-dark"></div><h2 class="on-dark" id="hero-h2">Author dark scrim</h2></section>
+  <div class="grid" id="grid"></div>
+  <div class="sel" id="sel-chev"><span style="padding:10px;display:inline-block">60 mL</span></div>
+<script>
+(function(){
+  function bright(w, h) {
+    var c = document.createElement('canvas'); c.width = w; c.height = h; var x = c.getContext('2d');
+    var g = x.createLinearGradient(0, 0, w, 0); g.addColorStop(0, '#ffffff'); g.addColorStop(1, '#e9e6f2'); x.fillStyle = g; x.fillRect(0, 0, w, h);
+    x.fillStyle = '#d7cfe8'; x.beginPath(); x.arc(w * 0.7, h * 0.5, h * 0.3, 0, 6.29); x.fill();
+    return c.toDataURL('image/png');
+  }
+  document.getElementById('hero-img').src = bright(640, 190);
+  document.getElementById('hero-img2').src = bright(640, 190);
+  function cutout(hue) {
+    var c = document.createElement('canvas'); c.width = 260; c.height = 260; var x = c.getContext('2d');
+    x.clearRect(0, 0, 260, 260); x.fillStyle = hue; x.fillRect(100, 60, 60, 150); x.fillRect(115, 30, 30, 30);
+    return c.toDataURL('image/png');
+  }
+  var grid = document.getElementById('grid');
+  [['Volumising Shampoo', '#5a3410', false], ['Hand Wash', '#4a2a0e', true], ['Face Cleanser', '#3d2410', false]].forEach(function (it, i) {
+    var card = document.createElement('div'); card.className = 'card product-card';
+    card.innerHTML = (it[2] ? '<span class="badge" id="badge2">Beloved formulation</span>' : '') + '<div class="media"><img id="pc-' + i + '" alt="' + it[0] + '" src="' + cutout(it[1]) + '"></div><div class="name">' + it[0] + '</div><div class="price">$' + (40 + i * 10) + '.00</div>';
+    grid.appendChild(card);
+  });
+})();
+</script>
+</body></html>
