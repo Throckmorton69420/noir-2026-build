@@ -11,6 +11,26 @@ All notable changes to the patched Noir 2026.2.4 Safari extension (macOS WebExte
 
 ---
 
+## [2026.2.4-r6] — 2026-11-29 (Real-Safari 13-Site Visual Audit & Photo/Overlay/Wordmark Root-Cause Fixes)
+
+### Fixed (Diagnosed from 26 Real-Safari Before/After Screenshots)
+- **White text & white SVG wordmarks over dark photo cards (`noir-enhance.js`):**
+  - Reverted the `r4` `isEditorialMat` narrowing (`&& matEl.getAttribute("data-noir-timg-kind") !== "product-cutout"`), which had bypassed `authorTextIsDark()` on `object-fit: cover` photo cards and forcibly inked author-white headings/descriptions/SVG wordmarks pitch black on Squarespace (`Website Editing`, `Business Email`, `Domains`, `Post your ideas`, `Showcase your work`), Aesop (`Cold-weather companions`), Persol B&W editorial (`Up to 50% off`), and Stripe customer cards (`runway`, `supabase`, `Linear`, `IIElevenLabs`).
+  - Upgraded `hasTextOverImage()` to detect overlaid `svg` wordmarks and `div` captions so `object-fit: cover` editorial photos are not classified as product cutouts.
+  - Tightened Frame-0 `collectFastCutoutCandidate()` to require real e-commerce signals (`isPdp || isEcommCdn || hasOuterProductCardText`) rather than generic `.carousel`/`.slider`/`.gallery` containers.
+  - Fixed `runAsyncImageJob()`'s cross-origin `catch` branch to clear stale Frame-0 `data-noir-timg="studio-gray"` mats when `fallbackKind === "opaque"`.
+- **Vibrant colorful transparent artwork matted gray (`noir-enhance.js`):** Tightened `isDark` in `classifyPixelsByClusters()` to `(lowSat && lum < DARK_INK_LUMINANCE) || (lum < 0.05 && maxCh < 95)` so vibrant purple/blue/magenta transparent graphics (e.g., Stripe Startups card graphic) are no longer counted as dark ink and given an opaque `#c4c8ce` `studio-gray` mat.
+- **Blurred / translucent sticky photo overlays (`noir-enhance.js`):** Added `isBlurredOrDimMedia()` in `rasterBehind()` (`opacity < 0.65`, `filter: blur(...)`, or `brightness < 0.75`) so Noir never inks text `#0a0a0a` over blurred/translucent sticky photos that darkened over Noir's black canvas (e.g., Apple Vision Pro blurred scroll section).
+- **Repeating pattern / SVG background false-positive inking (`noir-enhance.js`):** Added `isPhotoUrlBackground()` in `rasterBehind()` requiring `background-repeat: no-repeat` and excluding `data:image/svg+xml` patterns so repeating dot-grids/sprites never trigger `#0a0a0a` inking on `#000000` black.
+- **Wide monochrome hero & header wordmarks (`noir-enhance.js`):** Widened `isLogoSized` in `readSvgPlan()` (`w <= 460 && h <= 115`, up to 64 shapes) and `isSmallLogo` in `runAsyncImageJob()` (`w <= 460 && h <= 115`) while keeping giant decorative watermarks strictly at `h >= 120`, fixing wide dark wordmarks (e.g., `" Vision Pro"`, `"Aēsop."`).
+
+### Verification Metrics (`2026.2.4-r6`)
+- `python3 patch_noir_all.py`: exit 0 (`Noir-2026.2.4-Fixed-macOS.zip` 12,616,808 B; `Noir-2026.2.4-Fixed-iOS.ipa` 15,455,654 B).
+- `python3 verify_all.py`: exit 0 — Tier 1 (PASS 1–33 + zero swallowed exceptions), Tier 1B (B1–B5 + C + D), Tier 2 Torture Suite **100/100** (`TP=59 TN=41 FP=0 FN=0`, `CutoutPopInFrames=0`, `maxSliceMs=0.61ms`), 3-Way SHA-256 Parity (`626c6502079a` / `b721f82e9346` / `82b5dad89ab1` / `6c819a9280d3` / `3886c5b581cd` / `1bb64822334a`), Archive Integrity, and `CODESIGN DEEP STRICT OK`.
+- Live Safari verification via Computer Use paused pending Mac unlock (`SCREEN_LOCKED`).
+
+---
+
 ## [2026.2.4-r5] — 2026-11-29 (Adversarial Review Hardening & Frame-1 WebGL / Canvas Taint Isolation)
 
 ### Fixed (Caught via 4-Lens Hostile Adversarial Review)
