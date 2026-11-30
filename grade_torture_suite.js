@@ -122,6 +122,10 @@ Element.prototype = {};
 globalThis.SVGElement = function(){};
 globalThis.CustomEvent = function(type, init){ this.type = type; this.detail = init && init.detail; };
 
+// Post-paint passes (r9 nextFramePostPaint = rAF -> setTimeout) must run inside the mocked rAF drain, like the v2/v3
+// suites: otherwise a slice that hits its deadline (JIT/GC pause) parks its continuation on a setTimeout runPass never
+// drains, and the fixture reads "undefined" (r10: 01_light_* failed 9/10 runs on r9 AND r10 engines; 0/10 with this).
+window.__noirTestSyncPostPaint = true;
 load(BUILD + "/noir-prepaint.js");
 load(BUILD + "/noir-enhance.js");
 

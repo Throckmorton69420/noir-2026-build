@@ -1109,6 +1109,39 @@ final class Harness {
         }()
         gate("r9/masked-pseudo-glyph-not-repainted-as-surface", s9("chevAttr") != "1" && chevL > 0.45, r9)
         out["r9"] = r9
+        // r10: small text-free controls, judged on RENDERED pixels (CSS filters and mask paint are invisible to
+        // getComputedStyle): masked bookmark glyph on a light mat, carousel indicator dots, bordered back-to-top arrow.
+        try await load(html: try read((buildDir as NSString).appendingPathComponent("fixtures/gates/r10.html")), base: "http://\(siteHost)/r10.html")
+        await sleep(600)
+        let r10 = try await call(try read((buildDir as NSString).appendingPathComponent("fixtures/probe-r10.js")), world: .page)
+        let s10 = try await snapRGBA()
+        func px(_ p: [Double]?) -> Double {
+            guard let p = p, p.count >= 2 else { return -1 }
+            let x = min(s10.w - 1, max(0, Int(p[0] * s10.scale))), y = min(s10.h - 1, max(0, Int(p[1] * s10.scale)))
+            let i = (y * s10.w + x) * 4
+            return Harness.lumOf((Double(s10.buf[i]), Double(s10.buf[i + 1]), Double(s10.buf[i + 2])))
+        }
+        // Extreme luminance inside a CSS rect: the glyph's darkest (wantDark) or lightest pixel.
+        func extreme(_ r: [Double]?, wantDark: Bool) -> Double {
+            guard let r = r, r.count >= 4 else { return -1 }
+            var best = wantDark ? 2.0 : -1.0
+            let x0 = Int(r[0] * s10.scale), y0 = Int(r[1] * s10.scale), x1 = Int((r[0] + r[2]) * s10.scale), y1 = Int((r[1] + r[3]) * s10.scale)
+            for y in max(0, y0)..<min(s10.h, y1) { for x in max(0, x0)..<min(s10.w, x1) {
+                let i = (y * s10.w + x) * 4
+                let l = Harness.lumOf((Double(s10.buf[i]), Double(s10.buf[i + 1]), Double(s10.buf[i + 2])))
+                best = wantDark ? min(best, l) : max(best, l)
+            } }
+            return best
+        }
+        let matL = px(r10["matPt"] as? [Double]), bmL = extreme(r10["bmGlyphRect"] as? [Double], wantDark: true)
+        let pageL = px(r10["pagePt"] as? [Double]), d0L = px(r10["dot0Pt"] as? [Double]), d1L = px(r10["dot1Pt"] as? [Double])
+        let bttBgL = px(r10["bttBgPt"] as? [Double]), bttL = extreme(r10["bttGlyphRect"] as? [Double], wantDark: false)
+        var r10m = r10
+        r10m["px"] = ["mat": matL, "bmGlyph": bmL, "page": pageL, "dotActive": d0L, "dotInactive": d1L, "bttBg": bttBgL, "bttGlyph": bttL]
+        gate("r10/light-mat-masked-glyph-inked-dark", ((r10["mat0"] as? String) ?? "").contains("studio-gray") && matL > 0.3 && Harness.wcag(matL, bmL) >= 3.0, r10m)
+        gate("r10/indicator-dots-visible-and-distinct", Harness.wcag(d0L, pageL) >= 3.0 && Harness.wcag(d1L, pageL) >= 1.4 && Harness.wcag(d0L, d1L) >= 1.5 && r10["radio"] is NSNull && r10["legend"] is NSNull, r10m)
+        gate("r10/bordered-circle-masked-glyph-legible", Harness.wcag(bttL, bttBgL) >= 3.0, r10m)
+        out["r10"] = r10m
         gate("surface/in-flow-shadow-cards-elevated", (kp["cards"] as? Int ?? 0) >= 3 && (kp["elevated"] as? Int) == (kp["cards"] as? Int) && kp["wrapper"] is NSNull, kp)
         out["kpi"] = kp
         return out

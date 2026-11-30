@@ -328,7 +328,10 @@ function __noirOutOfBodyAnchor(m){try{var a=m.anchor&&m.anchor.element,e=m.manag
     "data-noir-on-light-mat",
     "data-noir-dark-btn",
     "data-noir-text-opacity",
-    "data-noir-fg"
+    "data-noir-fg",
+    "data-noir-glyph-before",
+    "data-noir-glyph-after",
+    "data-noir-dot"
   ];
 
   var VALID_MODES = ["smart", "studio-gray", "light-pill", "white-mat", "neutral-pad", "halo", "original"];
@@ -1392,6 +1395,11 @@ function __noirOutOfBodyAnchor(m){try{var a=m.anchor&&m.anchor.element,e=m.manag
       "[data-noir-svg-badge=\"1\"] { filter: drop-shadow(0 0 1px rgba(255, 255, 255, 0.28)) !important; }\n" +
       "svg[data-noir-svg-watermark=\"1\"] { opacity: 0.16 !important; }\n" +
       "[data-noir-mask-invert=\"1\"] { background-color: #e5e5e5 !important; }\n" +
+      // r10: masked pseudo glyphs (paint = background-color through a url() mask) and indicator dots on small controls.
+      (isShadow ? rootSel + " " : ":root:not(#_):not(#_) ") + "[data-noir-glyph-before=\"fg\"]::before, " + (isShadow ? rootSel + " " : ":root:not(#_):not(#_) ") + "[data-noir-glyph-after=\"fg\"]::after { background-color: currentColor !important; }\n" +
+      (isShadow ? rootSel + " " : ":root:not(#_):not(#_) ") + "[data-noir-glyph-before=\"lt\"]::before, " + (isShadow ? rootSel + " " : ":root:not(#_):not(#_) ") + "[data-noir-glyph-after=\"lt\"]::after { background-color: #e5e5e5 !important; }\n" +
+      (isShadow ? rootSel + " " : ":root:not(#_):not(#_) ") + "[data-noir-glyph-before=\"dk\"]::before, " + (isShadow ? rootSel + " " : ":root:not(#_):not(#_) ") + "[data-noir-glyph-after=\"dk\"]::after { background-color: #111111 !important; }\n" +
+      (isShadow ? rootSel + " " : ":root:not(#_):not(#_) ") + "[data-noir-dot=\"self\"], " + (isShadow ? rootSel + " " : ":root:not(#_):not(#_) ") + "[data-noir-dot=\"before\"]::before, " + (isShadow ? rootSel + " " : ":root:not(#_):not(#_) ") + "[data-noir-dot=\"after\"]::after { filter: invert(1) hue-rotate(180deg) !important; }\n" +
       "[data-noir-filter-invert=\"1\"] { filter: var(--noir-enh-filter, brightness(0) invert(1)) !important; }\n" +
       // Classifier (D): Shared Media Slot Wrapper, All 7 Transparent-Image Modes & Light-Mat Overlay Contrast (ZERO opacity override on <img>!)
       // Studio-gray mat #c4c8ce (was #d8dce2): ~18% less luminance — full-luminance mats glared as a grid of light tiles on
@@ -3415,6 +3423,109 @@ function __noirOutOfBodyAnchor(m){try{var a=m.anchor&&m.anchor.element,e=m.manag
     return !!under && relativeLuminance(under) < 0.06;
   }
 
+  // r10 helpers for small text-free controls (planSmallControlMarks).
+  function pxOrPct(v, basis) {
+    v = String(v || "").trim();
+    if (v.indexOf("%") !== -1) return (parseFloat(v) || 0) / 100 * basis;
+    return parseFloat(v) || 0;
+  }
+  // A masked glyph: the pseudo paints its background-color through a url() mask (chevrons, arrows, bookmarks).
+  function isMaskedGlyph(pcs) {
+    if (!pcs || !pcs.content || pcs.content === "none") return false;
+    var mk = String(pcs.webkitMaskImage || pcs.maskImage || "");
+    if (mk.indexOf("url(") === -1) return false;
+    return (parseFloat(pcs.width) || 0) <= 48 && (parseFloat(pcs.height) || 0) <= 48;
+  }
+  // An indicator dot painted by `pcs` (element or pseudo): small, round, flat colour, no glyph/image.
+  function dotPaint(pcs, isSelf, selfRect) {
+    if (!pcs) return null;
+    if (!isSelf && (!pcs.content || pcs.content === "none")) return null;
+    if (String(pcs.webkitMaskImage || pcs.maskImage || "none") !== "none") return null;
+    if (String(pcs.backgroundImage || "none") !== "none") return null;
+    var w = isSelf ? selfRect.width : (parseFloat(pcs.width) || 0), h = isSelf ? selfRect.height : (parseFloat(pcs.height) || 0);
+    var lo = Math.min(w, h), hi = Math.max(w, h);
+    if (lo < 4 || hi > 32 || hi > lo * 3.2) return null;
+    if (pxOrPct(pcs.borderTopLeftRadius, lo) < lo * 0.4) return null;
+    // Borders = a control box (custom radio/checkbox), not a dot; colourful paint = a legend/status swatch.
+    if ((parseFloat(pcs.borderTopWidth) || 0) >= 1 && pcs.borderTopStyle !== "none") return null;
+    var c = parseColor(pcs.backgroundColor);
+    if (!c || c.a <= 0.02) return null;
+    if (Math.max(c.r, c.g, c.b) - Math.min(c.r, c.g, c.b) > 48) return null;
+    var op = parseFloat(pcs.opacity); if (isNaN(op)) op = 1;
+    return { c: c, a: c.a * op };
+  }
+  function dotContrasts(p, under) {
+    var cur = contrastRatio(blendOver(p.c, p.a, under), under);
+    var inv = contrastRatio(blendOver({ r: 255 - p.c.r, g: 255 - p.c.g, b: 255 - p.c.b, a: 1 }, p.a, under), under);
+    return { cur: cur, inv: inv };
+  }
+  function planSmallControlMarks(el, cs, bg, win, themeVars, passCtx, r, attrs, removeAttrs) {
+    var wrote = false;
+    var onMat = !!(el.closest && el.closest('[data-noir-on-light-mat="1"]'));
+    var ownBg = bg && bg.a >= 0.5 ? bg : null;
+    var under = null;
+    function backdrop() { return under || (under = ownBg || getEffectiveBackground(el.parentElement || el, win, themeVars.bgRgb, passCtx)); }
+    var pcsB = null, pcsA = null;
+    try { pcsB = win.getComputedStyle(el, "::before"); pcsA = win.getComputedStyle(el, "::after"); } catch (_) {}
+    // (1) Masked pseudo glyph ink: keep it legible on its real backdrop (the button's own fill, else the page).
+    var pairs = [["before", pcsB], ["after", pcsA]];
+    for (var i = 0; i < pairs.length; i++) {
+      var an = "data-noir-glyph-" + pairs[i][0], pcs = pairs[i][1];
+      if (onMat) continue;   // syncLightMatOverlays owns glyphs on light mats (they take the overlay's #111 via "fg")
+      if (!isMaskedGlyph(pcs)) { if (el.hasAttribute(an)) { removeAttrs.push(an); wrote = true; } continue; }
+      var paint = parseColor(pcs.backgroundColor);
+      if (!paint || paint.a < 0.3) continue;
+      var B = backdrop();
+      // Judge the paint Core produced, not ours: an applied attribute repaints it, so measure only when untagged.
+      if (el.hasAttribute(an)) continue;
+      if (contrastRatio(blendOver(paint, paint.a, B), B) >= 3) continue;
+      var fg = parseColor(cs.color);
+      var v = fg && fg.a >= 0.5 && contrastRatio(fg, B) >= 3 ? "fg" : (relativeLuminance(B) < 0.18 ? "lt" : "dk");
+      attrs[an] = v; wrote = true;
+    }
+    // (2) Indicator dots: a GROUP of >= 2 same-shaped siblings, none of which reaches 3:1 -> invert Core's paint
+    // (filter keeps alpha + the active/inactive ordering and follows later state changes without a re-audit).
+    var which = null, p = null;
+    var role = (el.getAttribute("role") || "").toLowerCase();
+    if (role === "radio" || role === "checkbox" || role === "switch" || (el.closest && el.closest("label, input, select, [role=radiogroup], [role=menu], [role=listbox]"))) p = null;
+    else if ((p = dotPaint(pcsB, false))) which = "before";
+    else if ((p = dotPaint(pcsA, false))) which = "after";
+    else if (!el.firstElementChild && (p = dotPaint(cs, true, r))) which = "self";
+    if (!which) { if (el.hasAttribute("data-noir-dot")) { removeAttrs.push("data-noir-dot"); wrote = true; } return wrote; }
+    if (el.getAttribute("data-noir-dot") === which) return wrote;
+    // Group: siblings with the host's tag, or (li-wrapped bullets) the host's parent's siblings.
+    var host = el, par = el.parentElement;
+    if (par && par.childElementCount === 1 && par.parentElement && par.parentElement.childElementCount >= 2) { host = par; par = par.parentElement; }
+    if (!par || par.childElementCount < 2 || par.childElementCount > 30) return wrote;
+    var cache = passCtx && (passCtx.dotGroups || (passCtx.dotGroups = new WeakMap()));
+    var verdict = cache ? cache.get(par) : undefined;
+    if (verdict === undefined) {
+      verdict = false;
+      var B2 = backdrop(), maxCur = 0, members = 0, better = 0;
+      for (var k = 0; k < par.children.length && k < 30; k++) {
+        var h = par.children[k];
+        if (h.tagName !== host.tagName) continue;
+        var t = h === host ? el : (host !== el ? h.firstElementChild : h);
+        if (!t) continue;
+        var tp = null;
+        try {
+          if (which === "self") { var tr = t.getBoundingClientRect(); tp = dotPaint(win.getComputedStyle(t), true, tr); }
+          else tp = dotPaint(win.getComputedStyle(t, "::" + which), false);
+        } catch (_) {}
+        if (!tp) continue;
+        members++;
+        var dc = dotContrasts(tp, B2);
+        if (dc.cur > maxCur) maxCur = dc.cur;
+        if (dc.inv > dc.cur) better++;
+      }
+      verdict = members >= 2 && maxCur < 3 && better === members;
+      if (cache) cache.set(par, verdict);
+    }
+    if (verdict) { attrs["data-noir-dot"] = which; wrote = true; }
+    else if (el.hasAttribute("data-noir-dot")) { removeAttrs.push("data-noir-dot"); wrote = true; }
+    return wrote;
+  }
+
   function headerShowsContent(el, hr) {
     try {
       var hit = function (n) {
@@ -3977,6 +4088,15 @@ function __noirOutOfBodyAnchor(m){try{var a=m.anchor&&m.anchor.element,e=m.manag
       // #e5e5e5 on it would paint a light block.
       var maskIsImage = maskImg.indexOf("url(") !== -1 && maskImg.indexOf("gradient(") === -1;
       if (maskTextOk && mr.width >= 8 && mr.height >= 8 && ((mr.width <= 64 && mr.height <= 64) || (maskIsImage && mr.width <= 600 && mr.height <= 180))) { attrs["data-noir-mask-invert"] = "1"; hasWrite = true; }
+    }
+
+    // r10: small text-free controls — masked pseudo glyphs (back-to-top arrows, bookmark icons) and indicator dots
+    // (carousel pagination) are FOREGROUND marks that Core paints with background polarity.
+    if (!themeVars.isLightTheme && tag !== "html" && tag !== "body" && !hasDirectText(el) && el.childElementCount <= 3) {
+      var gr = getRect();
+      if (gr.width >= 4 && gr.height >= 4 && gr.width <= 96 && gr.height <= 96 && !(el.textContent && el.textContent.trim())) {
+        if (planSmallControlMarks(el, cs, bg, win, themeVars, passCtx, gr, attrs, removeAttrs)) hasWrite = true;
+      }
     }
 
     // Legacy CSS sprite-sheet buttons/tabs (e.g. repeat-x or negative-offset sprite url() behind visible text)
@@ -4735,6 +4855,22 @@ function __noirOutOfBodyAnchor(m){try{var a=m.anchor&&m.anchor.element,e=m.manag
         var origDark = authorTextIsDark(editorialCands, win);
         for (var ec = 0; ec < editorialCands.length; ec++) if (origDark[ec]) keepOverlays.add(editorialCands[ec]);
       }
+      // r10: masked pseudo glyphs inside overlay controls paint with background-color, which the overlay's colour ink
+      // never reached (live: aesop bookmark icons stayed Core-white on the studio-gray mat). Read phase: collect.
+      var matGlyphs = [];
+      keepOverlays.forEach(function (ov) {
+        if (matGlyphs.length >= 120 || hasDirectText(ov)) return;
+        var nodes = [ov];
+        if (ov.querySelectorAll) { var dsc = ov.querySelectorAll("*"); for (var q = 0; q < dsc.length && q < 8; q++) nodes.push(dsc[q]); }
+        for (var n = 0; n < nodes.length; n++) {
+          var nd = nodes[n];
+          if (!nd || nd.nodeType !== 1 || nd.namespaceURI === "http://www.w3.org/2000/svg") continue;
+          try {
+            if (isMaskedGlyph(win.getComputedStyle(nd, "::before"))) matGlyphs.push([nd, "data-noir-glyph-before"]);
+            if (isMaskedGlyph(win.getComputedStyle(nd, "::after"))) matGlyphs.push([nd, "data-noir-glyph-after"]);
+          } catch (_) {}
+        }
+      });
       var prevFlushing = isFlushingWrites;
       isFlushingWrites = true;
       try {
@@ -4763,6 +4899,10 @@ function __noirOutOfBodyAnchor(m){try{var a=m.anchor&&m.anchor.element,e=m.manag
             }
           }
         });
+        for (var mg = 0; mg < matGlyphs.length; mg++) {
+          var mge = matGlyphs[mg][0];
+          if (mge.isConnected && mge.getAttribute(matGlyphs[mg][1]) !== "fg") mge.setAttribute(matGlyphs[mg][1], "fg");
+        }
         var existingOv = root.querySelectorAll('[data-noir-on-light-mat]');
         for (var e = 0; e < existingOv.length; e++) {
           if (!keepOverlays.has(existingOv[e])) {

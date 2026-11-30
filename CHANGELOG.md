@@ -11,6 +11,44 @@ All notable changes to the patched Noir 2026.2.4 Safari extension (macOS WebExte
 
 ---
 
+## [2026.2.4-r10] — 2026-11-30 (Small-Control Glyphs & Indicator Dots, Apples-to-Apples Perf Attribution)
+
+r9 left three visual classes open on aesop.com, and its perf table compared r8 measured unsplit against r9 measured split. r10 diagnoses each visual class from the live DOM, fixes it with one general planner, and re-measures r8/r9/r10 under identical instrumentation.
+
+### Fixed — visual (general rules, no host/selector special cases)
+- **Masked glyph inside a light-mat overlay stayed Core-white (aesop bookmark icons on studio-gray mats):** the icon is a `::after` painted by `background-color` through a `url()` mask, in the same rule as the mask, so Core Patch 2 gave the `#000` paint foreground polarity (`#fff`). The overlay ink only set `color`. `syncLightMatOverlays` now collects masked pseudo glyphs inside kept overlays during its read phase and tags them `data-noir-glyph-*="fg"` (paint = `currentColor` = the overlay's `#111`).
+- **Masked glyph darkened onto its own dark button (aesop back-to-top arrow):** a cream glyph paint in a rule *without* the mask got background polarity (`rgb(10,10,0)` on `#0d0d0d`). `planSmallControlMarks` (small text-free elements): a `url()`-masked pseudo glyph below 3:1 against its real backdrop (the control's own fill, else the effective background) is repainted with `currentColor` when that clears 3:1, else a light/dark ink (`data-noir-glyph-before|after = fg|lt|dk`).
+- **Carousel indicator dots vanished on OLED black (aesop inactive dot):** dots are foreground marks, but Core gave them background polarity (`#666` → `#2d2d2d`, `rgba(51,51,51,.25)` → `rgba(13,13,13,.25)`). It now applies to a *group* of two or more same-shaped siblings (or li-wrapped bullets) that are small, round, flat, neutral and borderless, and not inside label/form/menu roles, when no member reaches 3:1 and inversion helps every member. Matching dots get `data-noir-dot` → `filter: invert(1) hue-rotate(180deg)`. That keeps the alpha and the active/inactive ordering, and follows later state changes without a re-audit. Bordered custom radios and colourful legend dots are excluded (negative controls are gated).
+
+### Perf attribution (Stage 0, identical split instrumentation injected into r8 by `.build/r10/mkdev.py`)
+| site | engine max r8 → r9 (ms, 2 runs) | incl.-pending max r8 → r9 | scroll p95 Δ r8 → r9 |
+|---|---|---|---|
+| persol | 10/11 → 5/4 | 20/23 → 46/23 | 0/0 → −1/0 |
+| nike | 4/5 → 4/4 | 35/11 → 56/255 | +17/+23 → +3/+1 |
+| yahoo | 8/8 → 4/4 | 21/45 → 80/36 | noise (base 91/464) → +70/+48 |
+- **Chunk-start pending flush = mixed.** Flushing before each Noir-world callback (page-pending) vs after it (Noir-induced), scroll window totals/max for r9: Nike page 1254/263 ms vs Noir 713/263; Persol 1369/73 vs 502/58; Yahoo 939/86 vs 335/80. Same on r8. Hydration alone produces up to 263 ms recalcs that any first read pays. Noir's own `<style>` writes independently trigger whole-document recalcs of the same size. A write→read deferral (chunk deferred past the next paint after a Noir write) left the Nike distribution unchanged (56/10/263/255/270/57 vs 55/292/271/58), so it was reverted.
+
+### Evaluated and reverted (measured)
+- **Predictive chunk deadline** (elapsed + costliest element so far): on WebKit's 1 ms clock a single tick straddle sets the max to 1 ms, which halved every slice (Persol 130 → 241–290 slices). Total engine time rose +25…40% (per-slice cache resets), and the max was still 3–4 ms.
+- **Average-cost headroom** (2× the pass-wide mean element cost): no effect (Persol 4/4 vs 4/4).
+- The chunk runner is byte-identical to r9.
+
+### Blocked (with proof)
+- **Persol 4.0 ms slice reading:** `performance.now()` is 1 ms granular, so a "4" means 3.0–4.99 ms against the 2.8 ms budget. Forcing readings ≤ 3 needs shorter effective slices, which was measured at +25…40% total engine time (above the ≤ 105% bound).
+- **yahoo.com Core-only scroll p95:** one Core-only profile (`.build/r10/prof_core.js`) shows Core JS during a 3.3 s scroll at 19 ms total (max 4 ms) with 0 forced flushes. A Core-only idle census found 0 Noir mutations vs 44 page mutations (20 inline `style`) in 3 s. The cost is browser style recalc of the page's own per-frame mutations over Core's rewritten, duplicated sheets. There is no Core JS to coalesce or throttle, so no Core patch was attempted.
+
+### Fixed — test harness
+- `grade_torture_suite.js` now sets `__noirTestSyncPostPaint` like the v2/v3 suites. Since r9 moved chunk continuations to `nextFramePostPaint` (rAF → `setTimeout`), a slice that hit its deadline under a JIT/GC pause parked its continuation on a `setTimeout` that `runPass` never drains. `01_light_*` flaked (9/10 runs failed on both r9 and r10 engines; 0/10 with the flag).
+
+### Added
+- `fixtures/gates/r10.html` + `fixtures/probe-r10.js`, gates `r10/*` judged on rendered pixels (mask paint and CSS filters are invisible to `getComputedStyle`): `light-mat-masked-glyph-inked-dark`, `indicator-dots-visible-and-distinct` (active ≥ 3:1, inactive ≥ 1.4:1, active vs inactive ≥ 1.5:1, radio/legend negatives untouched), `bordered-circle-masked-glyph-legible`. The r9 bundle fails all three. Each mutant (`.build/r10/mutants.py`) fails only its own gate.
+
+### Verification Metrics (`2026.2.4-r10`)
+- `python3 patch_noir_all.py && python3 verify_all.py` → exit 0: TP=59 TN=41 FP=0 FN=0, CutoutPopInFrames=0, 3-way SHA-256 parity (shared.js 8d083ad3b3ac, standalone.js 2aaf6783c58b, noir-enhance.release.js a5b8ea28b652), archive integrity + CODESIGN deep strict OK.
+- `./.build/test_webkit "$PWD"` → 99/100 in the full run. `svg-logo/multi-colour-wordmark-parts-lifted` (fixed 2.2 s settle) passed 2/2 isolated reruns, so it is a timing flake. Quick legibility: 0 regressions (104 measured × 6 combos).
+- Paired perf, un-wrapped dev bundles, r9 → r10 (engine max / incl.-pending max / total ms, 2 runs): nike 3/3 → 5/3, 58/52 → 50/57, 358/382 → 347/370; persol 4/3 → 4/4, 25/18 → 20/48, 335/332 → 324/334; yahoo 4/3 → 3/4, 125/84 → 22/79, 444/505 → 494/463. Scroll p95 Δ: nike +3/0 → +2/0, persol 0/0 → 0/0, yahoo +131/+464 → +404/+263. Yahoo's baseline swings 71–139 ms between runs, and Core-only already adds +94…+204 ms.
+- Live captures `.build/r10cap/final/`: AirPods 0, Aesop 0, Persol 0, Stripe 1 (pre-existing harness-only `.env` chip, 12.43 → 1.78). side_0/side_1 inspected by eye on every site. Pre-existing and unchanged vs r9 (pixel-identical crops): AirPods gallery pagination dots dark on the Core-darkened pill, Persol hearts straddling the mat edge.
+
 ## [2026.2.4-r9] — 2026-11-30 (Real-Page Frame Budget, Light-Scrim Heroes, Product-Card Cohorts)
 
 r8 met its synthetic budget (maxSliceMs < 1 ms on fixtures) while real pages ran 12–33 ms slices and nike.com scrolled at +13–21 ms p95. r9 profiles real pages first. A dev profiler bundle (`.build/r9/mkprof2.py`) times every enhance function, every observer/timer/listener callback, and every forced style/layout flush (stacks for flushes of 5 ms or more), then attributes each flush to prepaint, Core or enhance.

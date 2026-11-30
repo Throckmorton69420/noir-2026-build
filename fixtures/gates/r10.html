@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>r10 gates</title>
+<style>
+  body { margin: 0; font: 15px/1.4 -apple-system, Helvetica, sans-serif; background: #fffef2; color: #333; }
+  /* (1) Product cards: transparent cutout (Noir mats it) + a bookmark button whose icon is a MASKED ::after glyph
+     painted by background-color (aesop.com pattern). */
+  .grid { display: grid; grid-template-columns: repeat(3, 280px); gap: 16px; padding: 20px; }
+  .card { position: relative; background: #fffef2; padding: 12px; }
+  .card .media { height: 240px; display: flex; align-items: center; justify-content: center; }
+  .card .media img { width: 256px; height: 240px; }
+  .bm { position: absolute; top: 14px; right: 14px; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: rgba(0, 0, 0, 0.85); cursor: pointer; }
+  .bm .bm-i { display: block; width: 24px; height: 24px; position: relative; }
+  /* Paint and mask in ONE rule (aesop.com): Core gives the #000 paint foreground polarity -> white on the light mat. */
+  .bm .bm-i::after { content: ""; position: absolute; left: 4px; top: 4px; width: 16px; height: 16px; background-color: #000;
+    -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3 1h10v14l-5-4-5 4z' fill='black'/%3E%3C/svg%3E"); -webkit-mask-size: 16px 16px;
+    mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3 1h10v14l-5-4-5 4z' fill='black'/%3E%3C/svg%3E"); mask-size: 16px 16px; }
+  /* (2) Carousel pagination: li > button::before dots, active #666, inactive rgba(51,51,51,.25). */
+  .pag { list-style: none; margin: 0; padding: 10px 0; display: flex; justify-content: center; }
+  .pag li { width: 35px; height: 35px; }
+  .pag button { width: 35px; height: 35px; padding: 0; border: 0; background: transparent; position: relative; cursor: pointer; }
+  .pag button::before { content: ""; position: absolute; left: 10px; top: 10px; width: 15px; height: 15px; border-radius: 100%; background-color: rgba(51, 51, 51, 0.25); }
+  .pag button.on::before { background-color: #666666; }
+  /* Negative controls: a bordered custom radio group and colourful legend dots stay as they are. */
+  .radios label { display: inline-block; margin-right: 18px; }
+  .radios .r { display: inline-block; width: 16px; height: 16px; position: relative; vertical-align: middle; }
+  .radios .r::before { content: ""; position: absolute; inset: 0; border: 1px solid #555; border-radius: 50%; background-color: #ffffff; }
+  .legend { display: flex; gap: 10px; padding: 6px 20px; }
+  .legend i { display: block; width: 12px; height: 12px; border-radius: 50%; }
+  /* (3) Dark footer with a bordered circular back-to-top button; its arrow is a MASKED ::after glyph authored cream. */
+  .foot { background: #333333; color: #fffef2; padding: 20px 40px; display: flex; align-items: center; justify-content: space-between; }
+  .btt { width: 40px; height: 40px; border-radius: 50%; border: 1px solid #fffef2; background: #333333; color: #fffef2; position: relative; padding: 0; cursor: pointer; }
+  /* Paint in a rule WITHOUT the mask (aesop.com): Core darkens the cream paint as a background, onto a dark button. */
+  .icon-after::after { background-color: #fffef2; }
+  .btt::after { content: ""; position: absolute; left: 7px; top: 7px; width: 24px; height: 24px;
+    -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M4 4h16v2H4zM12 7l7 7h-5v7h-4v-7H5z' fill='black'/%3E%3C/svg%3E");
+    mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M4 4h16v2H4zM12 7l7 7h-5v7h-4v-7H5z' fill='black'/%3E%3C/svg%3E"); }
+</style></head>
+<body>
+  <div class="grid" id="grid"></div>
+  <ul class="pag" id="pag"><li><button class="on" id="dot-0" aria-label="Go to slide 1"></button></li><li><button id="dot-1" aria-label="Go to slide 2"></button></li><li><button id="dot-2" aria-label="Go to slide 3"></button></li></ul>
+  <div class="radios" style="padding:6px 20px"><label><span class="r" id="radio-0"></span> Small</label><label><span class="r" id="radio-1"></span> Large</label></div>
+  <div class="legend"><i id="leg-0" style="background:#e4572e"></i><i id="leg-1" style="background:#2e86de"></i><i id="leg-2" style="background:#17a589"></i></div>
+  <div class="foot"><span>Orders and support</span><button class="btt icon-after" id="btt" aria-label="Back to top"></button></div>
+<script>
+(function(){
+  function cutout(hue) {
+    var c = document.createElement('canvas'); c.width = 240; c.height = 240; var x = c.getContext('2d');
+    x.clearRect(0, 0, 240, 240); x.fillStyle = hue; x.fillRect(90, 60, 60, 150); x.fillRect(105, 30, 30, 30);
+    return c.toDataURL('image/png');
+  }
+  var grid = document.getElementById('grid');
+  [['Volumising Shampoo', '#5a3410'], ['Hand Wash', '#4a2a0e'], ['Face Cleanser', '#3d2410']].forEach(function (it, i) {
+    var card = document.createElement('div'); card.className = 'card product-card';
+    card.innerHTML = '<div class="media"><img id="pc-' + i + '" alt="' + it[0] + '" src="' + cutout(it[1]) + '"></div><button class="bm" id="bm-' + i + '" aria-label="Add to cabinet ' + it[0] + '"><span class="bm-i" id="bmi-' + i + '"></span></button><div class="name">' + it[0] + '</div><div class="price">$' + (40 + i * 10) + '.00</div>';
+    grid.appendChild(card);
+  });
+})();
+</script>
+</body></html>
