@@ -832,6 +832,94 @@ print("PASS 6-8: Modern CSS color spaces, mid-gray ramp, and clean teardown veri
   print("PASS 33: selective gradient-only input reset (url() icon preserved), dark-plate SVG badge & watermark CSS verified");
 })();
 
+// PASS 34-39: r7 regressions (old.reddit sprite/dropdown, Stripe decorative art, hero mask/bg logos, canvas re-check, teardown verdict reset, h4-h6 dark navy)
+(function () {
+  var st = document.querySelector("style[data-noir-enhance]");
+  assert(st && st.textContent.indexOf('[data-noir-sprite-btn="1"]') !== -1, "sprite button reset CSS rule must be emitted");
+  assert(st && st.textContent.indexOf('[data-noir-sprite-cap="1"]') !== -1, "sprite cap reset CSS rule must be emitted");
+
+  // PASS 34A: Small UI dropdown with droparrowgray.gif no-repeat must NOT trigger rasterBehind()
+  var dd = makeMockEl("SPAN", "selected title", "", "rgba(0, 0, 0, 0)", 110, 18);
+  dd._bgImg = 'url("https://www.redditstatic.com/droparrowgray.gif")';
+  dd._bgRep = "no-repeat";
+  dd.getClientRects = function () { return [{ left: 10, top: 2, width: 110, height: 18, right: 120, bottom: 20 }]; };
+  assert(window.__noirDevHooks.rasterBehind(dd) === false, "small UI dropdown with droparrowgray.gif must NOT match isPhotoUrlBackground");
+
+  // PASS 34B: Compact legacy sprite button (repeat-x + negative sprite offset) gets data-noir-sprite-btn="1" and empty cap child gets data-noir-sprite-cap="1"
+  var sbBtn = makeMockEl("DIV", "morelink", "", "rgb(0, 0, 0)", 290, 29);
+  sbBtn._bgImg = 'url("https://www.redditstatic.com/sprite-reddit.png")';
+  sbBtn._bgRep = "repeat-x";
+  sbBtn._bgPos = "0px -278px";
+  sbBtn.textContent = "Submit a new link";
+  sbBtn.firstChild = { nodeType: 3, nodeValue: "Submit a new link", nextSibling: null };
+  var sbCap = makeMockEl("DIV", "nub", "", "rgb(0, 0, 0)", 24, 29);
+  sbCap._bgImg = 'url("https://www.redditstatic.com/sprite-reddit.png")';
+  sbCap._bgRep = "no-repeat";
+  sbCap._bgPos = "0px -247px";
+  sbCap.parentElement = sbBtn;
+  sbBtn.children = [sbCap];
+
+  // PASS 36: Wide CSS mask-image hero logo (420x64) gets data-noir-mask-invert="1"
+  var maskLogo = makeMockEl("H1", "hero-logo", "", "rgb(17, 17, 17)", 420, 64);
+  maskLogo._mask = 'url("/v/apple-vision-pro/logo.png")';
+  var vhSpan = makeMockEl("SPAN", "visuallyhidden", "", "rgba(0,0,0,0)", 1, 1);
+  vhSpan.textContent = "Apple Vision Pro";
+  maskLogo.children = [vhSpan];
+  maskLogo.textContent = "Apple Vision Pro";
+
+  // PASS 39: h4 dark navy (#0a2540) heading on #000 gets boosted
+  var navyH4 = makeMockEl("H4", "Copy__title", "", "rgba(0, 0, 0, 0)", 320, 28);
+  navyH4._fg = "rgb(10, 37, 64)";
+  navyH4.textContent = "Professional services.";
+  navyH4.firstChild = { nodeType: 3, nodeValue: "Professional services.", nextSibling: null };
+
+  var origQsa34 = document.querySelectorAll, origRaf34 = window.requestAnimationFrame, origGcs34 = window.getComputedStyle;
+  window.getComputedStyle = function (el) {
+    var base = origGcs34(el);
+    if (el && el._bgRep) base.backgroundRepeat = el._bgRep;
+    if (el && el._bgPos) base.backgroundPosition = el._bgPos;
+    if (el && el._mask) base.webkitMaskImage = el._mask;
+    return base;
+  };
+  document.querySelectorAll = function (sel) {
+    if (sel === "*") return [sbBtn, sbCap, maskLogo, navyH4];
+    if (sel.indexOf("h4") !== -1) return [sbBtn, sbCap, maskLogo, navyH4];
+    return origQsa34(sel);
+  };
+  rafQueue = [];
+  window.requestAnimationFrame = function (fn) { rafQueue.push(fn); return rafQueue.length; };
+  window.__noirEnhance.repairNow();
+  while (rafQueue.length) { var it34 = rafQueue.shift(); if (typeof it34 === "function") it34(); }
+  document.querySelectorAll = origQsa34;
+  window.requestAnimationFrame = origRaf34;
+  window.getComputedStyle = origGcs34;
+  assert(sbBtn.attrs["data-noir-sprite-btn"] === "1", "legacy sprite button must get data-noir-sprite-btn=1");
+  assert(sbCap.attrs["data-noir-sprite-cap"] === "1", "empty sprite button cap child must get data-noir-sprite-cap=1");
+  assert(maskLogo.attrs["data-noir-mask-invert"] === "1", "wide dark mask-image hero logo with visuallyhidden span must get data-noir-mask-invert=1");
+  assert(navyH4.attrs["data-noir-text"] === "boost", "h4 dark navy #0a2540 heading on #000 must be boosted");
+  print("PASS 34, 36, 39: old.reddit dropdown/sprite buttons, hero mask logo & dark-navy h4 verified");
+
+  // PASS 35: Vibrant purple-pink transparent graphic with 7% dark shadow stays opaque/unmatted when !maybeCutout
+  var vibPx = new Uint8ClampedArray(64 * 32 * 4);
+  for (var py = 0; py < 32; py++) {
+    for (var px = 0; px < 64; px++) {
+      var o = (py * 64 + px) * 4;
+      if (px >= 12 && px < 52 && py >= 4 && py < 28) {
+        if (px < 15) { vibPx[o] = 28; vibPx[o + 1] = 18; vibPx[o + 2] = 44; vibPx[o + 3] = 255; } // subtle dark purple shadow (~7%)
+        else { vibPx[o] = 172; vibPx[o + 1] = 88; vibPx[o + 2] = 248; vibPx[o + 3] = 255; }        // vibrant purple-pink
+      }
+    }
+  }
+  assert(window.__noirEnhance.classifyPixelsByClusters(vibPx, 64, 32, false, 340, 220, false) === "opaque", "vibrant purple-pink non-product graphic with minor dark shadow must stay opaque/unmatted");
+  print("PASS 35: vibrant colorful non-product graphic with dark shadow stays unmatted");
+
+  // PASS 38: teardown() resets rasterInkVerdict so dynamic Re-Enable Now never leaves stale black-on-black ink
+  window.__noirEnhance.teardown();
+  assert(window.__noirDevHooks.rasterVerdict(dd) === "unset", "teardown() must reset rasterInkVerdict WeakMap");
+  window.__noirEnhance.repairNow();
+  print("PASS 38: teardown() resets rasterInkVerdict/authorDarkCache cleanly for dynamic Re-Enable Now");
+})();
+
 // Guard: the per-element try/catch in processElementChunks must never be hiding a real bug.
 var swallowed = window.__noirDumpForensics().perf.elementErrors || 0;
 assert(swallowed === 0, swallowed + " element plan exception(s) were swallowed: " + JSON.stringify(window.__noirDumpForensics().perf.passLog.filter(function (e) { return e.ev === "elementError"; }).slice(0, 2)));

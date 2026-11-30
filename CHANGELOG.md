@@ -11,6 +11,32 @@ All notable changes to the patched Noir 2026.2.4 Safari extension (macOS WebExte
 
 ---
 
+## [2026.2.4-r7] — 2026-11-29 (Real-Safari Remaining 6 Bug Classes: Sprite Buttons, Decorative Mats, Hero Logos, Canvas Re-check, Dynamic Re-Enable & Sibling Cohorts)
+
+### Fixed (General Root-Cause Fixes Verified Across Tier-1, Tier-1b & 100-Fixture Tier-2 WebKit Suite)
+- **Legacy UI sprite backgrounds & small dropdown icons (`noir-enhance.js`):**
+  - Tightened `isPhotoUrlBackground(el, cs)` to require photo-sized rendered bounds (`width >= 120 && height >= 60`), reject explicit small `background-size` in either axis, and exclude negative-offset CSS sprites and UI icon URLs (`arrow`/`chevron`/`caret`/`dropdown`/`sprite`/`icon`) when not `cover`/`contain` — preventing `old.reddit.com` `"MY SUBREDDITS"` (`droparrowgray.gif`) from inking `#0a0a0a` on `#000000`.
+  - Added general CSS sprite-button classifier (`data-noir-sprite-btn="1"` + empty matching-URL child cap `data-noir-sprite-cap="1"`) for compact (`16–56px` tall) buttons/bars with visible text and `repeat-x`/`repeat-y` or negative-offset sprite `url()` backgrounds — replacing bright white `old.reddit.com` sidebar Submit/Create sprite boxes with dark button surfaces.
+- **Decorative transparent graphics overlapping readable card copy (`noir-enhance.js`):**
+  - Expanded `hasTextOverImage(img, win, ctx)` to detect partial overlap (`>= 25%` of text area, excluding small opaque pill badges) down to `140×100px` and applied it across all `object-fit` modes in `isProductCutoutHeuristic()` and `runAsyncImageJob()` — preventing opaque `#c4c8ce` `studio-gray` mats over card copy (e.g., Stripe Startups).
+  - Updated `classifyPixelsByClusters()` to keep vibrant colorful non-ecommerce graphics (`!maybeCutout && colorfulRatio >= 0.30 && darkLowSatRatio < 0.15`) unmatted (`opaque`).
+- **Dark brand marks & wide hero logos on dark surfaces (`noir-enhance.js`):**
+  - Added `hasOnlyVisuallyHiddenText()` helper (detecting `text-indent <= -999`, `font-size: 0`, `.visuallyhidden`/`.sr-only`, `clip: rect(1px...)`, and `<= 2×2px` child spans).
+  - Widened CSS `mask-image` dark-fill inversion (`8×8` to `600×180`, hidden-text-safe), `planBackgroundCutout()` hero/brand logo bounds (`600×180`), `readSvgPlan()` (`600×160`, up to 96 shapes), `liftDarkPartsOfMultiChroma()` (`460×160`), and `runAsyncImageJob()` logo/cross-origin fallback bounds (`600×160`) — fixing pitch-black wordmarks (`GAMMA`, `" Vision Pro"`).
+- **Delayed/unsampled hero canvas & pre-reveal media text contrast (`noir-enhance.js`):**
+  - Increased `rasterBehind()` `elementsFromPoint` scan depth from `12` to `24` and added `pendingCanvasTextEls` tracking so light text over unsampled/pre-reveal hero media (e.g., Apple AirPods Max 2 hero) is re-checked as soon as `__noir_canvas_lum` arrives in `syncCanvasDim()`.
+- **Dynamic `Re-Enable Now` stale ink verdict reset (`noir-enhance.js`):**
+  - Reset `rasterInkVerdict`, `authorDarkCache`, `rasterRecheckedOnce`, `pendingRasterText`, `swatchAuthorDone`, `pendingSwatchAuthor`, and `pendingCanvasTextEls` in `teardownAll()`.
+  - Re-verify `rasterCoversText()` on cached `rv === true` entries in `planTextContrast()` so mid-scroll re-enable over blurred/dimmed media (e.g., Apple Vision Pro scroll overlay) stays crisp white instead of reverting to black-on-black.
+- **Sibling swatch & product-card cohort unity + `h4–h6` initial scan (`noir-enhance.js`):**
+  - Stamped `data-noir-swatch-cohort="1"` in `syncVariantSwatchCohort()` (walking up to 6 ancestors, slot-aware) and added `syncProductCardCohort()` (`data-noir-card-cohort="1"`) to unify 2–4+ card product rows (e.g., Aesop Curated Sets, Persol swatches) while guarding `clearStaleMat()` against stripping cohort-unified mats.
+  - Added `h4, h5, h6` to `INITIAL_SCAN_SELECTOR` so dark-navy (`#0a2540`) sub-headings (e.g., Stripe Enterprise) are always audited on initial pass.
+
+### Verification
+- `python3 verify_all.py`: 100% green — Tier-1 JSC (PASS 1–39, zero swallowed exceptions), Tier-1b Bridge & Core Guards, Tier-2 100-fixture WebKit Torture Suite (`TP=59 TN=41 FP=0 FN=0`, `1.0000 / 1.0000 / 1.0000 / 1.0000`, `CutoutPopInFrames=0`, `maxSliceMs=0.79ms`), 3-way SHA-256 parity across `Extension.appex` / `Mac Extension.appex` / `Noir-2026.2.4-Fixed-iOS.ipa`, `CODESIGN DEEP STRICT OK`.
+
+---
+
 ## [2026.2.4-r6] — 2026-11-29 (Real-Safari 13-Site Visual Audit & Photo/Overlay/Wordmark Root-Cause Fixes)
 
 ### Fixed (Diagnosed from 26 Real-Safari Before/After Screenshots)

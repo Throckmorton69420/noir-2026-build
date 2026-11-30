@@ -24,6 +24,10 @@
     "data-noir-timg-bg-kind",
     "data-noir-timg-bg-restore",
     "data-noir-timg-slot",
+    "data-noir-swatch-cohort",
+    "data-noir-card-cohort",
+    "data-noir-sprite-btn",
+    "data-noir-sprite-cap",
     "data-noir-bg-grad",
     "data-noir-grad-text",
     "data-noir-inset-shadow",
@@ -1069,6 +1073,8 @@
       "[data-noir-glass=\"1\"] { background-color: " + glassBg + " !important; border-bottom: 1px solid rgba(255, 255, 255, 0.14) !important; }\n" +
       "[data-noir-header-opaque=\"1\"] { background-color: var(--noir-enh-surface-header) !important; border-bottom: 1px solid rgba(255, 255, 255, 0.14) !important; }\n" +
       "[data-noir-bg-grad=\"1\"] { background-image: none !important; }\n" +
+      "[data-noir-sprite-btn=\"1\"] { background-image: none !important; background-color: var(--noir-enh-surface-button) !important; border-color: var(--noir-enh-border-salient) !important; }\n" +
+      "[data-noir-sprite-cap=\"1\"] { background-image: none !important; background-color: transparent !important; }\n" +
       "[data-noir-fade-mask=\"1\"] { background-image: var(--noir-enh-fade-grad) !important; }\n" +
       // Classifier (E): Lifted OKLCH gradient text (never uses shorthand `background`)
       "[data-noir-grad-text=\"lifted\"] { background-image: var(--noir-enh-grad-text) !important; }\n" +
@@ -1532,25 +1538,42 @@
     }
     return false;
   }
-  function isPhotoUrlBackground(cs) {
+  function isPhotoUrlBackground(el, cs) {
     if (!cs || !cs.backgroundImage || cs.backgroundImage.indexOf("url(") === -1) return false;
     if (String(cs.backgroundRepeat || "").indexOf("no-repeat") === -1) return false;
     if (cs.backgroundImage.indexOf("data:image/svg+xml") !== -1) return false;
-    var bsz = String(cs.backgroundSize || "").match(/^(\d+(?:\.\d+)?)px/);
-    if (bsz && parseFloat(bsz[1]) < 120) return false;
+    var bgSzStr = String(cs.backgroundSize || "").trim().toLowerCase();
+    var isCoverOrContain = bgSzStr === "cover" || bgSzStr === "contain";
+    var bszParts = bgSzStr.match(/(\d+(?:\.\d+)?)px/g);
+    if (bszParts && bszParts.length) {
+      var bw = parseFloat(bszParts[0]);
+      var bh = bszParts.length > 1 ? parseFloat(bszParts[1]) : bw;
+      if (bw < 120 || bh < 60) return false;
+    }
+    if (!isCoverOrContain) {
+      var spPos = parseSpriteOffsetPx(String(cs.backgroundPosition || "").trim());
+      if (spPos && spPos.nonZero) return false;
+      if (/sprite|arrow|chevron|caret|dropdown|icon/i.test(cs.backgroundImage)) return false;
+    }
+    if (el && el.getBoundingClientRect) {
+      var br = el.getBoundingClientRect();
+      if ((br.width > 0 || br.height > 0) && (br.width < 120 || br.height < 60)) return false;
+    }
     return true;
   }
+  var pendingCanvasTextEls = new Set();
   function rasterBehind(el, px, py, win, ctx) {
     var nearMediaInView = false;
+    var hitUnsampledOrHiddenMedia = false;
     // Hit-test first: media painted directly under the text (in-flow <img> card art, <canvas> waves) before any real
-    // surface. Only where light text has media nearby (cheap gate: a media element within its 5 nearest ancestors).
+    // surface. Only where light text has media nearby (cheap gate: a media element within its 6 nearest ancestors).
     try {
       // The text's OWN surface (badge, chip, pill — even translucent) means it sits on that, never on the raster.
       var ownCs = getPassCS(el, win, ctx), ownBg = ownCs ? parseColor(ownCs.backgroundColor) : null;
       if (ownBg && ownBg.a >= 0.3) return false;
       var near = null;
       var mediaMemo = (ctx && (ctx.mediaNear || (ctx.mediaNear = new WeakMap()))) || null;   // per-pass ancestor memo
-      for (var na = el.parentElement, nd = 0; na && na.nodeType === 1 && nd < 5 && !near; na = na.parentElement, nd++) {
+      for (var na = el.parentElement, nd = 0; na && na.nodeType === 1 && nd < 6 && !near; na = na.parentElement, nd++) {
         var ntag = na.tagName ? na.tagName.toLowerCase() : "";
         if (ntag === "body" || ntag === "html" || ntag === "main") break;
         var hasM = mediaMemo ? mediaMemo.get(na) : undefined;
@@ -1576,7 +1599,7 @@
         // not an ancestor-sibling (live: stripe.com/startups nav over the WebGL gradient).
         nearMediaInView = !!near;
         var hit = win.document.elementsFromPoint(px, py);
-        for (var hi = 0; hi < hit.length && hi < 12; hi++) {
+        for (var hi = 0; hi < hit.length && hi < 24; hi++) {
           var he = hit[hi];
           if (he === el || (el.contains && el.contains(he))) continue;
           var htag = he.tagName ? he.tagName.toLowerCase() : "";
@@ -1585,11 +1608,14 @@
             if (canvasIsLightAt(he, px, py)) {
               var cr0 = he.getBoundingClientRect();
               if (cr0.width >= 120 && cr0.height >= 60) return true;
+            } else if (he.getAttribute && (he.getAttribute("data-noir-canvas-lum") || "").length !== 40) {
+              hitUnsampledOrHiddenMedia = true;
+              if (pendingCanvasTextEls.size < 200) pendingCanvasTextEls.add(el);
             }
             continue;
           }
           if (htag === "img" || htag === "picture" || htag === "video") {
-            if (isBlurredOrDimMedia(he, win, ctx)) continue;
+            if (isBlurredOrDimMedia(he, win, ctx)) { hitUnsampledOrHiddenMedia = true; continue; }
             var hr = he.getBoundingClientRect();
             if (hr.width >= 120 && hr.height >= 60) return true;
           }
@@ -1597,20 +1623,20 @@
           if (!hcs) continue;
           var hb = parseColor(hcs.backgroundColor);
           if (hb && hb.a >= 0.3) break;                 // a real surface is on top of anything further down
-          if (isPhotoUrlBackground(hcs)) return true;
+          if (isPhotoUrlBackground(he, hcs)) return true;
         }
       }
     } catch (_) {}
-    // In view with media nearby but nothing under the text yet: canvases/lazy art are often drawn or laid out after the
-    // first audit (live: stripe.com/startups hero gradient canvas). One delayed re-check through the same queue.
-    if (nearMediaInView && !inOffscreenRecheck && !rasterRecheckedOnce.has(el) && offscreenRasterCands.size < 600) {
+    // In view with media nearby or unsampled/pre-reveal hero media under text: canvases/lazy art are often drawn or
+    // revealed after the first audit (live: stripe.com/startups hero canvas, apple.com/airpods-max/ hero media).
+    if ((nearMediaInView || hitUnsampledOrHiddenMedia) && !inOffscreenRecheck && !rasterRecheckedOnce.has(el) && offscreenRasterCands.size < 600) {
       rasterRecheckedOnce.add(el); offscreenRasterCands.add(el); scheduleOffscreenRasterCheck(1200);
     }
     var cur = el, depth = 0;
     while (cur && cur.nodeType === 1 && depth < 16) {
       var cs = getPassCS(cur, win, ctx);
       if (!cs) break;
-      if (isPhotoUrlBackground(cs)) return true;
+      if (isPhotoUrlBackground(cur, cs)) return true;
       var c = parseColor(cs.backgroundColor);
       // Any real own surface (chips, badges, glass pills — even translucent) means the text sits on THAT, not on the
       // raster (live: yahoo store-name badges on product photos were inked onto their Core-darkened pill).
@@ -1915,6 +1941,9 @@
     if (isSmallLogo && colorfulRatio >= 0.22 && !hasPureDarkTextCluster) {
       return darkLowSatRatio >= 0.03 ? "colorful-art" : "opaque";
     }
+    if (!maybeCutout && !isSmallLogo && colorfulRatio >= 0.30 && darkLowSatRatio < 0.15 && !hasPureDarkTextCluster) {
+      return "opaque";
+    }
     if (hasDarkCluster && isSmallLogo && (fSemiAlpha < 0.35 || hLum <= 3.2)) return "mixed-dark";
     if (hasDarkContent && w >= minCutW && h >= minCutH && visible >= minCutVis && (fBorderTrans >= 0.20 || fDarkEdge >= 0.20 || fSemiAlpha >= 0.02)) return "product-cutout";
     if (darkRatio >= 0.65 && lowSatRatio >= 0.70) return "mono-dark";
@@ -1961,21 +1990,42 @@
     return false;
   }
 
-  function hasTextOverImage(img) {
+  function hasTextOverImage(img, win, ctx) {
     try {
       var r = img.getBoundingClientRect();
-      // Card-sized editorial tiles count too (live: squarespace 270px carousel cards — white titles were inked #111).
-      if (r.width < 200 || r.height < 120) return false;
+      // Card-sized editorial tiles & decorative card graphics count too (live: squarespace 270px carousel cards,
+      // stripe.com/startups decorative graphic overlapping card copy).
+      if (r.width < 140 || r.height < 100) return false;
+      var rRight = r.right !== undefined ? r.right : (r.left + r.width);
+      var rBottom = r.bottom !== undefined ? r.bottom : (r.top + r.height);
       var a = img.parentElement;
       for (var k = 0; a && a.nodeType === 1 && k < 5; k++, a = a.parentElement) {
         var hs = a.querySelectorAll("h1, h2, h3, h4, h5, h6, p, a, span, div, svg");
         for (var q = 0; q < hs.length && q < 80; q++) {
           var hEl = hs[q];
           if (hEl.contains(img)) continue;
-          var isSvgLogo = hEl.tagName && hEl.tagName.toLowerCase() === "svg";
+          var hTag = hEl.tagName ? hEl.tagName.toLowerCase() : "";
+          var isSvgLogo = hTag === "svg";
           if (!isSvgLogo && !hasDirectText(hEl)) continue;
           var hr = hEl.getBoundingClientRect();
-          if (hr.width >= 16 && hr.height >= 12 && hr.left >= r.left - 4 && hr.right <= r.right + 4 && hr.top >= r.top - 4 && hr.bottom <= r.bottom + 4) return true;
+          if (hr.width < 16 || hr.height < 12) continue;
+          var hrRight = hr.right !== undefined ? hr.right : (hr.left + hr.width);
+          var hrBottom = hr.bottom !== undefined ? hr.bottom : (hr.top + hr.height);
+          var ix = Math.max(0, Math.min(rRight, hrRight) - Math.max(r.left, hr.left));
+          var iy = Math.max(0, Math.min(rBottom, hrBottom) - Math.max(r.top, hr.top));
+          var overlap = (ix * iy) / Math.max(1, hr.width * hr.height);
+          var contained = hr.left >= r.left - 4 && hrRight <= rRight + 4 && hr.top >= r.top - 4 && hrBottom <= rBottom + 4;
+          if (contained && (isSvgLogo || /^h[1-6]$/.test(hTag) || (hEl.textContent || "").trim().length >= 10)) return true;
+          if (overlap >= 0.25 && !isSvgLogo) {
+            var txtLen = (hEl.textContent || "").trim().length;
+            var isHeadingOrCopy = /^h[1-6]$|^p$/.test(hTag) || txtLen >= 18;
+            if (isHeadingOrCopy) {
+              var hcs = win ? getPassCS(hEl, win, ctx) : null;
+              var hbg = hcs ? parseColor(hcs.backgroundColor) : null;
+              var isSmallPillBadge = !!(hbg && hbg.a >= 0.7 && hr.width < 130 && hr.height < 36);
+              if (!isSmallPillBadge) return true;
+            }
+          }
         }
       }
     } catch (_) {}
@@ -2008,11 +2058,8 @@
     var meta = (cleanCls + " " + (img.alt || "") + " " + allSrc).toLowerCase();
     if (/avatar|profile|portrait|hero|banner|editorial|lifestyle|on[-_]?model|cover|thumb.*video|ytimg|logo|brand|wordmark/i.test(meta)) return false;
     if (preLoad && /icon|badge|star|rating|heart|wish|cart|bag|arrow|chevron|close|check|flag|social/i.test(meta)) return false;
-    // Editorial tile: a cover-fit photo with a heading/caption drawn ON it (hero/category tiles on shop homepages).
-    // Product cutouts are shown whole (contain) with text beside or below; inking overlaid text for a light mat
-    // the photo doesn't have made it unreadable on darker photos (live: white heading on wood photo 9.5 -> 2.5:1).
-    var csFit = getPassCS(img, win, ctx);
-    if (csFit && csFit.objectFit === "cover" && hasTextOverImage(img)) return false;
+    // Editorial tile or decorative card graphic overlapping readable copy: never paint an opaque mat over text.
+    if (hasTextOverImage(img, win, ctx)) return false;
     var card = img.closest ? img.closest(PRODUCT_CONTAINER_SELECTOR + ', [class*="preview" i], [class*="popover" i], [class*="lightbox" i], [class*="quickview" i], [class*="quick-view" i], [role="dialog"], dialog') : null;
     var inMain = !!(img.closest && img.closest("main, [role='main'], section"));
     if (!card && !(isPdp && inMain)) return false;
@@ -2068,7 +2115,7 @@
       var ih = r ? (r.height || 0) : (img.naturalHeight || 0);
       if (iw > 150 || ih > 150 || iw < 28 || ih < 14) return;
       var cur = img.parentElement;
-      for (var up = 0; cur && cur.nodeType === 1 && up < 5; up++) {
+      for (var up = 0; cur && cur.nodeType === 1 && up < 6; up++) {
         var tagN = cur.tagName ? cur.tagName.toLowerCase() : "";
         if (tagN === "body" || tagN === "html" || tagN === "main" || tagN === "section") break;
         var sibImgs = cur.querySelectorAll ? cur.querySelectorAll("img") : null;
@@ -2093,12 +2140,73 @@
               for (var s2 = 0; s2 < matchedImgs.length; s2++) {
                 var si2 = matchedImgs[s2];
                 if (si2.getAttribute("data-noir-timg-kind") !== "product-cutout") si2.setAttribute("data-noir-timg-kind", "product-cutout");
-                if (si2.getAttribute("data-noir-timg") !== attr) si2.setAttribute("data-noir-timg", attr);
+                if (si2.getAttribute("data-noir-swatch-cohort") !== "1") si2.setAttribute("data-noir-swatch-cohort", "1");
+                var sSlot = findSharedMediaSlot(si2);
+                if (sSlot && sSlot.isConnected) {
+                  if (sSlot.getAttribute("data-noir-timg-slot") !== attr) sSlot.setAttribute("data-noir-timg-slot", attr);
+                  if (si2.hasAttribute("data-noir-timg")) si2.removeAttribute("data-noir-timg");
+                } else if (si2.getAttribute("data-noir-timg") !== attr) {
+                  si2.setAttribute("data-noir-timg", attr);
+                }
                 var swBox = si2.closest && si2.closest("button, a, label");
                 if (swBox && swBox.isConnected && swBox.hasAttribute("data-noir-swatch")) swBox.removeAttribute("data-noir-swatch");
               }
             } finally { isFlushingWrites = prevFlush; }
             syncedSwatchContainers.set(cur, attr + "|" + sibImgs.length);
+            return;
+          }
+        }
+        cur = cur.parentElement;
+      }
+    } catch (_) {}
+  }
+  function syncProductCardCohort(img, attr) {
+    if (!img || !img.isConnected || !attr) return;
+    try {
+      if (isAuthOrFormOnlyModal(img) || (img.closest && img.closest('header, nav, footer'))) return;
+      var r = img.getBoundingClientRect ? img.getBoundingClientRect() : null;
+      var iw = r ? (r.width || 0) : (img.naturalWidth || 0);
+      var ih = r ? (r.height || 0) : (img.naturalHeight || 0);
+      if (iw <= 150 || iw > 560 || ih < 120 || ih > 640) return;
+      var cur = img.parentElement;
+      for (var up = 0; cur && cur.nodeType === 1 && up < 6; up++) {
+        var tagN = cur.tagName ? cur.tagName.toLowerCase() : "";
+        if (tagN === "body" || tagN === "html" || tagN === "main") break;
+        var sibImgs = cur.querySelectorAll ? cur.querySelectorAll("img") : null;
+        if (sibImgs && sibImgs.length >= 2 && sibImgs.length <= 24) {
+          var matched = [], alreadyCutout = 0;
+          for (var s = 0; s < sibImgs.length; s++) {
+            var si = sibImgs[s];
+            if (!si || !si.isConnected || isQrOrBarcode(si)) continue;
+            var siMeta = ((si.className || "") + " " + (si.getAttribute("alt") || "") + " " + (si.currentSrc || si.getAttribute("src") || "")).toLowerCase();
+            if (NON_PRODUCT_SWATCH_RE.test(siMeta) || /hero|banner|editorial|lifestyle|on[-_]?model/i.test(siMeta)) continue;
+            var sr = si.getBoundingClientRect ? si.getBoundingClientRect() : null;
+            var sw = sr ? (sr.width || 0) : (si.naturalWidth || 0);
+            var sh = sr ? (sr.height || 0) : (si.naturalHeight || 0);
+            if (sw < iw * 0.65 || sw > iw * 1.35 || sh < ih * 0.65 || sh > ih * 1.35) continue;
+            var scs = window.getComputedStyle ? window.getComputedStyle(si) : null;
+            if (scs && scs.objectFit === "cover") continue;
+            if (hasTextOverImage(si, window, null)) continue;
+            matched.push(si);
+            if (si.getAttribute("data-noir-timg-kind") === "product-cutout") alreadyCutout++;
+          }
+          if (matched.length >= 2 && alreadyCutout >= 2 && alreadyCutout < matched.length) {
+            var prevFlush = isFlushingWrites;
+            isFlushingWrites = true;
+            try {
+              for (var s2 = 0; s2 < matched.length; s2++) {
+                var si2 = matched[s2];
+                if (si2.getAttribute("data-noir-timg-kind") !== "product-cutout") si2.setAttribute("data-noir-timg-kind", "product-cutout");
+                if (si2.getAttribute("data-noir-card-cohort") !== "1") si2.setAttribute("data-noir-card-cohort", "1");
+                var cSlot = findSharedMediaSlot(si2);
+                if (cSlot && cSlot.isConnected) {
+                  if (cSlot.getAttribute("data-noir-timg-slot") !== attr) cSlot.setAttribute("data-noir-timg-slot", attr);
+                  if (si2.hasAttribute("data-noir-timg")) si2.removeAttribute("data-noir-timg");
+                } else if (si2.getAttribute("data-noir-timg") !== attr) {
+                  si2.setAttribute("data-noir-timg", attr);
+                }
+              }
+            } finally { isFlushingWrites = prevFlush; }
             return;
           }
         }
@@ -2144,7 +2252,10 @@
       } else if (img.hasAttribute("data-noir-timg")) {
         img.removeAttribute("data-noir-timg");
       }
-      if (kind === "product-cutout" && attr) syncVariantSwatchCohort(img, attr);
+      if (kind === "product-cutout" && attr) {
+        syncVariantSwatchCohort(img, attr);
+        syncProductCardCohort(img, attr);
+      }
       var docRef = img.ownerDocument || document;
       // Coalesce light-mat overlay sync to at most once per frame (eliminates 10x/frame O(N*M) layout-thrash storm!)
       scheduleLightMatOverlaySync(docRef, (docRef && docRef.defaultView) || window);
@@ -2246,14 +2357,14 @@
     if (!isCompactSwatch && relativeLuminance(effBg) >= 0.35) return;
     var inProdCard = !!(img.closest && img.closest(PRODUCT_CONTAINER_SELECTOR));
     var hasLogoHint = /logo|wordmark|brand|doodle/.test(alt + " " + (img.className || ""));
-    var isSmallLogo = inChrome || hasLogoHint || (!maybeCutout && !inProdCard && !isProductPageUrl(win) && !ECOMM_CDN_PATTERN.test(src) && w <= 460 && h <= 115 && w / Math.max(1, h) >= 1.4);
+    var isSmallLogo = inChrome || hasLogoHint || (!maybeCutout && !inProdCard && !isProductPageUrl(win) && !ECOMM_CDN_PATTERN.test(src) && w <= 600 && h <= 160 && w / Math.max(1, h) >= 1.4);
     var isTransparentFormat = /\.(svg|png|webp|avif|gif)(\?|$|#)/i.test(src) || src.indexOf("data:image/") === 0;
     var isPreviewCandidate = !!fromPreview && w >= 24 && h >= 16 && nw <= 1200 && nh <= 1200;
     if (!inChrome && !isSmallLogo && !maybeCutout && !isTransparentFormat && !isPreviewCandidate) return;
-    if (!inChrome && !maybeCutout && !isTransparentFormat && !isPreviewCandidate && (w > 560 || h > 240)) return;
+    if (!inChrome && !maybeCutout && !isTransparentFormat && !isPreviewCandidate && (w > 600 || h > 240)) return;
 
     var clearStaleMat = function () {
-      if (img.isConnected && img.getAttribute("data-noir-timg-kind") === "product-cutout") {
+      if (img.isConnected && img.getAttribute("data-noir-timg-kind") === "product-cutout" && img.getAttribute("data-noir-swatch-cohort") !== "1" && img.getAttribute("data-noir-card-cohort") !== "1") {
         img.removeAttribute("data-noir-timg");
         img.removeAttribute("data-noir-timg-kind");
         var sl = findSharedMediaSlot(img);
@@ -2263,6 +2374,7 @@
     };
     try {
       var kind = sampleDrawable(img, img.ownerDocument, isSmallLogo, w, h, maybeCutout);
+      if (kind === "product-cutout" && !maybeCutout && hasTextOverImage(img, win, null)) kind = "opaque";
       cacheImgSet(currentSrc, kind);
       if (kind === "opaque") {
         if (inRaf) clearStaleMat(); else nextFrame(clearStaleMat);
@@ -2271,7 +2383,7 @@
       }
     } catch (_) {
       // Cross-origin tainted canvas: ZERO CORS re-fetch — rely purely on structural classifier!
-      var fallbackKind = (inChrome && h <= 100 && (src.indexOf(".svg") !== -1 || hasLogoHint)) ? "mixed-dark" : (maybeCutout ? "product-cutout" : "opaque");
+      var fallbackKind = ((inChrome || hasLogoHint) && w <= 600 && h <= 160 && (src.indexOf(".svg") !== -1 || hasLogoHint)) ? "mixed-dark" : (maybeCutout ? "product-cutout" : "opaque");
       if (fallbackKind !== "opaque") {
         cacheImgSet(currentSrc, fallbackKind);
         applyImgClassification(img, fallbackKind, inRaf);
@@ -2464,7 +2576,7 @@
   function logoSizedSvg(svg) {
     var r = svg.getBoundingClientRect ? svg.getBoundingClientRect() : { width: 0, height: 0 };
     var w = r.width || parseFloat(svg.getAttribute("width")) || 0, h = r.height || parseFloat(svg.getAttribute("height")) || 0;
-    return w >= 8 && h >= 8 && w <= 240 && h <= 120;
+    return w >= 8 && h >= 8 && w <= 460 && h <= 160;
   }
   // Multi-colour brand marks keep their colours, but their near-black ACHROMATIC parts (wordmark lettering beside a
   // coloured icon: shopify.com's black text + green bag in a logo strip) disappear on black. Lift only those shapes —
@@ -2499,7 +2611,7 @@
     var rect = svg.getBoundingClientRect ? svg.getBoundingClientRect() : { width: 0, height: 0 };
     var w = rect.width || parseFloat(svg.getAttribute("width")) || 0;
     var h = rect.height || parseFloat(svg.getAttribute("height")) || 0;
-    var isLogoSized = (w >= 8 && h >= 8 && w <= 460 && h <= 115);
+    var isLogoSized = (w >= 8 && h >= 8 && w <= 600 && h <= 160);
     // Giant decorative header/banner/aria-hidden watermarks styled by external CSS (e.g. The Verge): Core's
     // WNStyleManager rewrites external-CSS fills with text polarity (near-white). Tone them down so nav text
     // in front stays crisp.
@@ -2579,7 +2691,7 @@
     var shapes = Array.prototype.filter.call(svg.querySelectorAll("path, circle, rect, polygon, line, polyline, ellipse, text"), function (sh) {
       try { return !sh.closest("defs, symbol, mask, clipPath, clippath, pattern, marker"); } catch (_) { return true; }
     });
-    if (!shapes.length || shapes.length > 64) return;
+    if (!shapes.length || shapes.length > 96) return;
     if (svgOnLightBackdrop(svg, win, passCtx)) return;
 
     var checked = 0, darkLowSat = 0, hasLightBackdropShape = false, hasDarkPlateShape = false, hasLightForeground = false;
@@ -2783,6 +2895,34 @@
     var data = sharedSampleCtx.getImageData(0, 0, sw, sh).data;
     return classifyPixelsByClusters(data, sw, sh, isSmallLogo, w, h, !!maybeCutout);
   }
+  function hasOnlyVisuallyHiddenText(el, cs, win, passCtx) {
+    if (!el) return true;
+    var ti = cs ? (parseFloat(cs.textIndent) || 0) : 0;
+    var fs = cs ? parseFloat(cs.fontSize) : 16;
+    if (isNaN(fs)) fs = 16;
+    if (ti <= -999 || fs === 0) return true;
+    if (hasDirectText(el)) return false;
+    var kids = el.children || [];
+    var foundTextChild = false;
+    for (var i = 0; i < kids.length && i < 8; i++) {
+      var k = kids[i];
+      if (!k || k.nodeType !== 1 || !(k.textContent && k.textContent.trim().length > 0)) continue;
+      foundTextChild = true;
+      var kCls = typeof k.className === "string" ? k.className : "";
+      if (/\b(visually[-_]?hidden|sr[-_]?only|screen[-_]?reader|a11y[-_]?hidden)\b/i.test(kCls)) continue;
+      var kcs = win ? getPassCS(k, win, passCtx) : null;
+      if (kcs) {
+        if (kcs.display === "none" || kcs.visibility === "hidden" || parseFloat(kcs.opacity) === 0) continue;
+        if (String(kcs.clip || "").indexOf("rect(1px") !== -1 || String(kcs.clipPath || "").indexOf("inset(50%") !== -1) continue;
+        var kti = parseFloat(kcs.textIndent) || 0, kfs = parseFloat(kcs.fontSize);
+        if (kti <= -999 || (!isNaN(kfs) && kfs === 0)) continue;
+      }
+      var kr = k.getBoundingClientRect ? k.getBoundingClientRect() : null;
+      if (kr && kr.width <= 2 && kr.height <= 2) continue;
+      return false;
+    }
+    return foundTextChild;
+  }
   function planBackgroundCutout(el, tag, cs, win, writeQueue, passCtx) {
     if (textFloorOnly || nativeDarkFloorOnly) return false;
     var shown = firstBackgroundUrl(cs.backgroundImage);
@@ -2799,14 +2939,14 @@
     var r = el.getBoundingClientRect();
     var vw = win.innerWidth || 1024, vh = win.innerHeight || 768;
     var inChrome = !!(el.closest && el.closest('header, nav, #header, [role="banner"], .logo, [class*="logo" i], [class*="brand" i]'));
-    var isSmallChromeLogo = inChrome && r.width >= 24 && r.height >= 16 && r.width <= 320 && r.height <= 100;
+    var logoMeta0 = ((el.id || "") + " " + (typeof el.className === "string" ? el.className : "") + " " + url).toLowerCase();
+    var isHeroOrBrandLogo = (inChrome || tag === "h1" || tag === "h2" || tag === "figure" || /logo|wordmark|brand|hero[-_]?title|headline/i.test(logoMeta0)) && r.width >= 24 && r.height >= 16 && r.width <= 600 && r.height <= 180;
+    var isSmallChromeLogo = isHeroOrBrandLogo;
     if (!isSmallChromeLogo && (r.width < BG_CUTOUT_MIN_PX || r.height < BG_CUTOUT_MIN_PX || r.width * r.height > vw * vh * 0.6)) return false;
     var hasVisibleText = hasDirectText(el) || (el.textContent && el.textContent.trim().length > 0);
     if (hasVisibleText) {
-      // Allow classic CSS image-replacement logos (text-indent: -9999px or font-size: 0px) inside header/nav chrome.
-      var ti = parseFloat(cs.textIndent) || 0;
-      var fs = parseFloat(cs.fontSize); if (isNaN(fs)) fs = 16;
-      var isHiddenImgReplacement = isSmallChromeLogo && (ti <= -999 || fs === 0);
+      // Allow classic CSS image-replacement logos (text-indent: -9999px, font-size: 0px, or visually-hidden child spans).
+      var isHiddenImgReplacement = isSmallChromeLogo && hasOnlyVisuallyHiddenText(el, cs, win, passCtx);
       if (!isHiddenImgReplacement) return false;
     }
     var bgPosStr = String(cs.backgroundPosition || "").trim();
@@ -2965,7 +3105,16 @@
     // Over a raster: the background walk can't see photos, so it would judge light text "fine on black". Keep a
     // known ink verdict; otherwise queue light text over a raster for the batched author-colour check.
     var rv = rasterInkVerdict.get(el);
-    if (rv === true) { attrs["data-noir-text"] = "ink"; removeAttrs.push("data-noir-fg"); return true; }
+    if (rv === true) {
+      var rrChk = null;
+      try { rrChk = el.getClientRects ? el.getClientRects()[0] : null; } catch (_) {}
+      if (!rrChk || rrChk.width <= 0 || rasterCoversText(el, rrChk, win, passCtx)) {
+        if (rasterInkedEls.size < 400) rasterInkedEls.add(el);
+        attrs["data-noir-text"] = "ink"; removeAttrs.push("data-noir-fg"); return true;
+      }
+      rasterInkVerdict.delete(el);
+      rasterInkedEls.delete(el);
+    }
     if (rv === undefined && !slotRetarget && !themeVars.isLightTheme && relativeLuminance(fg) > 0.45) {
       try {
         var rr0 = el.getClientRects ? el.getClientRects()[0] : null;
@@ -3257,11 +3406,39 @@
       }
     }
 
-    // Classifier (E): CSS Mask Image dark icon fill
+    // Classifier (E): CSS Mask Image dark icon & hero/brand wordmark fill
     var maskImg = cs.webkitMaskImage || cs.maskImage || "none";
     if (maskImg && maskImg !== "none" && bg && bg.a >= 0.5 && bgLum < 0.25) {
       var mr = getRect();
-      if (mr.width <= 64 && mr.height <= 64) { attrs["data-noir-mask-invert"] = "1"; hasWrite = true; }
+      var maskTextOk = !hasDirectText(el) || hasOnlyVisuallyHiddenText(el, cs, win, passCtx);
+      if (maskTextOk && mr.width >= 8 && mr.height >= 8 && mr.width <= 600 && mr.height <= 180) { attrs["data-noir-mask-invert"] = "1"; hasWrite = true; }
+    }
+
+    // Legacy CSS sprite-sheet buttons/tabs (e.g. repeat-x or negative-offset sprite url() behind visible text)
+    if (cs.backgroundImage && cs.backgroundImage.indexOf("url(") !== -1 && cs.backgroundImage.indexOf("data:image/svg+xml") === -1) {
+      var sbr = getRect();
+      if (sbr.height >= 16 && sbr.height <= 56 && sbr.width >= 40 && sbr.width <= 460) {
+        var sbHasText = (hasDirectText(el) || (el.textContent && el.textContent.trim().length > 0)) && !hasOnlyVisuallyHiddenText(el, cs, win, passCtx);
+        if (sbHasText) {
+          var sbRep = String(cs.backgroundRepeat || "");
+          var sbSp = parseSpriteOffsetPx(String(cs.backgroundPosition || "").trim());
+          if ((sbSp && sbSp.nonZero) || sbRep.indexOf("repeat-x") !== -1 || sbRep.indexOf("repeat-y") !== -1) {
+            attrs["data-noir-sprite-btn"] = "1"; hasWrite = true;
+            var sbUrl = firstBackgroundUrl(cs.backgroundImage);
+            if (sbUrl && el.children && el.children.length) {
+              for (var sbi = 0; sbi < el.children.length && sbi < 8; sbi++) {
+                var sbCh = el.children[sbi];
+                if (!sbCh || sbCh.nodeType !== 1 || (sbCh.textContent && sbCh.textContent.trim().length > 0)) continue;
+                var sbChCs = getPassCS(sbCh, win, passCtx);
+                if (sbChCs && firstBackgroundUrl(sbChCs.backgroundImage) === sbUrl) {
+                  var sbChR = sbCh.getBoundingClientRect ? sbCh.getBoundingClientRect() : null;
+                  if (!sbChR || (sbChR.width <= 48 && sbChR.height <= 48)) writeQueue.push({ el: sbCh, attrs: { "data-noir-sprite-cap": "1" } });
+                }
+              }
+            }
+          }
+        }
+      }
     }
 
     var mbm = cs.mixBlendMode || "normal", bbm = cs.backgroundBlendMode || "normal";
@@ -4135,7 +4312,7 @@
     // div:empty = decorative backdrop layers (absolute, text-free) whose light fill Core can miss, e.g. a gradient inside
     // a var() fallback (live: airbnb.com header panel stayed white under Core-lightened labels).
     'img, svg, canvas, iframe, input, textarea, select, button, label, dialog, [popover], [role], div:empty, ' +
-    'header, nav, aside, footer, main, pre, table, h1, h2, h3, ' +
+    'header, nav, aside, footer, main, pre, table, h1, h2, h3, h4, h5, h6, ' +
     '[style*="background"], [style*="color"], [style*="gradient"], [class*="modal" i], ' +
     '[class*="drawer" i], [class*="overlay" i], [class*="popover" i], [class*="menu" i], [class*="callout" i], ' +
     '[class*="skeleton" i], [class*="pill" i], [class*="chip" i], [class*="filter" i], [class*="sort" i], [class*="swatch" i], ' +
@@ -4339,6 +4516,13 @@
     if (fillTextTimer) { clearTimeout(fillTextTimer); fillTextTimer = null; }
     fillTextEls.clear();
     rasterInkedEls.clear();
+    pendingCanvasTextEls.clear();
+    rasterInkVerdict = new WeakMap();
+    authorDarkCache = new WeakMap();
+    rasterRecheckedOnce = new WeakSet();
+    pendingRasterText.length = 0;
+    swatchAuthorDone = new WeakSet();
+    pendingSwatchAuthor.length = 0;
     lightMatOverlayRafPending = false;
     lastThemeKey = "";
     cachedCssKey = "";
@@ -5003,6 +5187,19 @@
       if (dim) cv.setAttribute("data-noir-canvas-dim", "1");
     }
     if (fillTextEls.size) queueFillTextCheck(null);   // a canvas verdict changes what image-filled text sits on
+    if (pendingCanvasTextEls.size) {
+      var pSnap = Array.from(pendingCanvasTextEls);
+      for (var pi = 0; pi < pSnap.length; pi++) {
+        var pe = pSnap[pi];
+        if (!pe || !pe.isConnected) { pendingCanvasTextEls.delete(pe); continue; }
+        if (rasterInkVerdict.has(pe)) { pendingCanvasTextEls.delete(pe); continue; }
+        var pr0 = pe.getClientRects ? pe.getClientRects()[0] : null;
+        if (pr0 && pr0.width > 0 && rasterCoversText(pe, pr0, window, null)) {
+          pendingCanvasTextEls.delete(pe);
+          queueRasterTextCheck(pe);
+        }
+      }
+    }
     revalidateRasterInk();
   }
   // Image-filled text (background-clip:text + url() artwork, no gradient stops to lift): the artwork was made for the
