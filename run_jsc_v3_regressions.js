@@ -223,7 +223,10 @@ assert(window.__noirIsQrSvg(streamSvg), "streaming parse: QR must be re-evaluate
 var brand = svg(32, 32, [shape("path", "#2563eb"), shape("path", "#ec4899")]);
 assert(window.__noirIsProtectedSvg(brand) && !window.__noirIsQrSvg(brand), "multi-hue brand SVG protected via multi-color guard, not QR");
 var watermark = svg(960, 240, [shape("path", "#3c2459")], { "aria-hidden": "true", width: "960", height: "240" });
-assert(window.__noirIsDecorativeWatermarkSvg(watermark) && window.__noirIsProtectedSvg(watermark), "giant decorative aria-hidden header watermark must be protected from Core bright-white inversion");
+watermark.closest = function (sel) { return /header/.test(sel) ? { tagName: "HEADER" } : null; };
+assert(window.__noirIsDecorativeWatermarkSvg(watermark) && window.__noirIsProtectedSvg(watermark), "giant decorative masthead watermark must be protected from Core bright-white inversion");
+var illustration = svg(400, 200, [shape("rect", "#eef2ff")], { "aria-hidden": "true", width: "400", height: "200" });
+assert(!window.__noirIsDecorativeWatermarkSvg(illustration), "an aria-hidden ILLUSTRATION outside a masthead must stay Core-managed (its light plate gets darkened)");
 var smallIcon = svg(24, 24, [shape("path", "#111111")], { "aria-hidden": "true", width: "24", height: "24" });
 assert(!window.__noirIsDecorativeWatermarkSvg(smallIcon), "small 24x24 icon must NOT be treated as a giant decorative watermark");
 print("PASS C: Core QR/protected-SVG & decorative-watermark guard (metadata, grid, dense path, streaming, negatives)");

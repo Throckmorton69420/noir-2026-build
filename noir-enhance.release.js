@@ -1136,6 +1136,9 @@
       "[data-noir-qr=\"1\"] { background-color: #ffffff !important; padding: 8px !important; border: 2px solid #ffffff !important; border-radius: 6px !important; filter: none !important; box-sizing: content-box !important; }\n" +
       rootSel + " canvas[data-noir-canvas-adapt=\"1\"], canvas[data-noir-canvas-adapt=\"1\"] { filter: invert(0.92) hue-rotate(180deg) brightness(0.94) contrast(1.06) !important; }\n" +
       "canvas[data-noir-canvas-dim=\"1\"]:not([data-noir-canvas-adapt=\"1\"]) { filter: brightness(0.55) !important; }\n" +
+      // A mostly-LIGHT backdrop canvas under light text gets the full adaptation even when it is colourful (the bridge's
+      // chromatic guard keeps 3D product viewers un-inverted; those have no text over them, so they never get here).
+      "canvas[data-noir-canvas-dim=\"adapt\"]:not([data-noir-canvas-adapt=\"1\"]) { filter: invert(0.92) hue-rotate(180deg) brightness(0.94) contrast(1.06) !important; }\n" +
       "[data-noir-fill-invert=\"1\"] { filter: invert(1) hue-rotate(180deg) !important; }\n" +
       "input[type=\"checkbox\"]:not(:checked), input[type=\"radio\"]:not(:checked) { background-color: var(--noir-enh-control-fill) !important; border: 1.5px solid var(--noir-enh-control-border) !important; outline: 1px solid var(--noir-enh-control-border); outline-offset: -1px; }\n" +
       "hr { border-color: var(--noir-enh-border-salient) !important; opacity: 0.9; }\n" +
@@ -1431,12 +1434,14 @@
   // A canvas the bridge adapted (inverted) or dimmed is Noir-darkened paint, not the author's raster: author-dark
   // text over it must NOT be inked (live: stripe.com/enterprise card titles inked #0a0a0a over the adapted hero wave).
   function noirDarkenedCanvas(m) {
-    return !!(m && m.localName === "canvas" && (m.getAttribute("data-noir-canvas-adapt") === "1" || m.getAttribute("data-noir-canvas-dim") === "1"));
+    return !!(m && m.localName === "canvas" && (m.getAttribute("data-noir-canvas-adapt") === "1" || m.hasAttribute("data-noir-canvas-dim")));
   }
   // Cache 8x5 luminance grids sampled directly from untainted 2D canvases (1s TTL) so 2D canvases work without
   // breaking the WebGL unsampled-canvas guard (bridge sets data-noir-webgl="1" on WebGL contexts).
-  var canvas2dLumCache = new WeakMap();
+  var canvas2dLumCache = new WeakMap(), canvas2dTainted = new WeakSet();
   function sample2dCanvasGrid(cv) {
+    // A cross-origin-tainted canvas stays tainted: never redraw it (each try costs a new scratch canvas + an exception).
+    if (canvas2dTainted.has(cv)) return "";
     var now = typeof performance !== "undefined" ? performance.now() : Date.now();
     var cached = canvas2dLumCache.get(cv);
     if (cached && now - cached.t < 1000) return cached.g;
@@ -1464,6 +1469,7 @@
       }
     } catch (_) {
       grid = "";
+      canvas2dTainted.add(cv);
       // Discard tainted scratch canvas immediately so subsequent untainted 2D canvases still sample cleanly.
       canvas2dSampleCanvas = null; canvas2dSampleCtx = null;
     }
@@ -1495,6 +1501,9 @@
     var inset = Math.min(r.width * 0.15, 12);
     var xL = r.left + inset;
     if (!rasterBehind(el, xL, cy, win, ctx)) return false;
+    // Vertical coverage too: a label straddling the image's top/bottom edge is half over the page, and ink would put
+    // that half dark-on-black.
+    if (r.height >= 10 && (!rasterBehind(el, xL, r.top + r.height * 0.2, win, ctx) || !rasterBehind(el, xL, r.top + r.height * 0.8, win, ctx))) return false;
     if (r.width > 40) {
       var xR = rRight - inset;
       if (!rasterBehind(el, xR, cy, win, ctx)) return false;
@@ -1558,7 +1567,7 @@
     }
     return true;
   }
-  var pendingCanvasTextEls = new Set();
+  var pendingCanvasTextEls = new Set(), pendingCanvasTries = new WeakMap();
   function rasterBehind(el, px, py, win, ctx) {
     var nearMediaInView = false;
     var hitUnsampledOrHiddenMedia = false;
@@ -2012,7 +2021,11 @@
           var iy = Math.max(0, Math.min(rBottom, hrBottom) - Math.max(r.top, hr.top));
           var overlap = (ix * iy) / Math.max(1, hr.width * hr.height);
           var contained = hr.left >= r.left - 4 && hrRight <= rRight + 4 && hr.top >= r.top - 4 && hrBottom <= rBottom + 4;
-          if (contained && (isSvgLogo || /^h[1-6]$/.test(hTag) || (hEl.textContent || "").trim().length >= 10)) return true;
+          // A short single-line label in a corner of the image ("Best Seller", "Sustainable Materials") is a product
+          // badge, not editorial copy: it must not cost a real cutout its mat.
+          var cTxtLen = (hEl.textContent || "").trim().length;
+          var isBadgeLabel = !isSvgLogo && !/^h[1-6]$/.test(hTag) && cTxtLen < 32 && hr.height < 28 && hr.width * hr.height < 0.08 * r.width * r.height;
+          if (contained && !isBadgeLabel && (isSvgLogo || /^h[1-6]$/.test(hTag) || cTxtLen >= 10)) return true;
           if (overlap >= 0.25 && !isSvgLogo) {
             var txtLen = (hEl.textContent || "").trim().length;
             var isHeadingOrCopy = /^h[1-6]$|^p$/.test(hTag) || txtLen >= 18;
@@ -2020,7 +2033,7 @@
               var hcs = win ? getPassCS(hEl, win, ctx) : null;
               var hbg = hcs ? parseColor(hcs.backgroundColor) : null;
               var isSmallPillBadge = !!(hbg && hbg.a >= 0.7 && hr.width < 130 && hr.height < 36);
-              if (!isSmallPillBadge) return true;
+              if (!isSmallPillBadge && !isBadgeLabel) return true;
             }
           }
         }
@@ -2599,6 +2612,72 @@
     for (var k = 0; k < lift.length; k++) writeQueue.push({ el: lift[k], attrs: { "data-noir-svg-lift": "1" } });
   }
 
+  // Giant decorative SVG (watermark wordmark in a coloured masthead): the author drew it a hair darker than its backdrop
+  // (<1.6:1, texture not content). Core rewrites external-CSS fills with TEXT polarity, so it comes out light and loud
+  // over the nav (live: theverge.com header). Flag only when the author pair was subtle AND Noir made it prominent;
+  // monochrome only (<= 2 distinct paints), so illustrations keep their art.
+  var watermarkCands = new Set(), watermarkTimer = null, watermarkRuns = 0;
+  function queueWatermarkCheck(svg) {
+    if (watermarkCands.size < 24) watermarkCands.add(svg);
+    if (!watermarkTimer) { watermarkRuns = 0; watermarkTimer = setTimeout(flushWatermarkChecks, 350); }
+  }
+  function watermarkPaints(svg, win) {
+    var out = [], seen = {};
+    var shapes = svg.querySelectorAll("path, rect, polygon, circle, ellipse, text");
+    for (var i = 0, n = 0; i < shapes.length && n < 12; i++) {
+      try { if (shapes[i].closest("defs, symbol, mask, clipPath, clippath, pattern, marker")) continue; } catch (_) {}
+      n++;
+      var c = parseColor(win.getComputedStyle(shapes[i]).fill);
+      if (!c || c.a < 0.3) continue;
+      var k = Math.round(c.r / 8) + "," + Math.round(c.g / 8) + "," + Math.round(c.b / 8);
+      if (!seen[k]) { seen[k] = 1; out.push(c); }
+    }
+    return out;
+  }
+  function authorBackdropOf(el, win) {
+    for (var a = el.parentElement, d = 0; a && a.nodeType === 1 && d < 24; a = a.parentElement, d++) {
+      var c = parseColor(win.getComputedStyle(a).backgroundColor);
+      if (c && c.a >= 0.72) return c;
+    }
+    return { r: 255, g: 255, b: 255, a: 1 };
+  }
+  function flushWatermarkChecks() {
+    watermarkTimer = null;
+    if (!active || !watermarkCands.size) return;
+    var els = [];
+    watermarkCands.forEach(function (e) { if (e.isConnected) els.push(e); });
+    var cur = [], auth = [];
+    for (var i = 0; i < els.length; i++) {
+      var p = watermarkPaints(els[i], window);
+      cur.push(p.length >= 1 && p.length <= 2 ? { fill: p[0], bg: getEffectiveBackground(els[i].parentElement || els[i], window, { r: 0, g: 0, b: 0, a: 1 }, null) } : null);
+    }
+    try { withNoirSheetsOff(document, function () {
+      for (var j = 0; j < els.length; j++) {
+        if (!cur[j]) { auth.push(null); continue; }
+        var ap = watermarkPaints(els[j], window);
+        auth.push(ap.length ? { fill: ap[0], bg: authorBackdropOf(els[j], window) } : null);
+      }
+    }); } catch (_) { return; }
+    var prevFlush = isFlushingWrites;
+    isFlushingWrites = true;
+    try {
+      for (var k = 0; k < els.length; k++) {
+        var want = false;
+        if (cur[k] && auth[k] && cur[k].bg) {
+          var ac = contrastRatio(auth[k].fill, auth[k].bg), cc = contrastRatio(cur[k].fill, cur[k].bg);
+          // Noir must have LIGHTENED the paint itself: a light plate that merely sits on a page that turned dark is not
+          // a watermark Core blew up (that would dim an illustration to 16%).
+          want = ac < 1.6 && cc >= ac + 0.6 && relativeLuminance(cur[k].fill) >= relativeLuminance(auth[k].fill) + 0.05;
+        }
+        if (want && els[k].getAttribute("data-noir-svg-watermark") !== "1") els[k].setAttribute("data-noir-svg-watermark", "1");
+        else if (!want && els[k].hasAttribute("data-noir-svg-watermark")) els[k].removeAttribute("data-noir-svg-watermark");
+      }
+    } finally { isFlushingWrites = prevFlush; }
+    // Core rewrites external sheets asynchronously: judge once more after it has had time to land.
+    if (++watermarkRuns < 2) watermarkTimer = setTimeout(flushWatermarkChecks, 1500);
+    else watermarkCands.clear();
+  }
+
   function readSvgPlan(svg, win, themeVars, writeQueue, passCtx) {
     if (isQrOrBarcode(svg)) { writeQueue.push({ el: svg, attrs: { "data-noir-qr": "1" }, releaseCoreInline: true }); return; }
     if (svg.getAttribute("data-noir-on-light-mat") === "1" || (svg.closest && svg.closest('[data-noir-on-light-mat="1"]'))) return;
@@ -2612,16 +2691,10 @@
     // Giant decorative header/banner/aria-hidden watermarks styled by external CSS (e.g. The Verge): Core's
     // WNStyleManager rewrites external-CSS fills with text polarity (near-white). Tone them down so nav text
     // in front stays crisp.
+    // Judged later against the AUTHOR colours (queueWatermarkCheck): a bright shape alone is no evidence — decorative
+    // aria-hidden illustrations are often authored light, and Core's rewrite may not have landed at audit time.
     if (!isLogoSized && w >= 320 && h >= 120 && (svg.getAttribute("aria-hidden") === "true" || !!(svg.closest && svg.closest('header, nav, [role="banner"]')))) {
-      var wmShapes = svg.querySelectorAll("path, rect, polygon, circle, text");
-      var brightWm = 0;
-      for (var wi = 0; wi < wmShapes.length && wi < 12; wi++) {
-        var wcs = getPassCS(wmShapes[wi], win, passCtx);
-        var wfc = wcs ? parseColor(wcs.fill) : null;
-        if (wfc && wfc.a >= 0.3 && relativeLuminance(wfc) > 0.55) { brightWm++; break; }
-      }
-      if (brightWm > 0) writeQueue.push({ el: svg, attrs: { "data-noir-svg-watermark": "1" } });
-      else if (svg.hasAttribute("data-noir-svg-watermark")) writeQueue.push({ el: svg, removeAttrs: ["data-noir-svg-watermark"] });
+      queueWatermarkCheck(svg);
       return;
     }
     if (svg.hasAttribute("data-noir-svg-watermark")) writeQueue.push({ el: svg, removeAttrs: ["data-noir-svg-watermark"] });
@@ -3398,7 +3471,10 @@
     if (maskImg && maskImg !== "none" && bg && bg.a >= 0.5 && bgLum < 0.25) {
       var mr = getRect();
       var maskTextOk = !hasDirectText(el) || hasOnlyVisuallyHiddenText(el, cs, win, passCtx);
-      if (maskTextOk && mr.width >= 8 && mr.height >= 8 && mr.width <= 600 && mr.height <= 180) { attrs["data-noir-mask-invert"] = "1"; hasWrite = true; }
+      // Beyond icon size only IMAGE masks (url(): wordmarks) qualify; a gradient mask is a fade on a surface, and
+      // #e5e5e5 on it would paint a light block.
+      var maskIsImage = maskImg.indexOf("url(") !== -1 && maskImg.indexOf("gradient(") === -1;
+      if (maskTextOk && mr.width >= 8 && mr.height >= 8 && ((mr.width <= 64 && mr.height <= 64) || (maskIsImage && mr.width <= 600 && mr.height <= 180))) { attrs["data-noir-mask-invert"] = "1"; hasWrite = true; }
     }
 
     // Legacy CSS sprite-sheet buttons/tabs (e.g. repeat-x or negative-offset sprite url() behind visible text)
@@ -3409,7 +3485,14 @@
         if (sbHasText) {
           var sbRep = String(cs.backgroundRepeat || "");
           var sbSp = parseSpriteOffsetPx(String(cs.backgroundPosition || "").trim());
-          if ((sbSp && sbSp.nonZero) || sbRep.indexOf("repeat-x") !== -1 || sbRep.indexOf("repeat-y") !== -1) {
+          // A real sprite sits at a NEGATIVE offset (a slice of a sheet) or repeats a gradient strip across the whole box.
+          // A positive offset is an inline icon (link/bullet icon at 0 4px), and a repeat-x anchored at the bottom is a
+          // dotted underline: neither is a button, and background-image:none would delete them.
+          var sbPosY = String(cs.backgroundPositionY || "").trim().toLowerCase();
+          var sbBottom = sbPosY === "100%" || sbPosY === "bottom" || /^calc\(100%/.test(sbPosY);
+          var sbNegSprite = !!(sbSp && (sbSp.sx > 0 || sbSp.sy > 0));
+          var sbStrip = (sbRep.indexOf("repeat-x") !== -1 || sbRep.indexOf("repeat-y") !== -1) && !sbBottom;
+          if (sbNegSprite || sbStrip) {
             attrs["data-noir-sprite-btn"] = "1"; hasWrite = true;
             var sbUrl = firstBackgroundUrl(cs.backgroundImage);
             if (sbUrl && el.children && el.children.length) {
@@ -4465,6 +4548,8 @@
     if (fillTextTimer) { clearTimeout(fillTextTimer); fillTextTimer = null; }
     fillTextEls.clear();
     rasterInkedEls.clear();
+    if (watermarkTimer) { clearTimeout(watermarkTimer); watermarkTimer = null; }
+    watermarkCands.clear();
     pendingCanvasTextEls.clear();
     rasterInkVerdict = new WeakMap();
     authorDarkCache = new WeakMap();
@@ -5108,7 +5193,7 @@
   function syncCanvasDim() {
     canvasDimLastRun = Date.now();
     if (!active || nativeDarkFloorOnly || textFloorOnly) { revalidateRasterInk(); return; }
-    var cvs = document.querySelectorAll('canvas[data-noir-canvas-lum]:not([data-noir-canvas-adapt="1"]):not([data-noir-canvas-dim="1"])');
+    var cvs = document.querySelectorAll('canvas[data-noir-canvas-lum]:not([data-noir-canvas-adapt="1"]):not([data-noir-canvas-dim])');
     canvasDimPending = cvs.length > 0;
     for (var i = 0; i < cvs.length && i < 12; i++) {
       var cv = cvs[i], grid = cv.getAttribute("data-noir-canvas-lum") || "";
@@ -5131,19 +5216,33 @@
           }
         }
       }
-      if (dim) cv.setAttribute("data-noir-canvas-dim", "1");
+      if (dim) {
+        // Brightness 0.55 leaves a WHITE backdrop at ~#8c8c8c: light text on it reads ~2.5:1 (live: stripe.com/startups
+        // hero after r4's chromatic guard stopped adapting its pink-wave-on-white canvas). Mostly-light => full adapt.
+        var lightCells = 0, opaqueCells = 0;
+        for (var lc = 0; lc < 40; lc++) { var lch = grid.charAt(lc); if (lch === "-") continue; opaqueCells++; if (parseInt(lch, 16) >= 11) lightCells++; }
+        cv.setAttribute("data-noir-canvas-dim", opaqueCells >= 8 && lightCells / opaqueCells >= 0.5 ? "adapt" : "1");
+      }
     }
     if (fillTextEls.size) queueFillTextCheck(null);   // a canvas verdict changes what image-filled text sits on
     if (pendingCanvasTextEls.size) {
-      var pSnap = Array.from(pendingCanvasTextEls);
-      for (var pi = 0; pi < pSnap.length; pi++) {
+      // Bounded: this runs on every canvas verdict and (while canvases are pending) on scroll. Only on-screen text is
+      // hit-tested, at most 24 per run, and an element that never lands on a light canvas is dropped after 5 tries.
+      var pSnap = Array.from(pendingCanvasTextEls), pChecked = 0, pvh = window.innerHeight || 0, pvw = window.innerWidth || 0;
+      for (var pi = 0; pi < pSnap.length && pChecked < 24; pi++) {
         var pe = pSnap[pi];
         if (!pe || !pe.isConnected) { pendingCanvasTextEls.delete(pe); continue; }
         if (rasterInkVerdict.has(pe)) { pendingCanvasTextEls.delete(pe); continue; }
         var pr0 = pe.getClientRects ? pe.getClientRects()[0] : null;
-        if (pr0 && pr0.width > 0 && rasterCoversText(pe, pr0, window, null)) {
+        if (!pr0 || pr0.width <= 0 || pr0.bottom < 0 || pr0.top > pvh || pr0.right < 0 || pr0.left > pvw) continue;
+        pChecked++;
+        if (rasterCoversText(pe, pr0, window, null)) {
           pendingCanvasTextEls.delete(pe);
           queueRasterTextCheck(pe);
+        } else {
+          var tries = (pendingCanvasTries.get(pe) || 0) + 1;
+          pendingCanvasTries.set(pe, tries);
+          if (tries >= 5) pendingCanvasTextEls.delete(pe);
         }
       }
     }
@@ -5171,7 +5270,7 @@
         if (he === el || el.contains(he)) continue;
         var tag = he.localName;
         if (tag === "canvas") {
-          if (he.getAttribute("data-noir-canvas-adapt") === "1") return { now: "dark", authorLight: true };
+          if (he.getAttribute("data-noir-canvas-adapt") === "1" || he.getAttribute("data-noir-canvas-dim") === "adapt") return { now: "dark", authorLight: true };
           var g = he.getAttribute("data-noir-canvas-lum") || "", cr = he.getBoundingClientRect();
           if (g.length !== 40 || cr.width < 1 || cr.height < 1 || he.hasAttribute("data-noir-canvas-dim")) return null;
           var cx = Math.min(7, Math.max(0, Math.floor((px - cr.left) / cr.width * 8))), cy = Math.min(4, Math.max(0, Math.floor((py - cr.top) / cr.height * 5)));

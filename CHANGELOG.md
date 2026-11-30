@@ -11,6 +11,29 @@ All notable changes to the patched Noir 2026.2.4 Safari extension (macOS WebExte
 
 ---
 
+## [2026.2.4-r8] — 2026-11-29 (Independent Audit of r3–r7: 8 Confirmed Defects Fixed)
+
+Hostile audit of `0e608ce..862481d`. Each defect reproduced in real WebKit (`fixtures/gates/audit-r8.html` + `fixtures/probe-audit-r8.js`, live probes) and gated in `test_webkit.swift` `runAuditRoundGates` (`r8/*`); every gate mutation-checked (`.build/r8/mut8.py`: the gate fails with its fix reverted).
+
+### Fixed
+- **Stripe Startups hero regressed to a grey slab (r4 chromatic guard) (`noir-enhance.js`):** the bridge's chromatic guard correctly stops photo-negating colourful WebGL scenes, but a white backdrop with a colourful wave then only got `brightness(0.55)` (white → `#8c8c8c`; nav/body text ~2.5:1). `syncCanvasDim()` now gives a mostly-light canvas (≥ 50% of opaque grid cells ≥ `0xB`) that has light text over it the full adaptation (`data-noir-canvas-dim="adapt"`); 3D product viewers (no text over them) stay un-inverted.
+- **Sprite-button classifier deleted inline icons (r7) (`noir-enhance.js`):** any non-zero `px` background offset or `repeat-x/y` made a text element a "sprite button" with `background-image: none` — link icons at `0 4px` and bottom-anchored dotted underlines vanished. Now only negative-offset sprite slices or repeating strips not anchored at the bottom qualify.
+- **Watermark dimming hit illustrations, missed the real watermark (r3/r4) (`noir-enhance.js`, Core Patch 3):** `readSvgPlan()` set `opacity: .16` on any ≥ 320×120 `aria-hidden` SVG with one bright shape (judged before Core's rewrite landed), and the Core guard protected every `aria-hidden` SVG, so illustration light plates stayed light on black; an external-CSS masthead watermark was not caught at all. Core guard is now masthead-only (`header`, `nav`, `[role=banner]`); enhance runs a deferred author-vs-current check (author pair < 1.6:1, now ≥ +0.6 and the fill itself lightened by Noir).
+- **Gradient-masked containers stayed white (Core Patch 2, pre-r3) and r7 widened mask inversion (`tools/patch_core_engine.py`, `noir-enhance.js`):** any `mask-image` flipped a background to text polarity, so white carousels with fade masks stayed white on black; r7 widened `data-noir-mask-invert` to 600×180 for any mask. Both now require an image (`url()`) mask beyond icon size.
+- **Corner product badges cost cutouts their mats (r7 `hasTextOverImage()`):** short single-line labels inside or overlapping the image ("Sustainable Materials") counted as editorial copy. Badge labels (< 32 chars, < 28 px tall, < 8% of the image) are excluded.
+- **Raster ink judged only the text's vertical centre (pre-r3) (`rasterCoversRect()`):** a label straddling an image's top edge was inked `#0a0a0a` with half of it on black. Coverage is now also tested at 20% / 80% of the line height.
+- **Unbounded pending canvas-text rechecks (r7) (`syncCanvasDim()`):** up to 200 elements × up to 18 hit-tests per run (scroll-driven), never expiring. Now on-screen only, ≤ 24 per run, dropped after 5 attempts.
+- **Tainted 2D canvases re-sampled every second (r5) (`sample2dCanvasGrid()`):** each try re-created the scratch canvas and threw `SecurityError`. Tainted canvases are memoized.
+
+### Verification Metrics (`2026.2.4-r8`)
+- `python3 patch_noir_all.py && python3 verify_all.py`: exit 0 — Tier 1/1B incl. updated PASS C (masthead-only watermark guard + aria-hidden illustration negative), Tier 2 torture suite `TP=59 TN=41 FP=0 FN=0`, `CutoutPopInFrames=0`, `maxSliceMs` 0.66–0.99 ms (idle; one run under concurrent WebKit load hit 8.8 ms — load-induced, r7 also varies), 3-way SHA-256 parity (`standalone.js` `9cc7e688a713`, `shared.js` `df4acc82241d`), archive integrity, `CODESIGN DEEP STRICT OK`.
+- `./.build/test_webkit "$PWD"`: **93/93 gates** (6 new `r8/*`), quick legibility matrix 12 fixtures × 6 combos → **0 regressions**.
+- Mutation check: D1, D2, D3, D4, D5, D8 mutants each fail their `r8/*` gate. D6/D7 are bounded-work fixes without a visual gate.
+- Live captures (`.build/r8cap`): stripe.com/startups hero dark + legible (was grey slab on r7), stripe.com/billing headline light, stripe.com/enterprise 0 flags, apple.com/apple-vision-pro 0 flags. Residual: apple.com/airpods-max "AirPods Max 2" over the hero video + Core-darkened scrim (pre-existing).
+- Perf (`--perf` persol + nike, dev bundles): r8 total enhance work equal to r7 (427 vs 435 ms); max enhance slice 12–25 ms on both pages is PRE-EXISTING (0e608ce: 23 ms) — follow-up.
+
+---
+
 ## [2026.2.4-r7] — 2026-11-29 (Real-Safari Remaining 6 Bug Classes: Sprite Buttons, Decorative Mats, Hero Logos, Canvas Re-check, Dynamic Re-Enable & Sibling Cohorts)
 
 ### Fixed (General Root-Cause Fixes Verified Across Tier-1, Tier-1b & 100-Fixture Tier-2 WebKit Suite)

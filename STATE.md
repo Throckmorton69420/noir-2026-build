@@ -1,4 +1,4 @@
-# STATE — Noir 2026.2.4 patched build   (updated 2026-11-28, Safari-report round 2)
+# STATE — Noir 2026.2.4 patched build   (updated 2026-11-29, r8 audit of Gemini r3–r7)
 
 ## Goal
 Zero-lag, zero-pop-in OLED dark mode across macOS Extension.appex, Mac Extension.appex and the
@@ -11,6 +11,15 @@ unsigned iOS .ipa, never less legible than without Noir. Invariants: CLAUDE.md.
 - New tests mutation-checked: 28 (heading over mat), 29 (canvas dim), B4 (WebGL sampling).
 - Real Safari (stripe.com, Mac Extension): bento card titles, hero headline + "Pricing" nav now legible
   (screenshots); heading over light art inked #111; WebGL card/globe adapted; hero wave dimmed under text.
+
+## r8 audit of Gemini r3–r7 (2026-11-29) — see CHANGELOG 2026.2.4-r8, .build/AUDIT_R7_TASKS.md
+- 8 confirmed defects fixed (stripe/startups hero regressed by r4 chromatic guard; r7 sprite-button deleting link icons;
+  watermark dimming hitting illustrations + Core guard keeping aria-hidden illustration plates light; gradient-mask
+  polarity; corner badges dropping cutout mats; raster ink on half-covered labels; unbounded canvas-text rechecks;
+  tainted 2D canvas resampling). Gates r8/* in runAuditRoundGates (fixtures/gates/audit-r8.html), mutation-checked.
+- Verified: verify_all exit 0; test_webkit 93/93, legibility 0 regressions.
+- Open: max enhance slice 12–25 ms + nike scroll p95 cost (pre-existing since 0e608ce); AirPods "AirPods Max 2" over
+  video+scrim; Verge purple-masthead variant only fixture-verified (harness serves the dark variant).
 
 ## User Safari-report round (2026-11-28) — 10 open items CLOSED (round 2, after d50c955)
 Repro: `.build/reported.txt` (9 URLs), `NOIR_CAPTURE_OUT=.build/r2cap python3 tools/capture.py --list …`; probes in .build/r2/

@@ -1073,6 +1073,19 @@ final class Harness {
         gate("core/shopify-gradient-darkened-not-transparent", s2("gradBg") == "rgb(0, 0, 0)", r2)
         gate("core/no-managed-styles-inside-body-hydration-safe", (r2["inBodyNoirStyles"] as? Int) == 0 && (r2["inBodyCardLum"] as? Double ?? 1) < 0.1, r2)
         out["reportRound2"] = r2
+        // r8 audit of 2026.2.4-r3..r7 (Gemini rounds): one fixture, every confirmed defect gated.
+        _ = try newWebView(noir: true, config: config(theme: "black"), width: 1280, height: 900)
+        try await load(html: try read((buildDir as NSString).appendingPathComponent("fixtures/gates/audit-r8.html")), base: "http://\(siteHost)/audit-r8.html")
+        await sleep(600)
+        let r8 = try await call(try read((buildDir as NSString).appendingPathComponent("fixtures/probe-audit-r8.js")), world: .page)
+        func s8(_ k: String) -> String? { r8[k] as? String }
+        gate("r8/light-colourful-webgl-hero-under-text-fully-adapted", s8("wg2Dim") == "adapt" && r8["wg2Adapt"] is NSNull, r8)
+        gate("r8/sprite-button-rule-spares-icon-links-and-underlines", r8["iconLink"] is NSNull && r8["dotLink"] is NSNull && s8("realSprite") == "1", r8)
+        gate("r8/watermark-dimming-author-relative-not-illustrations", s8("wmTrue") == "1" && r8["illus"] is NSNull && s8("illusOpacity") == "1" && s8("illusPlate") != "rgb(238, 242, 255)", r8)
+        gate("r8/gradient-masked-container-darkened", r8["maskFade"] is NSNull && s8("maskFadeBg") == "rgb(0, 0, 0)", r8)
+        gate("r8/raster-ink-requires-vertical-coverage", r8["badgeInk"] is NSNull, r8)
+        gate("r8/corner-badge-label-keeps-cutout-mat", (s8("cut1") ?? "").hasPrefix("studio-gray"), r8)
+        out["auditR8"] = r8
         gate("surface/in-flow-shadow-cards-elevated", (kp["cards"] as? Int ?? 0) >= 3 && (kp["elevated"] as? Int) == (kp["cards"] as? Int) && kp["wrapper"] is NSNull, kp)
         out["kpi"] = kp
         return out

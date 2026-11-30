@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>r8 audit gates</title>
+<style>
+  body { margin: 0; font: 15px/1.4 -apple-system, Helvetica, sans-serif; background: #fff; color: #111; }
+  .row { display: flex; gap: 24px; padding: 16px 20px; align-items: flex-start; flex-wrap: wrap; }
+  .grid { display: grid; grid-template-columns: repeat(3, 280px); gap: 16px; padding: 0 20px 20px; }
+  .card { position: relative; background: #f5f5f5; border-radius: 12px; padding: 12px; }
+  .card .media { height: 150px; display: flex; align-items: center; justify-content: center; }
+  .card .media img { max-width: 100%; max-height: 140px; }
+  .card .flag { position: absolute; top: 18px; left: 22px; font-size: 12px; font-weight: 600; color: #111; }
+  .card .flag-in { position: absolute; top: 52px; left: 30px; font-size: 12px; font-weight: 600; color: #111; }
+  /* The Verge-style giant decorative wordmark, coloured by an EXTERNAL rule (Core lightens it). */
+  .masthead { background: #5b2df0; height: 200px; overflow: hidden; position: relative; }
+  .masthead svg path { fill: #4a20d6; }
+  .masthead a { position: absolute; left: 380px; top: 80px; color: #fff; font-size: 22px; }
+</style></head>
+<body>
+  <!-- S4 true positive: giant decorative watermark in a header, author fill a slightly darker purple. -->
+  <header class="masthead"><svg id="wm-true" width="900" height="300" viewBox="0 0 900 300"><path d="M0 0h900v60H0zM0 120h900v60H0z"/></svg><a href="#">Tech / Reviews / Science</a></header>
+  <div class="row">
+    <!-- S4 false positive: decorative light illustration (aria-hidden), authored light on purpose. -->
+    <svg id="illus" aria-hidden="true" width="400" height="200" viewBox="0 0 400 200"><rect width="400" height="200" rx="16" fill="#eef2ff"/><circle cx="200" cy="100" r="60" fill="#ff7a1a"/></svg>
+    <!-- S2: carousel container with a GRADIENT fade mask and an opaque (author white) fill. -->
+    <div id="mask-fade" style="width:560px;height:160px;background:#ffffff;-webkit-mask-image:linear-gradient(90deg,transparent,#000 15%,#000 85%,transparent);mask-image:linear-gradient(90deg,transparent,#000 15%,#000 85%,transparent)"><div style="padding:20px">Logo marquee item one · item two · item three</div></div>
+    <!-- S2 true positive: url() icon mask (dark fill) -->
+    <span id="mask-icon" style="display:inline-block;width:32px;height:32px;background:#111;-webkit-mask-image:url(&quot;data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Ccircle cx='5' cy='5' r='4'/%3E%3C/svg%3E&quot;);mask-image:url(&quot;data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Ccircle cx='5' cy='5' r='4'/%3E%3C/svg%3E&quot;)"></span>
+  </div>
+  <div class="row">
+    <!-- S3: inline icon link (positive offset), dotted underline (repeat-x at bottom), and a real negative-offset sprite button. -->
+    <a id="icon-link" href="#" style="display:inline-block;width:220px;height:24px;padding-left:22px;color:#0645ad;background:url(__PNG__) no-repeat 0px 4px">Download the annual report</a>
+    <a id="dot-link" href="#" style="display:inline-block;width:200px;height:22px;color:#0645ad;background:url(__PNG__) repeat-x left bottom">Read more articles here</a>
+    <a id="real-sprite" href="#" style="display:inline-block;width:220px;height:30px;line-height:30px;text-align:center;color:#111;border:1px solid #999;background:url(__PNG__) repeat-x 0px -30px">Submit a new link</a>
+  </div>
+  <!-- D1: stripe.com/startups hero: WebGL white backdrop + colourful band (>=15% chromatic cells, so the bridge's
+       chromatic guard never adapts it) with author-dark text over it that Core lightens. -->
+  <section style="position:relative;height:260px;background:#ffffff"><canvas id="wg2" width="1280" height="260" style="position:absolute;left:0;top:0;width:100%;height:260px"></canvas>
+    <h2 id="wg2-title" style="position:relative;margin:0;padding:40px;color:#0a2540;font-size:30px">Ambitious startups grow on this platform</h2></section>
+  <!-- S5: product cutout cards; one carries a text-only corner label over the image area. -->
+  <div class="grid" id="grid"></div>
+<script>
+(function(){
+  var px = document.createElement('canvas'); px.width = 4; px.height = 60; var q = px.getContext('2d'); q.fillStyle = '#dddddd'; q.fillRect(0, 0, 4, 60);
+  var png = px.toDataURL('image/png');
+  ['icon-link', 'dot-link', 'real-sprite'].forEach(function (id) { var e = document.getElementById(id); e.style.backgroundImage = 'url(' + png + ')'; });
+  function cutout(hue) {
+    var c = document.createElement('canvas'); c.width = 240; c.height = 120; var x = c.getContext('2d');
+    x.clearRect(0, 0, 240, 120); x.lineWidth = 10; x.strokeStyle = hue; x.fillStyle = hue;
+    x.beginPath(); x.arc(70, 60, 38, 0, 6.29); x.stroke(); x.beginPath(); x.arc(170, 60, 38, 0, 6.29); x.stroke(); x.fillRect(106, 52, 28, 8);
+    return c.toDataURL('image/png');
+  }
+  (function () {
+    var cv = document.getElementById('wg2'), gl = cv.getContext('webgl2', { preserveDrawingBuffer: false });
+    if (!gl) return;
+    function sh(t, src) { var x = gl.createShader(t); gl.shaderSource(x, src); gl.compileShader(x); return x; }
+    var pr = gl.createProgram();
+    gl.attachShader(pr, sh(gl.VERTEX_SHADER, "#version 300 es\nvoid main(){ vec2 q = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2)); gl_Position = vec4(q * 2.0 - 1.0, 0.0, 1.0); }"));
+    gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, "#version 300 es\nprecision mediump float; uniform vec4 u; out vec4 o; void main(){ o = u; }"));
+    gl.linkProgram(pr); gl.useProgram(pr); var u = gl.getUniformLocation(pr, "u");
+    function frame() {
+      gl.viewport(0, 0, cv.width, cv.height); gl.disable(gl.SCISSOR_TEST);
+      gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.uniform4f(u, 1.0, 1.0, 1.0, 1.0); gl.drawArrays(gl.TRIANGLES, 0, 3);                 // white backdrop
+      gl.enable(gl.SCISSOR_TEST); gl.scissor(0, 0, cv.width, Math.round(cv.height * 0.4));
+      gl.uniform4f(u, 0.93, 0.35, 0.62, 1.0); gl.drawArrays(gl.TRIANGLES, 0, 3);              // pink wave band (bottom 40%)
+      requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
+  })();
+  var grid = document.getElementById('grid');
+  [['Round Acetate', '#1b1b1b', true], ['Pilot Metal', '#3a2a1a', false], ['Keyhole Bridge', '#26323d', false]].forEach(function (it, i) {
+    var card = document.createElement('div'); card.className = 'card product-card';
+    card.innerHTML = (it[2] ? '<span class="flag">Best Seller Pick</span>' : '') + (i === 1 ? '<span class="flag-in">Sustainable Materials</span>' : '') + '<div class="media"><img id="cut-' + i + '" alt="' + it[0] + ' frame" src="' + cutout(it[1]) + '"></div><div class="name">' + it[0] + '</div><div class="price">$' + (180 + i * 20) + '</div>';
+    grid.appendChild(card);
+  });
+})();
+</script>
+</body></html>

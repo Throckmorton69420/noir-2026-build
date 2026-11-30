@@ -7,8 +7,8 @@ Applies 17 surgical root-cause & integration patches directly to Noir's core eng
 
 Patches:
   1. OLED surface tiers (#000000 / #0e1014 / #161920) in WNColor._modifyBGHSL
-  2. background-clip: text & -webkit-mask-image foreground polarity + currentColor/protected SVG guard in WNStyleDeclaration._parseDeclaration
-  3. Protected SVG (multi-color brand, QR/2D-barcode, giant decorative watermark) & currentColor exemption in WNInlineStyleManager._styleInlineStyledElement
+  2. background-clip: text & url() -webkit-mask-image foreground polarity (gradient fade masks keep bg polarity) + currentColor/protected SVG guard in WNStyleDeclaration._parseDeclaration
+  3. Protected SVG (multi-color brand, QR/2D-barcode, giant masthead watermark) & currentColor exemption in WNInlineStyleManager._styleInlineStyledElement
   4. Borderless <textarea>/<input> transparency, OLED surface tokens, imageFilter & light-mat svg text scoping in WNRootStyleManager
   5. Native dark-mode bailout (G_native_dark) in WNHost.pageHasActiveDarkMode (ignoring Noir's own prepaint tags)
   6. WNInitStyleManager exclusion for transparent-image slots/mats & light-mat overlays
@@ -102,7 +102,9 @@ MULTI_COLOR_SVG_HELPER = (
     + "const svg=el.tagName&&el.tagName.toLowerCase()==='svg'?el:(el.ownerSVGElement||(el.closest&&el.closest('svg')));"
     + "if(!svg)return false;const r=svg.getBoundingClientRect?svg.getBoundingClientRect():null;const vb=svg.viewBox&&svg.viewBox.baseVal;"
     + "const w=(r&&r.width)||parseFloat(svg.getAttribute('width'))||(vb&&vb.width)||0,h=(r&&r.height)||parseFloat(svg.getAttribute('height'))||(vb&&vb.height)||0;"
-    + "return (w>=320&&h>=120)&&(svg.getAttribute('aria-hidden')==='true'||!!(svg.closest&&svg.closest('header,nav,[role=\"banner\"]')));}catch(_){return false;}};"
+    # Masthead context only: aria-hidden alone also marks decorative ILLUSTRATIONS, whose light plates Core must still
+    # darken (r3 kept them light on black). Watermarks elsewhere are handled by noir-enhance's author-relative check.
+    + "return (w>=320&&h>=120)&&!!(svg.closest&&svg.closest('header,nav,[role=\"banner\"]'));}catch(_){return false;}};"
     + "window.__noirIsProtectedSvg=function(el){return window.__noirIsMultiColorSvg(el)||window.__noirIsQrSvg(el)||window.__noirIsDecorativeWatermarkSvg(el);};"
     + "};"
 )
@@ -179,7 +181,9 @@ def patch_core_js(src, label):
         # hero words are url()-image-filled text; the inline image was cleared and the glyphs vanished).
         f'||!!(this.context&&this.context.origin==="inline"&&this.context.element&&(function(_el){{try{{var _c=getComputedStyle(_el);return((_c.webkitBackgroundClip||_c.backgroundClip||"")+"").toLowerCase()==="text"}}catch(_){{return false}}}})(this.context.element));'
         f'const _nm=(({e_arg}.getPropertyValue("-webkit-mask-image")||{e_arg}.getPropertyValue("mask-image")||"").trim().toLowerCase());'
-        f'const _nbp=(_nc||(_nm&&_nm!=="none"))?"text":"bg";'
+        # Only an IMAGE mask (url(): icon glyph / wordmark) paints its background as foreground ink. A GRADIENT mask is a
+        # fade on an ordinary surface (carousel edges): text polarity kept author-white containers white on black.
+        f'const _nbp=(_nc||(_nm&&_nm!=="none"&&_nm.indexOf("url(")!==-1&&_nm.indexOf("gradient(")===-1))?"text":"bg";'
         f'const _nSvgM=(this.context&&this.context.origin==="inline"&&this.context.element&&typeof window!=="undefined"&&window.__noirIsProtectedSvg&&window.__noirIsProtectedSvg(this.context.element));'
         f'if({iter_fn}({e_arg},{prop_v}=>{{const {val_v}={e_arg}.getPropertyValue({prop_v}).trim();var {out_v};'
         f'if({val_v}){{if(_nc&&{prop_v}.indexOf("background")===0&&{val_v}.indexOf("url(")!==-1)return;'
