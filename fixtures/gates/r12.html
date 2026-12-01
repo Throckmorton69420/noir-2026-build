@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>r12 gates</title>
+<style>
+  body { margin: 0; font: 15px/1.4 -apple-system, Helvetica, sans-serif; background: #fff; color: #111; height: 2400px; }
+  .abs { position: absolute; }
+  /* (a) author LIGHT translucent scrim + backdrop blur + gradient mask over BRIGHT hero media, dark copy (apple.com
+     product-marquee pattern); same scrim over DARK media as the negative control. */
+  .hero { position: absolute; top: 70px; width: 600px; height: 330px; overflow: hidden; }
+  .hero img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .hero .scrim { position: absolute; left: 0; right: 0; bottom: 0; height: 170px; background-color: rgba(255, 255, 255, 0.56);
+    -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px);
+    -webkit-mask-image: linear-gradient(transparent 0px, #000 120px); mask-image: linear-gradient(transparent 0px, #000 120px); }
+  .hero .eyebrow { position: absolute; left: 40px; bottom: 96px; margin: 0; font-size: 17px; font-weight: 400; color: #1d1d1f; }
+  .hero h2 { position: absolute; left: 40px; bottom: 30px; margin: 0; font-size: 40px; font-weight: 600; color: #1d1d1f; }
+  /* (a2) colour swatches painted as two-tone GRADIENTS inside a light pill; a second row is mounted at scale(0). */
+  .pill { position: absolute; top: 420px; left: 20px; width: 250px; height: 46px; border-radius: 23px; background: #e8e8ed; display: flex; gap: 14px; align-items: center; justify-content: center; }
+  .pill.late { top: 476px; transform: scale(0); transition: transform .3s; }
+  .pill.late.open { transform: none; }
+  .colornav-swatch { display: block; width: 28px; height: 28px; border-radius: 50%; }
+  .sw-a { background-image: linear-gradient(0deg, rgb(42, 49, 57) 50%, rgb(34, 37, 42) 0); }
+  .sw-b { background-image: linear-gradient(0deg, rgb(204, 190, 177) 50%, rgb(233, 225, 212) 0); }
+  .sw-c { background-image: linear-gradient(0deg, rgb(145, 169, 181) 50%, rgb(100, 114, 125) 0); }
+  .sw-d { background-image: linear-gradient(0deg, rgb(201, 192, 222) 50%, rgb(176, 165, 202) 0); }
+  .sw-e { background-image: linear-gradient(0deg, rgb(244, 165, 130) 50%, rgb(239, 135, 98) 0); }
+  /* (b) raster ink over sticky media: C0 bright + sharp (ink is right), C1 dimmed+blurred on a DEEP media-only
+     container, C2 dimmed later by a scroll-driven class, C3 clear glass (backdrop blur+dim) over a bright image. */
+  .card { position: absolute; top: 540px; width: 290px; height: 180px; overflow: hidden; }
+  .card .l1, .card .l2, .card .l3 { position: absolute; inset: 0; }
+  .card img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .card .deep { filter: blur(14px) brightness(0.3); }
+  /* cumulative: each media-only ancestor stays >= .65, the product is .34 */
+  .card .later.on, .card .later.on > .l2, .card .later.on > .l2 > .l3 { opacity: 0.7; }
+  .card .glass { position: absolute; inset: 0; -webkit-backdrop-filter: blur(16px) brightness(0.3); backdrop-filter: blur(16px) brightness(0.3); }
+  .card h3 { position: absolute; left: 20px; bottom: 30px; margin: 0; font-size: 18px; font-weight: 400; color: #1d1d1f; }
+  /* (c) old-reddit-style chrome: collapsed fixed left rail with a sprite-arrow grippy handle, and a header with a
+     transparent sprite logo (CSS image replacement). */
+  .listing-chooser { position: fixed; left: 0; top: 0; bottom: 0; width: 0; z-index: 5; }
+  .listing-chooser .grippy { position: absolute; top: 0; bottom: 0; right: -15px; width: 14px; cursor: pointer; background-color: #f0f0f0; border-right: 1px solid #ccc; }
+  .listing-chooser .grippy::after { content: ""; position: absolute; top: 50%; left: 3px; width: 8px; height: 12px; background-image: var(--sprite); background-repeat: no-repeat; background-position: -40px 0px; }
+  #header { position: absolute; top: 0; left: 15px; right: 0; height: 56px; background-color: #cee3f8; border-bottom: 1px solid #5f99cf; }
+  #header-img { position: absolute; left: 12px; top: 8px; display: block; width: 120px; height: 40px; overflow: hidden; text-indent: -9999px;
+    background-image: var(--sprite); background-repeat: no-repeat; background-position: 0px -20px; }
+  #header .tab { position: absolute; left: 150px; top: 30px; font-size: 13px; color: #369; }
+  /* (d) pagination: (d1) self-painted dots on an author-DARK section, each holding an absolutely positioned progress
+     fill (squarespace.com); (d2) 30x3 square dashes painted by ::before of buttons in an <li> list (aesop.com). */
+  .dark { position: absolute; top: 760px; left: 20px; width: 600px; height: 90px; background: #000; color: #fff; }
+  .paging { position: absolute; left: 260px; top: 40px; display: flex; gap: 8px; align-items: center; }
+  .paging .dot { position: relative; width: 5px; height: 5px; border-radius: 3px; background: #ddd; }
+  .paging .dot.cur { width: 32px; height: 6px; }
+  .paging .dot .prog { position: absolute; left: 0; top: 0; height: 100%; width: 100%; border-radius: 3px; background: #fff; opacity: 0; }
+  .paging .dot.cur .prog { width: 40%; opacity: 1; }
+  .dash-list { position: absolute; top: 790px; left: 760px; margin: 0; padding: 0; list-style: none; display: flex; }
+  .dash-list li { display: inline-flex; width: 42px; height: 30px; align-items: center; justify-content: center; }
+  .dash-list button { position: relative; width: 30px; height: 30px; padding: 0; border: 0; background: transparent; cursor: pointer; }
+  .dash-list button::before { content: ""; position: absolute; left: 50%; top: 50%; width: 30px; height: 3px; transform: translate(-15px, -1.5px); background: rgba(51, 51, 51, 0.25); }
+  .dash-list button.cur::before { background: #333; }
+</style></head>
+<body>
+  <div class="listing-chooser" id="rail"><div class="grippy" id="grippy" title="expand"></div></div>
+  <div id="header"><a href="#" id="header-img" class="default-header">reddit.com</a><span class="tab" id="tab">hot</span></div>
+
+  <section class="hero" id="hero-a" style="left: 20px"><img id="img-a" alt=""><div class="scrim" id="scrim-a"></div><p class="eyebrow" id="eb-a">AirPods Max 2</p><h2 id="h-a">Listening. Remastered.</h2></section>
+  <section class="hero" id="hero-b" style="left: 650px"><img id="img-b" alt=""><div class="scrim" id="scrim-b"></div><p class="eyebrow" id="eb-b">Dark media control</p><h2 id="h-b">Still legible.</h2></section>
+
+  <div class="pill" id="pill1"><span class="colornav-swatch sw-a" id="s0"></span><span class="colornav-swatch sw-b" id="s1"></span><span class="colornav-swatch sw-c" id="s2"></span><span class="colornav-swatch sw-d" id="s3"></span><span class="colornav-swatch sw-e" id="s4"></span></div>
+  <div class="pill late" id="pill2"><span class="colornav-swatch sw-a" id="t0"></span><span class="colornav-swatch sw-b" id="t1"></span><span class="colornav-swatch sw-c" id="t2"></span><span class="colornav-swatch sw-d" id="t3"></span><span class="colornav-swatch sw-e" id="t4"></span></div>
+
+  <div class="card" style="left: 20px"><div class="l1"><div class="l2"><div class="l3"><picture><img id="c0i" alt=""></picture></div></div></div><h3 id="c0">Book a demo</h3></div>
+  <div class="card" style="left: 330px"><div class="l1 deep"><div class="l2"><div class="l3"><picture><img id="c1i" alt=""></picture></div></div></div><h3 id="c1">Deep-dimmed media</h3></div>
+  <div class="card" style="left: 640px"><div class="l1 later" id="c2dim"><div class="l2"><div class="l3"><picture><img id="c2i" alt=""></picture></div></div></div><h3 id="c2">Dimmed on scroll</h3></div>
+  <div class="card" style="left: 950px"><div class="l1"><div class="l2"><div class="l3"><picture><img id="c3i" alt=""></picture></div></div></div><div class="glass"></div><h3 id="c3">Behind clear glass</h3></div>
+
+  <section class="dark" id="dk"><div class="paging" id="paging"><div class="dot" id="d0"><div class="prog"></div></div><div class="dot cur" id="d1"><div class="prog"></div></div><div class="dot" id="d2"><div class="prog"></div></div><div class="dot" id="d3"><div class="prog"></div></div></div></section>
+  <ul class="dash-list" id="dashes"><li><button id="b0" aria-label="Go to slide 1"></button></li><li><button id="b1" class="cur" aria-label="Go to slide 2"></button></li><li><button id="b2" aria-label="Go to slide 3"></button></li><li><button id="b3" aria-label="Go to slide 4"></button></li></ul>
+<script>
+  function img(w, h, fn) { var c = document.createElement('canvas'); c.width = w; c.height = h; fn(c.getContext('2d'), w, h); return c.toDataURL('image/png'); }
+  var bright = img(600, 330, function (x, w, h) { var g = x.createLinearGradient(0, 0, w, h); g.addColorStop(0, '#ffffff'); g.addColorStop(1, '#f1f1f4'); x.fillStyle = g; x.fillRect(0, 0, w, h); x.fillStyle = '#d9d2ea'; x.beginPath(); x.arc(w / 2, h / 2 - 40, 90, 0, 7); x.fill(); });
+  var dark = img(600, 330, function (x, w, h) { x.fillStyle = '#15171c'; x.fillRect(0, 0, w, h); x.fillStyle = '#2a2f3a'; x.beginPath(); x.arc(w / 2, h / 2, 100, 0, 7); x.fill(); });
+  document.getElementById('img-a').src = bright; document.getElementById('img-b').src = dark;
+  ['c0i', 'c1i', 'c2i', 'c3i'].forEach(function (id) { document.getElementById(id).src = bright; });
+  // Transparent sprite sheet: a 120x40 logo (dark wordmark + orange mark) at y=20 and a dark 8x12 arrow at x=40.
+  var sprite = img(160, 80, function (x) {
+    x.fillStyle = '#ff4500'; x.beginPath(); x.arc(20, 40, 14, 0, 7); x.fill();
+    x.fillStyle = '#ffffff'; x.beginPath(); x.arc(20, 42, 8, 0, 7); x.fill();
+    x.fillStyle = '#111111'; x.font = 'bold 22px Helvetica'; x.fillText('reddit', 40, 48);
+    x.fillStyle = '#444444'; x.beginPath(); x.moveTo(42, 1); x.lineTo(47, 6); x.lineTo(42, 11); x.closePath(); x.fill();
+  });
+  document.documentElement.style.setProperty('--sprite', 'url(' + sprite + ')');
+  setTimeout(function () { document.getElementById('pill2').classList.add('open'); }, 900);
+</script>
+</body></html>

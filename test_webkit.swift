@@ -49,6 +49,12 @@ final class NavWaiter: NSObject, WKNavigationDelegate {
         if let e = err { c.resume(throwing: e) } else { c.resume() }
     }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { finish(nil) }
+    /// r12: last main-frame HTTP status (capture validity: 4xx/5xx pages must never count as "0 regressions").
+    var lastMainStatus: Int? = nil
+    func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse, decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        if navigationResponse.isForMainFrame, let h = navigationResponse.response as? HTTPURLResponse { lastMainStatus = h.statusCode }
+        decisionHandler(.allow)
+    }
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { finish(error) }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { finish(error) }
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { finish(HarnessError.contentProcessCrashed) }
@@ -391,7 +397,8 @@ final class Harness {
     var wallRe = /just a moment|access denied|attention required|verify you are (a )?human|are you a robot|pardon our interruption|request (was )?blocked|403 forbidden|enable javascript and cookies/i;
     var wall = wallRe.test(title) || (n < 150 && wallRe.test(body));
     var why = wall ? "bot wall / challenge page" : n < 50 ? "only " + n + " visible text nodes (unhydrated shell?)" : mh < 300 ? "main content " + Math.round(mh) + "px tall" : "";
-    return JSON.stringify({ title: title.slice(0, 120), textNodes: n, mainH: Math.round(mh), valid: !why, why: why });
+    var h1 = document.querySelector("h1"); var h1t = h1 ? (h1.innerText || h1.textContent || "").trim().slice(0, 120) : "";
+    return JSON.stringify({ title: title.slice(0, 120), h1: h1t, textNodes: n, mainH: Math.round(mh), valid: !why, why: why });
     """#
 
     /// Lazy-layer pass: scroll in 800px steps to min(height, 4000px) and back so IntersectionObserver/lazy content mounts.
@@ -637,7 +644,9 @@ final class Harness {
             captureDir = dir
             captureTag = "without"
             let base = try await pixelLoad(e, noir: false, config: [:])
-            let hydration = (try? await call(hydrationJS, world: .page)) ?? [:]
+            var hydration = (try? await call(hydrationJS, world: .page)) ?? [:]
+            hydration["finalURL"] = webView?.url?.absoluteString ?? NSNull()
+            hydration["httpStatus"] = nav?.lastMainStatus ?? NSNull()
             let logsWithout = (try? await webView?.evaluateJavaScript("JSON.stringify(window.__noirCap||[])") as? String) ?? "[]"
             captureTag = "with"
             let got = try await pixelLoad(e, noir: true, config: comboConfig(Combo(theme: theme, mode: mode, antiSmear: false, hdr: true)))
@@ -1117,7 +1126,9 @@ final class Harness {
         let r9 = try await call(try read((buildDir as NSString).appendingPathComponent("fixtures/probe-r9.js")), world: .page)
         func s9(_ k: String) -> String? { r9[k] as? String }
         let scrimA = (r9["scrimLightAlpha"] as? Double) ?? 0
-        gate("r9/light-scrim-over-media-raised-for-flipped-text", ["78", "86", "92"].contains(s9("scrimLight") ?? "") && scrimA >= 0.76 && s9("heroInk") != "ink" && s9("ebInk") != "ink" && s9("scrimMask") == "1", r9)
+        // r12: the alpha guarantee is now sRGB-exact (r9's linear model over-raised it to a slab): large text over the
+        // author's .56 needs no raise; the top-line fade mask still applies. Pixel legibility: r12/light-scrim-… gate.
+        gate("r9/light-scrim-over-media-raised-for-flipped-text", scrimA >= 0.55 && s9("heroInk") != "ink" && s9("ebInk") != "ink" && s9("scrimMask") == "1", r9)
         gate("r9/author-dark-scrim-untouched", r9["scrimDark"] is NSNull && abs(((r9["scrimDarkAlpha"] as? Double) ?? 0) - 0.45) < 0.02, r9)
         gate("r9/two-line-badge-keeps-cutout-mat-and-cohort", ["pc0", "pc1", "pc2"].allSatisfy { (s9($0) ?? "").contains("studio-gray") }, r9)
         let chevL: Double = {
@@ -1213,6 +1224,80 @@ final class Harness {
         gate("r11/dots-on-light-frame-stay-dark", s11s("frame1") == "1" && f1MatL > 0.3 && pdotLs.count == 3 && (pdotLs.map { Harness.wcag($0, f1MatL) }.min() ?? 0) >= 3.0
              && pdotLs.allSatisfy { $0 < f1MatL } && ((r11["pdots"] as? [Any]) ?? []).allSatisfy { $0 is NSNull }, r11m)
         out["r11"] = r11m
+        // r12: Core-vs-Enhance ownership gates, all judged on RENDERED pixels: (a) author light scrim over bright media
+        // keeps Core's alpha (+ only the sRGB-exact raise) — legible, no black slab — and stays legible over dark media;
+        // gradient swatches keep the author's colours (also when mounted at scale(0)); (b) text over media dimmed on a
+        // deep media-only container / later by a scroll-driven class / behind clear glass is never inked, while sharp
+        // bright media still inks; (c) collapsed full-height rail handle is not repainted as a grey bar, and a dark
+        // chrome sprite logo is lifted without a pill; (d) self-painted dots with a fill child and square dashes.
+        try await load(html: try read((buildDir as NSString).appendingPathComponent("fixtures/gates/r12.html")), base: "http://\(siteHost)/r12.html")
+        await sleep(600)
+        let r12 = try await call(try read((buildDir as NSString).appendingPathComponent("fixtures/probe-r12.js")), world: .page)
+        let s12 = try await snapRGBA()
+        func rgb12(_ p: [Double]?) -> [Double] {
+            guard let p = p, p.count >= 2 else { return [-1, -1, -1] }
+            let x = min(s12.w - 1, max(0, Int(p[0] * s12.scale))), y = min(s12.h - 1, max(0, Int(p[1] * s12.scale)))
+            let i = (y * s12.w + x) * 4
+            return [Double(s12.buf[i]), Double(s12.buf[i + 1]), Double(s12.buf[i + 2])]
+        }
+        func px12(_ p: [Double]?) -> Double { let c = rgb12(p); return c[0] < 0 ? -1 : Harness.lumOf((c[0], c[1], c[2])) }
+        // Lightest / darkest pixel and the share of pixels lighter than 0.5 inside a CSS rect.
+        func stats12(_ r: [Double]?) -> (lo: Double, hi: Double, light: Double) {
+            guard let r = r, r.count >= 4 else { return (-1, -1, 0) }
+            var lo = 2.0, hi = -1.0, n = 0.0, lt = 0.0
+            let x0 = max(0, Int(r[0] * s12.scale)), y0 = max(0, Int(r[1] * s12.scale)), x1 = min(s12.w, Int((r[0] + r[2]) * s12.scale)), y1 = min(s12.h, Int((r[1] + r[3]) * s12.scale))
+            if x1 <= x0 || y1 <= y0 { return (-1, -1, 0) }
+            for y in y0..<y1 { for x in x0..<x1 {
+                let i = (y * s12.w + x) * 4
+                let l = Harness.lumOf((Double(s12.buf[i]), Double(s12.buf[i + 1]), Double(s12.buf[i + 2])))
+                lo = min(lo, l); hi = max(hi, l); n += 1; if l > 0.5 { lt += 1 }
+            } }
+            return (lo, hi, n > 0 ? lt / n : 0)
+        }
+        // Text contrast against a backdrop point: the better of its darkest or lightest glyph pixel.
+        func textC(_ rect: Any?, _ bg: Any?) -> Double {
+            let st = stats12(rect as? [Double]), b = px12(bg as? [Double])
+            if st.lo < 0 || b < 0 { return 0 }
+            return max(Harness.wcag(st.lo, b), Harness.wcag(st.hi, b))
+        }
+        func s12s(_ k: String) -> String? { r12[k] as? String }
+        let ebA = textC(r12["ebA"], r12["ebABg"]), hA = textC(r12["hA"], r12["hABg"]), slabL = px12(r12["slabPt"] as? [Double])
+        let ebB = textC(r12["ebB"], r12["ebBBg"]), hB = textC(r12["hB"], r12["hBBg"])
+        // Author colours (bottom, top halves) for the five two-tone swatches; max channel error over both rows.
+        let swAuthor: [[[Double]]] = [[[42, 49, 57], [34, 37, 42]], [[204, 190, 177], [233, 225, 212]], [[145, 169, 181], [100, 114, 125]],
+                                      [[201, 192, 222], [176, 165, 202]], [[244, 165, 130], [239, 135, 98]]]
+        var swErr = 0.0
+        for key in ["sw", "swT"] {
+            let rows = (r12[key] as? [[[Double]]]) ?? []
+            if rows.count != 5 { swErr = 999; continue }
+            for (i, pair) in rows.enumerated() where pair.count == 2 {
+                let top = rgb12(pair[0]), bot = rgb12(pair[1])
+                for c in 0..<3 { swErr = max(swErr, abs(top[c] - swAuthor[i][1][c]), abs(bot[c] - swAuthor[i][0][c])) }
+            }
+        }
+        let cards = (r12["c"] as? [[String: Any]]) ?? []
+        let cC = cards.map { textC($0["t"], $0["bg"]) }, cTag = cards.map { $0["tag"] as? String }
+        let pre12 = (r12["pre"] as? [String: Any]) ?? [:]
+        let lg = (r12["logo"] as? [Double]) ?? [0, 0, 0, 0]
+        let wordmark = stats12([lg[0] + 42, lg[1] + 12, 62, 16]), headerL = px12(r12["headerBgPt"] as? [Double])
+        let railL = px12([5, 300])
+        let dotsL = ((r12["dots"] as? [[Double]]) ?? []).map { px12($0) }, dotBgL = px12(r12["dotBg"] as? [Double])
+        let dashL = ((r12["dashes"] as? [[Double]]) ?? []).map { px12($0) }, dashBgL = px12(r12["dashBg"] as? [Double])
+        var r12m = r12
+        r12m["px"] = ["ebA": ebA, "hA": hA, "slabL": slabL, "ebB": ebB, "hB": hB, "swatchMaxErr": swErr, "cards": cC, "wordmarkHi": wordmark.hi,
+                      "wordmarkLight": wordmark.light, "headerL": headerL, "railL": railL, "dots": dotsL, "dotBg": dotBgL, "dashes": dashL, "dashBg": dashBgL]
+        gate("r12/light-scrim-over-bright-media-legible-without-slab", ebA >= 4.5 && hA >= 3.0 && slabL >= 0.08 && s12s("scrimAMask") == "1"
+             && s12s("ebInk") != "ink" && s12s("hInk") != "ink" && ebB >= 4.5 && hB >= 3.0, r12m)
+        gate("r12/gradient-swatches-keep-author-colours", swErr <= 24 && s12s("swTag") == "2" && s12s("swTagT") == "2", r12m)
+        // c3 (clear glass) is judged on tags only: WKWebView snapshots do not paint backdrop-filter.
+        gate("r12/dimmed-sticky-media-text-not-inked", cards.count == 4 && (pre12["c2"] as? String) == "ink" && cTag[0] == "ink" && cC[0] >= 4.5
+             && cTag[1] != "ink" && cC[1] >= 4.5 && cTag[2] != "ink" && cC[2] >= 4.5 && cTag[3] != "ink", r12m)
+        gate("r12/collapsed-rail-not-a-bar-and-sprite-logo-lifted-without-pill", railL >= 0 && railL <= 0.03 && !(s12s("grippyTag") ?? "").contains("data-noir-mark")
+             && wordmark.light >= 0.12 && Harness.wcag(wordmark.hi, headerL) >= 4.5 && s12s("logoBg") == "rgba(0, 0, 0, 0)"
+             && !(s12s("logoTag") ?? "").contains("pill") && !(s12s("logoTag") ?? "").contains("studio-gray"), r12m)
+        gate("r12/self-painted-dots-and-square-dashes-visible", dotsL.count == 4 && (dotsL.map { Harness.wcag($0, dotBgL) }.min() ?? 0) >= 3.0
+             && dashL.count == 4 && Harness.wcag(dashL[1], dashBgL) >= 3.0 && Harness.wcag(dashL[0], dashBgL) >= 1.4 && Harness.wcag(dashL[2], dashBgL) >= 1.4, r12m)
+        out["r12"] = r12m
         gate("surface/in-flow-shadow-cards-elevated", (kp["cards"] as? Int ?? 0) >= 3 && (kp["elevated"] as? Int) == (kp["cards"] as? Int) && kp["wrapper"] is NSNull, kp)
         out["kpi"] = kp
         return out

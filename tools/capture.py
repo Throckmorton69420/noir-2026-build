@@ -14,14 +14,15 @@ Output: .build/capture/<slug>/
   capture.json     pixel regressions (text, ratios, viewport index), console errors both runs, Noir internals
   summary.md       the short version: regressions grouped by viewport, console errors, internals
 """
-import json, os, subprocess, sys
-from PIL import Image
+import json, os, re, subprocess, sys
+from urllib.parse import urlparse
 
 BUILD = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.environ.get("NOIR_CAPTURE_OUT") or os.path.join(BUILD, ".build", "capture")
 
 
 def compose(d):
+    from PIL import Image
     n = 0
     while os.path.exists(os.path.join(d, f"without_{n}.png")) and os.path.exists(os.path.join(d, f"with_{n}.png")):
         a, b = Image.open(os.path.join(d, f"without_{n}.png")), Image.open(os.path.join(d, f"with_{n}.png"))
@@ -34,6 +35,37 @@ def compose(d):
     return n
 
 
+# r12: high-precision INVALID_CAPTURE signals. A page that is an error, a login/sign-in wall or a challenge must never
+# report "0 regressions". Only strong signals count: the main-frame HTTP status, a redirect whose final PATH is an
+# auth/challenge route, or an error-page <title>/<h1>. Never generic header links ("Log in", "Sign in") — those appear
+# on nearly every valid page.
+AUTH_PATH = re.compile(r"^/(?:[a-z]{2}(?:[-_][a-z]{2})?/)?(?:account/)?(?:login|log-in|signin|sign-in|sign_in|auth|authenticate|challenge|captcha)(?:[/?#._-]|$)", re.I)
+ERROR_TEXT = re.compile(r"^\s*(?:(?:error\s*)?(?:404|403|410|500|502|503)\b.*|.*\b(?:page|content)\s+(?:not\s+found|cannot\s+be\s+found|could\s*n[o']t\s+be\s+found|does\s*n[o']t\s+exist)\b.*|not\s+found|.*\bthis page (?:is|was) (?:not available|removed)\b.*)\s*$", re.I)
+
+
+def classify_capture(entry, hydration):
+    """Return (valid, why) for one capture. `hydration` = the harness record: title, h1, textNodes, mainH, valid, why,
+    httpStatus, finalURL. Pure function (unit-tested in tools/test_capture_validity.py)."""
+    h = hydration or {}
+    if not str(entry).startswith("http"):
+        return True, ""                                    # local fixtures: always valid
+    st = h.get("httpStatus")
+    if isinstance(st, int) and st >= 400:
+        return False, f"HTTP {st}"
+    fin = h.get("finalURL") or ""
+    if fin:
+        fp, ep = urlparse(fin), urlparse(entry)
+        if AUTH_PATH.match(fp.path or "/") and not AUTH_PATH.match(ep.path or "/"):
+            return False, f"redirected to auth/challenge route {fp.path}"
+    for k in ("title", "h1"):
+        t = (h.get(k) or "").strip()
+        if t and len(t) <= 120 and ERROR_TEXT.match(t):
+            return False, f"error page ({k}: {t[:60]})"
+    if h and not h.get("valid", True):
+        return False, h.get("why") or "harness validity check failed"
+    return True, ""
+
+
 def summarize(d):
     c = json.load(open(os.path.join(d, "capture.json")))
     regs = c.get("regressions", [])
@@ -41,8 +73,11 @@ def summarize(d):
              f"- {c['boxes']} on-screen text boxes measured; **{len(regs)} pixel regressions** "
              f"(with Noir < 0.85 x min(without, 4.5|3.0))"]
     h = c.get("hydration", {})
-    if h and not h.get("valid", True) and c["entry"].startswith("http"):
-        lines.insert(1, f"**INVALID_CAPTURE: {h.get('why')}** (title \"{h.get('title')}\") — the counts below prove nothing.\n")
+    valid, why = classify_capture(c["entry"], h)
+    c["validity"] = {"valid": valid, "why": why}
+    json.dump(c, open(os.path.join(d, "capture.json"), "w"), indent=2, sort_keys=True)
+    if not valid:
+        lines.insert(1, f"**INVALID_CAPTURE: {why}** (title \"{h.get('title')}\", final URL {h.get('finalURL')}) — the counts below prove nothing.\n")
     i = c.get("internals", {})
     if i:
         lines.append(f"- Noir: coreActive={i.get('coreActive')} enhActive={i.get('enhActive')} shield={i.get('shieldPresent')} "
@@ -89,7 +124,9 @@ def main():
     for d in dirs:
         n = compose(d)
         regs = summarize(d)
-        print(f"{d}: {n} viewports, {regs} pixel regressions → summary.md")
+        v = json.load(open(os.path.join(d, "capture.json"))).get("validity", {})
+        tag = "" if v.get("valid", True) else f" INVALID_CAPTURE ({v.get('why')})"
+        print(f"{d}: {n} viewports, {regs} pixel regressions{tag} → summary.md")
     return 0
 
 
