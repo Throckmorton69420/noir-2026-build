@@ -26,7 +26,7 @@ return JSON.stringify({
   ebInk: a("eb-a", "data-noir-text"), hInk: a("h-a", "data-noir-text"),
   sw: sw, swT: swT, swTag: a("s1", "data-noir-swatch-bg"), swTagT: a("t1", "data-noir-swatch-bg"),
   swAuthor: [[[233, 225, 212], [204, 190, 177]], [[42, 49, 57], [34, 37, 42]]],
-  c: ["c0", "c1", "c2", "c3"].map(function (id) { return { t: txt(id), bg: beside(id, 10), tag: a(id, "data-noir-text") }; }),
+  c: ["c0", "c1", "c2", "c3", "c4"].map(function (id) { return { t: txt(id), bg: beside(id, 10), tag: a(id, "data-noir-text") }; }),
   grippy: R("grippy"), grippyArrowPt: [g("grippy").getBoundingClientRect().left + 7, g("grippy").getBoundingClientRect().top + g("grippy").getBoundingClientRect().height / 2 + 6],
   grippyTag: Array.prototype.map.call(g("grippy").attributes, function (x) { return x.name.indexOf("noir") !== -1 ? x.name + "=" + x.value : ""; }).join(" ").trim(),
   logo: R("header-img"), headerBgPt: [g("header-img").getBoundingClientRect().right + 8, g("header-img").getBoundingClientRect().top + 4],

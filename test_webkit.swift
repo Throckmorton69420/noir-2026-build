@@ -1290,7 +1290,10 @@ final class Harness {
              && s12s("ebInk") != "ink" && s12s("hInk") != "ink" && ebB >= 4.5 && hB >= 3.0, r12m)
         gate("r12/gradient-swatches-keep-author-colours", swErr <= 24 && s12s("swTag") == "2" && s12s("swTagT") == "2", r12m)
         // c3 (clear glass) is judged on tags only: WKWebView snapshots do not paint backdrop-filter.
-        gate("r12/dimmed-sticky-media-text-not-inked", cards.count == 4 && (pre12["c2"] as? String) == "ink" && cTag[0] == "ink" && cC[0] >= 4.5
+        // c4: text over a pointer-events:none bright backdrop image (invisible to elementsFromPoint) stays inked after
+        // the scroll-driven revalidation.
+        gate("r12/hit-test-invisible-backdrop-image-keeps-ink", cards.count == 5 && cTag[4] == "ink" && cC[4] >= 4.5, r12m)
+        gate("r12/dimmed-sticky-media-text-not-inked", cards.count >= 4 && (pre12["c2"] as? String) == "ink" && cTag[0] == "ink" && cC[0] >= 4.5
              && cTag[1] != "ink" && cC[1] >= 4.5 && cTag[2] != "ink" && cC[2] >= 4.5 && cTag[3] != "ink", r12m)
         gate("r12/collapsed-rail-not-a-bar-and-sprite-logo-lifted-without-pill", railL >= 0 && railL <= 0.03 && !(s12s("grippyTag") ?? "").contains("data-noir-mark")
              && wordmark.light >= 0.12 && Harness.wcag(wordmark.hi, headerL) >= 4.5 && s12s("logoBg") == "rgba(0, 0, 0, 0)"

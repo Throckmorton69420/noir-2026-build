@@ -1767,6 +1767,22 @@
     return true;
   }
   var pendingCanvasTextEls = new Set(), pendingCanvasTries = new WeakMap();
+  function peNoneMediaUnder(surface, el, px, py, win, ctx) {
+    if (!surface.querySelectorAll) return false;
+    var ms = surface.querySelectorAll("img, video, canvas");
+    for (var i = 0; i < ms.length && i < 8; i++) {
+      var m = ms[i];
+      if (m.contains(el) || el.contains(m) || noirDarkenedCanvas(m)) continue;
+      var mcs = getPassCS(m, win, ctx);
+      if (!mcs || mcs.pointerEvents !== "none" || mcs.visibility === "hidden") continue;
+      if (m.localName === "img" && isTransparentUnmattedImg(m)) continue;
+      if (m.localName === "canvas" && !canvasIsLightAt(m, px, py)) continue;
+      if (isBlurredOrDimMedia(m, win, ctx, el)) continue;
+      var r = getVisibleClippedRect(m, win, { cs: new WeakMap(), rect: new WeakMap(), clipped: new WeakMap() });
+      if (r && r.width >= 120 && r.height >= 60 && px >= r.left && px <= r.right && py >= r.top && py <= r.bottom) return true;
+    }
+    return false;
+  }
   function rasterBehind(el, px, py, win, ctx) {
     var nearMediaInView = false;
     var hitUnsampledOrHiddenMedia = false;
@@ -1833,6 +1849,11 @@
           var hb = parseColor(hcs.backgroundColor);
           if (hb && hb.a >= 0.3) {                      // a real surface is on top of anything further down
             if (hb.a < 0.9 && relativeLuminance(hb) < 0.2) noteScrimOverMedia(he, el, hit, hi, win, ctx);
+            // r12: elementsFromPoint skips pointer-events:none layers. Media INSIDE this surface paints above its
+            // background, so a hit-test-invisible backdrop image under the text is still the raster it sits on (live:
+            // squarespace.com "Getting started" band over a pointer-events:none curve image; ink revalidation on scroll
+            // dropped r11's correct ink and left white text on the white image).
+            if (!glassDim && peNoneMediaUnder(he, el, px, py, win, ctx)) return true;
             surfaceOnTop = true;
             break;
           }
