@@ -14,6 +14,9 @@ unsigned iOS .ipa, never less legible than without Noir. Invariants: CLAUDE.md. 
   the glyph's own transitionrun; Core-paint memo refresh reads a transitioning glyph's TARGET (was: start = our own tag -> aesop arrow
   lost fg); knockout text lift contrast(1/3) brightness(1.5) (never darkens); cross-origin chrome
   sprite logo -> mono-dark via author read; sprite pseudo glyphs -> "lift". Harness serves noir-ext://fixtures/ (CORS-less).
+- Pushed bc59526 to origin main. Uploaded (user-authorized) 2026-12-01 to My Drive root via Drive for desktop:
+  `Noir-2026.2.4-Fixed-macOS-2026-12-01-bc59526.zip` (91947a8b…947e, 12731524 B),
+  `Noir-2026.2.4-Fixed-iOS-2026-12-01-bc59526.ipa` (f8c2ca4f…9930, 15512925 B); SHA-256 matched locally, byte sizes matched in Drive. Older builds untouched.
 - Open (logged, not fixed): Core flips fills of plain `fill=` SVG plate badges (only var() fills survive; Core-side);
   rasterBehind 133-174 ms per load incl. is the remaining total-time hot spot; stripe hero-card backing is pixel-path
   only (harness reads cross-origin art structurally — confirm in Safari); Squarespace white AI band + JS-timed progressive tab fade (r12 flags it too); live-Safari check of
