@@ -1,8 +1,23 @@
-# STATE — Noir 2026.2.4 patched build   (updated 2026-11-30, r11)
+# STATE — Noir 2026.2.4 patched build   (updated 2026-12-01, r12)
 
 ## Goal
 Zero-lag, zero-pop-in OLED dark mode across macOS Extension.appex, Mac Extension.appex and the
 unsigned iOS .ipa, never less legible than without Noir. Invariants: CLAUDE.md. History: CHANGELOG.md.
+
+## r12 (2026-12-01) — Core-vs-Enhance ownership: sRGB scrims, gradient swatches, dimmed-media ink, rails, dots. Evidence: .build/PLAN_R12.md
+- Verified: verify_all exit 0 (TP59/TN41/FP0/FN0, 3-way SHA, codesign); test_webkit 112/112, quick legibility 0
+  regressions; r11 bundle fails all 6 r12/* gates; mutants 16/16; capture validity unit test 14/14; live captures
+  .build/r12/capfinal/ 7/7 valid, 0 regs except stripe/startups ".env" (pre-existing clip edge). Perf: engine slice
+  3-5 ms, scroll p95 flat; total enhance up on yahoo (~403->485 ms) from scroll ink revalidation (watch).
+- Engine: scrim alpha solved in sRGB (r9 linear model -> .86 slab; now .60 for #e8e8e8 small text, large needs none);
+  gradient swatches pinned (data-noir-swatch-bg="2"); one media-dimming model (media-only ancestor walk, cumulative
+  opacity, backdrop-filter glass, scroll-driven ink revalidation); rail/handle strips no longer thumb "marks"; dark
+  chrome sprite logos -> smart-invert; hit-test sees pointer-events:none backdrop media; dot hosts scanned, fill child part of the mark, group cache keyed by interpretation;
+  square 2-3 px dashes. capture.py INVALID_CAPTURE (HTTP status / auth redirect / error title-h1).
+- Open for r13 (logged, not fixed): Stripe Cluster A (enterprise Apple Pay tile + hero cards, startups "20,000+"),
+  Vision Pro "Buy" pill (#1d1d1f -> page black) + gallery pause control (faint on light card), AirPods paddle plate, Aesop hero CTA arrow, Squarespace white AI band,
+  old.reddit live cross-origin sprite logo (structural path), grippy sprite arrow ~1.9:1, live-Safari confirmation of
+  the Vision Pro delayed flip (headless WKWebView never reproduced it; likely needs Dim Images on).
 
 ## r11 (2026-11-30) — sr-only controls, revealed pagination, mat frames, lost-write fix. Evidence: .build/PLAN_R11.md
 - Verified: verify_all exit 0 (TP59/TN41/FP0/FN0, 3-way SHA, codesign); test_webkit 106/106 (zero flakes, polls
@@ -84,7 +99,8 @@ unsigned iOS .ipa, never less legible than without Noir. Invariants: CLAUDE.md. 
 - Build+verify: `python3 patch_noir_all.py && python3 verify_all.py`
 - WebKit: `swiftc -O test_webkit.swift -o .build/test_webkit && ./.build/test_webkit "$PWD"`
   (`NOIR_GATES_ONLY=auditRound` = r8-r11 fixture gates, `svgLogo` = logo gates; `NOIR_STANDALONE=bundle.js` swaps the bundle for any mode)
-- Capture: `NOIR_CAPTURE_OUT=DIR NOIR_LIVE_SETTLE_MS=7000 python3 tools/capture.py URL…`
+- Capture: `NOIR_CAPTURE_OUT=DIR NOIR_LIVE_SETTLE_MS=7000 python3 tools/capture.py URL…` (INVALID_CAPTURE: HTTP>=400,
+  auth/challenge redirect, error title/h1 — unit test `python3 tools/test_capture_validity.py`)
 - Perf: `NOIR_STANDALONE=DEV.js ./.build/test_webkit --perf .build/r9/perf-sites.txt "$PWD"`
 - Probe: `NOIR_PROBE_URL=… (or NOIR_PROBE_PAGE=fixture.html) ./.build/test_webkit --probe f.js black "$PWD"`
   (`NOIR_PROBE_OFF=1` = same page without Noir; `NOIR_PROBE_SNAP=prefix` = before/after PNGs)

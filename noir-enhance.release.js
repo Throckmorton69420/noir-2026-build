@@ -85,6 +85,10 @@
   // aria-label is a weak signal: it must NAME a colour ("Midnight color", "Color: Blue"), not be a sentence that
   // mentions colours (live: apple.com hero "Pause button to control animation of … in five colors" was pinned as a
   // swatch), and an icon inside means a control, not a chip of colour.
+  function isGradientOnlyImage(bi) {
+    bi = String(bi || "");
+    return bi.indexOf("gradient(") !== -1 && bi.indexOf("url(") === -1;
+  }
   function isSwatchLike(el) {
     try {
       if (!el.matches) return false;
@@ -1076,6 +1080,7 @@
       "apple-pay-button, [style*=\"-apple-pay-button\"], .apple-pay-button { -apple-pay-button-style: white-outline !important; }\n" +
       "input[type=\"color\"], [data-noir-swatch=\"1\"] { box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.28) !important; filter: none !important; }\n" +
       "[data-noir-swatch-bg=\"1\"] { background-color: var(--noir-enh-swatch-bg) !important; background-image: none !important; }\n" +
+      "[data-noir-swatch-bg=\"2\"] { background-color: var(--noir-enh-swatch-bg, transparent) !important; background-image: var(--noir-enh-swatch-bgi) !important; }\n" +
       scrimCSS(vars) +
       // Switch thumbs Core darkened onto an equally dark track: the on/off state must stay visible.
       // Doubled attribute = higher specificity: a white knob is also tagged surface=card, whose rule comes later.
@@ -1568,20 +1573,29 @@
     return rasterCoversRect(el, r, win, ctx);
   }
   // Light translucent scrims over media (author: rgba(255,255,255,.56) band over a hero video under #1d1d1f text) are
-  // legible by construction for ANY frame. Core flips the scrim to rgba(0,0,0,.56) and the text to light: over a
-  // bright frame that composites to mid-grey (live: apple.com/airpods-max hero, ~2:1). Raise the flipped scrim's
-  // alpha to the level that guarantees the flipped text >= 4.5:1 (3:1 large) against a worst-case WHITE frame.
+  // legible by construction for ANY frame. Core owns the scrim: it flips it to the theme colour at the AUTHOR's alpha
+  // and flips the text light. Enhance only guarantees the flipped text against a worst-case WHITE frame, and only by the
+  // exact amount needed: r12 — the r9 ladder (78/86/92) modelled compositing in LINEAR luminance ((1-a)·1), but WebKit
+  // composites in sRGB, so black@.56 over white is sRGB .44 -> L .16, not .44. #e8e8e8 needs .59 (4.5:1), large text
+  // .48 — the author's .56 is already enough for large type. r9's model raised it to .86: a hard black slab
+  // (live: apple.com/airpods-max hero). The raise is now a custom property (no level ladder).
   // Only when the AUTHOR scrim was light (Core flipped it) — author dark scrims are the author's design.
-  var SCRIM_LEVELS = [78, 86, 92];
-  function scrimCSS(vars) {
-    var b = (vars && vars.bgRgb) || { r: 0, g: 0, b: 0 }, out = "";
-    for (var i = 0; i < SCRIM_LEVELS.length; i++) {
-      out += "[data-noir-scrim=\"" + SCRIM_LEVELS[i] + "\"][data-noir-scrim] { background-color: rgba(" + b.r + ", " + b.g + ", " + b.b + ", " + (SCRIM_LEVELS[i] / 100) + ") !important; }\n";
+  var SCRIM_WHITE = { r: 255, g: 255, b: 255, a: 1 };
+  // Smallest alpha (>= cur, 0.01 steps, <= .95) at which scrim colour `sc` over a white frame gives `tc` ratio R.
+  function scrimAlphaNeeded(sc, tc, R, cur) {
+    for (var a = Math.max(0, Math.ceil(cur * 100) / 100); a <= 0.95; a = Math.round((a + 0.01) * 100) / 100) {
+      var under = blendOver(sc, a, SCRIM_WHITE);
+      if (contrastRatio(blendOver(tc, tc.a, under), under) >= R) return a;
     }
+    return 0.95;
+  }
+  function scrimCSS(vars) {
+    var b = (vars && vars.bgRgb) || { r: 0, g: 0, b: 0 };
+    var out = "[data-noir-scrim][data-noir-scrim] { background-color: rgba(" + b.r + ", " + b.g + ", " + b.b + ", var(--noir-scrim-a, 0.6)) !important; }\n";
     // A gradient-MASKED scrim fades out exactly where the topmost line sits (apple.com: eyebrow 8 px below the top of a
     // transparent->black mask, effective alpha ~0.04): full opacity from that line down, the fade only above it.
     var fadeMask = "linear-gradient(to bottom, transparent 0px, #000 var(--noir-scrim-fade, 0px))";
-    out += "[data-noir-scrim-mask=\"1\"][data-noir-scrim] { -webkit-mask-image: " + fadeMask + " !important; mask-image: " + fadeMask + " !important; -webkit-mask-size: 100% 100% !important; mask-size: 100% 100% !important; }\n";
+    out += "[data-noir-scrim-mask=\"1\"] { -webkit-mask-image: " + fadeMask + " !important; mask-image: " + fadeMask + " !important; -webkit-mask-size: 100% 100% !important; mask-size: 100% 100% !important; }\n";
     return out;
   }
   var scrimChecked = new WeakSet(), scrimQueue = new Map(), scrimTimer = null;
@@ -1640,7 +1654,7 @@
       apply: function () {
         var tv = cachedThemeVars(document);
         if (!tv || tv.isLightTheme || authorBg.length !== scrims.length) return;
-        var Lb = relativeLuminance(tv.bgRgb), prevFlush = isFlushingWrites;
+        var prevFlush = isFlushingWrites;
         isFlushingWrites = true;
         try {
           for (var k = 0; k < scrims.length; k++) {
@@ -1648,23 +1662,20 @@
             if (!ab || ab.a < 0.2 || ab.a >= 0.9 || relativeLuminance(ab) < 0.5) continue;   // author scrim was not light
             var cur = parseColor(window.getComputedStyle(scrims[k]).backgroundColor);
             if (!cur || cur.a >= 0.9 || relativeLuminance(cur) >= 0.2) continue;
-            var need = 0;
+            var need = cur.a, scol = { r: cur.r, g: cur.g, b: cur.b, a: 1 };
             for (var t = 0; t < texts[k].length; t++) {
               var te = texts[k][t];
               if (!te.isConnected) continue;
               var tcs = window.getComputedStyle(te), tc = parseColor(tcs.color);
               if (!tc || tc.a < 0.3) continue;
-              var Lt = relativeLuminance(tc);
-              if (Lt < 0.5) continue;                     // inked/dark text: a darker scrim would hurt it
+              if (relativeLuminance(tc) < 0.5) continue;  // inked/dark text: a darker scrim would hurt it
               var fs = parseFloat(tcs.fontSize) || 16, fw = parseInt(tcs.fontWeight, 10) || 400;
               var R = (fs >= 24 || (fs >= 18.66 && fw >= 700)) ? 3 : 4.5;
-              need = Math.max(need, (1.05 - (Lt + 0.05) / R) / Math.max(0.05, 1 - Lb));
+              need = Math.max(need, scrimAlphaNeeded(scol, tc, R, cur.a));
             }
             var scs = window.getComputedStyle(scrims[k]), mk = String(scs.webkitMaskImage || scs.maskImage || "");
             var gradMasked = mk.indexOf("gradient(") !== -1 && mk.indexOf("url(") === -1;
-            if (need <= cur.a && !gradMasked) continue;
-            var lvl = SCRIM_LEVELS[SCRIM_LEVELS.length - 1];
-            for (var q = 0; q < SCRIM_LEVELS.length; q++) if (SCRIM_LEVELS[q] / 100 >= Math.max(need, cur.a)) { lvl = SCRIM_LEVELS[q]; break; }
+            if (need <= cur.a + 0.005 && !gradMasked) continue;
             if (gradMasked) {
               var sr = scrims[k].getBoundingClientRect(), topT = Infinity;
               for (var t2 = 0; t2 < texts[k].length; t2++) if (texts[k][t2].isConnected) topT = Math.min(topT, texts[k][t2].getBoundingClientRect().top);
@@ -1672,7 +1683,11 @@
               scrims[k].style.setProperty("--noir-scrim-fade", fade + "px");
               if (scrims[k].getAttribute("data-noir-scrim-mask") !== "1") scrims[k].setAttribute("data-noir-scrim-mask", "1");
             }
-            if (scrims[k].getAttribute("data-noir-scrim") !== String(lvl)) scrims[k].setAttribute("data-noir-scrim", String(lvl));
+            if (need > cur.a + 0.005) {
+              scrims[k].style.setProperty("--noir-scrim-a", String(need));
+              var lvl = String(Math.round(need * 100));
+              if (scrims[k].getAttribute("data-noir-scrim") !== lvl) scrims[k].setAttribute("data-noir-scrim", lvl);
+            }
           }
         } finally { isFlushingWrites = prevFlush; }
       }
@@ -1696,19 +1711,29 @@
     if (mk.indexOf("url(") !== -1) return true;
     return String(pcs.backgroundImage || "").indexOf("url(") !== -1 && (parseFloat(pcs.width) || 0) <= 48 && (parseFloat(pcs.height) || 0) <= 48;
   }
-  function isBlurredOrDimMedia(m, win, ctx) {
-    var cur = m;
-    for (var d = 0; cur && cur.nodeType === 1 && d < 3; d++, cur = cur.parentElement) {
+  // One media-dimming model for every raster-ink path (hit-test, DOM walk, off-screen and revalidation). With the text
+  // element, the walk covers every MEDIA-ONLY ancestor (up to the first one that also contains the text: a filter or
+  // opacity there dims text and media alike) and multiplies opacity — r12: sticky hero media is usually blurred or
+  // faded on a container 4-6 levels up (live Safari: apple.com/apple-vision-pro intro headline inked #0a0a0a on its
+  // dimmed media after the 1.2 s recheck). Without it, the historical 3-level walk.
+  function filterDims(flt) {
+    flt = String(flt || "");
+    if (!flt || flt === "none") return false;
+    if (flt.indexOf("blur(") !== -1) return true;
+    var bm = flt.match(/brightness\(\s*([\d.]+)(%?)/);
+    return !!(bm && parseFloat(bm[1]) / (bm[2] ? 100 : 1) < 0.75);
+  }
+  function isBlurredOrDimMedia(m, win, ctx, textEl) {
+    var cur = m, opAcc = 1, maxD = textEl ? 14 : 3;
+    for (var d = 0; cur && cur.nodeType === 1 && d < maxD; d++, cur = cur.parentElement) {
+      if (textEl && cur.contains && cur.contains(textEl)) break;
+      var ct = cur.tagName ? cur.tagName.toLowerCase() : "";
+      if (ct === "body" || ct === "html") break;
       var mcs = getPassCS(cur, win, ctx);
       if (!mcs) continue;
       var op = mcs.opacity !== undefined && mcs.opacity !== "" ? parseFloat(mcs.opacity) : 1;
-      if (!isNaN(op) && op < 0.65) return true;
-      var flt = String(mcs.filter || "");
-      if (flt && flt !== "none") {
-        if (flt.indexOf("blur(") !== -1) return true;
-        var bm = flt.match(/brightness\(\s*([\d.]+)/);
-        if (bm && parseFloat(bm[1]) < 0.75) return true;
-      }
+      if (!isNaN(op)) { opAcc *= op; if (opAcc < 0.65) return true; }
+      if (filterDims(mcs.filter)) return true;
     }
     return false;
   }
@@ -1736,10 +1761,27 @@
     return true;
   }
   var pendingCanvasTextEls = new Set(), pendingCanvasTries = new WeakMap();
+  function peNoneMediaUnder(surface, el, px, py, win, ctx) {
+    if (!surface.querySelectorAll) return false;
+    var ms = surface.querySelectorAll("img, video, canvas");
+    for (var i = 0; i < ms.length && i < 8; i++) {
+      var m = ms[i];
+      if (m.contains(el) || el.contains(m) || noirDarkenedCanvas(m)) continue;
+      var mcs = getPassCS(m, win, ctx);
+      if (!mcs || mcs.pointerEvents !== "none" || mcs.visibility === "hidden") continue;
+      if (m.localName === "img" && isTransparentUnmattedImg(m)) continue;
+      if (m.localName === "canvas" && !canvasIsLightAt(m, px, py)) continue;
+      if (isBlurredOrDimMedia(m, win, ctx, el)) continue;
+      var r = getVisibleClippedRect(m, win, { cs: new WeakMap(), rect: new WeakMap(), clipped: new WeakMap() });
+      if (r && r.width >= 120 && r.height >= 60 && px >= r.left && px <= r.right && py >= r.top && py <= r.bottom) return true;
+    }
+    return false;
+  }
   function rasterBehind(el, px, py, win, ctx) {
     var nearMediaInView = false;
     var hitUnsampledOrHiddenMedia = false;
     var surfaceOnTop = false;
+    var glassDim = false;
     // Hit-test first: media painted directly under the text (in-flow <img> card art, <canvas> waves) before any real
     // surface. Only where light text has media nearby (cheap gate: a media element within its 6 nearest ancestors).
     try {
@@ -1762,7 +1804,7 @@
         var nm = near.querySelectorAll("img, picture, video, canvas");
         var oc = { cs: new WeakMap(), rect: new WeakMap(), clipped: new WeakMap() };
         for (var mi = 0; mi < nm.length && mi < 8; mi++) {
-          if (el.contains(nm[mi]) || noirDarkenedCanvas(nm[mi]) || isBlurredOrDimMedia(nm[mi], win, ctx)) continue;
+          if (el.contains(nm[mi]) || noirDarkenedCanvas(nm[mi]) || isBlurredOrDimMedia(nm[mi], win, ctx, el)) continue;
           if (nm[mi].localName === "canvas" && !canvasIsLightAt(nm[mi], px, py)) continue;
           var mr = getVisibleClippedRect(nm[mi], win, oc);
           if (mr && mr.width >= 120 && mr.height >= 60 && px >= mr.left && px <= mr.right && py >= mr.top && py <= mr.bottom) return true;
@@ -1779,6 +1821,7 @@
           if (he === el || (el.contains && el.contains(he))) continue;
           var htag = he.tagName ? he.tagName.toLowerCase() : "";
           if (noirDarkenedCanvas(he)) continue;        // Noir's own dark paint: whatever lies beneath decides
+          if (htag === "canvas" && glassDim) { hitUnsampledOrHiddenMedia = true; continue; }
           if (htag === "canvas") {
             if (canvasIsLightAt(he, px, py)) {
               var cr0 = he.getBoundingClientRect();
@@ -1790,7 +1833,7 @@
             continue;
           }
           if (htag === "img" || htag === "picture" || htag === "video") {
-            if (isBlurredOrDimMedia(he, win, ctx)) { hitUnsampledOrHiddenMedia = true; continue; }
+            if (glassDim || isBlurredOrDimMedia(he, win, ctx, el)) { hitUnsampledOrHiddenMedia = true; continue; }
             if (htag === "img" && isTransparentUnmattedImg(he)) continue;   // the page shows through it
             var hr = he.getBoundingClientRect();
             if (hr.width >= 120 && hr.height >= 60) return true;
@@ -1800,8 +1843,19 @@
           var hb = parseColor(hcs.backgroundColor);
           if (hb && hb.a >= 0.3) {                      // a real surface is on top of anything further down
             if (hb.a < 0.9 && relativeLuminance(hb) < 0.2) noteScrimOverMedia(he, el, hit, hi, win, ctx);
+            // r12: elementsFromPoint skips pointer-events:none layers. Media INSIDE this surface paints above its
+            // background, so a hit-test-invisible backdrop image under the text is still the raster it sits on (live:
+            // squarespace.com "Getting started" band over a pointer-events:none curve image; ink revalidation on scroll
+            // dropped r11's correct ink and left white text on the white image).
+            if (!glassDim && peNoneMediaUnder(he, el, px, py, win, ctx)) return true;
             surfaceOnTop = true;
             break;
+          }
+          // r12: a clear glass layer (backdrop-filter blur / dim) between the text and the media: what shows through
+          // is the dimmed backdrop, exactly like a filtered <img> (same model as isBlurredOrDimMedia).
+          if (!glassDim && filterDims(hcs.webkitBackdropFilter || hcs.backdropFilter)) {
+            var gr0 = he.getBoundingClientRect();
+            if (gr0.width >= 120 && gr0.height >= 60) glassDim = true;
           }
           if (isPhotoUrlBackground(he, hcs)) return true;
         }
@@ -1810,7 +1864,7 @@
     // The in-view hit-test is authoritative: a surface (scrim, glass, chip plate) painted between the text and any
     // media means the text sits on THAT surface. The DOM walks below would otherwise find the media under it and
     // ink the text dark onto a dark scrim (r9 fixture: author light scrim over an <img>, Core-flipped to black .56).
-    if (surfaceOnTop) return false;
+    if (surfaceOnTop || glassDim) return false;
     // In view with media nearby or unsampled/pre-reveal hero media under text: canvases/lazy art are often drawn or
     // revealed after the first audit (live: stripe.com/startups hero canvas, apple.com/airpods-max/ hero media).
     if ((nearMediaInView || hitUnsampledOrHiddenMedia) && !inOffscreenRecheck && !rasterRecheckedOnce.has(el) && offscreenRasterCands.size < 600) {
@@ -1830,7 +1884,7 @@
         for (var s = cur.previousElementSibling; s && n < 8; s = s.previousElementSibling, n++) {
           var st = s.tagName ? s.tagName.toLowerCase() : "";
           var media = (st === "img" || st === "picture" || st === "video" || st === "canvas") ? s : (s.querySelector ? s.querySelector("img, picture, video") : null);
-          if (!media || noirDarkenedCanvas(media) || isBlurredOrDimMedia(media, win, ctx)) continue;
+          if (!media || noirDarkenedCanvas(media) || isBlurredOrDimMedia(media, win, ctx, el)) continue;
           if (media.localName === "canvas" && !canvasIsLightAt(media, px, py)) continue;
           var scs = getPassCS(s, win, ctx);
           if (!scs || (scs.position !== "absolute" && scs.position !== "fixed" && scs.position !== "relative") || scs.display === "none") continue;
@@ -1936,6 +1990,21 @@
         if (dark[i]) { els[i].setAttribute("data-noir-text", "ink"); els[i].removeAttribute("data-noir-fg"); if (rasterInkedEls.size < 400) rasterInkedEls.add(els[i]); }
       }
     } finally { isFlushingWrites = prevFlush; }
+    if (rasterInkedEls.size) hookInkRevalidation();
+  }
+  // r12: ink is a verdict about media that scroll-driven effects keep changing (sticky heroes blur/fade as the page
+  // scrolls). Revalidation used to run only from canvas verdicts, so on canvas-free pages ink latched onto media that
+  // was dimmed later. Trailing-throttled on scroll (and once ~1 s after the last ink lands); in-view inked text only.
+  var inkRevalHooked = false, inkRevalTimer = null;
+  function scheduleInkRevalidation(ms) {
+    if (inkRevalTimer || !rasterInkedEls.size) return;
+    inkRevalTimer = setTimeout(function () { inkRevalTimer = null; if (active) revalidateRasterInk(); }, ms);
+  }
+  function hookInkRevalidation() {
+    scheduleInkRevalidation(1000);
+    if (inkRevalHooked) return;
+    inkRevalHooked = true;
+    try { window.addEventListener("scroll", function () { scheduleInkRevalidation(250); }, { passive: true }); } catch (_) {}
   }
 
   // A canvas verdict arriving AFTER text over it was inked (the bridge samples 250 ms+ after the first draw; audits
@@ -3197,6 +3266,13 @@
     if (themeVars.isLightTheme || !fill || fill.a < 0.5 || relativeLuminance(fill) > 0.03) return false;
     var r = getRect();
     if (!r || Math.min(r.width, r.height) > 16 || Math.max(r.width, r.height) < 24 || Math.min(r.width, r.height) < 1) return false;
+    // r12: a thumb is a fraction of its track. A strip spanning (nearly) the whole viewport along its long axis, or one
+    // with its own border, is a rail/handle EDGE — a surface Core rightly darkened (live: old.reddit collapsed listing
+    // chooser .grippy, author #f0f0f0 + 1px border, was repainted as a full-height grey 140 bar).
+    var vertical = r.height >= r.width, span = vertical ? (win.innerHeight || 0) : (win.innerWidth || 0);
+    if (span && Math.max(r.width, r.height) >= span * 0.8) return false;
+    var mcs = getPassCS(el, win, passCtx);
+    if (mcs && ["Top", "Right", "Bottom", "Left"].some(function (sd) { return (parseFloat(mcs["border" + sd + "Width"]) || 0) >= 1 && mcs["border" + sd + "Style"] !== "none"; })) return false;
     var under = getEffectiveBackground(el.parentElement || el, win, themeVars.bgRgb, passCtx);
     return !!under && relativeLuminance(under) < 0.06;
   }
@@ -3225,31 +3301,43 @@
     var w = isSelf ? selfRect.width : (parseFloat(pcs.width) || 0), h = isSelf ? selfRect.height : (parseFloat(pcs.height) || 0);
     var lo = Math.min(w, h), hi = Math.max(w, h);
     var bar = false;
-    if (lo < 4 || lo > 32) return null;
+    // r12: thin square dashes (30x3 pagination segments: aesop.com) are bars too — a bar's ends may be square, and a
+    // bar thinner than 4 px qualifies only as a bar (never as a dot). Bars only count in bar/dot groups (see caller).
+    if (lo < 2 || lo > 32 || (lo < 4 && hi < lo * 3)) return null;
     if (hi > 32 || hi > lo * 3.2) {
-      if (!allowBar || lo > 12 || hi > 64 || hi > lo * 8) return null;
+      if (!allowBar || lo > 12 || hi > 64 || hi > Math.max(lo * 8, 40)) return null;
       bar = true;
     }
-    if (pxOrPct(pcs.borderTopLeftRadius, lo) < lo * 0.4) return null;
+    if (!bar && pxOrPct(pcs.borderTopLeftRadius, lo) < lo * 0.4) return null;
     // Borders = a control box (custom radio/checkbox), not a dot; colourful paint = a legend/status swatch.
     if ((parseFloat(pcs.borderTopWidth) || 0) >= 1 && pcs.borderTopStyle !== "none") return null;
     var c = parseColor(pcs.backgroundColor);
     if (!c || c.a <= 0.02) return null;
     if (Math.max(c.r, c.g, c.b) - Math.min(c.r, c.g, c.b) > 48) return null;
     var op = parseFloat(pcs.opacity); if (isNaN(op)) op = 1;
+    if (c.a * op <= 0.02) return null;               // r12: a fully faded layer (idle progress fill) is no mark
     return { c: c, a: c.a * op, bar: bar };
   }
   // r11: an element whose only children are visually hidden labels (.sr-only spans, 1x1 clipped boxes): its own
   // paint IS the mark (live: <a class=dot><span class=visually-hidden>Item 2</span></a> pagination).
+  // r12: an absolutely positioned, text-free fill INSIDE the mark's own box is part of the mark (live: squarespace.com
+  // pagination dots each hold a progress-fill child at opacity 0 — it blocked the self-painted path entirely).
   function childrenAllHidden(el) {
     var kids = el.children;
     if (!kids || !kids.length) return true;
     if (kids.length > 3) return false;
+    var er = null;
     for (var i = 0; i < kids.length; i++) {
       var k = kids[i], kt = k.tagName ? k.tagName.toLowerCase() : "";
       if (kt === "svg" || kt === "img" || kt === "picture" || kt === "canvas" || kt === "video") return false;
       var kr = k.getBoundingClientRect ? k.getBoundingClientRect() : null;
-      if (kr && (kr.width > 2 || kr.height > 2)) return false;
+      if (!kr || (kr.width <= 2 && kr.height <= 2)) continue;
+      if (k.childElementCount || (k.textContent && k.textContent.trim())) return false;
+      if (!er) er = el.getBoundingClientRect();
+      if (kr.left < er.left - 1 || kr.top < er.top - 1 || kr.right > er.right + 1 || kr.bottom > er.bottom + 1) return false;
+      var kcs = null;
+      try { kcs = window.getComputedStyle(k); } catch (_) {}
+      if (!kcs || kcs.position !== "absolute") return false;
     }
     return true;
   }
@@ -3359,15 +3447,20 @@
     // An element that paints the mark ITSELF wins over its pseudos: a pseudo inside it is part of that mark (live: the
     // active pagination pill's ::after progress fill, which mid-animation is dot-sized and was judged as the group).
     else if ((p = dotPaint(cs, true, r, true)) && childrenAllHidden(el)) which = "self";
-    else if ((p = dotPaint(pcsB, false))) which = "before";
-    else if ((p = dotPaint(pcsA, false))) which = "after";
+    else if ((p = dotPaint(pcsB, false, null, true))) which = "before";
+    else if ((p = dotPaint(pcsA, false, null, true))) which = "after";
+    
     if (!which) { if (el.hasAttribute("data-noir-dot")) { removeAttrs.push("data-noir-dot"); wrote = true; } return wrote; }
     // Group: siblings with the host's tag, or (li-wrapped bullets) the host's parent's siblings.
     var host = el, par = el.parentElement;
     if (par && par.childElementCount === 1 && par.parentElement && par.parentElement.childElementCount >= 2) { host = par; par = par.parentElement; }
     if (!par || par.childElementCount < 2 || par.childElementCount > 30) return wrote;
+    // r12: the verdict is per (group parent, interpretation): a dot's own fill child resolves to the SAME parent via the
+    // li-wrapper rule, and its (faded) verdict was cached for the real dots (measured: 1 load in 3 untagged).
     var cache = passCtx && (passCtx.dotGroups || (passCtx.dotGroups = new WeakMap()));
-    var verdict = cache ? cache.get(par) : undefined;
+    var ckey = which + (host === el ? "" : ">");
+    var cslot = cache ? (cache.get(par) || (cache.set(par, {}), cache.get(par))) : null;
+    var verdict = cslot ? cslot[ckey] : undefined;
     if (verdict === undefined) {
       verdict = false;
       // A self-painted dot's backdrop is what lies BENEATH it, never its own fill (r10 judged it against itself).
@@ -3380,7 +3473,7 @@
         var tp = null;
         try {
           if (which === "self") { var tr = t.getBoundingClientRect(); tp = dotPaint(win.getComputedStyle(t), true, tr, true); }
-          else tp = dotPaint(win.getComputedStyle(t, "::" + which), false);
+          else tp = dotPaint(win.getComputedStyle(t, "::" + which), false, null, true);
         } catch (_) {}
         if (!tp) continue;
         members++;
@@ -3390,8 +3483,10 @@
         if (dc.cur > maxCur) maxCur = dc.cur;
         if (dc.inv > dc.cur) better++;
       }
-      verdict = dots >= 2 && maxCur < 3 && better === members;
-      if (cache) cache.set(par, verdict);
+      // Dots, or (r12) a run of >= 3 dashes: every member below 3:1 and better inverted.
+      verdict = (dots >= 2 || (members >= 3 && dots === 0)) && maxCur < 3 && better === members;
+      
+      if (cslot) cslot[ckey] = verdict;
       // The verdict belongs to the GROUP: members planned earlier on a different verdict (a reveal transition lays
       // them out one by one — live: the active pill was judged while its dots were still scaled below 4px) re-plan.
       var stale = 0;
@@ -3547,8 +3642,11 @@
         var k = isSheet
           ? sampleSpriteDrawable(probe, document, isSmallChromeLogo, w, h, inProduct, spritePos ? spritePos.sx : 0, spritePos ? spritePos.sy : 0, bgSizeStr)
           : sampleDrawable(probe, document, isSmallChromeLogo, w, h, inProduct);
-        // For sprite sheets, prefer halo (colorful-art) over padding-altering light-pill/white-mat.
-        if (isSheet && k === "mixed-dark") k = "colorful-art";
+        // For sprite sheets, prefer halo (colorful-art) over padding-altering light-pill/white-mat. r12: a CHROME logo
+        // (header/nav/brand) whose sampled glyphs are mostly dark was drawn for the author's light header: a 0.65 px halo
+        // left its wordmark dark-on-dark (old.reddit sprite logo). The hue-preserving invert (smart-invert: invert +
+        // hue-rotate 180) lifts the wordmark and keeps the brand hue, with no mat/pill and no position shift.
+        if (isSheet && k === "mixed-dark") k = isSmallChromeLogo ? "mono-dark" : "colorful-art";
         kind = (k && k !== "opaque") ? k : null;
       } catch (_) { kind = null; }
       probe.onload = probe.onerror = null;
@@ -3914,8 +4012,12 @@
     }
     if (!hasDirectText(el) && !(el.querySelector && el.querySelector("img, picture")) && isSwatchLike(el)) {
       var swBg = parseColor(cs.backgroundColor);
-      if (swBg && swBg.a >= 0.6) {
+      // r12: a swatch may paint its colour as a gradient (two-tone chips: apple.com colour nav); Core rewrites the
+      // stops (starlight 204,190,177 -> 62,51,41), so gradient-only paint is colour data too.
+      if ((swBg && swBg.a >= 0.6) || isGradientOnlyImage(cs.backgroundImage)) {
         var swRect = el.getBoundingClientRect();
+        // Mounted hidden (0x0 inside a collapsed viewer): judge it once it lays out.
+        if (swRect.width < 1 || swRect.height < 1) noteUnrevealedSmall(el);
         if (swRect.width >= 10 && swRect.width <= 68 && swRect.height >= 10 && swRect.height <= 68) {
           attrs["data-noir-swatch"] = "1";
           writeQueue.push({ el: el, attrs: attrs });
@@ -4557,7 +4659,7 @@
       requestAuthorRead({
         read: function () {
           els = pendingSwatchAuthor.splice(0);
-          for (var i = 0; i < els.length; i++) cols.push(els[i].isConnected ? window.getComputedStyle(els[i]).backgroundColor : null);
+          for (var i = 0; i < els.length; i++) { var scs0 = els[i].isConnected ? window.getComputedStyle(els[i]) : null; cols.push(scs0 ? { c: scs0.backgroundColor, i: scs0.backgroundImage } : null); }
         },
         apply: function () { if (els && els.length) applySwatchAuthorColours(els, cols); }
       });
@@ -4568,9 +4670,17 @@
     isFlushingWrites = true;
     try {
       for (var k = 0; k < els.length; k++) {
-        var c = parseColor(cols[k]);
-        if (!c || c.a < 0.6 || !els[k].isConnected) continue;
-        els[k].style.setProperty("--noir-enh-swatch-bg", cols[k]);
+        if (!cols[k] || !els[k].isConnected) continue;
+        var c = parseColor(cols[k].c), grad = isGradientOnlyImage(cols[k].i);
+        if (grad) {
+          // Author gradient stops are the colour data: pin the whole image (plus any opaque author base colour).
+          els[k].style.setProperty("--noir-enh-swatch-bgi", cols[k].i);
+          if (c && c.a >= 0.6) els[k].style.setProperty("--noir-enh-swatch-bg", cols[k].c);
+          els[k].setAttribute("data-noir-swatch-bg", "2");
+          continue;
+        }
+        if (!c || c.a < 0.6) continue;
+        els[k].style.setProperty("--noir-enh-swatch-bg", cols[k].c);
         els[k].setAttribute("data-noir-swatch-bg", "1");
       }
     } finally { isFlushingWrites = prevFlush; }
@@ -5217,7 +5327,19 @@
             }
           }
         } catch (_) {}
-        for (var al = 0; al < scanNodes.length; al++) { if (!seenAll.has(scanNodes[al])) { seenAll.add(scanNodes[al]); list.push(scanNodes[al]); } }
+        for (var al = 0; al < scanNodes.length; al++) {
+          var sn = scanNodes[al];
+          if (!seenAll.has(sn)) { seenAll.add(sn); list.push(sn); }
+          // r12: an empty layer's small text-free HOST paints the mark itself (pagination dots holding a progress-fill
+          // child: squarespace.com) — it matches no scan selector, so it was never audited.
+          if (!sn.firstChild) {
+            var sh0 = sn.parentElement;
+            if (sh0 && !seenAll.has(sh0) && sh0 !== root.body && sh0.childElementCount <= 3 && !(sh0.textContent && sh0.textContent.trim())) {
+              var shTag = sh0.tagName ? sh0.tagName.toLowerCase() : "";
+              if (shTag && !SKIP_TAGS[shTag]) { seenAll.add(sh0); list.push(sh0); }
+            }
+          }
+        }
       }
     } catch (_) { return; }
     if (subtreeOverflow && !isShadow && root === document) { fullScanNeeded = true; scheduleRepair(true); }
@@ -5277,6 +5399,8 @@
         if (el.style) {
           el.style.removeProperty("--noir-enh-fg");
           el.style.removeProperty("--noir-scrim-fade");
+          el.style.removeProperty("--noir-scrim-a");
+          el.style.removeProperty("--noir-enh-swatch-bgi");
           el.style.removeProperty("--noir-enh-callout-bg");
           el.style.removeProperty("--noir-enh-callout-border");
           el.style.removeProperty("--noir-enh-filter");
@@ -5311,7 +5435,7 @@
     if (canvasDimTimer) { clearTimeout(canvasDimTimer); canvasDimTimer = null; }
     if (fillTextTimer) { clearTimeout(fillTextTimer); fillTextTimer = null; }
     fillTextEls.clear();
-    rasterInkedEls.clear();
+    rasterInkedEls.clear(); if (inkRevalTimer) { clearTimeout(inkRevalTimer); inkRevalTimer = null; }
     if (watermarkTimer) { clearTimeout(watermarkTimer); watermarkTimer = null; }
     watermarkCands.clear();
     pendingCanvasTextEls.clear();
@@ -5982,6 +6106,10 @@
           var hit = document.elementFromPoint(x, y);
           for (var d = 0; hit && hit !== cv && d < 3 && !dim; d++, hit = hit.parentElement) {
             if (!hasDirectText(hit) || hit.contains(cv)) continue;
+            // r12: raster ink is our own provisional verdict over text Core painted LIGHT; it must not decide whether
+            // the canvas is adapted (otherwise the outcome depended on which verdict landed first: r8 webgl gate missed
+            // under full-suite load). Once adapted, revalidateRasterInk below drops the ink.
+            if (hit.getAttribute && hit.getAttribute("data-noir-text") === "ink" && rasterInkedEls.has(hit)) { dim = true; break; }
             var hcs = getComputedStyle(hit), fg = parseColor(hcs.webkitTextFillColor || hcs.color) || parseColor(hcs.color);
             if (fg && fg.a >= 0.5 && relativeLuminance(fg) > 0.4) dim = true;
           }

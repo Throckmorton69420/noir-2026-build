@@ -11,6 +11,36 @@ All notable changes to the patched Noir 2026.2.4 Safari extension (macOS WebExte
 
 ---
 
+## [2026.2.4-r12] — 2026-12-01 (Core-vs-Enhance Ownership: sRGB Scrims, Colour-Data Swatches, Dimmed-Media Ink, Rails, Dots, Capture Validity)
+
+Antigravity's r11 real-WebKit audit (.build/r12/antigravity_audit.md) plus live probes: AirPods Max 2 hero scrim slab and charcoal colour swatches, Vision Pro delayed ink over blurred/dimmed sticky media, old.reddit collapsed rail + sprite logo (login wall in WKWebView → fixture), Squarespace/Aesop invisible pagination, and false "0 regressions" on error/login pages.
+
+### Fixed — Core-vs-Enhance ownership (`noir-enhance.js`; Core patches unchanged, still 17)
+- **Hero scrim slab (apple.com/airpods-max):** Core owns the scrim flip at the author's alpha; Enhance only guarantees the flipped text. r9 computed the required alpha in *linear* luminance (`L = 1 − a`), but WebKit composites in sRGB (black@.56 over white = sRGB .44 → L .16), so it raised `rgba(0,0,0,.56)` to `.86` — a hard black band. The need is now solved exactly in sRGB against a worst-case white frame (`scrimAlphaNeeded`, 0.01 steps, custom property `--noir-scrim-a`); `#e8e8e8` small text needs `.60`, large text needs no raise. The r9 78/86/92 ladder is removed; the top-line fade mask no longer depends on a raise.
+- **Colour swatches painted as gradients (apple.com colour nav):** Core rewrites gradient stops (starlight 204,190,177 → 62,51,41). The swatch pin (`data-noir-swatch-bg`) now also pins gradient-only author `background-image` (`="2"`, `--noir-enh-swatch-bgi`), read once per swatch with Noir sheets off; swatches mounted at 0×0 are judged when they lay out.
+- **Ink over blurred/dimmed sticky media (apple.com/apple-vision-pro, live Safari):** one media-dimming model for every raster-ink path: the walk now covers every *media-only* ancestor (up to the first that also contains the text) with cumulative opacity and `blur()`/`brightness(<.75)` (percent values parsed); clear glass layers (`backdrop-filter` blur/dim) between text and media count as dimming and make the hit-test authoritative; ink is revalidated on scroll (trailing 250 ms) and ~1 s after it lands, not only on canvas verdicts.
+- **Collapsed full-height rail (old.reddit `.grippy`):** the overlay-scroll-thumb rule (`data-noir-mark`, grey 140 paint) now rejects strips spanning ≥ 80 % of the viewport or carrying their own border — rail/handle edges are surfaces Core rightly darkened.
+- **Dark chrome sprite logos:** a sampled sprite logo in header/nav/brand context whose glyphs are mostly dark now gets the hue-preserving invert (`smart-invert`) instead of a 0.65 px halo that left the wordmark dark-on-dark; no mat/pill, no position shift.
+- **Self-painted pagination dots with a fill child (squarespace.com):** hosts of empty layers are added to the initial scan; an absolutely positioned text-free fill inside the mark's box is part of the mark; fully faded members are ignored; the group verdict cache is keyed by interpretation (a dot's own fill child shared the group key and poisoned the verdict on 1 load in 3).
+- **Square pagination dashes (aesop.com):** 2–3 px bars with square ends qualify as bars (never as dots), pseudo-element bars are allowed, and a run of ≥ 3 dashes forms a group.
+- **Hit-test-invisible backdrop media (squarespace.com "Getting started" band):** `elementsFromPoint` skips `pointer-events:none` layers, so text over such a backdrop image resolved to the Core-darkened section beneath it. Media inside the surface the hit-test stops at (pointer-events:none, covering the point, not dimmed) is now the raster the text sits on. Found because the new scroll revalidation dropped r11's correct ink (capture: 21 → 1.01 white-on-white).
+- **Canvas adapt vs. ink ordering:** inked text over a light colourful canvas counts as the Core-light text it is, so the canvas is adapted whichever verdict lands first (r8 WebGL gate missed 1 of 2 full-suite runs before).
+
+### Added — capture validity (`tools/capture.py`, `test_webkit.swift`)
+- `INVALID_CAPTURE` classifier (`classify_capture`): main-frame HTTP status ≥ 400, redirect to an auth/challenge path (`/login`, `/signin`, `/auth`, `/challenge`, locale-prefixed), or an error-page `<title>`/`<h1>`; never generic "Log in" links. The harness now records `httpStatus`, `finalURL` and `h1`. Unit test `tools/test_capture_validity.py`.
+
+### Gates & verification
+- `fixtures/gates/r12.html` + `fixtures/probe-r12.js`: 6 pixel-judged `r12/*` gates; r9 scrim gate updated to the sRGB model. Frozen r11 bundle fails all 6 (41/47 audit-round); r12 47/47.
+- `python3 patch_noir_all.py && python3 verify_all.py` exit 0 — TP59/TN41/FP0/FN0, 3-way SHA-256 parity, archive integrity, CODESIGN DEEP STRICT OK. macOS zip `fb2335b9…674d`, iOS ipa `817bf84d…cde9`.
+- `test_webkit` full: 112/112 gates, quick legibility 0 regressions on all 12 fixtures. Mutants 16/16 killed (`.build/r12/mutants.py`). `tools/test_capture_validity.py` 14/14.
+- Paired perf (frozen r11 vs r12 dev bundles, 2 runs each): engine max slice 3–5 ms both; scroll p95 nike 20/21 vs 19/20 ms, persol 19/15 vs 19/19, yahoo 253/212 vs 329/202 (no regression). Total enhance time per load rose on yahoo (~403 → 485 ms, both sessions) and persol (+12 %, inside its 321–555 ms spread) — scroll-driven ink revalidation; watch in r13.
+- Live captures (`.build/r12/capfinal/`, 7 sites): all valid (HTTP 200, no false INVALID_CAPTURE); 0 pixel regressions on AirPods Max, Vision Pro, Stripe enterprise, Squarespace, Persol, Aesop; Stripe startups 1 (".env", pre-existing clip-edge artifact).
+
+### Deferred to r13
+- Stripe (Cluster A): enterprise Apple Pay tile / hero card backing, startups "20,000+" (".env" is a clip-edge harness artifact); Vision Pro "Buy" pill (author `#1d1d1f` → page black, shape lost) and gallery pause control (faint light glyph on the light card); AirPods paddle plate on black; Aesop hero CTA arrow; Squarespace white AI band; old.reddit live cross-origin sprite logo (structural path, no pixels); grippy sprite arrow ~1.9:1.
+
+---
+
 ## [2026.2.4-r11] — 2026-11-30 (Small-Control Re-evaluation, Revealed Pagination, Mat Frames, Lost-Write Fix)
 
 r10 left two live defects (apple.com/airpods-max gallery pagination black on its dark pill; persol.com PLP wishlist hearts and corner badges straddling the studio-gray mat edge) and three engine gaps in `planSmallControlMarks`/`syncLightMatOverlays`. Each live defect was diagnosed from the rendered DOM (`elementsFromPoint`, computed styles, author vs. Noir runs) before any change.
