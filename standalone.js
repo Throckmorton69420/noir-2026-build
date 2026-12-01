@@ -287,6 +287,7 @@ function __noirOutOfBodyAnchor(m){try{var a=m.anchor&&m.anchor.element,e=m.manag
     "data-noir-timg-bg-kind",
     "data-noir-timg-bg-restore",
     "data-noir-timg-slot",
+    "data-noir-timg-frame",
     "data-noir-swatch-cohort",
     "data-noir-card-cohort",
     "data-noir-sprite-btn",
@@ -963,7 +964,8 @@ function __noirOutOfBodyAnchor(m){try{var a=m.anchor&&m.anchor.element,e=m.manag
     for (var r = 0; r < roots.length; r++) {
       try {
         var slots = roots[r].querySelectorAll("[data-noir-timg-slot]");
-        for (var s = 0; s < slots.length; s++) staleSlots.push(slots[s]);
+        // Mat frames (r11) are owned by syncLightMatOverlays, which re-derives them right below.
+        for (var s = 0; s < slots.length; s++) if (!slots[s].hasAttribute("data-noir-timg-frame")) staleSlots.push(slots[s]);
         var bgCuts = roots[r].querySelectorAll("[data-noir-timg-bg-kind]");
         for (var bc = 0; bc < bgCuts.length; bc++) writes.push({ el: bgCuts[bc], bgKind: bgCuts[bc].getAttribute("data-noir-timg-bg-kind") });
         var imgs = roots[r].querySelectorAll("[data-noir-timg-kind]");
@@ -1409,6 +1411,8 @@ function __noirOutOfBodyAnchor(m){try{var a=m.anchor&&m.anchor.element,e=m.manag
       (isShadow ? rootSel + " " : "html body ") + "[data-noir-timg-slot=\"white-mat\"] { background-color: #ffffff !important; background-image: none !important; border-radius: 10px !important; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08) !important; }\n" +
       (isShadow ? rootSel + " " : "html body ") + "[data-noir-timg-slot=\"neutral-pad\"] { background-color: #2c2f36 !important; background-image: none !important; border-radius: 10px !important; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14) !important; }\n" +
       (isShadow ? rootSel + " " : "html body ") + "[data-noir-timg-slot] img { filter: none !important; mix-blend-mode: normal !important; }\n" +
+      // r11 mat frames: the image's own mat sits inside the same-colour frame; its edge shadow would draw a seam.
+      (isShadow ? rootSel + " " : "html body ") + "[data-noir-timg-frame=\"1\"] img[data-noir-timg] { box-shadow: none !important; }\n" +
       (isShadow ? rootSel + " " : ":root:not(#_):not(#_):not(#_) ") + "[data-noir-on-light-mat=\"1\"], " + (isShadow ? rootSel + " " : ":root:not(#_):not(#_):not(#_) ") + "[data-noir-on-light-mat=\"1\"] *:not([data-noir-dark-btn=\"1\"]):not([data-noir-dark-btn=\"1\"] *) { color: #111111 !important; -webkit-text-fill-color: #111111 !important; }\n" +
       (isShadow ? rootSel + " " : ":root:not(#_):not(#_):not(#_) ") + "[data-noir-on-light-mat=\"1\"] { border-color: rgba(0, 0, 0, 0.32) !important; }\n" +
       (isShadow ? rootSel + " " : ":root:not(#_):not(#_):not(#_) ") + "[data-noir-on-light-mat=\"1\"]::before, " + (isShadow ? rootSel + " " : ":root:not(#_):not(#_):not(#_) ") + "[data-noir-on-light-mat=\"1\"]::after, " + (isShadow ? rootSel + " " : ":root:not(#_):not(#_):not(#_) ") + "[data-noir-on-light-mat=\"1\"] *:not([data-noir-dark-btn=\"1\"]):not([data-noir-dark-btn=\"1\"] *)::before, " + (isShadow ? rootSel + " " : ":root:not(#_):not(#_):not(#_) ") + "[data-noir-on-light-mat=\"1\"] *:not([data-noir-dark-btn=\"1\"]):not([data-noir-dark-btn=\"1\"] *)::after { color: #111111 !important; -webkit-text-fill-color: #111111 !important; }\n" +
@@ -2106,6 +2110,41 @@ function __noirOutOfBodyAnchor(m){try{var a=m.anchor&&m.anchor.element,e=m.manag
   // Author-dark text Core lightened over a raster (photo heroes: "Ergo Series" dark on a light photo -> white, 15.5 ->
   // 1.1:1). The raster is unchanged by Noir, so the author's own dark colour is the legible one. Batched author read.
   var rasterInkVerdict = new WeakMap(), pendingRasterText = [], rasterInkedEls = new Set();
+  // r11: small text-free controls first audited with NO layout (0x0: a gallery's pagination mounted at opacity 0 /
+  // scale(0) until its section is revealed). Their own attributes never change on reveal (only an ancestor's inline
+  // style does), so the stamped audit signature would skip them forever (live: apple.com gallery dots). Re-dirty
+  // them once they lay out: checked at every repair pass and after scrolls. Bounded; disconnected nodes pruned.
+  // Reveals are usually transitions (scale/opacity over ~300 ms), so the repair a reveal's mutation triggers can run
+  // before the box has grown: up to 3 follow-up checks 300 ms apart, re-armed by scrolling.
+  var unrevealedSmall = new Set(), unrevealedTimer = null, unrevealedScrollHooked = false, unrevealedFollowups = 0;
+  function scheduleUnrevealedCheck(ms) {
+    if (unrevealedTimer || !unrevealedSmall.size) return;
+    unrevealedTimer = setTimeout(function () { unrevealedTimer = null; if (active && drainUnrevealedSmall(true)) scheduleRepair(false); }, ms);
+  }
+  function noteUnrevealedSmall(el) {
+    if (unrevealedSmall.size >= 400 || unrevealedSmall.has(el)) return;
+    unrevealedSmall.add(el);
+    // Entrance reveals right after load need no scroll: start a short check chain (bounded like the follow-ups).
+    if (!unrevealedTimer) { unrevealedFollowups = 0; scheduleUnrevealedCheck(600); }
+    if (!unrevealedScrollHooked) {
+      unrevealedScrollHooked = true;
+      try { window.addEventListener("scroll", function () { unrevealedFollowups = 0; scheduleUnrevealedCheck(220); }, { passive: true }); } catch (_) {}
+    }
+  }
+  function drainUnrevealedSmall(fromTimer) {
+    if (!unrevealedSmall.size) return 0;
+    var moved = 0, snap = Array.from(unrevealedSmall);
+    for (var i = 0; i < snap.length; i++) {
+      var el = snap[i];
+      if (!el.isConnected) { unrevealedSmall.delete(el); continue; }
+      var r = el.getBoundingClientRect();
+      if (r.width >= 4 && r.height >= 4) { unrevealedSmall.delete(el); nodeAuditSig.delete(el); dirtyAttrNodes.add(el); moved++; }
+    }
+    // A staggered reveal makes progress every check: keep following while it does; 3 empty checks in a row end it.
+    if (moved) unrevealedFollowups = 0;
+    if (unrevealedSmall.size && unrevealedFollowups < 3) { unrevealedFollowups++; scheduleUnrevealedCheck(300); }
+    return moved;
+  }
   var offscreenRasterCands = new Set(), offscreenRasterTimer = null, offscreenRasterScrollHooked = false, inOffscreenRecheck = false;
   var rasterRecheckedOnce = new WeakSet();
   function scheduleOffscreenRasterCheck(delayMs) {
@@ -3437,14 +3476,21 @@ function __noirOutOfBodyAnchor(m){try{var a=m.anchor&&m.anchor.element,e=m.manag
     return (parseFloat(pcs.width) || 0) <= 48 && (parseFloat(pcs.height) || 0) <= 48;
   }
   // An indicator dot painted by `pcs` (element or pseudo): small, round, flat colour, no glyph/image.
-  function dotPaint(pcs, isSelf, selfRect) {
+  // allowBar: also accept the elongated ACTIVE member of a dot group (r11, live: a 48x8 "current" pill among 8x8 dots,
+  // with its progress fill as a child pseudo) — only ever counted inside a group that has >= 2 real dots.
+  function dotPaint(pcs, isSelf, selfRect, allowBar) {
     if (!pcs) return null;
     if (!isSelf && (!pcs.content || pcs.content === "none")) return null;
     if (String(pcs.webkitMaskImage || pcs.maskImage || "none") !== "none") return null;
     if (String(pcs.backgroundImage || "none") !== "none") return null;
     var w = isSelf ? selfRect.width : (parseFloat(pcs.width) || 0), h = isSelf ? selfRect.height : (parseFloat(pcs.height) || 0);
     var lo = Math.min(w, h), hi = Math.max(w, h);
-    if (lo < 4 || hi > 32 || hi > lo * 3.2) return null;
+    var bar = false;
+    if (lo < 4 || lo > 32) return null;
+    if (hi > 32 || hi > lo * 3.2) {
+      if (!allowBar || lo > 12 || hi > 64 || hi > lo * 8) return null;
+      bar = true;
+    }
     if (pxOrPct(pcs.borderTopLeftRadius, lo) < lo * 0.4) return null;
     // Borders = a control box (custom radio/checkbox), not a dot; colourful paint = a legend/status swatch.
     if ((parseFloat(pcs.borderTopWidth) || 0) >= 1 && pcs.borderTopStyle !== "none") return null;
@@ -3452,7 +3498,75 @@ function __noirOutOfBodyAnchor(m){try{var a=m.anchor&&m.anchor.element,e=m.manag
     if (!c || c.a <= 0.02) return null;
     if (Math.max(c.r, c.g, c.b) - Math.min(c.r, c.g, c.b) > 48) return null;
     var op = parseFloat(pcs.opacity); if (isNaN(op)) op = 1;
-    return { c: c, a: c.a * op };
+    return { c: c, a: c.a * op, bar: bar };
+  }
+  // r11: an element whose only children are visually hidden labels (.sr-only spans, 1x1 clipped boxes): its own
+  // paint IS the mark (live: <a class=dot><span class=visually-hidden>Item 2</span></a> pagination).
+  function childrenAllHidden(el) {
+    var kids = el.children;
+    if (!kids || !kids.length) return true;
+    if (kids.length > 3) return false;
+    for (var i = 0; i < kids.length; i++) {
+      var k = kids[i], kt = k.tagName ? k.tagName.toLowerCase() : "";
+      if (kt === "svg" || kt === "img" || kt === "picture" || kt === "canvas" || kt === "video") return false;
+      var kr = k.getBoundingClientRect ? k.getBoundingClientRect() : null;
+      if (kr && (kr.width > 2 || kr.height > 2)) return false;
+    }
+    return true;
+  }
+  // r11: Core's own paint of a masked pseudo glyph, measured while UNTAGGED (our tag repaints it), keyed by the state it
+  // was measured under. A tagged glyph is re-judged from this memo + the live backdrop/ink, neither of which our tag
+  // changes -> re-evaluation can never ping-pong. A state change (class/style/aria, parent class) invalidates the memo;
+  // the tag is then KEPT until one batched enhance-sheet-off read refreshes Core's paint (no flash of Core's ink).
+  var glyphCorePaint = new WeakMap(), glyphReadPending = new WeakSet(), glyphReadQueue = [];
+  function glyphStateKey(el) {
+    var tag = el.tagName ? el.tagName.toLowerCase() : "";
+    var p = el.parentElement;
+    return computeNodeAuditSig(el, tag, typeof el.className === "string" ? el.className : "") + "^" + (p && typeof p.className === "string" ? p.className : "");
+  }
+  function queueGlyphCoreRead(el) {
+    if (glyphReadPending.has(el)) return;
+    glyphReadPending.add(el);
+    glyphReadQueue.push(el);
+    if (glyphReadQueue.length !== 1) return;
+    var els = null;
+    requestAuthorRead({
+      enhanceOnly: true,
+      roots: function () { var rs = []; for (var i = 0; i < glyphReadQueue.length; i++) { var rn = glyphReadQueue[i].getRootNode ? glyphReadQueue[i].getRootNode() : document; if (rs.indexOf(rn) === -1) rs.push(rn); } return rs; },
+      read: function () {
+        els = glyphReadQueue.splice(0);
+        for (var i = 0; i < els.length; i++) {
+          var e = els[i];
+          glyphReadPending.delete(e);
+          if (!e.isConnected) continue;
+          var rec = glyphCorePaint.get(e) || {}, key = glyphStateKey(e);
+          var pb = parseColor(window.getComputedStyle(e, "::before").backgroundColor), pa = parseColor(window.getComputedStyle(e, "::after").backgroundColor);
+          rec.before = { c: pb, key: key }; rec.after = { c: pa, key: key };
+          glyphCorePaint.set(e, rec);
+        }
+      },
+      apply: function () {
+        if (!els || !active) return;
+        for (var i = 0; i < els.length; i++) if (els[i].isConnected) { nodeAuditSig.delete(els[i]); dirtyAttrNodes.add(els[i]); }
+        scheduleRepair(false);
+      }
+    });
+  }
+  // r11: a light mat stopped owning these controls: drop the glyph tags it set (they pinned currentColor = the mat's
+  // #111) and re-plan the elements so planSmallControlMarks judges them against their new backdrop.
+  function releaseMatGlyphs(ov) {
+    var nodes = [ov], n = 0;
+    if (ov.querySelectorAll) { var d = ov.querySelectorAll("[data-noir-glyph-before], [data-noir-glyph-after]"); for (var i = 0; i < d.length && i < 64; i++) nodes.push(d[i]); }
+    for (var k = 0; k < nodes.length; k++) {
+      var nd = nodes[k];
+      if (!nd || nd.nodeType !== 1) continue;
+      if (nd.closest && nd.closest('[data-noir-on-light-mat="1"]')) continue;   // still owned by a kept mat overlay (call after removal)
+      var had = false;
+      if (nd.hasAttribute("data-noir-glyph-before")) { nd.removeAttribute("data-noir-glyph-before"); had = true; }
+      if (nd.hasAttribute("data-noir-glyph-after")) { nd.removeAttribute("data-noir-glyph-after"); had = true; }
+      if (had) { glyphCorePaint.delete(nd); nodeAuditSig.delete(nd); dirtyAttrNodes.add(nd); n++; }
+    }
+    return n;
   }
   function dotContrasts(p, under) {
     var cur = contrastRatio(blendOver(p.c, p.a, under), under);
@@ -3463,36 +3577,52 @@ function __noirOutOfBodyAnchor(m){try{var a=m.anchor&&m.anchor.element,e=m.manag
     var wrote = false;
     var onMat = !!(el.closest && el.closest('[data-noir-on-light-mat="1"]'));
     var ownBg = bg && bg.a >= 0.5 ? bg : null;
-    var under = null;
+    var under = null, parentUnder = null;
     function backdrop() { return under || (under = ownBg || getEffectiveBackground(el.parentElement || el, win, themeVars.bgRgb, passCtx)); }
+    function backdropBeneath() { return parentUnder || (parentUnder = getEffectiveBackground(el.parentElement || el, win, themeVars.bgRgb, passCtx)); }
     var pcsB = null, pcsA = null;
     try { pcsB = win.getComputedStyle(el, "::before"); pcsA = win.getComputedStyle(el, "::after"); } catch (_) {}
     // (1) Masked pseudo glyph ink: keep it legible on its real backdrop (the button's own fill, else the page).
     var pairs = [["before", pcsB], ["after", pcsA]];
+    var gKey = null;
     for (var i = 0; i < pairs.length; i++) {
-      var an = "data-noir-glyph-" + pairs[i][0], pcs = pairs[i][1];
+      var side = pairs[i][0], an = "data-noir-glyph-" + side, pcs = pairs[i][1];
       if (onMat) continue;   // syncLightMatOverlays owns glyphs on light mats (they take the overlay's #111 via "fg")
       if (!isMaskedGlyph(pcs)) { if (el.hasAttribute(an)) { removeAttrs.push(an); wrote = true; } continue; }
-      var paint = parseColor(pcs.backgroundColor);
-      if (!paint || paint.a < 0.3) continue;
+      // Judge the paint CORE produced, never ours (an applied tag repaints the pseudo): untagged -> measure it live and
+      // memo it under the current state key; tagged -> the memo for this state, else keep the tag and refresh the memo.
+      var tagged = el.getAttribute(an), paint = null;
+      if (gKey === null) gKey = glyphStateKey(el);
+      var memo = glyphCorePaint.get(el), mrec = memo && memo[side];
+      if (!tagged) {
+        paint = parseColor(pcs.backgroundColor);
+        if (!memo) { memo = {}; glyphCorePaint.set(el, memo); }
+        memo[side] = { c: paint, key: gKey };
+      } else if (mrec && mrec.key === gKey) {
+        paint = mrec.c;
+      } else {
+        queueGlyphCoreRead(el);
+        continue;
+      }
+      if (!paint || paint.a < 0.3) { if (tagged) { removeAttrs.push(an); wrote = true; } continue; }
       var B = backdrop();
-      // Judge the paint Core produced, not ours: an applied attribute repaints it, so measure only when untagged.
-      if (el.hasAttribute(an)) continue;
-      if (contrastRatio(blendOver(paint, paint.a, B), B) >= 3) continue;
+      if (contrastRatio(blendOver(paint, paint.a, B), B) >= 3) { if (tagged) { removeAttrs.push(an); wrote = true; } continue; }
       var fg = parseColor(cs.color);
       var v = fg && fg.a >= 0.5 && contrastRatio(fg, B) >= 3 ? "fg" : (relativeLuminance(B) < 0.18 ? "lt" : "dk");
-      attrs[an] = v; wrote = true;
+      if (v !== tagged) { attrs[an] = v; wrote = true; }
     }
     // (2) Indicator dots: a GROUP of >= 2 same-shaped siblings, none of which reaches 3:1 -> invert Core's paint
     // (filter keeps alpha + the active/inactive ordering and follows later state changes without a re-audit).
+    // filter never changes computed backgroundColor, so a tagged group is re-judged on the same inputs (no ping-pong).
     var which = null, p = null;
     var role = (el.getAttribute("role") || "").toLowerCase();
     if (role === "radio" || role === "checkbox" || role === "switch" || (el.closest && el.closest("label, input, select, [role=radiogroup], [role=menu], [role=listbox]"))) p = null;
+    // An element that paints the mark ITSELF wins over its pseudos: a pseudo inside it is part of that mark (live: the
+    // active pagination pill's ::after progress fill, which mid-animation is dot-sized and was judged as the group).
+    else if ((p = dotPaint(cs, true, r, true)) && childrenAllHidden(el)) which = "self";
     else if ((p = dotPaint(pcsB, false))) which = "before";
     else if ((p = dotPaint(pcsA, false))) which = "after";
-    else if (!el.firstElementChild && (p = dotPaint(cs, true, r))) which = "self";
     if (!which) { if (el.hasAttribute("data-noir-dot")) { removeAttrs.push("data-noir-dot"); wrote = true; } return wrote; }
-    if (el.getAttribute("data-noir-dot") === which) return wrote;
     // Group: siblings with the host's tag, or (li-wrapped bullets) the host's parent's siblings.
     var host = el, par = el.parentElement;
     if (par && par.childElementCount === 1 && par.parentElement && par.parentElement.childElementCount >= 2) { host = par; par = par.parentElement; }
@@ -3501,7 +3631,8 @@ function __noirOutOfBodyAnchor(m){try{var a=m.anchor&&m.anchor.element,e=m.manag
     var verdict = cache ? cache.get(par) : undefined;
     if (verdict === undefined) {
       verdict = false;
-      var B2 = backdrop(), maxCur = 0, members = 0, better = 0;
+      // A self-painted dot's backdrop is what lies BENEATH it, never its own fill (r10 judged it against itself).
+      var B2 = which === "self" ? backdropBeneath() : backdrop(), maxCur = 0, members = 0, dots = 0, better = 0, memberEls = [];
       for (var k = 0; k < par.children.length && k < 30; k++) {
         var h = par.children[k];
         if (h.tagName !== host.tagName) continue;
@@ -3509,19 +3640,30 @@ function __noirOutOfBodyAnchor(m){try{var a=m.anchor&&m.anchor.element,e=m.manag
         if (!t) continue;
         var tp = null;
         try {
-          if (which === "self") { var tr = t.getBoundingClientRect(); tp = dotPaint(win.getComputedStyle(t), true, tr); }
+          if (which === "self") { var tr = t.getBoundingClientRect(); tp = dotPaint(win.getComputedStyle(t), true, tr, true); }
           else tp = dotPaint(win.getComputedStyle(t, "::" + which), false);
         } catch (_) {}
         if (!tp) continue;
         members++;
+        memberEls.push(t);
+        if (!tp.bar) dots++;
         var dc = dotContrasts(tp, B2);
         if (dc.cur > maxCur) maxCur = dc.cur;
         if (dc.inv > dc.cur) better++;
       }
-      verdict = members >= 2 && maxCur < 3 && better === members;
+      verdict = dots >= 2 && maxCur < 3 && better === members;
       if (cache) cache.set(par, verdict);
+      // The verdict belongs to the GROUP: members planned earlier on a different verdict (a reveal transition lays
+      // them out one by one — live: the active pill was judged while its dots were still scaled below 4px) re-plan.
+      var stale = 0;
+      for (var mi = 0; mi < memberEls.length; mi++) {
+        var me = memberEls[mi];
+        if (me === el) continue;
+        if (verdict ? me.getAttribute("data-noir-dot") !== which : me.hasAttribute("data-noir-dot")) { nodeAuditSig.delete(me); dirtyAttrNodes.add(me); stale++; }
+      }
+      if (stale && active) scheduleRepair(false);
     }
-    if (verdict) { attrs["data-noir-dot"] = which; wrote = true; }
+    if (verdict) { if (el.getAttribute("data-noir-dot") !== which) { attrs["data-noir-dot"] = which; wrote = true; } }
     else if (el.hasAttribute("data-noir-dot")) { removeAttrs.push("data-noir-dot"); wrote = true; }
     return wrote;
   }
@@ -3719,6 +3861,7 @@ function __noirOutOfBodyAnchor(m){try{var a=m.anchor&&m.anchor.element,e=m.manag
     try {
       if (themeVars.isLightTheme) return;
       var trackBg = getEffectiveBackground(sw, win, themeVars.bgRgb, passCtx);
+      
       if (!trackBg || relativeLuminance(trackBg) >= 0.12) return;
       var kids = sw.querySelectorAll("span, div, i");
       for (var i = 0; i < kids.length && i < 8; i++) {
@@ -4094,7 +4237,13 @@ function __noirOutOfBodyAnchor(m){try{var a=m.anchor&&m.anchor.element,e=m.manag
     // (carousel pagination) are FOREGROUND marks that Core paints with background polarity.
     if (!themeVars.isLightTheme && tag !== "html" && tag !== "body" && !hasDirectText(el) && el.childElementCount <= 3) {
       var gr = getRect();
-      if (gr.width >= 4 && gr.height >= 4 && gr.width <= 96 && gr.height <= 96 && !(el.textContent && el.textContent.trim())) {
+      // Unrevealed (no layout yet, or scaled below the 4px gate in BOTH axes mid-reveal — live: 0.04x0.04 under
+      // scale(); a 1px line keeps one long axis and is never noted): remember only plausible marks — a painted fill (dots) or a control tag (pseudo
+      // glyph buttons) — with no visible text, so 0x0 wrappers (display:contents, empty spans) never fill the set.
+      if (((gr.width < 1 || gr.height < 1) || (gr.width < 4 && gr.height < 4)) && cs.display !== "contents" && (tag === "a" || tag === "button" || (bg && bg.a > 0.02)) && (!(el.textContent && el.textContent.trim()) || hasOnlyVisuallyHiddenText(el, cs, win, passCtx))) noteUnrevealedSmall(el);
+      // Icon-only controls with a visually hidden accessible label (.sr-only "Next", "Item 2") qualify too; the cheap
+      // empty-text test short-circuits first, so text-free elements never pay the hidden-label style reads.
+      if (gr.width >= 4 && gr.height >= 4 && gr.width <= 96 && gr.height <= 96 && (!(el.textContent && el.textContent.trim()) || hasOnlyVisuallyHiddenText(el, cs, win, passCtx))) {
         if (planSmallControlMarks(el, cs, bg, win, themeVars, passCtx, gr, attrs, removeAttrs)) hasWrite = true;
       }
     }
@@ -4588,8 +4737,17 @@ function __noirOutOfBodyAnchor(m){try{var a=m.anchor&&m.anchor.element,e=m.manag
   // recalcs once per batch of new candidates. Core's inline-attribute rewrites are not undone (rare on such text).
   // Runs fn with every Noir stylesheet disabled, in one synchronous task (no paint in between, no flash): reads the
   // AUTHOR's computed values. Two style recalcs per call, so callers batch and cache.
-  function withNoirSheetsOff(doc, fn) {
-    var sheets = doc.querySelectorAll("style.noir, style[data-noir-enhance], style[data-noir-prepaint], style[data-noir-layer-order]");
+  // enhanceRoots (r11): disable ONLY noir-enhance's own sheets in these roots (document / shadow roots), so reads see
+  // CORE's computed values (e.g. a masked glyph's paint before our glyph tag repainted it).
+  function withNoirSheetsOff(doc, fn, enhanceRoots) {
+    var sheets = [];
+    if (enhanceRoots) {
+      for (var er = 0; er < enhanceRoots.length; er++) {
+        try { var es = enhanceRoots[er].querySelectorAll("style[data-noir-enhance]"); for (var ei = 0; ei < es.length; ei++) sheets.push(es[ei]); } catch (_) {}
+      }
+    // r11: + enhance's CSS-variable override sheet: it pins author custom properties (live: persol
+    // --bg-color-base-secondary: #000 !important), so leaving it on returned the DARKENED colour as the "author" one.
+    } else sheets = doc.querySelectorAll("style.noir, style[data-noir-enhance], style[" + VAR_STYLE_ATTR + "], style[data-noir-prepaint], style[data-noir-layer-order]");
     var prev = [];
     var prevFlushing = isFlushingWrites;
     isFlushingWrites = true;
@@ -4631,7 +4789,19 @@ function __noirOutOfBodyAnchor(m){try{var a=m.anchor&&m.anchor.element,e=m.manag
     if (!jobs.length || !active) return;
     authorReadTimes.push(Date.now());
     var ok = true;
-    try { withNoirSheetsOff(document, function () { for (var i = 0; i < jobs.length; i++) { try { jobs[i].read(); } catch (_) {} } }); } catch (_) { ok = false; }
+    var authorJobs = [], coreJobs = [], coreRoots = [];
+    for (var j = 0; j < jobs.length; j++) {
+      if (!jobs[j].enhanceOnly) { authorJobs.push(jobs[j]); continue; }
+      coreJobs.push(jobs[j]);
+      var rs = [];
+      try { rs = jobs[j].roots ? jobs[j].roots() : [document]; } catch (_) { rs = [document]; }
+      for (var q = 0; q < rs.length; q++) if (coreRoots.indexOf(rs[q]) === -1) coreRoots.push(rs[q]);
+    }
+    function runAll(list) { for (var i = 0; i < list.length; i++) { try { list[i].read(); } catch (_) {} } }
+    try {
+      if (authorJobs.length) withNoirSheetsOff(document, function () { runAll(authorJobs); });
+      if (coreJobs.length) withNoirSheetsOff(document, function () { runAll(coreJobs); }, coreRoots);
+    } catch (_) { ok = false; }
     if (!ok || !active) return;
     for (var k = 0; k < jobs.length; k++) { try { jobs[k].apply(); } catch (_) {} }
   }
@@ -4755,11 +4925,82 @@ function __noirOutOfBodyAnchor(m){try{var a=m.anchor&&m.anchor.element,e=m.manag
     }
   }
 
+  // r11 mat frames. A light mat is painted on the product IMAGE box, but the author's light surface was often the whole
+  // media frame around it (live: persol PLP — 270x270 #f6f6f6 shell, 270x173 cutout, wishlist heart + corner badge in a
+  // band across the image's top edge). Core turns that shell black, so the controls straddle the mat edge, half on the
+  // light mat and half on black, and no single ink is legible on both. When a small control straddles a light mat inside
+  // the mat's own scope, and the nearest opaque surface holding both was LIGHT in the author's CSS (one batched
+  // author-read per structural signature), the mat is extended to that frame (data-noir-timg-slot + -frame marker), so
+  // the overlay pass inks the controls on one consistent surface — exactly the author's composition, nothing wider.
+  var frameAuthorLight = new WeakMap(), frameAuthorSig = new Map(), frameAuthorPending = new WeakSet();
+  function frameSurfaceAuthorLight(surf, win) {
+    if (frameAuthorLight.has(surf)) return frameAuthorLight.get(surf);
+    var sg = authorColourSig(surf);
+    if (sg !== null && frameAuthorSig.has(sg)) { frameAuthorLight.set(surf, frameAuthorSig.get(sg)); return frameAuthorSig.get(sg); }
+    if (!frameAuthorPending.has(surf)) {
+      frameAuthorPending.add(surf);
+      requestAuthorRead({
+        read: function () {
+          frameAuthorPending.delete(surf);
+          if (!surf.isConnected) return;
+          var c = parseColor(win.getComputedStyle(surf).backgroundColor);
+          var light = !!(c && c.a >= 0.9 && relativeLuminance(c) >= 0.6);
+          frameAuthorLight.set(surf, light);
+          var sg2 = authorColourSig(surf);
+          if (sg2 !== null && frameAuthorSig.size < 2000) frameAuthorSig.set(sg2, light);
+        },
+        apply: function () { scheduleLightMatOverlaySync(document, win || window); }
+      });
+    }
+    return undefined;
+  }
+  // The frame holds media + small overlay labels only — never a card's title/price copy or a form. Only text actually
+  // RENDERED inside the frame's box counts (live: a 9-slide carousel frame carries every slide's labels, clipped).
+  function frameTextOk(fr, frRect, cache) {
+    try {
+      if (fr.querySelector("form, input, select, textarea, table")) return false;
+      var tw = (fr.ownerDocument || document).createTreeWalker(fr, NodeFilter.SHOW_TEXT, null), t, len = 0, n = 0;
+      while ((t = tw.nextNode()) && n < 160) {
+        var pe = t.parentElement, pt = pe ? pe.tagName : "";
+        if (pt === "STYLE" || pt === "SCRIPT" || pt === "NOSCRIPT" || pt === "TEMPLATE") continue;
+        var v = t.nodeValue ? t.nodeValue.trim() : "";
+        if (!v) continue;
+        n++;
+        var pr = getCachedRect(pe, cache);
+        if (!pr || pr.width < 2 || pr.height < 2) continue;
+        if (frRect && (pr.right <= frRect.left || pr.left >= frRect.right || pr.bottom <= frRect.top || pr.top >= frRect.bottom)) continue;
+        if (/^H[1-6]$|^P$/.test(pt) && v.length > 24) return false;
+        len += v.length;
+        if (len > 60) return false;
+      }
+      return true;
+    } catch (_) { return false; }
+  }
+  // Everything inside a frame that gained or lost its mat now sits on a different surface: text, glyphs and indicator
+  // dots were judged against the old one (dots inverted for black would turn light-on-light). Re-plan them, bounded.
+  function replanFrameContents(fr) {
+    var fk = fr.querySelectorAll ? fr.querySelectorAll("*") : [], n = 0;
+    for (var i = 0; i < fk.length && n < 200; i++) {
+      var t = fk[i].tagName;
+      if (t === "IMG" || t === "SOURCE" || t === "PICTURE" || t === "STYLE" || t === "SCRIPT") continue;
+      nodeAuditSig.delete(fk[i]); dirtyAttrNodes.add(fk[i]); n++;
+    }
+    return n;
+  }
+  function straddleRatio(c, m) {
+    if (!c || !m || !(c.width > 0) || !(c.height > 0) || !(m.width > 0) || !(m.height > 0)) return 0;
+    var cr = c.right !== undefined ? c.right : c.left + c.width, cb = c.bottom !== undefined ? c.bottom : c.top + c.height;
+    var mr = m.right !== undefined ? m.right : m.left + m.width, mb = m.bottom !== undefined ? m.bottom : m.top + m.height;
+    var ix = Math.max(0, Math.min(cr, mr) - Math.max(c.left, m.left)), iy = Math.max(0, Math.min(cb, mb) - Math.max(c.top, m.top));
+    return (ix * iy) / (c.width * c.height);
+  }
+
   function syncLightMatOverlays(root, win) {
     if (!root || !root.querySelectorAll || !win) return;
     var LIGHT_MAT_SEL = '[data-noir-timg-slot="studio-gray"], [data-noir-timg-slot="light-pill"], [data-noir-timg-slot="white-mat"], img[data-noir-timg="studio-gray"], img[data-noir-timg="light-pill"], img[data-noir-timg="white-mat"], [data-noir-timg-bg="studio-gray"], [data-noir-timg-bg="light-pill"], [data-noir-timg-bg="white-mat"]';
     var keepOverlays = new Set();
     var keepDarkBtns = new Set();
+    var keepFrames = new Map();
     var editorialCands = [];
     var ovCache = { cs: new WeakMap(), rect: new WeakMap(), clipped: new WeakMap() };
     var vh = win.innerHeight || 0;
@@ -4806,8 +5047,15 @@ function __noirOutOfBodyAnchor(m){try{var a=m.anchor&&m.anchor.element,e=m.manag
           scope = cur;
           cur = cur.parentElement;
         }
+        var isFrameMat = matEl.hasAttribute("data-noir-timg-frame");
+        var matVal = matEl.getAttribute("data-noir-timg") || matEl.getAttribute("data-noir-timg-slot") || matEl.getAttribute("data-noir-timg-bg");
+        var straddleFrame = null;
         var inspectCandidate = function (ctrl) {
-          if (!ctrl || ctrl === matEl || ctrl.nodeType !== 1 || keepOverlays.has(ctrl)) return;
+          if (!ctrl || ctrl === matEl || ctrl.nodeType !== 1) return;
+          // A control already kept by an earlier mat (e.g. this image's own frame, earlier in document order) still
+          // feeds this mat's straddle check: skipping it dropped the frame every other sync (frame <-> no frame).
+          var alreadyKept = keepOverlays.has(ctrl);
+          if (alreadyKept && (isFrameMat || straddleFrame || scope === matEl)) return;
           var cTag = ctrl.tagName ? ctrl.tagName.toLowerCase() : "";
           if (cTag === "img" || cTag === "picture") return;
           if (ctrl.contains && ctrl.contains(matEl)) return;
@@ -4816,6 +5064,17 @@ function __noirOutOfBodyAnchor(m){try{var a=m.anchor&&m.anchor.element,e=m.manag
           if (cs && (cs.display === "none" || cs.visibility === "hidden") && !isPositionedOverlay) return;
           var cRect = getVisibleClippedRect(ctrl, win, ovCache);
           if (cRect && cRect.hasLayout && (cRect.width < 2 || cRect.height < 2) && !isPositionedOverlay) return;
+          // r11: a small control straddling the mat's edge (partly on it, partly off) -> candidate mat frame = the
+          // nearest ancestor of the mat (within its scope) that also holds the control.
+          if (!isFrameMat && !straddleFrame && scope !== matEl && cRect && cRect.width <= 140 && cRect.height <= 64 && !(cs && cs.visibility === "hidden")) {
+            var sr = straddleRatio(cRect, matRect);
+            if (sr > 0.04 && sr < 0.55) {
+              var fr = matEl.parentElement;
+              while (fr && fr !== scope && !fr.contains(ctrl)) fr = fr.parentElement;
+              if (fr && fr.contains(ctrl)) straddleFrame = fr;
+            }
+          }
+          if (alreadyKept) return;   // already inked by an earlier mat; it only fed the straddle check above
           if (!rectsOverlapMat(cRect, matRect, matEl, ctrl, cs)) return;
           var darkAnc = findOpaqueDarkOverlayAncestor(ctrl, matEl, scope, win, ovCache);
           if (darkAnc === OVERLAY_ON_LIGHT_SURFACE) return;   // on its own card, not on the mat: leave to the floor
@@ -4850,6 +5109,20 @@ function __noirOutOfBodyAnchor(m){try{var a=m.anchor&&m.anchor.element,e=m.manag
           if (tc && tc.childElementCount > 4 && !hasDirectText(tc)) continue;
           inspectCandidate(tc);
         }
+        // r11: frame verdict. The nearest opaque surface above the mat must hold the frame (all layers between are
+        // transparent), be dark NOW (Core darkened it) and have been light in the author's CSS. An existing frame paints
+        // the mat itself, so its live colour is ours: its cached author verdict stands (no flip-flop).
+        if (straddleFrame && matVal && frameTextOk(straddleFrame, getCachedRect(straddleFrame, ovCache), ovCache)) {
+          var surf = null, surfBg = null;
+          for (var sa = matEl.parentElement; sa && sa.nodeType === 1; sa = sa.parentElement) {
+            var sCs = getCachedCs(sa, win, ovCache), sBg = sCs ? parseColor(sCs.backgroundColor) : null;
+            if (sBg && sBg.a >= 0.9) { surf = sa; surfBg = sBg; break; }
+            if (sa === scope) break;
+          }
+          if (surf && (surf === straddleFrame || surf.contains(straddleFrame)) && (surf.hasAttribute("data-noir-timg-frame") || relativeLuminance(surfBg) < 0.08)) {
+            if (frameSurfaceAuthorLight(surf, win) === true) keepFrames.set(straddleFrame, matVal);
+          }
+        }
       }
       if (editorialCands.length) {
         var origDark = authorTextIsDark(editorialCands, win);
@@ -4874,10 +5147,11 @@ function __noirOutOfBodyAnchor(m){try{var a=m.anchor&&m.anchor.element,e=m.manag
       var prevFlushing = isFlushingWrites;
       isFlushingWrites = true;
       try {
+        var releasedGlyphs = 0;
         keepDarkBtns.forEach(function (db) {
           if (!db.isConnected) return;
           if (db.getAttribute("data-noir-dark-btn") !== "1") db.setAttribute("data-noir-dark-btn", "1");
-          if (db.hasAttribute("data-noir-on-light-mat")) db.removeAttribute("data-noir-on-light-mat");
+          if (db.hasAttribute("data-noir-on-light-mat")) { db.removeAttribute("data-noir-on-light-mat"); releasedGlyphs += releaseMatGlyphs(db); }
         });
         keepOverlays.forEach(function (ov) {
           if (!ov.isConnected || keepDarkBtns.has(ov)) return;
@@ -4911,8 +5185,34 @@ function __noirOutOfBodyAnchor(m){try{var a=m.anchor&&m.anchor.element,e=m.manag
               if (er && (er.bottom < -350 || er.top > vh + 350)) continue;
             }
             existingOv[e].removeAttribute("data-noir-on-light-mat");
+            releasedGlyphs += releaseMatGlyphs(existingOv[e]);
           }
         }
+        // r11 mat frames: apply/update kept frames (value follows the image's current mat), drop stale ones.
+        var framesChanged = false;
+        keepFrames.forEach(function (val, fr) {
+          if (!fr.isConnected) return;
+          if (fr.getAttribute("data-noir-timg-frame") !== "1") fr.setAttribute("data-noir-timg-frame", "1");
+          if (fr.getAttribute("data-noir-timg-slot") !== val) {
+            fr.setAttribute("data-noir-timg-slot", val); framesChanged = true;
+            releasedGlyphs += replanFrameContents(fr);
+          }
+        });
+        var existingFr = root.querySelectorAll("[data-noir-timg-frame]");
+        for (var f2 = 0; f2 < existingFr.length; f2++) {
+          var ef = existingFr[f2];
+          if (keepFrames.has(ef)) continue;
+          if (skippedOffscreen && vh > 0) {
+            var efr = getCachedRect(ef, ovCache);
+            if (efr && (efr.bottom < -350 || efr.top > vh + 350)) continue;
+          }
+          ef.removeAttribute("data-noir-timg-frame");
+          ef.removeAttribute("data-noir-timg-slot");
+          releasedGlyphs += replanFrameContents(ef);
+          framesChanged = true;
+        }
+        if (framesChanged) scheduleLightMatOverlaySync(root, win);
+        if (releasedGlyphs && active) scheduleRepair(false);
         var existingDb = root.querySelectorAll('[data-noir-dark-btn]');
         for (var d2 = 0; d2 < existingDb.length; d2++) {
           if (!keepDarkBtns.has(existingDb[d2])) {
@@ -4956,6 +5256,8 @@ function __noirOutOfBodyAnchor(m){try{var a=m.anchor&&m.anchor.element,e=m.manag
     for (var i = 0; i < writeQueue.length; i++) {
       var qel = writeQueue[i] && writeQueue[i].el;
       if (qel && qel.nodeType === 1 && qel.isConnected !== false) { nodeAuditSig.delete(qel); dirtyAttrNodes.add(qel); }
+      var qsrc = writeQueue[i] && writeQueue[i].src;
+      if (qsrc && qsrc.nodeType === 1 && qsrc.isConnected !== false) { nodeAuditSig.delete(qsrc); dirtyAttrNodes.add(qsrc); }
     }
   }
   function requeueSupersededWrites(writeQueue) {
@@ -5005,7 +5307,12 @@ function __noirOutOfBodyAnchor(m){try{var a=m.anchor&&m.anchor.element,e=m.manag
       // One malformed/exotic element must never abort the whole pass (it would retry and die forever).
       try {
         
+        var wqBefore = writeQueue.length;
         if (readElementPlan(list[i], win, themeVars, vw, vh, writeQueue, sliceCtx)) { scanned++; sliceCount++; }
+        // r11: writes planned FOR other elements (switch thumb, SVG path lifts, slot mats) remember their planner, so a
+        // superseded flush re-plans the element that can actually reproduce them (re-dirtying only the target lost
+        // them: measured 1/12 loads with the switch thumb untagged until a manual re-audit).
+        for (var wq = wqBefore; wq < writeQueue.length; wq++) if (writeQueue[wq] && writeQueue[wq].el !== list[i] && !writeQueue[wq].src) writeQueue[wq].src = list[i];
         
       } catch (planErr) {
         
@@ -5288,6 +5595,9 @@ function __noirOutOfBodyAnchor(m){try{var a=m.anchor&&m.anchor.element,e=m.manag
     lastHoverCard = null;
     dirtyNodes.clear();
     dirtyAttrNodes.clear();
+    unrevealedSmall.clear();
+    if (unrevealedTimer) { clearTimeout(unrevealedTimer); unrevealedTimer = null; }
+    glyphReadQueue.length = 0; glyphReadPending = new WeakSet();
     activeSelectedNodes.clear();
     imageQueue.length = 0;
     queuedImages = new WeakSet();
@@ -5436,6 +5746,7 @@ function __noirOutOfBodyAnchor(m){try{var a=m.anchor&&m.anchor.element,e=m.manag
       window.__noirPrepaint.ensureMeta("color-scheme", "dark");
     }
 
+    drainUnrevealedSmall(false);
     if (!themeChanged && mergeIntoInflightFull()) return;
     var currentPassId = ++activePassId;
     cancelScheduledPassRafs();

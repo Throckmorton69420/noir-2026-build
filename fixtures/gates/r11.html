@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>r11 gates</title>
+<style>
+  :root { --card-bg: #F5F5F5; }
+  body { margin: 0; font: 15px/1.4 -apple-system, Helvetica, sans-serif; background: #ffffff; color: #222; }
+  .row { display: flex; gap: 24px; padding: 16px 20px; align-items: flex-start; }
+  .visually-hidden { position: absolute !important; width: 1px; height: 1px; overflow: hidden; clip: rect(1px, 1px, 1px, 1px); clip-path: inset(0 0 99.9% 99.9%); white-space: nowrap; }
+
+  /* (e) PLP card (persol.com pattern): the author's LIGHT surface is the whole 270x270 media shell (via a CSS custom
+     property), the cutout image is 270x173, and a band of overlay controls (badge + wishlist heart) straddles the
+     image's top edge. The shell is a 4-slide carousel whose off-screen slides carry their own labels. */
+  .pcard { width: 270px; }
+  .pshell { position: relative; width: 270px; height: 270px; overflow: hidden; background-color: var(--card-bg); }
+  .pband { position: absolute; top: 4px; left: 0; right: 0; height: 52px; z-index: 1; display: flex; align-items: center; justify-content: space-between; padding: 0 14px; }
+  .pbadge { font-size: 13px; font-weight: 600; color: #222; }
+  .pheart { width: 18px; height: 16px; padding: 0; border: 0; background: transparent; color: #222; display: block; }
+  .pheart svg { display: block; width: 18px; height: 16px; }
+  .pslides { list-style: none; margin: 0; padding: 0; display: flex; width: 270px; overflow: hidden; }
+  .pslides li { flex: 0 0 270px; height: 270px; position: relative; }
+  .pslides a { display: block; margin-top: 33px; height: 173px; }
+  .pslides img { display: block; width: 270px; height: 173px; object-fit: contain; }
+  .slabel { position: absolute; left: 14px; bottom: 40px; font-size: 12px; }
+  .pcount { position: absolute; left: 0; right: 0; bottom: 70px; text-align: center; font-size: 12px; color: #222; }
+  .pname { padding: 10px 8px 0; font-size: 16px; } .pprice { padding: 0 8px; }
+  /* Image pagination inside the framed card: self-painted dots, author-dark on the author-light shell. */
+  .pdots { position: absolute; left: 0; right: 0; bottom: 14px; display: flex; justify-content: center; gap: 10px; }
+  .pdot { display: block; width: 8px; height: 8px; border-radius: 50%; background: rgba(29, 29, 31, 0.6); }
+
+  /* (b) Product card whose icon-only bookmark button hides its (absent) label with color: transparent; the icon is a
+     MASKED ::after glyph painted by background-color in the same rule (aesop.com pattern) -> inked "fg" on the mat. */
+  .card2 { position: relative; width: 280px; background: #ffffff; padding: 12px; }
+  .card2 .media { height: 240px; display: flex; align-items: center; justify-content: center; }
+  .card2 .media img { width: 256px; height: 240px; }
+  .bm2 { position: absolute; top: 14px; right: 14px; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: transparent; }
+  .bm2 .bm2-i { display: block; width: 24px; height: 24px; position: relative; }
+  .bm2 .bm2-i::after { content: ""; position: absolute; left: 4px; top: 4px; width: 16px; height: 16px; background-color: #000;
+    -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3 1h10v14l-5-4-5 4z' fill='black'/%3E%3C/svg%3E"); -webkit-mask-size: 16px 16px;
+    mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3 1h10v14l-5-4-5 4z' fill='black'/%3E%3C/svg%3E"); mask-size: 16px 16px; }
+
+  /* (d) Media gallery (apple.com pattern): a translucent LIGHT pill painted by a SEPARATE positioned element behind the
+     pagination; dots are self-painted <a>s with visually-hidden labels; the active one is a 48x8 pill whose ::after
+     progress fill is dot-sized; the pagination is mounted at scale(~0) and revealed (inline style) on first scroll. */
+  .gal { position: relative; width: 640px; height: 200px; background: #f5f5f7; border-radius: 18px; margin: 0 20px; }
+  .gpill { position: absolute; left: 212px; top: 128px; width: 216px; height: 56px; border-radius: 32px; background: rgba(232, 232, 237, 0.7); -webkit-backdrop-filter: blur(7px); backdrop-filter: blur(7px); }
+  .gnav { position: absolute; left: 212px; top: 128px; width: 216px; height: 56px; display: flex; align-items: center; justify-content: center; }
+  .gdots { list-style: none; margin: 0; padding: 0; display: flex; align-items: center; }
+  .gdots li { margin: 0 8px; transform: scale(0.005); opacity: 0; transition: transform 0.6s cubic-bezier(0.7, 0, 1, 1), opacity 0.6s; transition-delay: calc(var(--i) * 150ms); }
+  .gdot { display: flex; position: relative; width: 8px; height: 8px; border-radius: 10px; background: rgba(29, 29, 31, 0.6); }
+  .gdot.cur { width: 48px; }
+  .gdot.cur::after { content: ""; position: absolute; left: 0; top: 0; width: 40%; height: 8px; border-radius: 10px; background: rgb(41, 41, 42); }
+
+  /* (a) + (c): dark band with bordered circular controls whose arrow is a MASKED ::after glyph authored cream in a
+     rule WITHOUT the mask (Core darkens it as a background). (a) carries a visually-hidden label; (c) changes state. */
+  .foot { background: #333333; color: #fffef2; padding: 20px 40px; display: flex; align-items: center; gap: 40px; margin-top: 16px; }
+  .ctl { width: 40px; height: 40px; border-radius: 50%; border: 1px solid #fffef2; background: #333333; color: #fffef2; position: relative; padding: 0; }
+  .ctl[data-state="loading"] { color: transparent; }
+  .icon-after::after { background-color: #fffef2; }
+  .ctl::after { content: ""; position: absolute; left: 7px; top: 7px; width: 24px; height: 24px;
+    -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M4 11h12l-5-5 2-2 8 8-8 8-2-2 5-5H4z' fill='black'/%3E%3C/svg%3E");
+    mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M4 11h12l-5-5 2-2 8 8-8 8-2-2 5-5H4z' fill='black'/%3E%3C/svg%3E"); }
+  .spacer { height: 600px; }
+</style></head>
+<body>
+  <div class="row" id="cards"></div>
+  <div class="gal" id="gal">
+    <div class="gpill" id="gpill"></div>
+    <div class="gnav"><ul class="gdots" role="tablist" id="gdots"></ul></div>
+  </div>
+  <div class="foot">
+    <span>Gallery controls</span>
+    <button class="ctl icon-after" id="nx"><span class="visually-hidden">Next slide</span></button>
+    <button class="ctl icon-after" id="st" aria-label="Load more"></button>
+  </div>
+  <div class="spacer"></div>
+<script>
+(function(){
+  function cutout(hue, w, h) {
+    var c = document.createElement('canvas'); c.width = w; c.height = h; var x = c.getContext('2d');
+    x.clearRect(0, 0, w, h); x.fillStyle = hue;
+    x.fillRect(w * 0.38, h * 0.25, w * 0.24, h * 0.62); x.fillRect(w * 0.44, h * 0.12, w * 0.12, h * 0.13);
+    return c.toDataURL('image/png');
+  }
+  var heart = '<svg viewBox="0 0 18 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M9 15S1 10 1 5a4 4 0 0 1 8-1 4 4 0 0 1 8 1c0 5-8 10-8 10z"/></svg>';
+  var cards = document.getElementById('cards');
+  [['649 - Original', '#5a3410', 'Foldable'], ['PO3307S', '#2a2a2a', '']].forEach(function (it, i) {
+    var c = document.createElement('div'); c.className = 'pcard product-card';
+    var slides = '<li><a href="#"><img id="pimg-' + i + '" alt="' + it[0] + '" src="' + cutout(it[1], 270, 173) + '"></a></li>';
+    for (var s = 1; s < 4; s++) slides += '<li><a href="#"><img alt="' + it[0] + ' colour ' + s + '" src="' + cutout(it[1], 270, 173) + '"></a><span class="slabel">' + it[0] + ' — alternative frame colour ' + s + '</span></li>';
+    c.innerHTML = '<div class="pshell" id="ps-' + i + '"><div class="pband"><span class="pbadge" id="pbadge-' + i + '">' + it[2] + '</span><button class="pheart" id="pheart-' + i + '" aria-label="Add to wishlist">' + heart + '</button></div>' +
+      '<ul class="pslides">' + slides + '</ul><div class="pcount">9 colors</div>' + (i === 1 ? '<div class="pdots"><a href="#" class="pdot" id="pdot-0"><span class="visually-hidden">Image 1</span></a><a href="#" class="pdot" id="pdot-1"><span class="visually-hidden">Image 2</span></a><a href="#" class="pdot" id="pdot-2"><span class="visually-hidden">Image 3</span></a></div>' : '') + '</div><div class="pname">' + it[0] + '</div><div class="pprice">$' + (300 + i * 33) + '.00</div>';
+    cards.appendChild(c);
+  });
+  function cutoutR10(hue) {   // r10 fixture geometry (proven to classify as a product cutout)
+    var c = document.createElement('canvas'); c.width = 240; c.height = 240; var x = c.getContext('2d');
+    x.clearRect(0, 0, 240, 240); x.fillStyle = hue; x.fillRect(90, 60, 60, 150); x.fillRect(105, 30, 30, 30);
+    return c.toDataURL('image/png');
+  }
+  var c2 = document.createElement('div'); c2.className = 'card2 product-card';
+  c2.innerHTML = '<div class="media" id="media2"><img id="img2" alt="Hand Wash" src="' + cutoutR10('#4a2a0e') + '"></div><button class="bm2" id="bm2" aria-label="Add to cabinet Hand Wash"><span class="bm2-i" id="bm2i"></span></button><div class="name">Hand Wash</div><div class="price">$50.00</div>';
+  cards.insertBefore(c2, cards.firstChild);   // first: the carousels' clipped slides extend to the right only
+  var ul = document.getElementById('gdots');
+  for (var d = 0; d < 6; d++) ul.insertAdjacentHTML('beforeend', '<li style="--i: ' + d + '"><a href="#" class="gdot' + (d === 0 ? ' cur' : '') + '" id="gd-' + d + '"><span class="visually-hidden">Item ' + (d + 1) + '</span></a></li>');
+  var revealed = false;
+  window.addEventListener('scroll', function () {
+    if (revealed) return; revealed = true;
+    Array.prototype.forEach.call(ul.children, function (li) { li.style.transform = 'none'; li.style.opacity = '1'; });
+  }, { passive: true });
+})();
+</script>
+</body></html>

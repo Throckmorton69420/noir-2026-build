@@ -1,21 +1,21 @@
-# STATE — Noir 2026.2.4 patched build   (updated 2026-11-30, r10)
+# STATE — Noir 2026.2.4 patched build   (updated 2026-11-30, r11)
 
 ## Goal
 Zero-lag, zero-pop-in OLED dark mode across macOS Extension.appex, Mac Extension.appex and the
 unsigned iOS .ipa, never less legible than without Noir. Invariants: CLAUDE.md. History: CHANGELOG.md.
 
-## r10 (2026-11-30) — small-control glyphs + indicator dots, apples-to-apples perf. Evidence: .build/PLAN_R10.md
-- Verified: verify_all exit 0 (TP59/TN41/FP0/FN0, 3-way SHA, codesign); test_webkit 99/100 full run (svg-logo
-  wordmark gate = 2.2 s-settle timing flake, 2/2 isolated PASS); quick legibility 0 regressions; captures
-  `.build/r10cap/final/` AirPods 0, Aesop 0, Persol 0, Stripe 1 (pre-existing `.env`).
-- `planSmallControlMarks` (masked pseudo glyph ink + indicator-dot groups) + light-mat glyph tagging; gates r10/*
-  pixel-judged, r9 fails all 3, each mutant fails only its own gate (`.build/r10/mutants.py`).
-- Perf tooling: `python3 .build/r10/mkdev.py <rev|WT> OUT.js [--attr|--attr-sync|--attr-split]` injects the SAME split
-  instrumentation into any rev (r8 included); --attr-split flushes before/after every Noir-world callback.
-- Pending-style flush at chunk start = MIXED: hydration alone up to 263 ms (Nike); Noir sheet writes independently
-  trigger whole-document recalcs of the same size. A write->read deferral did not move it (reverted).
-- r9 (condensed): real-page frame budget (Core Patch 2/3 flush fixes, author-read broker, decode-before-sample,
-  post-paint scheduling), AirPods light-scrim guarantee, Aesop badge/cohort/footer icons/chevrons. .build/PLAN_R9.md
+## r11 (2026-11-30) — sr-only controls, revealed pagination, mat frames, lost-write fix. Evidence: .build/PLAN_R11.md
+- Verified: verify_all exit 0 (TP59/TN41/FP0/FN0, 3-way SHA, codesign); test_webkit 106/106 (zero flakes, polls
+  replace fixed settles); quick legibility 0 regressions; r10 bundle fails all 6 r11/* gates; mutants 18/18 killed
+  (`.build/r11/mutants.py`); captures `.build/r11cap/final/` AirPods 0, Aesop 0, Persol 0, Stripe 1 (pre-existing).
+- Engine: glyph Core-paint memo (state-keyed, broker `enhanceOnly` refresh) -> no latch, no ping-pong;
+  releaseMatGlyphs on mat exit; hidden-label small controls; self dots + bars + group propagation; unrevealed set
+  (scale(0) before reveal) drained per repair/scroll/follow-up chain; mat frames (data-noir-timg-frame) for controls
+  straddling a cutout mat inside an author-light shell; withNoirSheetsOff now disables var-override sheet;
+  superseded writes re-dirty their planner (`src`) -> switch thumb 24/24.
+- Perf r10 -> r11 (2 runs, `.build/r11/perfsum.py`): engine max within +1 ms; nike/persol p95 flat; yahoo totals
+  swing 334-604 ms between loads (bisect: not attributable), idle Noir mutations 43/60 -> 1/7.
+- r10 (condensed): planSmallControlMarks (masked glyph ink + dot groups), split perf instrumentation (.build/r10/mkdev.py).
 
 ### How P1 was attributed (reuse this, don't guess)
 - `python3 .build/r9/mkprof2.py OUT.js` = dev bundle that wraps every enhance function + every rAF/timer/MO/IO/RO/
@@ -37,8 +37,9 @@ unsigned iOS .ipa, never less legible than without Noir. Invariants: CLAUDE.md. 
   would do the same recalc at the next frame). Not engine work; reported separately.
 - Persol engine slice reads 4 ms (1 ms clock: 3.0-4.99 actual vs 2.8 budget). Shorter slices cost +25..40% total
   (per-slice cache resets) -> blocked unless read caches become pass-scoped (needs a staleness story for our writes).
-- apple.com/airpods-max gallery pagination: black dots on the Core-darkened #4e4e4e pill (~2.4:1), pixel-identical
-  on r9. Not found by light-DOM sibling scans (2 probes) -> likely shadow DOM/lazy mount; extend dot groups there.
+- Mat frames for rows scrolled in by large jumps converge within ~2 s (700 ms capture shot misses them; 2000 ms
+  converges, `.build/r11cap/final_slow/`). Faster path would be an IO on straddle candidates (not needed for scroll).
+- r11 `src` write-supersession fix is evidenced by repeated loads (24/24), not by a deterministic mutant.
 - Yahoo Core-only: 19 ms Core JS / 3.3 s scroll, 0 flushes, 0 idle Core mutations -> pure style-recalc cost of the
   page's own mutations over Core's sheets (architectural; needs Web Inspector timelines).
 - harness pixel tool keeps the BEST contrast per text across viewports: it hid the AirPods hero defect on r8.
@@ -60,7 +61,7 @@ unsigned iOS .ipa, never less legible than without Noir. Invariants: CLAUDE.md. 
 - performance.now() is 1 ms granular in WebKit: slice numbers are integers.
 
 ## Next
-- Real-Safari spot check of r9+r10 (AirPods hero scrim, Aesop bookmarks/dots/back-to-top, Persol grid, stripe.com)
+- Real-Safari spot check of r9-r11 (AirPods hero scrim + gallery dots, Aesop, Persol grid hearts/badges, stripe.com)
   when the user next has Safari open — one batched session.
 - Yahoo: Web Inspector timeline of a scroll with Core only vs Core+enhance.
 
@@ -82,7 +83,7 @@ unsigned iOS .ipa, never less legible than without Noir. Invariants: CLAUDE.md. 
 ## Key commands
 - Build+verify: `python3 patch_noir_all.py && python3 verify_all.py`
 - WebKit: `swiftc -O test_webkit.swift -o .build/test_webkit && ./.build/test_webkit "$PWD"`
-  (`NOIR_GATES_ONLY=auditRound` = r8/r9/r10 fixture gates only; `NOIR_STANDALONE=bundle.js` swaps the bundle for any mode)
+  (`NOIR_GATES_ONLY=auditRound` = r8-r11 fixture gates, `svgLogo` = logo gates; `NOIR_STANDALONE=bundle.js` swaps the bundle for any mode)
 - Capture: `NOIR_CAPTURE_OUT=DIR NOIR_LIVE_SETTLE_MS=7000 python3 tools/capture.py URL…`
 - Perf: `NOIR_STANDALONE=DEV.js ./.build/test_webkit --perf .build/r9/perf-sites.txt "$PWD"`
 - Probe: `NOIR_PROBE_URL=… (or NOIR_PROBE_PAGE=fixture.html) ./.build/test_webkit --probe f.js black "$PWD"`

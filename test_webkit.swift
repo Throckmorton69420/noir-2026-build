@@ -6,7 +6,7 @@
 //         --pixel list.txt : rendered-pixel contrast with vs without Noir (URLs or fixture paths) → pixel_report.json
 //         --capture list.txt outDir : per page, viewport PNGs without/with Noir + regressions + console + internals
 //         --perf list.txt : scroll frame timing without/with Noir + enhance slices + idle self-mutations → perf_report.json
-//         NOIR_GATES_ONLY=auditRound : run only the audit-round gates (fast mutation checks)
+//         NOIR_GATES_ONLY=auditRound : run only the audit-round gates (fast mutation checks); =svgLogo: logo gates
 //         --audit list.txt : oled-audit-suite auditor without vs with Noir (new findings + light islands) → audit_report.json
 //
 // What it does (mirrors how Safari's Mac App Extension injects Noir):
@@ -982,8 +982,20 @@ final class Harness {
         """#
         _ = try newWebView(noir: true, config: config(theme: "black"), width: 1280, height: 900)
         try await load(html: html, base: "http://\(siteHost)/logos.html")
-        await sleep(2200)
-        let r = try await call(js, world: .page)
+        // r11: condition-based settle (was a fixed 2.2 s sleep that flaked when the lift pass landed later): poll every
+        // 150 ms until the slowest tag (multi-colour wordmark lift + navy mono icon) is applied, bounded at 4.5 s; the
+        // negative gates (kept colours / untouched marks) are judged on the same settled snapshot.
+        var r: [String: Any] = [:]
+        let deadline = Date().addingTimeInterval(4.5)
+        await sleep(450)
+        while true {
+            r = try await call(js, world: .page)
+            let mt = (r["multiText"] as? [String: Any]) ?? [:], nv = (r["navy"] as? [String: Any]) ?? [:]
+            if ((mt["lift"] as? String) == "1" && (mt["fill"] as? String) == "rgb(232, 232, 232)" && (nv["icon"] as? String) == "1") || Date() >= deadline { break }
+            await sleep(150)
+        }
+        await sleep(300)   // one more frame window so a late (wrong) write on a negative case would be caught
+        r = try await call(js, world: .page)
         func d(_ k: String) -> [String: Any] { (r[k] as? [String: Any]) ?? [:] }
         gate("svg-logo/near-black-navy-mono-lifted", (d("navy")["icon"] as? String) == "1", d("navy"))
         gate("svg-logo/multi-colour-wordmark-parts-lifted", (d("multiText")["lift"] as? String) == "1" && (d("multiText")["fill"] as? String) == "rgb(232, 232, 232)", d("multiText"))
@@ -1028,6 +1040,12 @@ final class Harness {
         let fb = try await call(#"function a(id){ var e = document.getElementById(id); return e ? e.getAttribute("data-noir-rel-surface") : "missing"; } return JSON.stringify({ pill: a("fill-pill"), arrow: a("icon-arrow") });"#, world: .page)
         gate("surface/filled-pill-with-transparent-border-elevated", (fb["pill"] as? String) == "1", fb)
         gate("surface/filled-icon-button-elevated", (fb["arrow"] as? String) == "1", fb)
+        // r11: condition-based settle for the switch thumb tag (a fixed 2.2 s wait flaked): 150 ms polls, bounded at +3 s.
+        for _ in 0..<20 {
+            let t = try await call(#"return JSON.stringify({ t: document.getElementById("sw-thumb").getAttribute("data-noir-switch-thumb") });"#, world: .page)
+            if (t["t"] as? String) == "1" { break }
+            await sleep(150)
+        }
         let sw = try await call(#"var t = document.getElementById("sw-thumb"); var c = getComputedStyle(t); var t2 = document.getElementById("sw2-thumb"), c2 = getComputedStyle(t2); return JSON.stringify({ thumb: t.getAttribute("data-noir-switch-thumb"), bg: c.backgroundColor, img: c.backgroundImage, thumb2: t2.getAttribute("data-noir-switch-thumb"), bg2: c2.backgroundColor });"#, world: .page)
         // Repairs must not rewrite unchanged <meta>: a color-scheme meta write invalidates the WHOLE document's style
         // (live: ~20 rewrites per 3 s scroll, 60-100 ms each -> scroll p95 20 -> 100+ ms on stripe/ikea/wikipedia).
@@ -1142,6 +1160,59 @@ final class Harness {
         gate("r10/indicator-dots-visible-and-distinct", Harness.wcag(d0L, pageL) >= 3.0 && Harness.wcag(d1L, pageL) >= 1.4 && Harness.wcag(d0L, d1L) >= 1.5 && r10["radio"] is NSNull && r10["legend"] is NSNull, r10m)
         gate("r10/bordered-circle-masked-glyph-legible", Harness.wcag(bttL, bttBgL) >= 3.0, r10m)
         out["r10"] = r10m
+        // r11: small-control and mat-geometry gates, all judged on RENDERED pixels: (a) masked glyph on a control with a
+        // visually-hidden label, (b) mat glyph ink released when the mat goes away, (c) glyph re-judged after a state
+        // change with no tag ping-pong, (d) gallery pagination behind a separate translucent pill revealed from scale(~0),
+        // (e) card controls straddling a cutout mat sit on one light surface (mat frame).
+        try await load(html: try read((buildDir as NSString).appendingPathComponent("fixtures/gates/r11.html")), base: "http://\(siteHost)/r11.html")
+        await sleep(600)
+        let r11 = try await call(try read((buildDir as NSString).appendingPathComponent("fixtures/probe-r11.js")), world: .page)
+        let s11 = try await snapRGBA()
+        func px11(_ p: [Double]?) -> Double {
+            guard let p = p, p.count >= 2 else { return -1 }
+            let x = min(s11.w - 1, max(0, Int(p[0] * s11.scale))), y = min(s11.h - 1, max(0, Int(p[1] * s11.scale)))
+            let i = (y * s11.w + x) * 4
+            return Harness.lumOf((Double(s11.buf[i]), Double(s11.buf[i + 1]), Double(s11.buf[i + 2])))
+        }
+        func extreme11(_ r: [Double]?, wantDark: Bool) -> Double {
+            guard let r = r, r.count >= 4 else { return -1 }
+            var best = wantDark ? 2.0 : -1.0
+            let x0 = Int(r[0] * s11.scale), y0 = Int(r[1] * s11.scale), x1 = Int((r[0] + r[2]) * s11.scale), y1 = Int((r[1] + r[3]) * s11.scale)
+            let ya = max(0, y0), yb = min(s11.h, y1), xa = max(0, x0), xb = min(s11.w, x1)
+            if yb <= ya || xb <= xa { return -1 }   // rect entirely off the snapshot
+            for y in ya..<yb { for x in xa..<xb {
+                let i = (y * s11.w + x) * 4
+                let l = Harness.lumOf((Double(s11.buf[i]), Double(s11.buf[i + 1]), Double(s11.buf[i + 2])))
+                best = wantDark ? min(best, l) : max(best, l)
+            } }
+            return best
+        }
+        func s11s(_ k: String) -> String? { r11[k] as? String }
+        let nxL = extreme11(r11["nxGlyphRect"] as? [Double], wantDark: false), nxBgL = px11(r11["nxBgPt"] as? [Double])
+        let bm11L = extreme11(r11["bmGlyphRect"] as? [Double], wantDark: false), bmBgL = px11(r11["bmBgPt"] as? [Double])
+        let stL = extreme11(r11["stGlyphRect"] as? [Double], wantDark: false), stBgL = px11(r11["stBgPt"] as? [Double])
+        let pillL = px11(r11["pillPt"] as? [Double]), barL = px11(r11["barPt"] as? [Double]), progL = px11(r11["progPt"] as? [Double])
+        let dotLs = ((r11["dotPts"] as? [[Double]]) ?? []).map { px11($0) }
+        let aboveL = px11(r11["aboveImgPt"] as? [Double]), seamL = px11(r11["seamPt"] as? [Double]), matL11 = px11(r11["matPt"] as? [Double])
+        let heartL = extreme11(r11["heartRect"] as? [Double], wantDark: true), badgeL = extreme11(r11["badgeRect"] as? [Double], wantDark: true)
+        var r11m = r11
+        r11m["px"] = ["nxGlyph": nxL, "nxBg": nxBgL, "bmGlyph": bm11L, "bmBg": bmBgL, "stGlyph": stL, "stBg": stBgL, "pill": pillL, "bar": barL,
+                      "progress": progL, "dots": dotLs, "aboveImg": aboveL, "seam": seamL, "mat": matL11, "heart": heartL, "badge": badgeL]
+        let preB = (r11["pre"] as? [String: Any])?["bmGlyph"] as? String
+        let stChanges = (r11["stChanges"] as? [Any])?.count ?? 99, stQuiet = (r11["stQuietMs"] as? Double) ?? 0
+        let dotTags = (r11["dots"] as? [Any]) ?? []
+        gate("r11/sr-only-labelled-masked-glyph-legible", Harness.wcag(nxL, nxBgL) >= 3.0, r11m)
+        gate("r11/mat-exit-releases-glyph-ink", preB == "fg" && s11s("bmGlyph") != "fg" && r11["bmOverlay"] is NSNull && Harness.wcag(bm11L, bmBgL) >= 3.0, r11m)
+        gate("r11/glyph-state-change-rejudged-no-pingpong", Harness.wcag(stL, stBgL) >= 3.0 && stChanges <= 3 && stQuiet >= 1500, r11m)
+        gate("r11/revealed-pill-pagination-dots-legible-and-distinct", dotLs.count == 5 && (dotLs.map { Harness.wcag($0, pillL) }.min() ?? 0) >= 3.0
+             && Harness.wcag(barL, pillL) >= 3.0 && Harness.wcag(progL, barL) >= 1.5 && dotTags.allSatisfy { ($0 as? String) == "self" }, r11m)
+        gate("r11/straddling-card-controls-on-one-light-surface", s11s("frame") == "1" && (s11s("frameMat") ?? "").contains("studio-gray") && aboveL > 0.3
+             && Harness.wcag(heartL, aboveL) >= 3.0 && Harness.wcag(badgeL, aboveL) >= 3.0 && abs(seamL - matL11) < 0.03, r11m)
+        let pdotLs = ((r11["pdotPts"] as? [[Double]]) ?? []).map { px11($0) }, f1MatL = px11(r11["frame1MatPt"] as? [Double])
+        r11m["pxFrameDots"] = ["dots": pdotLs, "mat": f1MatL]
+        gate("r11/dots-on-light-frame-stay-dark", s11s("frame1") == "1" && f1MatL > 0.3 && pdotLs.count == 3 && (pdotLs.map { Harness.wcag($0, f1MatL) }.min() ?? 0) >= 3.0
+             && pdotLs.allSatisfy { $0 < f1MatL } && ((r11["pdots"] as? [Any]) ?? []).allSatisfy { $0 is NSNull }, r11m)
+        out["r11"] = r11m
         gate("surface/in-flow-shadow-cards-elevated", (kp["cards"] as? Int ?? 0) >= 3 && (kp["elevated"] as? Int) == (kp["cards"] as? Int) && kp["wrapper"] is NSNull, kp)
         out["kpi"] = kp
         return out
@@ -1612,6 +1683,11 @@ Task { @MainActor in
     else if ProcessInfo.processInfo.environment["NOIR_GATES_ONLY"] == "gemini" {
         do { _ = try await h.runGeminiGates(); let failed = h.checks.filter { ($0["status"] as? String) != "PASS" }.count
              print("GEMINI GATES: \(h.checks.count - failed)/\(h.checks.count) passed"); for c in h.checks { print("  [\(c["status"] ?? "")] \(c["id"] ?? "") \(c["detail"] ?? "")") }; code = failed == 0 ? 0 : 1 }
+        catch { print("HARNESS ERROR: \(error)"); code = 2 }
+    }
+    else if ProcessInfo.processInfo.environment["NOIR_GATES_ONLY"] == "svgLogo" {
+        do { _ = try await h.runLogoGate(); let failed = h.checks.filter { ($0["status"] as? String) != "PASS" }.count
+             print("SVG-LOGO GATES: \(h.checks.count - failed)/\(h.checks.count) passed"); for c in h.checks { print("  [\(c["status"] ?? "")] \(c["id"] ?? "")") }; code = failed == 0 ? 0 : 1 }
         catch { print("HARNESS ERROR: \(error)"); code = 2 }
     }
     else if ProcessInfo.processInfo.environment["NOIR_GATES_ONLY"] == "auditRound" {
