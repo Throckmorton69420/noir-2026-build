@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>r14 gates</title>
+<style>
+  body { margin: 0; font: 15px/1.4 -apple-system, Helvetica, sans-serif; background: #fff; color: #111; height: 1400px; }
+  /* (a) squarespace.com "Getting started… with AI": a decorative full-bleed smooth WASH <img> ramping white -> black (absolute, alt="",
+     pointer-events:none) laid behind a section's dark copy, the section itself painted white by the author. */
+  section { position: absolute; width: 620px; height: 300px; background: #fff; overflow: hidden; }
+  section img.bg { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; }
+  section .copy { position: relative; padding: 40px 48px; }
+  section h2 { margin: 0 0 12px; font-size: 34px; font-weight: 500; color: #111; }
+  section p { margin: 0; font-size: 16px; color: #222; }
+  #washsec { left: 0; top: 0; }
+  /* (b) negative: a LIGHT but detailed photo-like raster in the same structure stays as drawn. */
+  #photosec { left: 640px; top: 0; }
+  /* (c) negative: the same wash from a CROSS-ORIGIN url (pixels unreadable) stays as drawn; copy stays inked. */
+  #xosec { left: 0; top: 320px; }
+  /* (d) own-plate payment badge with PLAIN fill= attributes on a near-black tile inside a light section (Core Patch 18). */
+  .pay { position: absolute; top: 320px; left: 660px; width: 330px; height: 180px; background: #f6f9fc; }
+  .pay .tile { position: absolute; left: 88px; top: 13px; width: 154px; height: 154px; border-radius: 8px; background: rgb(6, 6, 6); overflow: hidden; }
+  .pay svg { position: absolute; left: -46px; top: 52px; }
+</style></head>
+<body>
+<section id="washsec"><img id="wash" class="bg" alt="" width="1280" height="620"><div class="copy"><h2 id="washh">Getting started has never been easier</h2><p id="washp">No experience required. Build it in minutes.</p></div></section>
+<section id="photosec"><img id="photo" class="bg" alt="" width="1280" height="620"><div class="copy"><h2 id="photoh">Bright studio portrait session</h2><p>Natural light, every detail kept.</p></div></section>
+<section id="xosec"><img id="xo" class="bg" alt="" src="noir-ext://fixtures/r14/wash.png"><div class="copy"><h2 id="xoh">Cross-origin wash stays as drawn</h2><p>Pixels unreadable: structural path.</p></div></section>
+<div class="pay"><div class="tile">
+  <svg id="paysvg" width="247" height="49" viewBox="0 0 247 49" xmlns="http://www.w3.org/2000/svg" aria-label="Pay">
+    <rect id="pframe" x="60" y="1" width="73" height="46" rx="8" fill="#000"/>
+    <rect id="pplate" x="61" y="2" width="71" height="44" rx="7" fill="#FFFFFF"/>
+    <path id="pglyph" fill="#000" d="M74 16h10v16h-10z M88 16h6v16h-6z M98 16h8v6h-8z M98 26h8v6h-8z M110 16h10v16h-10z"/>
+  </svg>
+</div></div>
+<script>
+  // Same-origin rasters drawn at load (data: URLs: readable pixels), deterministic.
+  function png(draw) { var c = document.createElement("canvas"); c.width = 256; c.height = 128; draw(c.getContext("2d")); return c.toDataURL("image/png"); }
+  var washSrc = png(function (x) {
+    var g = x.createLinearGradient(0, 0, 0, 128); g.addColorStop(0, "#ffffff"); g.addColorStop(0.55, "#ece4da"); g.addColorStop(1, "#000000"); x.fillStyle = g; x.fillRect(0, 0, 256, 128);
+  });
+  // Late art (lazy/decoded after the first audit): the copy is inked over the empty light-box first, then the wash lands.
+  setTimeout(function () { document.getElementById("wash").src = washSrc; }, 2000);
+  document.getElementById("photo").src = png(function (x) {
+    var s = 7; function rnd() { s = (s * 16807) % 2147483647; return s / 2147483647; }
+    for (var by = 0; by < 128; by += 16) for (var bx = 0; bx < 256; bx += 16) {
+      var v = 190 + Math.floor(rnd() * 65), t = Math.floor(rnd() * 30) - 15;
+      x.fillStyle = "rgb(" + Math.min(255, v + t) + "," + v + "," + Math.max(0, v - t) + ")"; x.fillRect(bx, by, 16, 16);
+    }
+  });
+</script>
+</body></html>

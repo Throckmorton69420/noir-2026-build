@@ -1371,6 +1371,45 @@ final class Harness {
         gate("r13/labelled-control-glyphs-and-border-follow-label-over-photo", magC >= 3.0 && arrowC >= 3.0 && ctaBorderC >= 3.0 && arrow2C >= 3.0 && arrow3C >= 3.0, r13m)
         gate("r13/knockout-text-lifted-never-darkened", statsL < 0.2 && k1C >= 4.5 && k2C >= 3.0 && t13("k1Tag").contains("fill-invert"), r13m)
         out["r13"] = r13m
+        // r14 — judged on RENDERED pixels: (a) a decorative full-bleed light WASH <img> behind a section's copy gets the
+        // light-canvas adaptation (dark) and the copy keeps light text (not inked); (b) a light but DETAILED photo in the
+        // same structure stays as drawn; (c) the same wash cross-origin (unreadable) stays as drawn with its copy inked;
+        // (d) Core Patch 18: a badge on its own white plate drawn with PLAIN fill= attributes keeps plate + dark glyph.
+        try await load(html: try read((buildDir as NSString).appendingPathComponent("fixtures/gates/r14.html")), base: "http://\(siteHost)/r14.html")
+        await sleep(600)
+        let r14 = try await call(try read((buildDir as NSString).appendingPathComponent("fixtures/probe-r14.js")), world: .page)
+        let s14 = try await snapRGBA()
+        func px14(_ p: [Double]?) -> Double {
+            guard let p = p, p.count >= 2 else { return -1 }
+            let x = min(s14.w - 1, max(0, Int(p[0] * s14.scale))), y = min(s14.h - 1, max(0, Int(p[1] * s14.scale)))
+            let i = (y * s14.w + x) * 4
+            return Harness.lumOf((Double(s14.buf[i]), Double(s14.buf[i + 1]), Double(s14.buf[i + 2])))
+        }
+        func stats14(_ r: [Double]?) -> (lo: Double, hi: Double) {
+            guard let r = r, r.count >= 4 else { return (-1, -1) }
+            var lo = 2.0, hi = -1.0
+            let x0 = max(0, Int(r[0] * s14.scale)), y0 = max(0, Int(r[1] * s14.scale)), x1 = min(s14.w, Int((r[0] + r[2]) * s14.scale)), y1 = min(s14.h, Int((r[1] + r[3]) * s14.scale))
+            if x1 <= x0 || y1 <= y0 { return (-1, -1) }
+            for y in y0..<y1 { for x in x0..<x1 {
+                let i = (y * s14.w + x) * 4
+                let l = Harness.lumOf((Double(s14.buf[i]), Double(s14.buf[i + 1]), Double(s14.buf[i + 2])))
+                lo = min(lo, l); hi = max(hi, l)
+            } }
+            return (lo, hi)
+        }
+        func t14(_ k: String) -> String { (r14[k] as? String) ?? "" }
+        let washBgL = px14(r14["washBg"] as? [Double]), washFootL = px14(r14["washFoot"] as? [Double]), washT = stats14(r14["washh"] as? [Double])
+        let photoBgL = px14(r14["photoBg"] as? [Double])
+        let xoBgL = px14(r14["xoBg"] as? [Double]), xoT = stats14(r14["xoh"] as? [Double])
+        let plate14 = px14(r14["platePt"] as? [Double]), glyph14 = px14(r14["glyphPt"] as? [Double])
+        var r14m = r14
+        r14m["px"] = ["washBgL": washBgL, "washFootL": washFootL, "washTextHi": washT.hi, "photoBgL": photoBgL, "xoBgL": xoBgL, "xoTextLo": xoT.lo, "plateL": plate14, "glyphL": glyph14]
+        gate("r14/light-wash-backdrop-image-darkened-copy-stays-light", t14("washTag").contains("data-noir-timg=wash") && washBgL >= 0 && washBgL < 0.12 && washFootL >= 0 && washFootL < 0.05
+             && !t14("washhTag").contains("data-noir-text=ink") && Harness.wcag(washT.hi, washBgL) >= 4.5, r14m)
+        gate("r14/detailed-light-photo-and-cross-origin-wash-stay-as-drawn", !t14("photoTag").contains("wash") && photoBgL > 0.3
+             && !t14("xoTag").contains("wash") && xoBgL > 0.7 && Harness.wcag(xoT.lo, xoBgL) >= 4.5, r14m)
+        gate("r14/plain-fill-svg-badge-on-own-plate-keeps-plate-and-glyph", plate14 > 0.8 && glyph14 >= 0 && glyph14 < 0.1 && !t14("plateTag").contains("svg-lift"), r14m)
+        out["r14"] = r14m
         gate("surface/in-flow-shadow-cards-elevated", (kp["cards"] as? Int ?? 0) >= 3 && (kp["elevated"] as? Int) == (kp["cards"] as? Int) && kp["wrapper"] is NSNull, kp)
         out["kpi"] = kp
         return out

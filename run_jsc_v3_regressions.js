@@ -231,6 +231,32 @@ assert(!window.__noirIsDecorativeWatermarkSvg(illustration), "an aria-hidden ILL
 var smallIcon = svg(24, 24, [shape("path", "#111111")], { "aria-hidden": "true", width: "24", height: "24" });
 assert(!window.__noirIsDecorativeWatermarkSvg(smallIcon), "small 24x24 icon must NOT be treated as a giant decorative watermark");
 print("PASS C: Core QR/protected-SVG & decorative-watermark guard (metadata, grid, dense path, streaming, negatives)");
+// C2. Core Patch 18: own-plate SVG badge guard (plain fill= attributes). Geometry in getBBox user space.
+(function () {
+  assert(typeof window.__noirIsOwnPlateSvg === "function", "Patch 18 helper __noirIsOwnPlateSvg not installed");
+  function gs(tag, fill, x, y, w, h) { var g = shape(tag, fill); g.getBBox = function () { return { x: x, y: y, width: w, height: h }; }; return g; }
+  function bsvg(w, h, shapes) { var v = svg(w, h, shapes); v.getBoundingClientRect = function () { return { width: w, height: h }; }; shapes.forEach(function (n) { n.ownerSVGElement = v; }); return v; }
+  // stripe.com Apple Pay: black frame (73x46) + white plate (71x44) + black glyph, inside a 247x49 box
+  var pay = bsvg(247, 49, [gs("rect", "#000", 0, 0, 73, 46), gs("rect", "#FFFFFF", 1, 1, 71, 44), gs("path", "rgb(0, 0, 0)", 14, 14, 46, 18)]);
+  assert(window.__noirIsOwnPlateSvg(pay) && window.__noirIsProtectedSvg(pay.querySelectorAll()[2]), "badge on its own white plate (plain fill=) must be protected — Core must not negate it");
+  // small white detail beside a dark wordmark (shopify "S" on the bag): not a plate
+  assert(!window.__noirIsOwnPlateSvg(bsvg(120, 32, [gs("path", "#111", 0, 0, 120, 32), gs("path", "#fff", 4, 8, 10, 14)])), "small light detail is not a plate");
+  // dark plate + white glyph: Core-managed as before
+  assert(!window.__noirIsOwnPlateSvg(bsvg(60, 40, [gs("rect", "#000", 0, 0, 60, 40), gs("path", "#fff", 10, 10, 40, 20)])), "dark badge with light glyph stays Core-managed");
+  // white plate with only a dark RING around it (no ink on the plate): the ring is not smaller than the plate
+  assert(!window.__noirIsOwnPlateSvg(bsvg(40, 40, [gs("circle", "#000", 0, 0, 40, 40), gs("circle", "#fff", 4, 4, 32, 32)])), "a ring around an empty light disc is not an inked plate");
+  // giant illustration on a white field: not logo-sized
+  assert(!window.__noirIsOwnPlateSvg(bsvg(600, 400, [gs("rect", "#fff", 0, 0, 600, 400), gs("path", "#000", 100, 100, 80, 80)])), "illustration-sized SVG is not a badge");
+  // var() fills are not parsed (Core already leaves them alone)
+  assert(!window.__noirIsOwnPlateSvg(bsvg(73, 46, [gs("rect", "var(--c, #fff)", 0, 0, 73, 46), gs("path", "var(--c, #000)", 14, 14, 46, 18)])), "var() fills are not attribute colours");
+  // streaming parse: plate first (negative), glyph arrives later -> re-evaluated
+  var st = [gs("rect", "#fff", 0, 0, 73, 46)], sv = bsvg(73, 46, st);
+  assert(!window.__noirIsOwnPlateSvg(sv), "plate alone is not yet a badge");
+  st.push(gs("path", "#000", 14, 14, 46, 18));
+  assert(window.__noirIsOwnPlateSvg(sv), "streaming parse: the badge must be re-evaluated once its glyph arrives");
+})();
+print("PASS C2: Core Patch 18 own-plate SVG badge guard (plain fill=, extent, ink-on-plate, size cap, var() fills, streaming)");
+
 
 // ---------------------------------------------------------------- B5. WebGL chromatic guard & data-noir-webgl tag
 (function () {

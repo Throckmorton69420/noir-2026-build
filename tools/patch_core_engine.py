@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Unified Core Engine Patcher for Noir 2026.2.4.
-Applies 17 surgical root-cause & integration patches directly to Noir's core engine in BOTH:
+Applies 18 surgical root-cause & integration patches directly to Noir's core engine in BOTH:
   - standalone.js (used by macOS Mac Extension.appex)
   - shared.js     (used by macOS Extension.appex and iOS/iPadOS Extension.appex)
 
@@ -26,6 +26,8 @@ Patches:
  15. Shopify .gradient special case: var(--noir-bg-gradient-background, transparent) instead of bare transparent
  16. In-<body> managed styles appended to <html> outside React hydration trees (prevents React #418/#423/#425)
  17. WNImageAnalyzerV2 opaque-photograph protection: never photo-negative opaque B&W/grayscale/low-sat photos
+ 18. Own-plate SVG badge guard in __noirIsProtectedSvg (Patches 2/3): a logo-sized mark drawn on its own light plate
+     (plain fill= attributes: dark frame + white plate + dark glyph) keeps every paint instead of becoming a negative
 """
 import os
 import re
@@ -50,6 +52,42 @@ BG_LONGHAND_HELPER = (
 OUT_OF_BODY_HELPER = (
     "function __noirOutOfBodyAnchor(m){try{var a=m.anchor&&m.anchor.element,e=m.managedElement;"
     "return !!(a&&e&&document.body&&a.ownerDocument===document&&!(a instanceof SVGElement)&&!(e instanceof SVGElement)&&document.body.contains(a))}catch(_){return false}}"
+)
+
+# Patch 18: own-plate SVG badges (payment marks: dark frame + white plate + dark glyph, drawn with plain fill=
+# ATTRIBUTES). Patch 3's attribute path rewrote each fill on its own (dark glyph -> text polarity light, plate rect >= 32
+# -> bg polarity dark), turning the author's light plate black and the mark inside it light: the badge came out as a
+# photo negative, and noir-enhance's r13 own-plate test (computed fills) no longer saw a plate. Only var() fills used to
+# survive (Core leaves them alone). A logo-sized SVG (<= 460x160 CSS px) whose light, achromatic shape covers >= 50% of
+# the drawn extent (union of attribute-painted shapes, getBBox user space) and holds a smaller DARK shape's centre is
+# drawn on its own plate: Core leaves every paint of it alone (same rule noir-enhance applies to var() fills).
+# Cheap first: attribute colours only (no layout) — the geometry reads run only when the SVG has both a light and a
+# dark attribute fill, once per SVG (re-evaluated only when its element count changes, i.e. a streaming parse).
+OWN_PLATE_SVG_HELPER = (
+    "const _op=new WeakMap();"
+    + "function _yc(s){if(!s)return null;s=String(s).trim().toLowerCase().replace(/\\s+/g,'');let r,g,b;"
+    + "if(s==='white')return{y:1,c:0};if(s==='black')return{y:0,c:0};"
+    + "if(s[0]==='#'){let h=s.slice(1);if(h.length===3||h.length===4)h=h[0]+h[0]+h[1]+h[1]+h[2]+h[2];if(h.length<6)return null;"
+    + "r=parseInt(h.slice(0,2),16);g=parseInt(h.slice(2,4),16);b=parseInt(h.slice(4,6),16);}"
+    + "else{const m=s.match(/^rgba?\\(([\\d.]+),([\\d.]+),([\\d.]+)(?:,([\\d.]+))?/);if(!m||(m[4]!==undefined&&+m[4]<.5))return null;r=+m[1];g=+m[2];b=+m[3];}"
+    + "if(isNaN(r)||isNaN(g)||isNaN(b))return null;const f=v=>{v/=255;return v<=0.04045?v/12.92:Math.pow((v+0.055)/1.055,2.4);};"
+    + "return{y:.2126*f(r)+.7152*f(g)+.0722*f(b),c:Math.max(r,g,b)-Math.min(r,g,b)};}"
+    + "window.__noirIsOwnPlateSvg=function(el){try{if(!el||typeof SVGElement==='undefined')return false;"
+    + "const svg=el.tagName&&el.tagName.toLowerCase()==='svg'?el:(el.ownerSVGElement||(el.closest&&el.closest('svg')));"
+    + "if(!svg)return false;const cnt=svg.getElementsByTagName('*').length;const hit=_op.get(svg);if(hit&&(hit.r||hit.n===cnt))return hit.r;"
+    + "let r=false;const sh=svg.querySelectorAll('rect,path,circle,ellipse,polygon');const P=[];let nl=0,nd=0;"
+    + "for(let i=0;i<sh.length&&i<96;i++){const n=sh[i];if(n.closest&&n.closest('defs,symbol,mask,clipPath,pattern,marker'))continue;"
+    + "const k=_yc(n.getAttribute('fill')||(n.style&&n.style.fill));if(!k)continue;"
+    + "const t=k.y>=.8&&k.c<24?1:(k.y<=.06&&k.c<40?2:0);if(t===1)nl++;else if(t===2)nd++;P.push([n,t]);}"
+    + "if(nl&&nd&&sh.length<=96){const R=svg.getBoundingClientRect?svg.getBoundingClientRect():null;"
+    + "if(R&&R.width>=8&&R.height>=8&&R.width<=460&&R.height<=160){let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9;const B=[];"
+    + "for(let i=0;i<P.length;i++){const q=P[i][0].getBBox();if(!(q.width>0&&q.height>0))continue;B.push([q,P[i][1]]);"
+    + "x0=Math.min(x0,q.x);y0=Math.min(y0,q.y);x1=Math.max(x1,q.x+q.width);y1=Math.max(y1,q.y+q.height);}"
+    + "const ea=(x1-x0)*(y1-y0);"
+    + "for(let i=0;i<B.length&&!r;i++){const L=B[i][0];if(B[i][1]!==1||L.width*L.height<.5*ea)continue;"
+    + "for(let j=0;j<B.length;j++){const D=B[j][0];if(B[j][1]!==2||D.width*D.height>=L.width*L.height)continue;"
+    + "const cx=D.x+D.width/2,cy=D.y+D.height/2;if(cx>=L.x&&cx<=L.x+L.width&&cy>=L.y&&cy<=L.y+L.height){r=true;break;}}}}}"
+    + "_op.set(svg,{r:r,n:cnt});return r;}catch(_){return false;}};"
 )
 
 MULTI_COLOR_SVG_HELPER = (
@@ -110,7 +148,9 @@ MULTI_COLOR_SVG_HELPER = (
     # Masthead context only: aria-hidden alone also marks decorative ILLUSTRATIONS, whose light plates Core must still
     # darken (r3 kept them light on black). Watermarks elsewhere are handled by noir-enhance's author-relative check.
     + "return (w>=320&&h>=120)&&!!(svg.closest&&svg.closest('header,nav,[role=\"banner\"]'));}catch(_){return false;}};"
-    + "window.__noirIsProtectedSvg=function(el){return window.__noirIsMultiColorSvg(el)||window.__noirIsQrSvg(el)||window.__noirIsDecorativeWatermarkSvg(el);};"
+    # Patch 18: own-plate badge guard (see OWN_PLATE_SVG_HELPER) joins the protected-SVG predicate.
+    + OWN_PLATE_SVG_HELPER
+    + "window.__noirIsProtectedSvg=function(el){return window.__noirIsMultiColorSvg(el)||window.__noirIsQrSvg(el)||window.__noirIsDecorativeWatermarkSvg(el)||window.__noirIsOwnPlateSvg(el);};"
     + "};"
 )
 

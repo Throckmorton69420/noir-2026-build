@@ -1,26 +1,25 @@
-# STATE — Noir 2026.2.4 patched build   (updated 2026-12-01, r13)
+# STATE — Noir 2026.2.4 patched build   (updated 2026-12-01, r14)
 
 ## Goal
 Zero-lag, zero-pop-in OLED dark mode across macOS Extension.appex, Mac Extension.appex and the
 unsigned iOS .ipa, never less legible than without Noir. Invariants: CLAUDE.md. History: CHANGELOG.md.
 
-## r13 (2026-12-01) — Core-vs-Enhance ownership II. Evidence: .build/r13/ (probes/, gates_*.log, mutants.log, perf_table.md, capfinal2/)
-- Verified: verify_all exit 0 (TP59/TN41/FP0/FN0, 3-way SHA, codesign); test_webkit 119/119; quick legibility 0 regressions;
-  audit-round 54/54, frozen r12 bundle 47/54 (fails all 7 r13/* gates); mutants 15/18 + 2/2 pair mutants (`.build/r13/mutants.py`;
-  survivors are redundant defences, each pair killed); perf flat (`.build/r13/perf_table.md`); captures `.build/r13/capfinal2/`.
-- Engine: SVG badge on its own light plate keeps its ink; translucent-light screenshots -> data-noir-timg="backing";
-  collapsed link pills / translucent icon plates -> elevated surface; masked glyphs over raster media pinned to author
-  paint ("au"); labelled-control glyphs/borders follow the label (fg / data-noir-edge-fg) + bounded watch re-planned on
-  the glyph's own transitionrun; Core-paint memo refresh reads a transitioning glyph's TARGET (was: start = our own tag -> aesop arrow
-  lost fg); knockout text lift contrast(1/3) brightness(1.5) (never darkens); cross-origin chrome
-  sprite logo -> mono-dark via author read; sprite pseudo glyphs -> "lift". Harness serves noir-ext://fixtures/ (CORS-less).
-- Pushed bc59526 to origin main. Uploaded (user-authorized) 2026-12-01 to My Drive root via Drive for desktop:
-  `Noir-2026.2.4-Fixed-macOS-2026-12-01-bc59526.zip` (91947a8b…947e, 12731524 B),
-  `Noir-2026.2.4-Fixed-iOS-2026-12-01-bc59526.ipa` (f8c2ca4f…9930, 15512925 B); SHA-256 matched locally, byte sizes matched in Drive. Older builds untouched.
-- Open (logged, not fixed): Core flips fills of plain `fill=` SVG plate badges (only var() fills survive; Core-side);
-  rasterBehind 133-174 ms per load incl. is the remaining total-time hot spot; stripe hero-card backing is pixel-path
-  only (harness reads cross-origin art structurally — confirm in Safari); Squarespace white AI band + JS-timed progressive tab fade (r12 flags it too); live-Safari check of
-  Vision Pro delayed flip (needs Dim Images); persol mat frames need ~2 s after jumps (r11 limit).
+## r14 (2026-12-01) — light-wash backdrops, Core Patch 18, clean sampler, cheaper hit model. Evidence: .build/r14/
+- Verified: verify_all exit 0 (TP59/TN41/FP0/FN0, JSC C2, 3-way SHA, codesign); test_webkit 122/122; quick legibility 0;
+  audit-round 57/57, frozen r13 bundle 55/57 (fails both behavioral r14/* gates); mutants 6/6 (`.build/r14/mutants.py`);
+  rasterBehind incl. 1223 -> 952 ms (-22 %, paired profiled, 3 sites x 2 runs); slices/scroll p95 flat (perf_*.json);
+  captures `.build/r14/capfinal/` 6/6 valid, 0 regs except squarespace "Blog" author fade (pre-existing).
+- Engine: decorative edge-free light backdrop <img> under copy -> data-noir-timg="wash" (brightness .1; the existing
+  isBlurredOrDimMedia reads it as dimmed media; the wash job re-runs ink revalidation); tainted shared sampler dropped on
+  SecurityError (was: one cross-origin draw sent every later image on the page to the structural path); raster hit model:
+  box containment before the dimming walk, ctx-scoped clip cache + hit-stack reuse, one ctx per rasterCoversText/recheck loop.
+- Core Patch 18 (17 -> 18): __noirIsOwnPlateSvg in __noirIsProtectedSvg — plain fill= badges on their own white plate keep paint.
+- Squarespace "Offer services" = site reveal timing (computed white / opacity 1 off and on; unrevealed in both at +650 ms).
+- Open: real-Safari check of the squarespace wash (pixel path; harness can't read its CDN), stripe hero-card backing,
+  Vision Pro delayed flip with Dim Images; squarespace decorative black AI dots nearly invisible on the dimmed band.
+
+## r13 (2026-12-01, bc59526) — own-plate badges, translucent screenshots, collapsed plates, glyphs over media. 119/119.
+  Pushed + uploaded to Drive (user-authorized): `Noir-2026.2.4-Fixed-{macOS,iOS}-2026-12-01-bc59526.{zip,ipa}`.
 
 ## r12 (2026-12-01, 8e65299) — sRGB scrims, gradient swatches, dimmed-media ink, rails, dots, capture validity
 - verify_all 0, test_webkit 112/112, mutants 16/16, captures 7/7 valid. Builds uploaded to Drive (user-authorized),
@@ -99,6 +98,8 @@ unsigned iOS .ipa, never less legible than without Noir. Invariants: CLAUDE.md. 
 - Hydration bisect for "slow loads": prepaint @layer <style> is NOT the cause; Core's in-body managed styles were.
 - Observing body style/class; prepaint release inside WNHost.enable(); per-axis 256 clamp; syncVariantSwatchCohort
   in write loops; light-mat sync on every mutation; CORS re-fetch; transitionend re-audit.
+- r14: inverting light washes (lifts their dark parts); mean-step / 2nd-difference smoothness tests (flag colour-stop
+  creases, pass disc subjects) — use the spike-vs-neighbours edge test.
 - r13: re-planning watched glyphs from class mutations (bodyObserver never observes class/style — use the glyph's own
   transitionrun); reading pseudo paint with our sheet off without the transition target (reads our own tag).
 - Killing the Mac Extension process to reload scripts (Safari caches them until relaunch).

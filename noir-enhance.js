@@ -686,6 +686,7 @@
 
   function resolveTimgAttr(mode, kind) {
     if (mode === "original" || !kind || kind === "opaque") return null;
+    if (kind === "light-wash") return "wash";
     // r13: light raster drawn with translucent panels for a LIGHT backing (UI screenshots on white cards): give it the
     // author's white back under the image itself (no mat padding/radius) in every light-mat mode; dark-pad modes leave it.
     if (kind === "translucent-light") return isLightMatMode(mode) ? "backing" : null;
@@ -1197,6 +1198,10 @@
       "[data-noir-qr=\"1\"] { background-color: #ffffff !important; padding: 8px !important; border: 2px solid #ffffff !important; border-radius: 6px !important; filter: none !important; box-sizing: content-box !important; }\n" +
       rootSel + " canvas[data-noir-canvas-adapt=\"1\"], canvas[data-noir-canvas-adapt=\"1\"] { filter: invert(0.92) hue-rotate(180deg) brightness(0.94) contrast(1.06) !important; }\n" +
       "canvas[data-noir-canvas-dim=\"1\"]:not([data-noir-canvas-adapt=\"1\"]) { filter: brightness(0.55) !important; }\n" +
+      // r14: light-wash backdrop images (decorative smooth gradient/paper washes behind copy) are DIMMED, never inverted: a
+      // monotone brightness(.1) takes the light band to near-black and can't lift the wash's own dark parts (an invert
+      // turned squarespace's white->black curve light at the bottom, under white copy).
+      rootSel + " img[data-noir-timg=\"wash\"], html body img[data-noir-timg=\"wash\"] { filter: brightness(0.1) !important; }\n" +
       // A mostly-LIGHT backdrop canvas under light text gets the full adaptation even when it is colourful (the bridge's
       // chromatic guard keeps 3D product viewers un-inverted; those have no text over them, so they never get here).
       "canvas[data-noir-canvas-dim=\"adapt\"]:not([data-noir-canvas-adapt=\"1\"]) { filter: invert(0.92) hue-rotate(180deg) brightness(0.94) contrast(1.06) !important; }\n" +
@@ -1579,6 +1584,7 @@
   // Require ALL wrapped line boxes (up to 6 lines) to sit over the raster so multi-line headings that wrap
   // off a photo onto #000000 black are never inked #0a0a0a.
   function rasterCoversText(el, r, win, ctx) {
+    ctx = rasterCtx(ctx);                         // r14: one cache for all points and line boxes of this check
     var rects = null;
     try { rects = el.getClientRects ? el.getClientRects() : null; } catch (_) {}
     if (rects && rects.length > 1) {
@@ -1782,6 +1788,19 @@
     return true;
   }
   var pendingCanvasTextEls = new Set(), pendingCanvasTries = new WeakMap();
+  // r14: raster hit-model caches. One clip/rect cache per ctx (a planner slice, or one synchronous recheck loop) instead
+  // of three fresh WeakMaps per media per point; and the cheap visible-box containment test runs BEFORE the ancestor
+  // dimming walk (isBlurredOrDimMedia, up to 14 ancestors), which only matters for media that actually holds the point
+  // (r13 profile, nike load: 4014 dimming walks + 3341 clip reads for 1778 rasterBehind calls, 508 of them hit-tests).
+  function rasterCtx(ctx) { return ctx || { cs: new WeakMap() }; }
+  function clipCacheOf(ctx) {
+    if (!ctx) return { cs: new WeakMap(), rect: new WeakMap(), clipped: new WeakMap() };
+    return ctx.clip || (ctx.clip = { cs: new WeakMap(), rect: new WeakMap(), clipped: new WeakMap() });
+  }
+  function mediaBoxHolds(m, px, py, win, ctx) {
+    var r = getVisibleClippedRect(m, win, clipCacheOf(ctx));
+    return !!(r && r.width >= 120 && r.height >= 60 && px >= r.left && px <= r.right && py >= r.top && py <= r.bottom);
+  }
   function peNoneMediaUnder(surface, el, px, py, win, ctx) {
     if (!surface.querySelectorAll) return false;
     var ms = surface.querySelectorAll("img, video, canvas");
@@ -1791,10 +1810,10 @@
       var mcs = getPassCS(m, win, ctx);
       if (!mcs || mcs.pointerEvents !== "none" || mcs.visibility === "hidden") continue;
       if (m.localName === "img" && isTransparentUnmattedImg(m)) continue;
+      if (!mediaBoxHolds(m, px, py, win, ctx)) continue;
       if (m.localName === "canvas" && !canvasIsLightAt(m, px, py)) continue;
       if (isBlurredOrDimMedia(m, win, ctx, el)) continue;
-      var r = getVisibleClippedRect(m, win, { cs: new WeakMap(), rect: new WeakMap(), clipped: new WeakMap() });
-      if (r && r.width >= 120 && r.height >= 60 && px >= r.left && px <= r.right && py >= r.top && py <= r.bottom) return true;
+      return true;
     }
     return false;
   }
@@ -1823,12 +1842,11 @@
         // Off-screen (full scans audit the whole page): hit-testing can't see there; use the media's VISIBLE
         // (overflow-clipped) box instead (live: apple.com gallery card art below the fold).
         var nm = near.querySelectorAll("img, picture, video, canvas");
-        var oc = { cs: new WeakMap(), rect: new WeakMap(), clipped: new WeakMap() };
         for (var mi = 0; mi < nm.length && mi < 8; mi++) {
-          if (el.contains(nm[mi]) || noirDarkenedCanvas(nm[mi]) || isBlurredOrDimMedia(nm[mi], win, ctx, el)) continue;
+          if (el.contains(nm[mi]) || noirDarkenedCanvas(nm[mi]) || !mediaBoxHolds(nm[mi], px, py, win, ctx)) continue;
           if (nm[mi].localName === "canvas" && !canvasIsLightAt(nm[mi], px, py)) continue;
-          var mr = getVisibleClippedRect(nm[mi], win, oc);
-          if (mr && mr.width >= 120 && mr.height >= 60 && px >= mr.left && px <= mr.right && py >= mr.top && py <= mr.bottom) return true;
+          if (isBlurredOrDimMedia(nm[mi], win, ctx, el)) continue;
+          return true;
         }
         // Undecidable off-screen (lazy-sized canvases report no box yet): re-check when it scrolls into view.
         if (!inOffscreenRecheck && offscreenRasterCands.size < 600) { offscreenRasterCands.add(el); scheduleOffscreenRasterCheck(); }
@@ -1836,7 +1854,10 @@
         // In view: hit-test regardless of DOM proximity — a full-bleed hero canvas is often a cousin of the header,
         // not an ancestor-sibling (live: stripe.com/startups nav over the WebGL gradient).
         nearMediaInView = !!near;
-        var hit = win.document.elementsFromPoint(px, py);
+        // r14: same point, same synchronous ctx -> same stack (nested inline elements share their left/mid points).
+        var hk = ctx ? (Math.round(px * 2) + "," + Math.round(py * 2)) : null, hm = ctx ? (ctx.hits || (ctx.hits = new Map())) : null;
+        var hit = hm && hm.has(hk) ? hm.get(hk) : win.document.elementsFromPoint(px, py);
+        if (hm && !hm.has(hk) && hm.size < 2048) hm.set(hk, hit);
         for (var hi = 0; hi < hit.length && hi < 24; hi++) {
           var he = hit[hi];
           if (he === el || (el.contains && el.contains(he))) continue;
@@ -1905,14 +1926,15 @@
         for (var s = cur.previousElementSibling; s && n < 8; s = s.previousElementSibling, n++) {
           var st = s.tagName ? s.tagName.toLowerCase() : "";
           var media = (st === "img" || st === "picture" || st === "video" || st === "canvas") ? s : (s.querySelector ? s.querySelector("img, picture, video") : null);
-          if (!media || noirDarkenedCanvas(media) || isBlurredOrDimMedia(media, win, ctx, el)) continue;
-          if (media.localName === "canvas" && !canvasIsLightAt(media, px, py)) continue;
+          if (!media || noirDarkenedCanvas(media)) continue;
           var scs = getPassCS(s, win, ctx);
           if (!scs || (scs.position !== "absolute" && scs.position !== "fixed" && scs.position !== "relative") || scs.display === "none") continue;
           // Visible part only: a previous section's tall background video is clipped by its own section and must not
           // count for text below it (live: apple.com "Get the highlights." inked #0a0a0a on black).
-          var r = getVisibleClippedRect(media, win, { cs: new WeakMap(), rect: new WeakMap(), clipped: new WeakMap() });
-          if (r && r.width >= 120 && r.height >= 60 && px >= r.left && px <= r.right && py >= r.top && py <= r.bottom) return true;
+          if (!mediaBoxHolds(media, px, py, win, ctx)) continue;
+          if (media.localName === "canvas" && !canvasIsLightAt(media, px, py)) continue;
+          if (isBlurredOrDimMedia(media, win, ctx, el)) continue;
+          return true;
         }
       }
       cur = cur.parentElement;
@@ -1973,7 +1995,7 @@
       var vh2 = window.innerHeight || 0, vw2 = window.innerWidth || 0;
       // Iterate a SNAPSHOT: rasterBehind may re-add an element that is still off-screen horizontally (carousels), and
       // Set.forEach visits items added during iteration — that looped forever (live: stripe.com/startups froze).
-      var snap = Array.from(offscreenRasterCands);
+      var snap = Array.from(offscreenRasterCands), rc = rasterCtx(null);   // r14: one cache for the whole loop
       inOffscreenRecheck = true;
       try {
         for (var si = 0; si < snap.length; si++) {
@@ -1984,7 +2006,7 @@
           var cx = r.left + Math.min(r.width / 2, 12), cy = r.top + r.height / 2;
           if (cy < 0 || cy > vh2 || cx < 0 || cx > vw2) continue;   // still off-screen: keep waiting
           offscreenRasterCands.delete(el);
-          if (rasterCoversText(el, r, window, null)) queueRasterTextCheck(el);
+          if (rasterCoversText(el, r, window, rc)) queueRasterTextCheck(el);
         }
       } finally { inOffscreenRecheck = false; }
     }, delayMs || 160);
@@ -2033,14 +2055,14 @@
   // let the normal floor re-plan it.
   function revalidateRasterInk() {
     if (!rasterInkedEls.size) return;
-    var vh = window.innerHeight || 0, vw = window.innerWidth || 0, dropped = [];
+    var vh = window.innerHeight || 0, vw = window.innerWidth || 0, dropped = [], rc = rasterCtx(null);   // r14: shared loop cache
     rasterInkedEls.forEach(function (el) {
       if (!el.isConnected) { rasterInkedEls.delete(el); return; }
       var r = el.getClientRects ? el.getClientRects()[0] : null;
       if (!r) return;
       var cx = r.left + Math.min(r.width / 2, 12), cy = r.top + r.height / 2;
       if (cx < 0 || cy < 0 || cx > vw || cy > vh) return;       // judged when it is on screen
-      if (!rasterCoversText(el, r, window, null)) dropped.push(el);
+      if (!rasterCoversText(el, r, window, rc)) dropped.push(el);
     });
     if (!dropped.length) return;
     var prevFlush = isFlushingWrites;
@@ -2311,6 +2333,69 @@
     return false;
   }
 
+  // r14: light-wash backdrops. A decorative full-bleed <img> laid behind a section's copy (absolute, alt=""/aria-hidden/
+  // pointer-events:none, covering its positioned container) whose pixels are a light, low-chroma, edge-free wash
+  // (paper/gradient ramp, not a photo) is the section's BACKGROUND drawn as a raster. Left as drawn it is a white band
+  // in the dark page with inked copy (live: squarespace.com "Getting started… with AI", 1280x1049 webp ramping white ->
+  // black). It is dimmed instead (brightness .1): the one media-dimming model (isBlurredOrDimMedia) then reads it as
+  // dimmed media, so copy over it keeps the theme's light text and earlier ink is dropped by the ink revalidation.
+  // Pixel path only: unreadable (cross-origin tainted) art stays as drawn.
+  function washContainerOf(img, win) {
+    var cs = getPassCS(img, win, null);
+    if (!cs || (cs.position !== "absolute" && cs.position !== "fixed")) return null;
+    var c = img.offsetParent || img.parentElement;
+    return c && c.nodeType === 1 && c.localName !== "body" && c.localName !== "html" ? c : null;
+  }
+  function isBackdropWashCandidate(img, w, h, win, themeVars) {
+    if (w < 480 || h < 240) return false;
+    var tb = themeVars && themeVars.bgRgb;
+    if (!tb || relativeLuminance(tb) >= 0.2) return false;            // dark themes only
+    var alt = img.getAttribute("alt"), cs = getPassCS(img, win, null);
+    var decorative = alt === "" || img.getAttribute("aria-hidden") === "true" || img.getAttribute("role") === "presentation" || (cs && cs.pointerEvents === "none");
+    if (!decorative) return false;
+    var c = washContainerOf(img, win);
+    if (!c) return false;
+    var cr = c.getBoundingClientRect(), ir = img.getBoundingClientRect();
+    var ix = Math.max(0, Math.min(cr.right, ir.right) - Math.max(cr.left, ir.left)), iy = Math.max(0, Math.min(cr.bottom, ir.bottom) - Math.max(cr.top, ir.top));
+    if (ix * iy < 0.8 * cr.width * cr.height) return false;          // the container's backdrop, not a picture in it
+    return hasTextOverImage(img, win, null);
+  }
+  // >= 25% light pixels (there is a light band to remove), <= 15% chromatic, opaque, and SMOOTH: <= 0.5% of 64x32
+  // neighbour steps are edges. A ramp, however steep (white curving into black: squarespace), has none; any subject
+  // (product, disc, face, texture) draws them (the r9/r12 bright-hero discs, block texture).
+  function sampleLightWash(img, doc) {
+    var sw = 64, sh = 32;
+    if (!sharedSampleCanvas) {
+      sharedSampleCanvas = (doc || document).createElement("canvas");
+      sharedSampleCanvas.width = sw; sharedSampleCanvas.height = sh;
+      sharedSampleCtx = sharedSampleCanvas.getContext ? sharedSampleCanvas.getContext("2d", { willReadFrequently: true }) : null;
+    }
+    if (!sharedSampleCtx) return false;
+    sharedSampleCtx.clearRect(0, 0, sw, sh);
+    sharedSampleCtx.drawImage(img, 0, 0, sw, sh);
+    var d = sharedSampleCtx.getImageData(0, 0, sw, sh).data, Ls = new Float32Array(sw * sh);
+    var n = sw * sh, light = 0, chroma = 0;
+    for (var k = 0; k < n; k++) {
+      var o = k * 4;
+      if (d[o + 3] < 230) return false;                                 // a backdrop wash is opaque
+      var L = Ls[k] = relativeLuminance({ r: d[o], g: d[o + 1], b: d[o + 2], a: 1 });
+      if (L >= 0.55) light++;
+      if (Math.max(d[o], d[o + 1], d[o + 2]) - Math.min(d[o], d[o + 1], d[o + 2]) >= LOW_SAT_DELTA) chroma++;
+    }
+    if (light < 0.25 * n || chroma > 0.15 * n) return false;
+    // Edge = a step that stands out from the steps two pixels either side (a disc's anti-aliased rim spans <= 2 px);
+    // a ramp or a colour-stop crease changes its slope gradually, so its neighbours carry comparable steps.
+    var spikes = 0, tests = 0;
+    function st(a, b) { return Math.abs(Ls[a] - Ls[b]); }
+    for (var y = 0; y < sh; y++) {
+      for (var x = 0; x < sw; x++) {
+        var c = y * sw + x, s0;
+        if (x >= 3 && x <= sw - 3) { tests++; s0 = st(c - 1, c); if (s0 > 0.04 && s0 > 3 * Math.max(st(c - 3, c - 2), st(c + 1, c + 2))) spikes++; }
+        if (y >= 3 && y <= sh - 3) { tests++; s0 = st(c - sw, c); if (s0 > 0.04 && s0 > 3 * Math.max(st(c - 3 * sw, c - 2 * sw), st(c + sw, c + 2 * sw))) spikes++; }
+      }
+    }
+    return spikes <= 0.005 * tests;
+  }
   function hasTextOverImage(img, win, ctx) {
     try {
       var r = img.getBoundingClientRect();
@@ -2645,6 +2730,37 @@
     afterNextPaint(processNextImages);
   }
 
+  // r14: a cross-origin draw taints the shared 64x32 canvas for good (clearRect never restores origin-clean), so every
+  // later readback on the page threw and fell to the structural path. Drop it; the next sample gets a clean canvas.
+  function dropTaintedSampler() { sharedSampleCanvas = null; sharedSampleCtx = null; }
+  // r14: light-wash backdrop job (decode off-thread first, tainted origins skipped, verdict per (img, src)).
+  var washVerdict = new WeakMap();
+  function runWashJob(img, win, themeVars, src, inRaf) {
+    var prev = washVerdict.get(img);
+    if (prev && prev.src === src) return;
+    var origin = "";
+    try { origin = new URL(src, location.href).origin; } catch (_) {}
+    if (origin && taintedImgOrigins.has(origin)) { washVerdict.set(img, { src: src, wash: false }); return; }
+    if (typeof img.decode === "function" && decodedImgSrc.get(img) !== src) {
+      if (decodingImgSrc.get(img) === src) return;
+      decodingImgSrc.set(img, src);
+      img.decode().then(function () {
+        if (decodingImgSrc.get(img) === src) decodingImgSrc.delete(img);
+        decodedImgSrc.set(img, src);
+        if (active && img.isConnected) enqueueImageJob(img, win, themeVars);
+      }, function () { if (decodingImgSrc.get(img) === src) decodingImgSrc.delete(img); });
+      return;
+    }
+    var wash = false;
+    try { wash = sampleLightWash(img, img.ownerDocument); }
+    catch (se) { if (se && se.name === "SecurityError") { dropTaintedSampler(); if (origin && origin !== location.origin && taintedImgOrigins.size < 64) taintedImgOrigins.add(origin); } }
+    washVerdict.set(img, { src: src, wash: wash });
+    if (!wash) return;
+    applyImgClassification(img, "light-wash", inRaf);
+    // Copy inked over it before the verdict (the image decodes after the first audit) is re-judged now, not at the next scroll.
+    runImgWrite(function () { scheduleInkRevalidation(0); }, inRaf);
+  }
+
   // Stage 2: Post-decode 64x32 self-correction (0 CORS re-fetches!)
   function runAsyncImageJob(img, win, themeVars, inRaf, fromPreview) {
     if (!img || !img.isConnected || img.tagName !== "IMG") return;
@@ -2703,6 +2819,7 @@
     if (!isCompactSwatch && relativeLuminance(effBg) >= 0.35) return;
     var inProdCard = !!(img.closest && img.closest(PRODUCT_CONTAINER_SELECTOR));
     var hasLogoHint = /logo|wordmark|brand|doodle/.test(alt + " " + (img.className || ""));
+    if (!inChrome && !hasLogoHint && isBackdropWashCandidate(img, w, h, win, themeVars)) { runWashJob(img, win, themeVars, currentSrc, inRaf); return; }
     var isSmallLogo = inChrome || hasLogoHint || (!maybeCutout && !inProdCard && !isProductPageUrl(win) && !ECOMM_CDN_PATTERN.test(src) && w <= 600 && h <= 160 && w / Math.max(1, h) >= 1.4);
     var isTransparentFormat = /\.(svg|png|webp|avif|gif)(\?|$|#)/i.test(src) || src.indexOf("data:image/") === 0;
     var isPreviewCandidate = !!fromPreview && w >= 24 && h >= 16 && nw <= 1200 && nh <= 1200;
@@ -2743,7 +2860,7 @@
       if (srcOrigin && taintedImgOrigins.has(srcOrigin)) throw new Error("tainted-origin");
       var kind;
       try { kind = sampleDrawable(img, img.ownerDocument, isSmallLogo, w, h, maybeCutout); }
-      catch (se) { if (se && se.name === "SecurityError" && srcOrigin && srcOrigin !== location.origin && taintedImgOrigins.size < 64) taintedImgOrigins.add(srcOrigin); throw se; }
+      catch (se) { if (se && se.name === "SecurityError") { dropTaintedSampler(); if (srcOrigin && srcOrigin !== location.origin && taintedImgOrigins.size < 64) taintedImgOrigins.add(srcOrigin); } throw se; }
       if (kind === "product-cutout" && !maybeCutout && hasTextOverImage(img, win, null)) kind = "opaque";
       cacheImgSet(currentSrc, kind);
       if (kind === "opaque") {
@@ -6496,7 +6613,7 @@
     if (pendingCanvasTextEls.size) {
       // Bounded: this runs on every canvas verdict and (while canvases are pending) on scroll. Only on-screen text is
       // hit-tested, at most 24 per run, and an element that never lands on a light canvas is dropped after 5 tries.
-      var pSnap = Array.from(pendingCanvasTextEls), pChecked = 0, pvh = window.innerHeight || 0, pvw = window.innerWidth || 0;
+      var pSnap = Array.from(pendingCanvasTextEls), pChecked = 0, pvh = window.innerHeight || 0, pvw = window.innerWidth || 0, prc = rasterCtx(null);
       for (var pi = 0; pi < pSnap.length && pChecked < 24; pi++) {
         var pe = pSnap[pi];
         if (!pe || !pe.isConnected) { pendingCanvasTextEls.delete(pe); continue; }
@@ -6504,7 +6621,7 @@
         var pr0 = pe.getClientRects ? pe.getClientRects()[0] : null;
         if (!pr0 || pr0.width <= 0 || pr0.bottom < 0 || pr0.top > pvh || pr0.right < 0 || pr0.left > pvw) continue;
         pChecked++;
-        if (rasterCoversText(pe, pr0, window, null)) {
+        if (rasterCoversText(pe, pr0, window, prc)) {
           pendingCanvasTextEls.delete(pe);
           queueRasterTextCheck(pe);
         } else {
