@@ -14,6 +14,10 @@ unsigned iOS .ipa, never less legible than without Noir. Invariants: CLAUDE.md. 
   opacity, backdrop-filter glass, scroll-driven ink revalidation); rail/handle strips no longer thumb "marks"; dark
   chrome sprite logos -> smart-invert; hit-test sees pointer-events:none backdrop media; dot hosts scanned, fill child part of the mark, group cache keyed by interpretation;
   square 2-3 px dashes. capture.py INVALID_CAPTURE (HTTP status / auth redirect / error title-h1).
+- Uploaded (user-authorized) 2026-12-01 to My Drive root via Drive for desktop, SHA-256 matched locally and byte sizes
+  matched in Drive: `Noir-2026.2.4-Fixed-macOS-2026-12-01-8e65299.zip` (fb2335b9…674d, 12708778 B),
+  `Noir-2026.2.4-Fixed-iOS-2026-12-01-8e65299.ipa` (817bf84d…cde9, 15501567 B). Older Drive builds untouched.
+  Git: private repo github.com/Throckmorton69420/noir-2026-build (API-verified "private": true).
 - Open for r13 (logged, not fixed): Stripe Cluster A (enterprise Apple Pay tile + hero cards, startups "20,000+"),
   Vision Pro "Buy" pill (#1d1d1f -> page black) + gallery pause control (faint on light card), AirPods paddle plate, Aesop hero CTA arrow, Squarespace white AI band,
   old.reddit live cross-origin sprite logo (structural path), grippy sprite arrow ~1.9:1, live-Safari confirmation of
