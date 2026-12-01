@@ -65,15 +65,23 @@ final class NavWaiter: NSObject, WKNavigationDelegate {
 @MainActor
 final class ExtResourceHandler: NSObject, WKURLSchemeHandler {
     let root: String
+    /// r13: noir-ext://fixtures/<path> serves <build>/fixtures/assets/<path> — a CROSS-ORIGIN image for fixture pages
+    /// (their origin is http://noir-torture.test), so canvas reads are tainted exactly like a CDN sprite on a live page.
+    let fixturesRoot: String?
     var served: [String] = []
-    init(root: String) { self.root = root }
+    init(root: String, fixturesRoot: String? = nil) { self.root = root; self.fixturesRoot = fixturesRoot }
     func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
         guard let url = task.request.url else { return }
-        let file = (root as NSString).appendingPathComponent(url.path)
+        let isFixture = url.host == "fixtures" && fixturesRoot != nil
+        let file = ((isFixture ? fixturesRoot! : root) as NSString).appendingPathComponent(url.path)
         if let data = FileManager.default.contents(atPath: file) {
             served.append(url.path)
+            let ext = (url.path as NSString).pathExtension.lowercased()
+            let ctype = ext == "png" ? "image/png" : (ext == "svg" ? "image/svg+xml" : "text/javascript; charset=utf-8")
+            var headers = ["Content-Type": ctype]
+            if !isFixture { headers["Access-Control-Allow-Origin"] = "*" }
             let resp = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1",
-                                       headerFields: ["Content-Type": "text/javascript; charset=utf-8", "Access-Control-Allow-Origin": "*"])!
+                                       headerFields: headers)!
             task.didReceive(resp)
             task.didReceive(data)
             task.didFinish()
@@ -800,7 +808,7 @@ final class Harness {
     func newWebView(noir: Bool, config: [String: Any], width: CGFloat = 1280, height: CGFloat = 900) throws -> WKWebView {
         let cfg = WKWebViewConfiguration()
         cfg.websiteDataStore = .nonPersistent()
-        let handler = ExtResourceHandler(root: extRoot)
+        let handler = ExtResourceHandler(root: extRoot, fixturesRoot: (buildDir as NSString).appendingPathComponent("fixtures/assets"))
         cfg.setURLSchemeHandler(handler, forURLScheme: Harness.extScheme)
         extHandler = handler
         let ucc = WKUserContentController()
@@ -1301,6 +1309,68 @@ final class Harness {
         gate("r12/self-painted-dots-and-square-dashes-visible", dotsL.count == 4 && (dotsL.map { Harness.wcag($0, dotBgL) }.min() ?? 0) >= 3.0
              && dashL.count == 4 && Harness.wcag(dashL[1], dashBgL) >= 3.0 && Harness.wcag(dashL[0], dashBgL) >= 1.4 && Harness.wcag(dashL[2], dashBgL) >= 1.4, r12m)
         out["r12"] = r12m
+        // r13: Core-vs-Enhance ownership, round 2 — all judged on RENDERED pixels: (a) cross-origin chrome sprite logo on a
+        // Core-darkened light header is inverted (wordmark light), the collapsed-rail sprite arrow is lifted; (b) a badge
+        // drawn on its own white plate keeps its dark glyph; (c) a light screenshot with translucent panels gets its white
+        // backing; (d) a button-shaped link and a translucent icon plate keep a visible edge; (e) a masked pause glyph
+        // over light media keeps the author's dark paint (white glyph over dark media unchanged); (f) masked glyphs and
+        // borders of labelled controls over a dark photo follow their light label; (g) knockout text is lifted, never darkened.
+        try await load(html: try read((buildDir as NSString).appendingPathComponent("fixtures/gates/r13.html")), base: "http://\(siteHost)/r13.html")
+        await sleep(600)
+        let r13 = try await call(try read((buildDir as NSString).appendingPathComponent("fixtures/probe-r13.js")), world: .page)
+        let s13 = try await snapRGBA()
+        func px13(_ p: [Double]?) -> Double {
+            guard let p = p, p.count >= 2 else { return -1 }
+            let x = min(s13.w - 1, max(0, Int(p[0] * s13.scale))), y = min(s13.h - 1, max(0, Int(p[1] * s13.scale)))
+            let i = (y * s13.w + x) * 4
+            return Harness.lumOf((Double(s13.buf[i]), Double(s13.buf[i + 1]), Double(s13.buf[i + 2])))
+        }
+        func stats13(_ r: [Double]?) -> (lo: Double, hi: Double) {
+            guard let r = r, r.count >= 4 else { return (-1, -1) }
+            var lo = 2.0, hi = -1.0
+            let x0 = max(0, Int(r[0] * s13.scale)), y0 = max(0, Int(r[1] * s13.scale)), x1 = min(s13.w, Int((r[0] + r[2]) * s13.scale)), y1 = min(s13.h, Int((r[1] + r[3]) * s13.scale))
+            if x1 <= x0 || y1 <= y0 { return (-1, -1) }
+            for y in y0..<y1 { for x in x0..<x1 {
+                let i = (y * s13.w + x) * 4
+                let l = Harness.lumOf((Double(s13.buf[i]), Double(s13.buf[i + 1]), Double(s13.buf[i + 2])))
+                lo = min(lo, l); hi = max(hi, l)
+            } }
+            return (lo, hi)
+        }
+        // Best glyph contrast (darkest or lightest pixel in the box) against a backdrop point.
+        func glyphC(_ rect: Any?, _ bg: Any?) -> Double {
+            let st = stats13(rect as? [Double]), b = px13(bg as? [Double])
+            if st.lo < 0 || b < 0 { return 0 }
+            return max(Harness.wcag(st.lo, b), Harness.wcag(st.hi, b))
+        }
+        func t13(_ k: String) -> String { (r13[k] as? String) ?? "" }
+        let wm = stats13(r13["wordmark"] as? [Double]), hdrL = px13(r13["headerBgPt"] as? [Double])
+        let railC = glyphC(r13["railArrow"], r13["railBgPt"])
+        let glyphL = px13(r13["glyphPt"] as? [Double]), plateL = px13(r13["platePt"] as? [Double])
+        let bandL = px13(r13["bandPt"] as? [Double]), shotWhiteL = px13(r13["whitePt"] as? [Double])
+        let buyEdge = stats13(r13["buyEdge"] as? [Double]).hi, buyOut = px13(r13["buyOut"] as? [Double])
+        let padEdge = stats13(r13["padEdge"] as? [Double]).hi, padOut = px13(r13["padOut"] as? [Double])
+        let ppA = glyphC(r13["ppAGlyph"], r13["ppABg"]), ppB = glyphC(r13["ppBGlyph"], r13["ppBBg"])
+        let magC = glyphC(r13["mag"], r13["heroBg"]), arrowC = glyphC(r13["arrow"], r13["heroBg"]), arrow2C = glyphC(r13["arrow2"], r13["heroBg"]), arrow3C = glyphC(r13["arrow3"], r13["heroBg"])
+        let ctaBorderC = Harness.wcag(px13(r13["ctaBorder"] as? [Double]), px13(r13["heroBg"] as? [Double]))
+        let statsL = px13(r13["statsBg"] as? [Double])
+        let k1 = stats13(r13["k1"] as? [Double]), k2 = stats13(r13["k2"] as? [Double])
+        let k1C = k1.hi < 0 ? 0 : Harness.wcag(k1.hi, statsL), k2C = k2.hi < 0 ? 0 : Harness.wcag(k2.hi, statsL)
+        var r13m = r13
+        r13m["px"] = ["wordmarkHi": wm.hi, "headerL": hdrL, "railC": railC, "glyphL": glyphL, "plateL": plateL, "ringPx": px13(r13["ringPt"] as? [Double]), "bandL": bandL, "shotWhiteL": shotWhiteL,
+                      "buyEdge": Harness.wcag(buyEdge, buyOut), "padEdge": Harness.wcag(padEdge, padOut), "ppA": ppA, "ppB": ppB, "magC": magC, "arrowC": arrowC, "arrow2C": arrow2C, "arrow3C": arrow3C,
+                      "ctaBorderC": ctaBorderC, "statsL": statsL, "k1C": k1C, "k2C": k2C]
+        gate("r13/cross-origin-chrome-sprite-logo-and-rail-arrow-lifted", hdrL < 0.2 && wm.hi >= 0.45 && t13("logoTag").contains("smart-invert") && railC >= 3.0, r13m)
+        let ringL = px13(r13["ringPt"] as? [Double])
+        gate("r13/svg-badge-on-own-light-plate-keeps-dark-glyph", plateL > 0.8 && glyphL >= 0 && glyphL < 0.1 && !t13("glyphTag").contains("svg-lift")
+             && ringL > 0.5 && t13("ringTag").contains("svg-lift"), r13m)
+        gate("r13/translucent-light-screenshot-gets-white-backing", t13("shotTag").contains("data-noir-timg=backing") && bandL > 0.75 && shotWhiteL > 0.9, r13m)
+        gate("r13/collapsed-link-pill-and-translucent-paddle-keep-edge", t13("buyTag").contains("rel-surface") && t13("padTag").contains("rel-surface")
+             && Harness.wcag(buyEdge, buyOut) >= 1.25 && Harness.wcag(padEdge, padOut) >= 1.25, r13m)
+        gate("r13/masked-glyph-over-media-keeps-author-paint", ppA >= 3.0 && ppB >= 3.0 && t13("ppATag").contains("glyph-after=au") && t13("ppBTag").contains("glyph-after=au"), r13m)
+        gate("r13/labelled-control-glyphs-and-border-follow-label-over-photo", magC >= 3.0 && arrowC >= 3.0 && ctaBorderC >= 3.0 && arrow2C >= 3.0 && arrow3C >= 3.0, r13m)
+        gate("r13/knockout-text-lifted-never-darkened", statsL < 0.2 && k1C >= 4.5 && k2C >= 3.0 && t13("k1Tag").contains("fill-invert"), r13m)
+        out["r13"] = r13m
         gate("surface/in-flow-shadow-cards-elevated", (kp["cards"] as? Int ?? 0) >= 3 && (kp["elevated"] as? Int) == (kp["cards"] as? Int) && kp["wrapper"] is NSNull, kp)
         out["kpi"] = kp
         return out

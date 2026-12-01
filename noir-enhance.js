@@ -71,7 +71,8 @@
     "data-noir-fg",
     "data-noir-glyph-before",
     "data-noir-glyph-after",
-    "data-noir-dot"
+    "data-noir-dot",
+    "data-noir-edge-fg"
   ];
 
   var VALID_MODES = ["smart", "studio-gray", "light-pill", "white-mat", "neutral-pad", "halo", "original"];
@@ -685,6 +686,9 @@
 
   function resolveTimgAttr(mode, kind) {
     if (mode === "original" || !kind || kind === "opaque") return null;
+    // r13: light raster drawn with translucent panels for a LIGHT backing (UI screenshots on white cards): give it the
+    // author's white back under the image itself (no mat padding/radius) in every light-mat mode; dark-pad modes leave it.
+    if (kind === "translucent-light") return isLightMatMode(mode) ? "backing" : null;
     if (kind === "colorful-art") return (mode === "smart" || mode === "halo") ? "halo" : mode;
     if (mode === "halo") return "halo";
     if (mode === "studio-gray") return "studio-gray";
@@ -1151,6 +1155,12 @@
       (isShadow ? rootSel + " " : ":root:not(#_):not(#_) ") + "[data-noir-glyph-before=\"fg\"]::before, " + (isShadow ? rootSel + " " : ":root:not(#_):not(#_) ") + "[data-noir-glyph-after=\"fg\"]::after { background-color: currentColor !important; }\n" +
       (isShadow ? rootSel + " " : ":root:not(#_):not(#_) ") + "[data-noir-glyph-before=\"lt\"]::before, " + (isShadow ? rootSel + " " : ":root:not(#_):not(#_) ") + "[data-noir-glyph-after=\"lt\"]::after { background-color: #e5e5e5 !important; }\n" +
       (isShadow ? rootSel + " " : ":root:not(#_):not(#_) ") + "[data-noir-glyph-before=\"dk\"]::before, " + (isShadow ? rootSel + " " : ":root:not(#_):not(#_) ") + "[data-noir-glyph-after=\"dk\"]::after { background-color: #111111 !important; }\n" +
+      // r13: "au" = the AUTHOR's glyph paint over raster media (the raster is unchanged by Noir, so the author's colour is
+      // the legible one); "lift" = a url() sprite glyph drawn for a light backdrop Core darkened (never-darkening lift).
+      (isShadow ? rootSel + " " : ":root:not(#_):not(#_) ") + "[data-noir-glyph-before=\"au\"]::before { background-color: var(--noir-enh-glyph-au-before) !important; }\n" +
+      (isShadow ? rootSel + " " : ":root:not(#_):not(#_) ") + "[data-noir-glyph-after=\"au\"]::after { background-color: var(--noir-enh-glyph-au-after) !important; }\n" +
+      (isShadow ? rootSel + " " : ":root:not(#_):not(#_) ") + "[data-noir-glyph-before=\"lift\"]::before, " + (isShadow ? rootSel + " " : ":root:not(#_):not(#_) ") + "[data-noir-glyph-after=\"lift\"]::after { filter: contrast(0.3333) brightness(1.5) !important; }\n" +
+      (isShadow ? rootSel + " " : ":root:not(#_):not(#_) ") + "[data-noir-edge-fg=\"1\"] { border-color: currentColor !important; }\n" +
       (isShadow ? rootSel + " " : ":root:not(#_):not(#_) ") + "[data-noir-dot=\"self\"], " + (isShadow ? rootSel + " " : ":root:not(#_):not(#_) ") + "[data-noir-dot=\"before\"]::before, " + (isShadow ? rootSel + " " : ":root:not(#_):not(#_) ") + "[data-noir-dot=\"after\"]::after { filter: invert(1) hue-rotate(180deg) !important; }\n" +
       "[data-noir-filter-invert=\"1\"] { filter: var(--noir-enh-filter, brightness(0) invert(1)) !important; }\n" +
       // Classifier (D): Shared Media Slot Wrapper, All 7 Transparent-Image Modes & Light-Mat Overlay Contrast (ZERO opacity override on <img>!)
@@ -1174,6 +1184,7 @@
       rootSel + " [data-noir-timg=\"studio-gray\"], html body img[data-noir-timg=\"studio-gray\"] { background-color: #c4c8ce !important; background-image: none !important; border-radius: 10px !important; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08) !important; box-sizing: border-box !important; filter: none !important; mix-blend-mode: normal !important; }\n" +
       rootSel + " [data-noir-timg=\"light-pill\"], html body img[data-noir-timg=\"light-pill\"] { background-color: #e6e8ec !important; background-image: none !important; border-radius: 10px !important; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08) !important; padding: 4px 6px !important; box-sizing: border-box !important; filter: none !important; mix-blend-mode: normal !important; }\n" +
       rootSel + " [data-noir-timg=\"white-mat\"], html body img[data-noir-timg=\"white-mat\"] { background-color: #ffffff !important; background-image: none !important; border-radius: 10px !important; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08) !important; padding: 4px 6px !important; box-sizing: border-box !important; filter: none !important; mix-blend-mode: normal !important; }\n" +
+      "html body img[data-noir-timg=\"backing\"] { background-color: #ffffff !important; }\n" +
       rootSel + " [data-noir-timg=\"smart-cutout\"], " + rootSel + " [data-noir-timg=\"neutral-pad\"], html body img[data-noir-timg=\"neutral-pad\"] { background-color: #2c2f36 !important; background-image: none !important; border-radius: 10px !important; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16) !important; box-sizing: border-box !important; filter: none !important; mix-blend-mode: normal !important; }\n" +
       // CSS background-image cutouts: the mat is the element's OWN background-color, painted beneath its image
       (isShadow ? rootSel + " " : "html body ") + "[data-noir-timg-bg-restore=\"1\"] { background-image: var(--noir-enh-bg-orig) !important; }\n" +
@@ -1189,7 +1200,11 @@
       // A mostly-LIGHT backdrop canvas under light text gets the full adaptation even when it is colourful (the bridge's
       // chromatic guard keeps 3D product viewers un-inverted; those have no text over them, so they never get here).
       "canvas[data-noir-canvas-dim=\"adapt\"]:not([data-noir-canvas-adapt=\"1\"]) { filter: invert(0.92) hue-rotate(180deg) brightness(0.94) contrast(1.06) !important; }\n" +
-      "[data-noir-fill-invert=\"1\"] { filter: invert(1) hue-rotate(180deg) !important; }\n" +
+      // r13: image-filled text on a darkened backdrop is LIFTED, never inverted: per channel x' = 0.5x + 0.5
+      // (contrast(1/3) then brightness(1.5)) is monotone, keeps hue and never darkens a pixel, with a floor that clears
+      // 3:1 on black. invert+hue-rotate turned bright warm artwork dark (amber -> brown; live: stripe.com/startups
+      // "20,000+" 3.34 -> 2.36 once the reveal mask swept onto the orange part of the art).
+      "[data-noir-fill-invert=\"1\"] { filter: contrast(0.3333) brightness(1.5) !important; }\n" +
       "input[type=\"checkbox\"]:not(:checked), input[type=\"radio\"]:not(:checked) { background-color: var(--noir-enh-control-fill) !important; border: 1.5px solid var(--noir-enh-control-border) !important; outline: 1px solid var(--noir-enh-control-border); outline-offset: -1px; }\n" +
       "hr { border-color: var(--noir-enh-border-salient) !important; opacity: 0.9; }\n" +
       "table { border-color: var(--noir-enh-border-salient); }\n" +
@@ -1705,7 +1720,7 @@
     var k = img.getAttribute("data-noir-timg-kind") || imageUrlCache.get(img.currentSrc || img.getAttribute("src") || "");
     if (!k || k === "opaque") return false;
     var mat = img.getAttribute("data-noir-timg");
-    if (mat === "studio-gray" || mat === "light-pill" || mat === "white-mat" || mat === "neutral-pad") return false;
+    if (mat === "studio-gray" || mat === "light-pill" || mat === "white-mat" || mat === "neutral-pad" || mat === "backing") return false;
     var sl = img.closest ? img.closest("[data-noir-timg-slot]") : null;
     return !sl;
   }
@@ -2146,7 +2161,7 @@
   // Signals: f_border_trans, f_semi_alpha, H_lum (> 3.2 bits), C_card, f_dark_edge
   function classifyPixelsByClusters(data, sw, sh, isSmallLogo, w, h, maybeCutout) {
     var total = sw * sh;
-    var transparent = 0, semiAlpha = 0, visible = 0;
+    var transparent = 0, semiAlpha = 0, visible = 0, semiLight = 0, lumSum = 0;
     var borderTotal = 0, borderTrans = 0;
     var darkVisible = 0, lowSatVisible = 0, darkLowSatVisible = 0, colorfulVisible = 0;
     var darkEdgeCount = 0, edgeVisibleCount = 0;
@@ -2168,11 +2183,12 @@
         if (a < 24) {
           transparent++;
         } else {
-          if (a <= 230) semiAlpha++;
           visible++;
           var cIdx = ry * cols + Math.min(cols - 1, Math.floor((x * cols) / sw));
           clusterVis[cIdx]++;
           var lum = relativeLuminance({ r: r, g: g, b: b, a: 1 });
+          lumSum += lum;
+          if (a <= 230) { semiAlpha++; if (lum > 0.6) semiLight++; }
           var bin = Math.min(15, Math.floor(lum * 16));
           hist[bin]++;
           var maxCh = Math.max(r, g, b);
@@ -2202,6 +2218,10 @@
     var fBorderTrans = borderTrans / Math.max(1, borderTotal);
     var fSemiAlpha = semiAlpha / Math.max(1, visible);
     var fDarkEdge = darkEdgeCount / Math.max(1, edgeVisibleCount);
+    // r13: (almost) no clear pixels, but a real share of LIGHT translucent ones over a light picture: a UI screenshot or
+    // card art drawn for a white backing (live: stripe.com/enterprise hero cards, 27% of pixels white at alpha .72). On
+    // Core-black it reads as grey glass and the cards behind show through.
+    if (transparentRatio < TRANSPARENT_MIN_RATIO && !isSmallLogo && w >= 120 && h >= 80 && fSemiAlpha >= 0.12 && semiLight >= 0.8 * semiAlpha && lumSum / Math.max(1, visible) >= 0.6) return "translucent-light";
     if (transparentRatio < TRANSPARENT_MIN_RATIO || visible < 6) return "opaque";
 
     // Shannon luminance entropy H_lum in bits (0..4 bits across 16 bins)
@@ -2932,6 +2952,39 @@
       return sa > 0 && (r.width * r.height) >= 0.5 * sa;
     } catch (_) { return true; }
   }
+  // r13: a mark drawn on its OWN light plate inside a much wider SVG box (payment badges: black frame + white plate +
+  // black "Pay" in a 247x49 viewport whose mark is 73x46). Plate size is judged against the DRAWN extent (union of the
+  // painted shapes), and the plate must hold dark ink (a dark shape's centre lies on it) — a big light detail beside
+  // a wordmark is not a plate. Lifting that ink put #e8e8e8 on the white plate (live: stripe.com/enterprise Apple Pay
+  // badge, near-invisible light "Pay" on white).
+  function svgHasOwnLightPlate(shapes, win, passCtx) {
+    try {
+      var lights = [], darks = [], ext = null;
+      for (var i = 0; i < shapes.length && i < 96; i++) {
+        var sh = shapes[i];
+        if (sh.closest && sh.closest("defs, symbol, mask, clipPath, clippath, pattern, marker")) continue;
+        var cs = getPassCS(sh, win, passCtx), fc = cs ? parseColor(cs.fill) : null;
+        if (!fc || fc.a < 0.2) continue;
+        var r = sh.getBoundingClientRect();
+        if (!(r.width > 0 && r.height > 0)) continue;
+        ext = ext ? { l: Math.min(ext.l, r.left), t: Math.min(ext.t, r.top), r: Math.max(ext.r, r.right), b: Math.max(ext.b, r.bottom) } : { l: r.left, t: r.top, r: r.right, b: r.bottom };
+        var ok = rgbToOklch(fc.r, fc.g, fc.b), tg = sh.tagName ? sh.tagName.toLowerCase() : "";
+        if ((tg === "rect" || tg === "path" || tg === "circle" || tg === "ellipse" || tg === "polygon") && ok.L > 0.82 && ok.C < 0.04) lights.push(r);
+        else if (isInvisibleDarkPaint(fc)) darks.push(r);
+      }
+      if (!ext || !lights.length || !darks.length) return false;
+      var ea = (ext.r - ext.l) * (ext.b - ext.t);
+      for (var k = 0; k < lights.length; k++) {
+        var L = lights[k];
+        if (L.width * L.height < 0.5 * ea) continue;
+        for (var d = 0; d < darks.length; d++) {
+          var cx = darks[d].left + darks[d].width / 2, cy = darks[d].top + darks[d].height / 2;
+          if (darks[d].width * darks[d].height < L.width * L.height && cx >= L.left && cx <= L.right && cy >= L.top && cy <= L.bottom) return true;
+        }
+      }
+    } catch (_) {}
+    return false;
+  }
   // A dark shape covering >= 45% of the SVG is a dark badge PLATE (e.g., black rounded square with white glyphs).
   // Lifting a dark plate to #e8e8e8 destroys contrast against its white foreground lettering (white-on-light-gray).
   function isDarkPlateShape(shape, svgRect) {
@@ -2952,6 +3005,7 @@
     if (!logoSizedSvg(svg) || svg.querySelector("image") || svgOnLightBackdrop(svg, win, passCtx)) return;
     var shapes = svg.querySelectorAll("path, circle, rect, polygon, polyline, ellipse, text");
     if (!shapes.length || shapes.length > 60) return;
+    if (svgHasOwnLightPlate(shapes, win, passCtx)) return;
     var lift = [], svgRect = svg.getBoundingClientRect(), hasDarkPlate = false, hasLightFg = false;
     for (var i = 0; i < shapes.length; i++) {
       var cs = getPassCS(shapes[i], win, passCtx);
@@ -3126,6 +3180,7 @@
     });
     if (!shapes.length || shapes.length > 96) return;
     if (svgOnLightBackdrop(svg, win, passCtx)) return;
+    if (svgHasOwnLightPlate(shapes, win, passCtx)) return;
 
     var checked = 0, darkLowSat = 0, hasLightBackdropShape = false, hasDarkPlateShape = false, hasLightForeground = false;
     for (var i = 0; i < shapes.length; i++) {
@@ -3373,7 +3428,9 @@
           glyphReadPending.delete(e);
           if (!e.isConnected) continue;
           var rec = glyphCorePaint.get(e) || {}, key = glyphStateKey(e);
-          var pb = parseColor(window.getComputedStyle(e, "::before").backgroundColor), pa = parseColor(window.getComputedStyle(e, "::after").backgroundColor);
+          // r13: with our sheet off, a glyph whose paint has a background-color transition STARTS a transition back to
+          // Core's paint; the computed value is then the start (our tagged colour), so read the transition's target.
+          var pb = parseColor(pseudoPaintTarget(e, "before", window.getComputedStyle(e, "::before"))), pa = parseColor(pseudoPaintTarget(e, "after", window.getComputedStyle(e, "::after")));
           rec.before = { c: pb, key: key }; rec.after = { c: pa, key: key };
           glyphCorePaint.set(e, rec);
         }
@@ -3406,7 +3463,197 @@
     var inv = contrastRatio(blendOver({ r: 255 - p.c.r, g: 255 - p.c.g, b: 255 - p.c.b, a: 1 }, p.a, under), under);
     return { cur: cur, inv: inv };
   }
-  function planSmallControlMarks(el, cs, bg, win, themeVars, passCtx, r, attrs, removeAttrs) {
+  // r13: a pseudo's paint is often TRANSITIONED (button hovers, slide activation: aesop.com CTA arrows, 0.25 s): a live
+  // read mid-transition returns an in-between colour and the verdict latched on it. Use a running transition's target.
+  function pseudoPaintTarget(el, side, pcs) {
+    var v = pcs.backgroundColor;
+    try {
+      if (!/[1-9]/.test(String(pcs.transitionDuration || "")) || !/background|all/.test(String(pcs.transitionProperty || "")) || typeof el.getAnimations !== "function") return v;
+      var as = el.getAnimations({ subtree: true });
+      for (var i = 0; i < as.length && i < 24; i++) {
+        var an = as[i], ef = an.effect;
+        if (!ef || ef.pseudoElement !== "::" + side || an.playState !== "running") continue;
+        if (an.transitionProperty && an.transitionProperty !== "background-color") continue;
+        var kf = ef.getKeyframes ? ef.getKeyframes() : [], last = kf.length ? kf[kf.length - 1] : null;
+        var bc = last && (last.backgroundColor || last["background-color"]);
+        if (bc) return bc;
+      }
+    } catch (_) {}
+    return v;
+  }
+  // r13: labelled controls whose glyph was judged untagged are watched (bounded): their paint can change with an
+  // ANCESTOR's state (carousel slide activation), and ancestor class changes are deliberately not collected. Each
+  // repair pass re-reads only their pseudo paints and re-plans the ones whose paint changed.
+  var labelGlyphWatch = new Map();
+  function labelGlyphPaintKey(el) {
+    var w = (el.ownerDocument && el.ownerDocument.defaultView) || window;
+    return pseudoPaintTarget(el, "before", w.getComputedStyle(el, "::before")) + "|" + pseudoPaintTarget(el, "after", w.getComputedStyle(el, "::after"));
+  }
+  var labelGlyphDrainTimer = null;
+  function scheduleLabelGlyphDrain() {
+    if (labelGlyphDrainTimer) return;
+    labelGlyphDrainTimer = setTimeout(function () { labelGlyphDrainTimer = null; if (active && drainLabelGlyphWatch()) scheduleRepair(false); }, 300);
+  }
+  // The trigger is the glyph's own paint transition (a pseudo background-color transition fires transitionrun on its
+  // host), not ancestor mutations: one capture listener, filtered to the watched set, added on first use.
+  var labelGlyphTransHooked = false;
+  function onLabelGlyphTransition(e) {
+    if (!active || !labelGlyphWatch.size) return;
+    var t = e.target;
+    if (t && labelGlyphWatch.has(t) && e.pseudoElement && /background/.test(e.propertyName || "")) scheduleLabelGlyphDrain();
+  }
+  function hookLabelGlyphTransitions() {
+    if (labelGlyphTransHooked) return;
+    labelGlyphTransHooked = true;
+    try { document.addEventListener("transitionrun", onLabelGlyphTransition, { capture: true, passive: true }); } catch (_) {}
+  }
+  function drainLabelGlyphWatch() {
+    if (!labelGlyphWatch.size) return 0;
+    var n = 0, snap = Array.from(labelGlyphWatch.keys());
+    for (var i = 0; i < snap.length; i++) {
+      var el = snap[i];
+      if (!el.isConnected) { labelGlyphWatch.delete(el); continue; }
+      if (labelGlyphPaintKey(el) !== labelGlyphWatch.get(el)) { labelGlyphWatch.delete(el); nodeAuditSig.delete(el); dirtyAttrNodes.add(el); n++; }
+    }
+    return n;
+  }
+  // Core's paint of a masked pseudo glyph (r11 memo, shared by every glyph planner): untagged -> measured live and
+  // memoised under the state key; tagged -> the memo for this state; else undefined (memo refresh queued, keep the tag).
+  function coreGlyphPaint(el, side, pcs, tagged, gKey) {
+    var memo = glyphCorePaint.get(el), mrec = memo && memo[side];
+    if (!tagged) {
+      var paint = parseColor(pseudoPaintTarget(el, side, pcs));
+      if (!memo) { memo = {}; glyphCorePaint.set(el, memo); }
+      memo[side] = { c: paint, key: gKey };
+      return paint;
+    }
+    if (mrec && mrec.key === gKey) return mrec.c;
+    queueGlyphCoreRead(el);
+    return undefined;
+  }
+  // A pseudo-element showing a small url() image (sprite arrows/icons), not a mask.
+  function isSpritePseudoGlyph(pcs) {
+    if (!pcs || !pcs.content || pcs.content === "none") return false;
+    if (String(pcs.webkitMaskImage || pcs.maskImage || "").indexOf("url(") !== -1) return false;
+    if (String(pcs.backgroundImage || "").indexOf("url(") === -1) return false;
+    var w = parseFloat(pcs.width) || 0, h = parseFloat(pcs.height) || 0;
+    return w >= 4 && h >= 4 && w <= 48 && h <= 48;
+  }
+  // r13: "lift" when the glyph's backdrop is dark now and was LIGHT for the author (its art was drawn for light);
+  // undefined while the author read is pending. Tag-independent inputs (the lift is a filter: backdrop unchanged).
+  function spriteGlyphVerdict(el, backdropFn) {
+    var B = backdropFn();
+    if (!B || relativeLuminance(B) >= 0.2) return null;
+    var ar = glyphAuthorFor(el, glyphStateKey(el), null);
+    if (!ar) return undefined;
+    return ar.hostL > 0.5 ? "lift" : null;
+  }
+  // r13: AUTHOR values for glyph planning (one batched all-Noir-sheets-off read, memoised per state key like the Core
+  // memo): each pseudo's author paint, plus the author luminance of the surface the glyph sits on (own opaque fill,
+  // else the first opaque ancestor). The author paint is pinned in --noir-enh-glyph-au-<side> for the "au" verdict.
+  var glyphAuthorPaint = new WeakMap(), glyphAuthorPending = new WeakSet(), glyphAuthorQueue = [], glyphAuthorSigCache = new Map();
+  // Repeated cards share one author read (structural signature, as for author text colours): each read is an
+  // all-sheets toggle, and every toggle pushes the broker's back-off for the NON-urgent mat-frame reads (measured:
+  // persol grid rows scrolled in by a 900 px jump caught before their frame in 1 of 3 loads).
+  function glyphAuthorFor(el, gKey, props) {
+    var rec = glyphAuthorPaint.get(el);
+    if (rec && rec.key === gKey) return rec;
+    var sg = authorColourSig(el), hit = sg !== null ? glyphAuthorSigCache.get(sg) : undefined;
+    if (!hit) { queueGlyphAuthorRead(el); return null; }
+    rec = { key: gKey, before: hit.before, after: hit.after, hostL: hit.hostL };
+    glyphAuthorPaint.set(el, rec);
+    if (props) {
+      var sides = ["before", "after"];
+      for (var k = 0; k < sides.length; k++) {
+        var c = parseColor(rec[sides[k]]), pn = "--noir-enh-glyph-au-" + sides[k];
+        if (c && c.a >= 0.3 && el.style && el.style.getPropertyValue(pn) !== rec[sides[k]]) props[pn] = rec[sides[k]];
+      }
+    }
+    return rec;
+  }
+  function queueGlyphAuthorRead(el) {
+    if (glyphAuthorPending.has(el) || glyphAuthorQueue.length >= 200) return;
+    glyphAuthorPending.add(el);
+    glyphAuthorQueue.push(el);
+    if (glyphAuthorQueue.length !== 1) return;
+    var els = null, recs = [];
+    requestAuthorRead({
+      read: function () {
+        els = glyphAuthorQueue.splice(0);
+        for (var i = 0; i < els.length; i++) {
+          var e = els[i];
+          glyphAuthorPending.delete(e);
+          if (!e.isConnected) { recs.push(null); continue; }
+          var w = (e.ownerDocument && e.ownerDocument.defaultView) || window;
+          var own = parseColor(w.getComputedStyle(e).backgroundColor);
+          var host = own && own.a >= 0.72 ? own : authorBackdropOf(e, w);
+          recs.push({ key: glyphStateKey(e), before: w.getComputedStyle(e, "::before").backgroundColor, after: w.getComputedStyle(e, "::after").backgroundColor, hostL: relativeLuminance(host) });
+        }
+      },
+      apply: function () {
+        if (!els || !active) return;
+        var prevFlush = isFlushingWrites;
+        isFlushingWrites = true;
+        try {
+          for (var i = 0; i < els.length; i++) {
+            var e = els[i], rc = recs[i];
+            if (!rc || !e.isConnected) continue;
+            glyphAuthorPaint.set(e, rc);
+            var sg0 = authorColourSig(e);
+            if (sg0 !== null && glyphAuthorSigCache.size < 500) glyphAuthorSigCache.set(sg0, { before: rc.before, after: rc.after, hostL: rc.hostL });
+            var sides = ["before", "after"];
+            for (var k = 0; k < sides.length; k++) {
+              var c = parseColor(rc[sides[k]]), pn = "--noir-enh-glyph-au-" + sides[k];
+              if (c && c.a >= 0.3) { if (e.style.getPropertyValue(pn) !== rc[sides[k]]) e.style.setProperty(pn, rc[sides[k]]); }
+            }
+            nodeAuditSig.delete(e); dirtyAttrNodes.add(e);
+          }
+        } finally { isFlushingWrites = prevFlush; }
+        scheduleRepair(false);
+      }
+    }, true);
+  }
+  // r13: masked glyphs of LABELLED controls (a / button / summary with a short visible label: "Search" magnifier,
+  // "Discover gifts" arrow). Core paints the mask's background with background polarity (dark) while the label stays
+  // light, so the glyph vanishes on a dark backdrop or over a dark photo (live: aesop.com header search + hero CTA
+  // arrow over the hero photo). The glyph belongs to its label: "fg" (currentColor) when the polarities differ and the
+  // paint fails 3:1 on its backdrop, or the control sits over raster media. Over media, a visible border the author drew
+  // in the label's polarity follows the label too (data-noir-edge-fg: border-color currentColor).
+  function planLabelGlyphs(el, cs, win, themeVars, passCtx, r, attrs, removeAttrs) {
+    var wrote = false, pcsB = null, pcsA = null;
+    try { pcsB = win.getComputedStyle(el, "::before"); pcsA = win.getComputedStyle(el, "::after"); } catch (_) { return false; }
+    var fg = parseColor(cs.color), own = parseColor(cs.backgroundColor), ownBg = own && own.a >= 0.5 ? own : null;
+    var gKey = null, raster = null, B = null;
+    function overMedia() { if (raster === null) raster = !ownBg && !!rasterBehind(el, r.left + Math.min(r.width / 2, 24), r.top + r.height / 2, win, passCtx); return raster; }
+    var pairs = [["before", pcsB], ["after", pcsA]];
+    for (var i = 0; i < pairs.length; i++) {
+      var side = pairs[i][0], an = "data-noir-glyph-" + side, pcs = pairs[i][1], tagged = el.getAttribute(an);
+      if (tagged && tagged !== "fg") continue;                 // another planner owns it (light mats)
+      if (!isMaskedGlyph(pcs) || !fg || fg.a < 0.5) { if (tagged) { removeAttrs.push(an); wrote = true; } continue; }
+      if (gKey === null) gKey = glyphStateKey(el);
+      var paint = coreGlyphPaint(el, side, pcs, tagged, gKey);
+      if (paint === undefined) continue;
+      var want = false;
+      if (paint && paint.a >= 0.3 && (relativeLuminance(paint) < 0.18) !== (relativeLuminance(fg) < 0.18)) {
+        if (!B) B = ownBg || getEffectiveBackground(el.parentElement || el, win, themeVars.bgRgb, passCtx);
+        want = (contrastRatio(blendOver(paint, paint.a, B), B) < 3 && contrastRatio(fg, B) >= 3) || overMedia();
+      }
+      if (want) { if (tagged !== "fg") { attrs[an] = "fg"; wrote = true; } }
+      else {
+        // Untagged (or untagged now): watch it — its paint can still change with state we don't observe.
+        if (tagged) { removeAttrs.push(an); wrote = true; }
+        if (labelGlyphWatch.size < 120 || labelGlyphWatch.has(el)) { labelGlyphWatch.set(el, labelGlyphPaintKey(el)); hookLabelGlyphTransitions(); }
+      }
+    }
+    var bw = parseFloat(cs.borderTopWidth) || 0, edgeTagged = el.hasAttribute("data-noir-edge-fg");
+    var bc = bw >= 0.5 && bw <= 3 && cs.borderTopStyle !== "none" ? parseColor(cs.borderTopColor) : null;
+    // Tagged: the tag repaints the border, so only the (tag-independent) raster verdict decides — no ping-pong.
+    var edgeWant = edgeTagged ? (!!bc && overMedia()) : (!!bc && bc.a >= 0.2 && !!fg && fg.a >= 0.5 && (relativeLuminance(bc) < 0.18) !== (relativeLuminance(fg) < 0.18) && overMedia());
+    if (edgeWant && !edgeTagged) { attrs["data-noir-edge-fg"] = "1"; wrote = true; }
+    else if (!edgeWant && edgeTagged) { removeAttrs.push("data-noir-edge-fg"); wrote = true; }
+    return wrote;
+  }
+  function planSmallControlMarks(el, cs, bg, win, themeVars, passCtx, r, attrs, removeAttrs, props) {
     var wrote = false;
     var onMat = !!(el.closest && el.closest('[data-noir-on-light-mat="1"]'));
     var ownBg = bg && bg.a >= 0.5 ? bg : null;
@@ -3418,26 +3665,36 @@
     // (1) Masked pseudo glyph ink: keep it legible on its real backdrop (the button's own fill, else the page).
     var pairs = [["before", pcsB], ["after", pcsA]];
     var gKey = null;
+    var overRaster = null;
     for (var i = 0; i < pairs.length; i++) {
       var side = pairs[i][0], an = "data-noir-glyph-" + side, pcs = pairs[i][1];
       if (onMat) continue;   // syncLightMatOverlays owns glyphs on light mats (they take the overlay's #111 via "fg")
-      if (!isMaskedGlyph(pcs)) { if (el.hasAttribute(an)) { removeAttrs.push(an); wrote = true; } continue; }
-      // Judge the paint CORE produced, never ours (an applied tag repaints the pseudo): untagged -> measure it live and
-      // memo it under the current state key; tagged -> the memo for this state, else keep the tag and refresh the memo.
-      var tagged = el.getAttribute(an), paint = null;
-      if (gKey === null) gKey = glyphStateKey(el);
-      var memo = glyphCorePaint.get(el), mrec = memo && memo[side];
-      if (!tagged) {
-        paint = parseColor(pcs.backgroundColor);
-        if (!memo) { memo = {}; glyphCorePaint.set(el, memo); }
-        memo[side] = { c: paint, key: gKey };
-      } else if (mrec && mrec.key === gKey) {
-        paint = mrec.c;
-      } else {
-        queueGlyphCoreRead(el);
+      if (!isMaskedGlyph(pcs)) {
+        // r13: a url() SPRITE glyph (old.reddit collapsed-rail arrow) drawn for a light backdrop Core darkened.
+        var sv = isSpritePseudoGlyph(pcs) ? spriteGlyphVerdict(el, backdrop) : null, tg0 = el.getAttribute(an);
+        if (sv === undefined) continue;                       // author read pending: keep the current state
+        if (sv) { if (tg0 !== sv) { attrs[an] = sv; wrote = true; } }
+        else if (tg0) { removeAttrs.push(an); wrote = true; }
         continue;
       }
+      if (gKey === null) gKey = glyphStateKey(el);
+      var tagged = el.getAttribute(an), paint = coreGlyphPaint(el, side, pcs, tagged, gKey);
+      if (paint === undefined) continue;                      // Core paint being refreshed: keep the tag
       if (!paint || paint.a < 0.3) { if (tagged) { removeAttrs.push(an); wrote = true; } continue; }
+      // r13: over raster media (no own fill) the backdrop is the picture, which Noir leaves as the author drew it: the
+      // AUTHOR's glyph paint is the legible one (live: apple.com/apple-vision-pro gallery pause glyph, author
+      // rgba(0,0,0,.56) on a light video, Core rgba(255,255,255,.72) — judged against the page black, it "passed").
+      if (!ownBg) {
+        if (overRaster === null) overRaster = !!rasterBehind(el, r.left + r.width / 2, r.top + r.height / 2, win, passCtx);
+        if (overRaster) {
+          var ar = glyphAuthorFor(el, gKey, props);
+          if (!ar) continue;
+          var ap = parseColor(ar[side]);
+          if (ap && ap.a >= 0.3 && (relativeLuminance(ap) < 0.3) !== (relativeLuminance(paint) < 0.3)) { if (tagged !== "au") { attrs[an] = "au"; wrote = true; } }
+          else if (tagged) { removeAttrs.push(an); wrote = true; }
+          continue;
+        }
+      }
       var B = backdrop();
       if (contrastRatio(blendOver(paint, paint.a, B), B) >= 3) { if (tagged) { removeAttrs.push(an); wrote = true; } continue; }
       var fg = parseColor(cs.color);
@@ -3637,6 +3894,24 @@
       bgKindByUrl.set(cacheKey, structural);
       if (structural) bgOrigByEl.set(el, url);
       writeQueue.push({ el: el, bgCutoutKind: structural });
+      // r13: unreadable chrome sprite logo (live: old.reddit's cross-origin sprite): its art was drawn for the AUTHOR's
+      // header. Author header light and Core-dark now -> the art is dark-on-light: hue-preserving invert (mono-dark ->
+      // smart-invert, same as a sampled dark chrome sprite in r12) instead of a 0.65 px halo around a dark wordmark.
+      if (isSpriteLogo) {
+        var slAuthor = null;
+        requestAuthorRead({
+          read: function () { if (el.isConnected) slAuthor = authorBackdropOf(el, window); },
+          apply: function () {
+            if (!slAuthor || !el.isConnected || !active) return;
+            var slNow = getEffectiveBackground(el.parentElement || el, window, { r: 0, g: 0, b: 0, a: 1 }, null);
+            if (!(relativeLuminance(slAuthor) > 0.5 && slNow && relativeLuminance(slNow) < 0.2)) return;
+            bgKindByUrl.set(cacheKey, "mono-dark");
+            var prevFl = isFlushingWrites;
+            isFlushingWrites = true;
+            try { applyBgCutoutKind(el, "mono-dark"); } finally { isFlushingWrites = prevFl; }
+          }
+        });
+      }
       return true;
     }
     if (bgWaiters.has(cacheKey)) { bgWaiters.get(cacheKey).push(el); return true; }
@@ -4106,8 +4381,17 @@
       if (((gr.width < 1 || gr.height < 1) || (gr.width < 4 && gr.height < 4)) && cs.display !== "contents" && (tag === "a" || tag === "button" || (bg && bg.a > 0.02)) && (!(el.textContent && el.textContent.trim()) || hasOnlyVisuallyHiddenText(el, cs, win, passCtx))) noteUnrevealedSmall(el);
       // Icon-only controls with a visually hidden accessible label (.sr-only "Next", "Item 2") qualify too; the cheap
       // empty-text test short-circuits first, so text-free elements never pay the hidden-label style reads.
-      if (gr.width >= 4 && gr.height >= 4 && gr.width <= 96 && gr.height <= 96 && (!(el.textContent && el.textContent.trim()) || hasOnlyVisuallyHiddenText(el, cs, win, passCtx))) {
-        if (planSmallControlMarks(el, cs, bg, win, themeVars, passCtx, gr, attrs, removeAttrs)) hasWrite = true;
+      // r13: + thin strips (one axis <= 32 px: collapsed-rail handles, 14 px x full height) for their pseudo glyphs.
+      if (gr.width >= 4 && gr.height >= 4 && ((gr.width <= 96 && gr.height <= 96) || ((gr.width <= 32 || gr.height <= 32) && el.childElementCount === 0)) && (!(el.textContent && el.textContent.trim()) || hasOnlyVisuallyHiddenText(el, cs, win, passCtx))) {
+        if (planSmallControlMarks(el, cs, bg, win, themeVars, passCtx, gr, attrs, removeAttrs, props)) hasWrite = true;
+      }
+    }
+    // r13: masked glyphs (and, over media, borders) of labelled controls follow their label.
+    if (!themeVars.isLightTheme && (tag === "a" || tag === "button" || tag === "summary" || el.getAttribute("role") === "button")) {
+      var lgText = el.textContent ? el.textContent.trim() : "";
+      if (lgText && lgText.length <= 40) {
+        var lgr = getRect();
+        if (lgr.width >= 8 && lgr.height >= 8 && lgr.height <= 140 && !hasOnlyVisuallyHiddenText(el, cs, win, passCtx) && planLabelGlyphs(el, cs, win, themeVars, passCtx, lgr, attrs, removeAttrs)) hasWrite = true;
       }
     }
 
@@ -4289,6 +4573,15 @@
       var rIcon = getRect();
       var isIconSized = rIcon.width >= 24 && rIcon.height >= 24 && rIcon.width <= 64 && rIcon.height <= 64 && Math.abs(rIcon.width - rIcon.height) <= 12;
       var isOpaqueCollapsedBtn = (tag === "button" || roleStr === "button") && !!(bg && bg.a >= 0.72 && bgLum < 0.08) && (hasDirectText(el) || !!(el.textContent && el.textContent.trim().length > 0) || isIconSized);
+      // r13: the same collapse for (a) a BUTTON-SHAPED LINK — own fill, rounded, padded, short label (live: apple.com
+      // "Buy" pill, author #1d1d1f on a light hero -> page black, shape gone) — and (b) a translucent icon-button PLATE
+      // (live: apple.com/airpods-max gallery paddles, author rgba(210,210,215,.64) -> rgba(17,17,17,.64) on black).
+      if (!isOpaqueCollapsedBtn && bg && bgLum < 0.08 && tag !== "html" && tag !== "body") {
+        var btnLabel = el.textContent ? el.textContent.trim() : "";
+        if (tag === "a" && bg.a >= 0.72 && btnLabel.length > 0 && btnLabel.length <= 32 && (parseFloat(cs.borderTopLeftRadius) || 0) >= 6 &&
+            (parseFloat(cs.paddingLeft) || 0) >= 8 && (parseFloat(cs.paddingRight) || 0) >= 8 && el.childElementCount <= 3) isOpaqueCollapsedBtn = true;
+        else if ((tag === "button" || roleStr === "button") && bg.a >= 0.5 && isIconSized && (parseFloat(cs.borderTopLeftRadius) || 0) >= 8) isOpaqueCollapsedBtn = true;
+      }
       // A transparent border (common for "reserve the active border width") is no visible edge: treat as borderless.
       var ownBorderVisible = hasOwnBorder && (function () {
         var bc0 = parseColor(bwTop0 >= 0.5 && cs.borderTopStyle !== "none" ? cs.borderTopColor : cs.borderLeftColor);
@@ -5479,6 +5772,8 @@
           el.style.removeProperty("--noir-enh-grad-text");
           el.style.removeProperty("--noir-enh-swatch-bg");
           el.style.removeProperty("--noir-enh-bg-orig");
+          el.style.removeProperty("--noir-enh-glyph-au-before");
+          el.style.removeProperty("--noir-enh-glyph-au-after");
         }
       }
     } catch (_) {}
@@ -5527,7 +5822,9 @@
     lastHoverCard = null;
     dirtyNodes.clear();
     dirtyAttrNodes.clear();
-    unrevealedSmall.clear();
+    unrevealedSmall.clear(); labelGlyphWatch.clear();
+    if (labelGlyphDrainTimer) { clearTimeout(labelGlyphDrainTimer); labelGlyphDrainTimer = null; }
+    if (labelGlyphTransHooked) { labelGlyphTransHooked = false; try { document.removeEventListener("transitionrun", onLabelGlyphTransition, { capture: true }); } catch (_) {} }
     if (unrevealedTimer) { clearTimeout(unrevealedTimer); unrevealedTimer = null; }
     glyphReadQueue.length = 0; glyphReadPending = new WeakSet();
     activeSelectedNodes.clear();
@@ -5681,6 +5978,7 @@
     }
 
     drainUnrevealedSmall(false);
+    drainLabelGlyphWatch();
     if (!themeChanged && mergeIntoInflightFull()) return;
     var currentPassId = ++activePassId;
     cancelScheduledPassRafs();
@@ -6221,7 +6519,7 @@
   // Image-filled text (background-clip:text + url() artwork, no gradient stops to lift): the artwork was made for the
   // AUTHOR's backdrop. Where Noir turned that light backdrop dark — a Core-darkened section, or a light WebGL canvas the
   // bridge adapted — dark artwork vanishes (live: stripe.com/startups "Scale. Grow.", navy on black once the hero wave
-  // was adapted). Its lightness is inverted (hue kept) only when the author backdrop was light AND what is painted
+  // was adapted). It is lifted (r13: never-darkening x' = .5x + .5, hue kept) only when the author backdrop was light AND what is painted
   // behind it now is dark; rasters Noir leaves alone (photos, video, unadapted canvases) keep the author's design.
   var fillTextEls = new Set(), fillTextTimer = null;
   function queueFillTextCheck(el) {
@@ -6458,6 +6756,12 @@
       var cs = window.getComputedStyle(el), a = {}, rm = [], r = el.getBoundingClientRect(), tv = cachedThemeVars(document);
       var w = planSmallControlMarks(el, cs, parseColor(cs.backgroundColor), window, tv, {}, r, a, rm);
       return { wrote: w, attrs: a, remove: rm, hiddenOnly: hasOnlyVisuallyHiddenText(el, cs, window, {}), kidsHidden: childrenAllHidden(el), light: !!tv.isLightTheme, sig: nodeAuditSig.get(el) || null };
+    },
+    labelWatch: function (el) { return { has: labelGlyphWatch.has(el), key: labelGlyphWatch.get(el) || null, now: labelGlyphPaintKey(el), size: labelGlyphWatch.size }; },
+    planLabel: function (el) {
+      var cs = window.getComputedStyle(el), a = {}, rm = [], r = el.getBoundingClientRect(), tv = cachedThemeVars(document), pa = window.getComputedStyle(el, "::after");
+      var w = planLabelGlyphs(el, cs, window, tv, {}, r, a, rm);
+      return { wrote: w, attrs: a, remove: rm, masked: isMaskedGlyph(pa), content: pa.content, mw: pa.width, mh: pa.height, paint: pa.backgroundColor, raster: !!rasterBehind(el, r.left + Math.min(r.width / 2, 24), r.top + r.height / 2, window, null), memo: glyphCorePaint.get(el) || null, sig: nodeAuditSig.get(el) || null };
     },
     reaudit: function (el) { nodeAuditSig.delete(el); dirtyAttrNodes.add(el); runRepair(); },
     unrevealed: function (el) { return { has: unrevealedSmall.has(el), size: unrevealedSmall.size }; }

@@ -1,27 +1,27 @@
-# STATE — Noir 2026.2.4 patched build   (updated 2026-12-01, r12)
+# STATE — Noir 2026.2.4 patched build   (updated 2026-12-01, r13)
 
 ## Goal
 Zero-lag, zero-pop-in OLED dark mode across macOS Extension.appex, Mac Extension.appex and the
 unsigned iOS .ipa, never less legible than without Noir. Invariants: CLAUDE.md. History: CHANGELOG.md.
 
-## r12 (2026-12-01) — Core-vs-Enhance ownership: sRGB scrims, gradient swatches, dimmed-media ink, rails, dots. Evidence: .build/PLAN_R12.md
-- Verified: verify_all exit 0 (TP59/TN41/FP0/FN0, 3-way SHA, codesign); test_webkit 112/112, quick legibility 0
-  regressions; r11 bundle fails all 6 r12/* gates; mutants 16/16; capture validity unit test 14/14; live captures
-  .build/r12/capfinal/ 7/7 valid, 0 regs except stripe/startups ".env" (pre-existing clip edge). Perf: engine slice
-  3-5 ms, scroll p95 flat; total enhance up on yahoo (~403->485 ms) from scroll ink revalidation (watch).
-- Engine: scrim alpha solved in sRGB (r9 linear model -> .86 slab; now .60 for #e8e8e8 small text, large needs none);
-  gradient swatches pinned (data-noir-swatch-bg="2"); one media-dimming model (media-only ancestor walk, cumulative
-  opacity, backdrop-filter glass, scroll-driven ink revalidation); rail/handle strips no longer thumb "marks"; dark
-  chrome sprite logos -> smart-invert; hit-test sees pointer-events:none backdrop media; dot hosts scanned, fill child part of the mark, group cache keyed by interpretation;
-  square 2-3 px dashes. capture.py INVALID_CAPTURE (HTTP status / auth redirect / error title-h1).
-- Uploaded (user-authorized) 2026-12-01 to My Drive root via Drive for desktop, SHA-256 matched locally and byte sizes
-  matched in Drive: `Noir-2026.2.4-Fixed-macOS-2026-12-01-8e65299.zip` (fb2335b9…674d, 12708778 B),
-  `Noir-2026.2.4-Fixed-iOS-2026-12-01-8e65299.ipa` (817bf84d…cde9, 15501567 B). Older Drive builds untouched.
-  Git: private repo github.com/Throckmorton69420/noir-2026-build (API-verified "private": true).
-- Open for r13 (logged, not fixed): Stripe Cluster A (enterprise Apple Pay tile + hero cards, startups "20,000+"),
-  Vision Pro "Buy" pill (#1d1d1f -> page black) + gallery pause control (faint on light card), AirPods paddle plate, Aesop hero CTA arrow, Squarespace white AI band,
-  old.reddit live cross-origin sprite logo (structural path), grippy sprite arrow ~1.9:1, live-Safari confirmation of
-  the Vision Pro delayed flip (headless WKWebView never reproduced it; likely needs Dim Images on).
+## r13 (2026-12-01) — Core-vs-Enhance ownership II. Evidence: .build/r13/ (probes/, gates_*.log, mutants.log, perf_table.md, capfinal2/)
+- Verified: verify_all exit 0 (TP59/TN41/FP0/FN0, 3-way SHA, codesign); test_webkit 119/119; quick legibility 0 regressions;
+  audit-round 54/54, frozen r12 bundle 47/54 (fails all 7 r13/* gates); mutants 15/18 + 2/2 pair mutants (`.build/r13/mutants.py`;
+  survivors are redundant defences, each pair killed); perf flat (`.build/r13/perf_table.md`); captures `.build/r13/capfinal2/`.
+- Engine: SVG badge on its own light plate keeps its ink; translucent-light screenshots -> data-noir-timg="backing";
+  collapsed link pills / translucent icon plates -> elevated surface; masked glyphs over raster media pinned to author
+  paint ("au"); labelled-control glyphs/borders follow the label (fg / data-noir-edge-fg) + bounded watch re-planned on
+  the glyph's own transitionrun; Core-paint memo refresh reads a transitioning glyph's TARGET (was: start = our own tag -> aesop arrow
+  lost fg); knockout text lift contrast(1/3) brightness(1.5) (never darkens); cross-origin chrome
+  sprite logo -> mono-dark via author read; sprite pseudo glyphs -> "lift". Harness serves noir-ext://fixtures/ (CORS-less).
+- Open (logged, not fixed): Core flips fills of plain `fill=` SVG plate badges (only var() fills survive; Core-side);
+  rasterBehind 133-174 ms per load incl. is the remaining total-time hot spot; stripe hero-card backing is pixel-path
+  only (harness reads cross-origin art structurally — confirm in Safari); Squarespace white AI band + JS-timed progressive tab fade (r12 flags it too); live-Safari check of
+  Vision Pro delayed flip (needs Dim Images); persol mat frames need ~2 s after jumps (r11 limit).
+
+## r12 (2026-12-01, 8e65299) — sRGB scrims, gradient swatches, dimmed-media ink, rails, dots, capture validity
+- verify_all 0, test_webkit 112/112, mutants 16/16, captures 7/7 valid. Builds uploaded to Drive (user-authorized),
+  `…-2026-12-01-8e65299.zip/.ipa`. Git: private repo github.com/Throckmorton69420/noir-2026-build.
 
 ## r11 (2026-11-30) — sr-only controls, revealed pagination, mat frames, lost-write fix. Evidence: .build/PLAN_R11.md
 - Verified: verify_all exit 0 (TP59/TN41/FP0/FN0, 3-way SHA, codesign); test_webkit 106/106 (zero flakes, polls
@@ -96,13 +96,15 @@ unsigned iOS .ipa, never less legible than without Noir. Invariants: CLAUDE.md. 
 - Hydration bisect for "slow loads": prepaint @layer <style> is NOT the cause; Core's in-body managed styles were.
 - Observing body style/class; prepaint release inside WNHost.enable(); per-axis 256 clamp; syncVariantSwatchCohort
   in write loops; light-mat sync on every mutation; CORS re-fetch; transitionend re-audit.
+- r13: re-planning watched glyphs from class mutations (bodyObserver never observes class/style — use the glyph's own
+  transitionrun); reading pseudo paint with our sheet off without the transition target (reads our own tag).
 - Killing the Mac Extension process to reload scripts (Safari caches them until relaunch).
 - Treating "Noir inactive right after Safari launch" as an engine bug (it's the unsigned-extension toggle).
 
 ## Key commands
 - Build+verify: `python3 patch_noir_all.py && python3 verify_all.py`
 - WebKit: `swiftc -O test_webkit.swift -o .build/test_webkit && ./.build/test_webkit "$PWD"`
-  (`NOIR_GATES_ONLY=auditRound` = r8-r11 fixture gates, `svgLogo` = logo gates; `NOIR_STANDALONE=bundle.js` swaps the bundle for any mode)
+  (`NOIR_GATES_ONLY=auditRound` = r8-r13 fixture gates, `svgLogo` = logo gates; `NOIR_STANDALONE=bundle.js` swaps the bundle for any mode)
 - Capture: `NOIR_CAPTURE_OUT=DIR NOIR_LIVE_SETTLE_MS=7000 python3 tools/capture.py URL…` (INVALID_CAPTURE: HTTP>=400,
   auth/challenge redirect, error title/h1 — unit test `python3 tools/test_capture_validity.py`)
 - Perf: `NOIR_STANDALONE=DEV.js ./.build/test_webkit --perf .build/r9/perf-sites.txt "$PWD"`

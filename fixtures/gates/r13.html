@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>r13 gates</title>
+<style>
+  body { margin: 0; font: 15px/1.4 -apple-system, Helvetica, sans-serif; background: #fff; color: #111; height: 2400px; }
+  /* (a) old.reddit-style chrome: light header with a CROSS-ORIGIN transparent sprite logo (pixels unreadable: structural
+     path), and a collapsed full-height rail handle whose ::after arrow comes from the same sprite. */
+  header#hdr { position: absolute; top: 0; left: 0; width: 560px; height: 56px; background-color: #cee3f8; border-bottom: 1px solid #5f99cf; }
+  #logo-x { position: absolute; left: 12px; top: 8px; display: block; width: 120px; height: 40px; overflow: hidden; text-indent: -9999px;
+    background-image: url(noir-ext://fixtures/r13/sprite.png); background-repeat: no-repeat; background-position: 0px -20px; }
+  header .tab { position: absolute; left: 150px; top: 30px; font-size: 13px; color: #369; }
+  .rail { position: fixed; top: 0; bottom: 0; left: 1250px; width: 14px; cursor: pointer; background-color: #f0f0f0; border-left: 1px solid #ccc; }
+  .rail::after { content: ""; position: absolute; top: 50%; left: 3px; width: 8px; height: 12px; background-image: url(noir-ext://fixtures/r13/sprite.png);
+    background-repeat: no-repeat; background-position: -40px 0px; }
+  /* (b) payment-method badge: black frame + white plate + black glyph drawn in a much WIDER SVG box, on an author
+     near-black tile inside a light section (stripe.com/enterprise Apple Pay). */
+  .pay { position: absolute; top: 70px; left: 20px; width: 330px; height: 180px; background: #f6f9fc; }
+  .pay .tile { position: absolute; left: 88px; top: 13px; width: 154px; height: 154px; border-radius: 8px; background: rgb(6, 6, 6); overflow: hidden; }
+  .pay svg { position: absolute; left: -46px; top: 52px; }
+  /* live form: fill ATTRIBUTES through an unset custom property, var(--paymentMethodLogoColor, #000) — Core leaves
+     them alone (its plain-colour fill rewrite is a separate path). */
+  /* (b2) negative control: a dark RING around a smaller white disc, no glyph, on a dark tile: the disc holds no ink, so
+     it is not a plate and the ring (the only ink) is still lifted. */
+  .ringtile { position: absolute; top: 254px; left: 20px; width: 200px; height: 40px; background: rgb(6, 6, 6); }
+  .ringtile svg { position: absolute; left: 0; top: 0; }
+  /* (c) light UI screenshot with translucent panels, drawn for a WHITE card (stripe.com/enterprise hero cards). */
+  .shot { position: absolute; top: 70px; left: 380px; width: 280px; height: 220px; border-radius: 8px; background: #fff; box-shadow: 0 8px 16px -8px rgba(0,0,0,.1); }
+  .shot img { position: absolute; left: 10px; top: 10px; width: 260px; height: 200px; display: block; }
+  /* (d) button-shaped LINK with its own dark fill on a light page (apple.com "Buy") and a translucent icon-button plate
+     (apple.com/airpods-max paddles). */
+  .buy { position: absolute; top: 90px; left: 700px; display: inline-block; background: #1d1d1f; color: #fff; border: 1px solid transparent; border-radius: 980px; padding: 11px 21px; font-size: 17px; text-decoration: none; }
+  .paddle { position: absolute; top: 92px; left: 820px; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 36px; background: rgba(210, 210, 215, 0.64); color: rgba(0, 0, 0, 0.56); cursor: pointer; }
+  .paddle svg { display: block; width: 36px; height: 36px; fill: currentColor; }
+  /* (e) pause control (masked ::after glyph, author DARK) over LIGHT media; negative control: author WHITE glyph over dark media. */
+  .media { position: absolute; top: 300px; width: 380px; height: 200px; overflow: hidden; }
+  .media img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .pp { position: absolute; right: 16px; bottom: 16px; width: 38px; height: 38px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: #1d1d1f; cursor: pointer; }
+  .pp::after { content: ""; position: absolute; left: 7px; top: 7px; width: 24px; height: 24px; background-color: rgba(0, 0, 0, 0.56);
+    -webkit-mask-image: var(--pause); mask-image: var(--pause); -webkit-mask-size: 100% 100%; mask-size: 100% 100%; }
+  /* live form (A): mask as a literal url() in the same rule as the paint — Core flips the dark paint light. */
+  #ppA::after { background-color: rgba(0, 0, 0, 0.56); -webkit-mask-image: url("data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%2024%2024%22%3E%3Crect%20x%3D%225%22%20y%3D%223%22%20width%3D%225%22%20height%3D%2218%22/%3E%3Crect%20x%3D%2214%22%20y%3D%223%22%20width%3D%225%22%20height%3D%2218%22/%3E%3C/svg%3E"); mask-image: url("data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%2024%2024%22%3E%3Crect%20x%3D%225%22%20y%3D%223%22%20width%3D%225%22%20height%3D%2218%22/%3E%3Crect%20x%3D%2214%22%20y%3D%223%22%20width%3D%225%22%20height%3D%2218%22/%3E%3C/svg%3E"); }
+  .media.dk .pp::after { background-color: rgb(255, 255, 255); }
+  /* (f) labelled controls over a DARK photo: header "Search" (masked ::before magnifier + border) and a bordered CTA
+     link with a masked ::after arrow, all drawn in the label's cream (aesop.com hero). */
+  .hero { position: absolute; top: 520px; left: 20px; width: 620px; height: 220px; overflow: hidden; }
+  .hero img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .srch { position: absolute; left: 20px; top: 18px; width: 140px; height: 52px; padding: 0 0 0 40px; text-align: left; background: transparent; color: #fffef2; border: 1px solid #fffef2; font-size: 15px; cursor: pointer; }
+  .srch::before { content: ""; position: absolute; left: 14px; top: 16px; width: 18px; height: 18px; background-color: #fffef2;
+    -webkit-mask-image: var(--mag); mask-image: var(--mag); -webkit-mask-size: 100% 100%; mask-size: 100% 100%; }
+  .cta { position: absolute; left: 180px; top: 130px; width: 260px; height: 48px; box-sizing: border-box; padding: 13px 0 0 70px; color: #fffef2; border: 1px solid #fffef2; text-decoration: none; font-size: 15px; }
+  .cta::after { content: ""; position: absolute; right: 70px; top: 17px; width: 14px; height: 14px; background-color: #fffef2;
+    -webkit-mask-image: var(--arrow); mask-image: var(--arrow); -webkit-mask-size: 100% 100%; mask-size: 100% 100%; }
+  /* (f2) carousel slide activated LATER by a class on a non-control ancestor: the CTA arrow paint goes transparent ->
+     cream over a 0.25 s transition (aesop.com hero slides); the track's transform is what the page mutates. */
+  .track { position: absolute; left: 300px; top: 18px; width: 300px; height: 60px; }
+  .cta2 { position: absolute; left: 20px; top: 6px; width: 260px; height: 48px; box-sizing: border-box; padding: 13px 0 0 60px; color: #fffef2; border: 1px solid #fffef2; text-decoration: none; font-size: 15px; }
+  .cta2::after { content: ""; position: absolute; right: 60px; top: 17px; width: 14px; height: 14px; background-color: transparent; transition: background-color 0.25s, color 0.25s;
+    -webkit-mask-image: var(--arrow); mask-image: var(--arrow); -webkit-mask-size: 100% 100%; mask-size: 100% 100%; }
+  .slide.on .cta2::after { background-color: #fffef2; }
+  /* (f3) a tagged CTA whose OWN state changes later (a class + aria-current on the control, no visual change) while its arrow paint
+     has a background-color transition: the Core-paint memo refresh must not read the transition's start value. */
+  .cta3 { position: absolute; left: 20px; top: 92px; width: 150px; height: 44px; box-sizing: border-box; padding: 12px 0 0 14px; color: #fffef2; border: 1px solid #fffef2; text-decoration: none; font-size: 15px; }
+  .cta3::after { content: ""; position: absolute; right: 18px; top: 15px; width: 14px; height: 14px; background-color: #fffef2; transition: background-color 0.25s, color 0.25s;
+    -webkit-mask-image: var(--arrow); mask-image: var(--arrow); -webkit-mask-size: 100% 100%; mask-size: 100% 100%; }
+  /* (g) image-filled (knockout) display text on an author-LIGHT section: warm amber art and navy art. */
+  .stats { position: absolute; top: 520px; left: 660px; width: 580px; height: 220px; background: #efe9ff; }
+  .knock { position: absolute; left: 20px; font: 700 64px/1 Helvetica, sans-serif; color: rgb(10, 37, 64); -webkit-text-fill-color: transparent;
+    -webkit-background-clip: text; background-clip: text; background-repeat: no-repeat; background-size: 100% 100%; }
+  #k1 { top: 30px; background-image: var(--amber); }
+  #k2 { top: 120px; background-image: var(--navy); }
+</style></head>
+<body>
+  <header id="hdr"><a href="#" id="logo-x" class="default-header">reddit.com</a><span class="tab">hot</span></header>
+  <div class="rail" id="rail" title="expand"></div>
+
+  <section class="pay"><div class="tile" id="tile"><svg id="paysvg" width="247" height="49" viewBox="0 0 247 49" fill="none">
+    <path id="pframe" fill="var(--pm-logo, #000)" d="M87 1.5h73v46h-73z"/>
+    <path id="pplate" fill="var(--pm-logo, #fff)" d="M89 3.5h69v42h-69z"/>
+    <path id="pglyph" fill="var(--pm-logo, #000)" d="M97 14h12v20h-12zM113 14h16v6h-16zM113 26h16v8h-16zM133 14h16v20h-16z"/>
+  </svg></div></section>
+
+  <div class="ringtile"><svg id="ringsvg" width="200" height="40" viewBox="0 0 200 40"><circle id="ring" cx="30" cy="20" r="19" fill="var(--pm-logo, #000)"/><circle cx="30" cy="20" r="16" fill="var(--pm-logo, #fff)"/></svg></div>
+
+  <div class="shot" id="shot"><img id="shotimg" alt=""></div>
+
+  <a class="buy" id="buy" href="#">Buy</a>
+  <button class="paddle" id="paddle" aria-label="Next"><svg viewBox="0 0 36 36"><path d="M14 11l8 7-8 7" fill="none" stroke="currentColor" stroke-width="2.5"/></svg></button>
+
+  <div class="media" id="mA" style="left: 20px"><img id="mAi" alt=""><button class="pp" id="ppA" aria-label="pause animation"></button></div>
+  <div class="media dk" id="mB" style="left: 420px"><img id="mBi" alt=""><button class="pp" id="ppB" aria-label="pause animation"></button></div>
+
+  <div class="hero" id="hero"><img id="heroi" alt=""><button class="srch" id="srch"><span>Search...</span></button><a class="cta" id="cta" href="#">Discover gifts</a><div class="track" id="track"><div class="slide" id="slide"><a class="cta2" id="cta2" href="#">Explore kits</a></div></div><a class="cta3" id="cta3" href="#">Shop now</a></div>
+
+  <section class="stats" id="stats"><span class="knock" id="k1">20,000+</span><span class="knock" id="k2">Scale.</span></section>
+<script>
+  function img(w, h, fn) { var c = document.createElement('canvas'); c.width = w; c.height = h; fn(c.getContext('2d'), w, h); return c.toDataURL('image/png'); }
+  function svgUrl(s) { return 'url("data:image/svg+xml;utf8,' + encodeURIComponent(s) + '")'; }
+  var root = document.documentElement.style;
+  root.setProperty('--pause', svgUrl('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect x="5" y="3" width="5" height="18"/><rect x="14" y="3" width="5" height="18"/></svg>'));
+  root.setProperty('--mag', svgUrl('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 18"><circle cx="7.5" cy="7.5" r="5.5" fill="none" stroke="#000" stroke-width="3"/><path d="M11 11l6 6" stroke="#000" stroke-width="3.5"/></svg>'));
+  root.setProperty('--arrow', svgUrl('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14"><path d="M0 5.5h9V2l5 5-5 5V8.5H0z"/></svg>'));
+  // UI screenshot: opaque white panels, a 30 px band of light-grey at alpha .72 round them (drawn for a white card).
+  document.getElementById('shotimg').src = img(260, 200, function (x, w, h) {
+    x.fillStyle = 'rgba(235, 239, 244, 0.72)'; x.fillRect(0, 0, w, h);
+    x.clearRect(40, 40, w - 80, h - 80); x.fillStyle = '#ffffff'; x.fillRect(40, 40, w - 80, h - 80);
+    x.fillStyle = '#635bff'; x.fillRect(60, 120, 30, 30); x.fillRect(100, 100, 30, 50); x.fillRect(140, 80, 30, 70);
+    x.fillStyle = '#425466'; x.fillRect(60, 60, 120, 8);
+  });
+  var bright = img(380, 200, function (x, w, h) { var g = x.createLinearGradient(0, 0, w, h); g.addColorStop(0, '#f5f5f7'); g.addColorStop(1, '#e8e8ed'); x.fillStyle = g; x.fillRect(0, 0, w, h); x.fillStyle = '#d6d6de'; x.beginPath(); x.arc(120, 90, 60, 0, 7); x.fill(); });
+  var darkm = img(380, 200, function (x, w, h) { x.fillStyle = '#16181d'; x.fillRect(0, 0, w, h); x.fillStyle = '#2a2f3a'; x.beginPath(); x.arc(200, 100, 80, 0, 7); x.fill(); });
+  document.getElementById('mAi').src = bright; document.getElementById('mBi').src = darkm;
+  document.getElementById('heroi').src = img(620, 220, function (x, w, h) { var g = x.createLinearGradient(0, 0, w, 0); g.addColorStop(0, '#2b2d2f'); g.addColorStop(1, '#3b3a36'); x.fillStyle = g; x.fillRect(0, 0, w, h); x.fillStyle = '#4a4744'; x.beginPath(); x.arc(470, 80, 70, 0, 7); x.fill(); });
+  root.setProperty('--amber', 'url(' + img(300, 64, function (x, w, h) { var g = x.createLinearGradient(0, 0, w, 0); g.addColorStop(0, '#ffc400'); g.addColorStop(1, '#ffb300'); x.fillStyle = g; x.fillRect(0, 0, w, h); }) + ')');
+  root.setProperty('--navy', 'url(' + img(200, 64, function (x, w, h) { x.fillStyle = '#0a2540'; x.fillRect(0, 0, w, h); x.fillStyle = '#1a3a5c'; x.fillRect(0, 40, w, 24); }) + ')');
+  setTimeout(function () { document.getElementById('slide').classList.add('on'); document.getElementById('track').style.transform = 'translateX(0px)'; var c3 = document.getElementById('cta3'); c3.classList.add('is-current'); c3.setAttribute('aria-current', 'true'); }, 1500);
+</script>
+</body></html>
