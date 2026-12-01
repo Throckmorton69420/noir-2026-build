@@ -6156,6 +6156,10 @@
           var hit = document.elementFromPoint(x, y);
           for (var d = 0; hit && hit !== cv && d < 3 && !dim; d++, hit = hit.parentElement) {
             if (!hasDirectText(hit) || hit.contains(cv)) continue;
+            // r12: raster ink is our own provisional verdict over text Core painted LIGHT; it must not decide whether
+            // the canvas is adapted (otherwise the outcome depended on which verdict landed first: r8 webgl gate missed
+            // under full-suite load). Once adapted, revalidateRasterInk below drops the ink.
+            if (hit.getAttribute && hit.getAttribute("data-noir-text") === "ink" && rasterInkedEls.has(hit)) { dim = true; break; }
             var hcs = getComputedStyle(hit), fg = parseColor(hcs.webkitTextFillColor || hcs.color) || parseColor(hcs.color);
             if (fg && fg.a >= 0.5 && relativeLuminance(fg) > 0.4) dim = true;
           }
