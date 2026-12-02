@@ -1136,7 +1136,10 @@ final class Harness {
         let scrimA = (r9["scrimLightAlpha"] as? Double) ?? 0
         // r12: the alpha guarantee is now sRGB-exact (r9's linear model over-raised it to a slab): large text over the
         // author's .56 needs no raise; the top-line fade mask still applies. Pixel legibility: r12/light-scrim-… gate.
-        gate("r9/light-scrim-over-media-raised-for-flipped-text", scrimA >= 0.55 && s9("heroInk") != "ink" && s9("ebInk") != "ink" && s9("scrimMask") == "1", r9)
+        // r15: over BRIGHT (readable) media the author's light scrim is kept and its copy keeps the author's dark ink
+        // (Core's flip + alpha raise painted a grey slab across a white product photo); dark media: see r12 hero B.
+        _ = scrimA
+        gate("r9/light-scrim-over-bright-media-kept-copy-inked", s9("scrimLight") == "author" && s9("heroInk") == "ink" && s9("ebInk") == "ink" && r9["scrimMask"] is NSNull, r9)
         gate("r9/author-dark-scrim-untouched", r9["scrimDark"] is NSNull && abs(((r9["scrimDarkAlpha"] as? Double) ?? 0) - 0.45) < 0.02, r9)
         gate("r9/two-line-badge-keeps-cutout-mat-and-cohort", ["pc0", "pc1", "pc2"].allSatisfy { (s9($0) ?? "").contains("studio-gray") }, r9)
         let chevL: Double = {
@@ -1294,8 +1297,10 @@ final class Harness {
         var r12m = r12
         r12m["px"] = ["ebA": ebA, "hA": hA, "slabL": slabL, "ebB": ebB, "hB": hB, "swatchMaxErr": swErr, "cards": cC, "wordmarkHi": wordmark.hi,
                       "wordmarkLight": wordmark.light, "headerL": headerL, "railL": railL, "dots": dotsL, "dotBg": dotBgL, "dashes": dashL, "dashBg": dashBgL]
-        gate("r12/light-scrim-over-bright-media-legible-without-slab", ebA >= 4.5 && hA >= 3.0 && slabL >= 0.08 && s12s("scrimAMask") == "1"
-             && s12s("ebInk") != "ink" && s12s("hInk") != "ink" && ebB >= 4.5 && hB >= 3.0, r12m)
+        // r15: bright media (A) -> author scrim kept + copy inked (light band, no dark slab); dark media (B) -> Core's
+        // flip + sRGB alpha guarantee, copy stays light. Both judged on rendered pixels.
+        gate("r12/light-scrim-over-bright-media-legible-without-slab", ebA >= 4.5 && hA >= 3.0 && slabL >= 0.5 && s12s("scrimA") == "author"
+             && s12s("ebInk") == "ink" && s12s("hInk") == "ink" && ebB >= 4.5 && hB >= 3.0, r12m)
         gate("r12/gradient-swatches-keep-author-colours", swErr <= 24 && s12s("swTag") == "2" && s12s("swTagT") == "2", r12m)
         // c3 (clear glass) is judged on tags only: WKWebView snapshots do not paint backdrop-filter.
         // c4: text over a pointer-events:none bright backdrop image (invisible to elementsFromPoint) stays inked after
@@ -1410,6 +1415,52 @@ final class Harness {
              && !t14("xoTag").contains("wash") && xoBgL > 0.7 && Harness.wcag(xoT.lo, xoBgL) >= 4.5, r14m)
         gate("r14/plain-fill-svg-badge-on-own-plate-keeps-plate-and-glyph", plate14 > 0.8 && glyph14 >= 0 && glyph14 < 0.1 && !t14("plateTag").contains("svg-lift"), r14m)
         out["r14"] = r14m
+        // r15 — architectural classes, judged on RENDERED pixels: (a) a CSS-in-JS rule inserted into an EMPTY <style> after
+        // Noir's first pass is themed by Core; (b) cross-origin dark logos on their author's light plate (the <img>'s own
+        // background, or a badge hugging it) keep a light plate — the card around them does not; (c) an ink-free cutout
+        // is never matted, a solid dark one is; (d) a spinning glyph is never matted/plated; (e) the author's light scrim
+        // over a light photo is kept and its copy inked; (f) copy over a <picture>-wrapped pointer-events:none photo is inked.
+        try await load(html: try read((buildDir as NSString).appendingPathComponent("fixtures/gates/r15.html")), base: "http://\(siteHost)/r15.html")
+        await sleep(600)
+        let r15 = try await call(try read((buildDir as NSString).appendingPathComponent("fixtures/probe-r15.js")), world: .page)
+        let s15 = try await snapRGBA()
+        func px15(_ p: [Double]?) -> Double {
+            guard let p = p, p.count >= 2 else { return -1 }
+            let x = min(s15.w - 1, max(0, Int(p[0] * s15.scale))), y = min(s15.h - 1, max(0, Int(p[1] * s15.scale)))
+            let i = (y * s15.w + x) * 4
+            return Harness.lumOf((Double(s15.buf[i]), Double(s15.buf[i + 1]), Double(s15.buf[i + 2])))
+        }
+        func lo15(_ r: [Double]?) -> Double {
+            guard let r = r, r.count >= 4 else { return -1 }
+            var lo = 2.0
+            let x0 = max(0, Int(r[0] * s15.scale)), y0 = max(0, Int(r[1] * s15.scale)), x1 = min(s15.w, Int((r[0] + r[2]) * s15.scale)), y1 = min(s15.h, Int((r[1] + r[3]) * s15.scale))
+            if x1 <= x0 || y1 <= y0 { return -1 }
+            for y in y0..<y1 { for x in x0..<x1 {
+                let i = (y * s15.w + x) * 4
+                lo = min(lo, Harness.lumOf((Double(s15.buf[i]), Double(s15.buf[i + 1]), Double(s15.buf[i + 2]))))
+            } }
+            return lo
+        }
+        func t15(_ k: String) -> String { (r15[k] as? String) ?? "" }
+        let cjL = px15(r15["cjPt"] as? [Double])
+        let ownPad = px15(r15["ownPadPt"] as? [Double]), ownInk = px15(r15["ownInk"] as? [Double])
+        let wrapPad = px15(r15["wrapCornerPt"] as? [Double]), wrapInk = px15(r15["wrapInk"] as? [Double])
+        let lightGap = px15(r15["lightGapPt"] as? [Double]), darkMat = px15(r15["darkMatPt"] as? [Double])
+        let heroLo = lo15(r15["heroh"] as? [Double]), scrimBg = px15(r15["scrimBgPt"] as? [Double])
+        let banLo = lo15(r15["bannerh"] as? [Double]), banBg = px15(r15["bannerBgPt"] as? [Double])
+        var r15m = r15
+        r15m["px"] = ["cjL": cjL, "ownPad": ownPad, "ownInk": ownInk, "wrapPad": wrapPad, "wrapInk": wrapInk, "lightGap": lightGap, "darkMat": darkMat,
+                      "heroLo": heroLo, "scrimBg": scrimBg, "banLo": banLo, "banBg": banBg]
+        gate("r15/css-in-js-rule-inserted-after-first-pass-themed-by-core", cjL >= 0 && cjL < 0.2, r15m)
+        gate("r15/cross-origin-logo-keeps-its-author-light-plate", t15("ownTag").contains("data-noir-plate=1") && t15("wrapTag").contains("data-noir-plate=1")
+             && !t15("offerTag").contains("data-noir-plate") && ownPad > 0.6 && wrapPad > 0.6 && Harness.wcag(ownPad, ownInk) >= 4.5 && Harness.wcag(wrapPad, wrapInk) >= 4.5, r15m)
+        gate("r15/mat-only-for-vanishing-ink", !t15("lightTag").contains("data-noir-timg=") && lightGap >= 0 && lightGap < 0.1
+             && t15("darkTag").contains("data-noir-timg=studio-gray") && darkMat > 0.4, r15m)
+        gate("r15/spinning-glyph-never-matted-or-plated", !t15("spinTag").contains("data-noir-timg=") && !t15("spinTag").contains("plate"), r15m)
+        gate("r15/author-light-scrim-over-photo-kept-copy-inked", t15("scrimTag").contains("data-noir-scrim=author") && t15("herohTag").contains("data-noir-text=ink")
+             && Harness.wcag(heroLo, scrimBg) >= 4.5, r15m)
+        gate("r15/copy-over-picture-wrapped-pe-none-photo-inked", t15("bannerhTag").contains("data-noir-text=ink") && Harness.wcag(banLo, banBg) >= 4.5, r15m)
+        out["r15"] = r15m
         gate("surface/in-flow-shadow-cards-elevated", (kp["cards"] as? Int ?? 0) >= 3 && (kp["elevated"] as? Int) == (kp["cards"] as? Int) && kp["wrapper"] is NSNull, kp)
         out["kpi"] = kp
         return out
@@ -1686,7 +1737,10 @@ final class Harness {
             for _ in 0..<max(1, repeats) {
                 let tall = ProcessInfo.processInfo.environment["NOIR_PROBE_TALL"] != nil
                 // NOIR_PROBE_OFF=1: same page without Noir (baseline for the same probe).
-                _ = try newWebView(noir: ProcessInfo.processInfo.environment["NOIR_PROBE_OFF"] == nil, config: config(theme: theme), width: 1280, height: tall ? 3200 : 900)
+                // NOIR_PROBE_WIDTH=390 + NOIR_PROBE_UA="<iPhone Safari UA>": phone layout (sites serve different markup).
+                let pw = CGFloat(Double(ProcessInfo.processInfo.environment["NOIR_PROBE_WIDTH"] ?? "1280") ?? 1280)
+                let pv = try newWebView(noir: ProcessInfo.processInfo.environment["NOIR_PROBE_OFF"] == nil, config: config(theme: theme), width: pw, height: tall ? 3200 : (pw < 600 ? 844 : 900))
+                if let ua = ProcessInfo.processInfo.environment["NOIR_PROBE_UA"] { pv.customUserAgent = ua }
                 if let pu = ProcessInfo.processInfo.environment["NOIR_PROBE_URL"], let u = URL(string: pu), let wv = webView, let n = nav {
                     wv.load(URLRequest(url: u, timeoutInterval: 25)); _ = try? await n.wait(); await sleep(UInt64(ProcessInfo.processInfo.environment["NOIR_PROBE_SETTLE_MS"] ?? "3000") ?? 3000)
                 } else {

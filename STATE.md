@@ -1,8 +1,24 @@
-# STATE — Noir 2026.2.4 patched build   (updated 2026-12-01, r14)
+# STATE — Noir 2026.2.4 patched build   (updated 2026-12-01, r15)
 
 ## Goal
 Zero-lag, zero-pop-in OLED dark mode across macOS Extension.appex, Mac Extension.appex and the
 unsigned iOS .ipa, never less legible than without Noir. Invariants: CLAUDE.md. History: CHANGELOG.md.
+
+## r15 (2026-12-01) — architectural pass: Core CSSOM contract, image plates, ink-based mats, author scrims. Evidence: .build/r15/
+- Verified: verify_all exit 0 (TP54/TN47/FP0/FN0, SpeculativeMats 0, 3-way SHA, codesign); test_webkit 128/128 (+6 r15
+  gates; typing-p95 gate flaked once, 5/5 + final run pass); legibility full 0; captures `.build/r15/capfinal/` 0 regs on
+  studentbeans/unidays/persol x2/airpods/stripe/aesop/squarespace, vision-pro 0 in 3/4 runs (hero-fade timing).
+- Boundaries: bridge sends Core's own `noir-style-update` until `noir-helper-ready` (helper blocked -> CSS-in-JS rules
+  never themed); `data-noir-plate` = author light backdrop of one image (pixel-free; readable pixels also need >= 4 %
+  vanishing ink); mats only from vanishing ink (opaque L < .08) >= 0.40, no speculative/pre-load/tainted/context mats,
+  cohorts fill only unknown siblings; author light scrim over light media kept + copy inked (dark/unreadable media: old
+  alpha guarantee); raster DOM walk sees `<picture>`/display:contents imgs; hit stack ignored where text isn't painted.
+- Open: (1) first full pass on heavy mutating pages is slow (persol: list grows 6.8k -> 8k, ~100 el/s for 15 s, done ~18 s;
+  same with r14 bridge) -> mid-page copy over media gets its ink late; needs viewport-first ordering of the in-flight
+  pass. (2) studentbeans WHITE search overlay not reproduced (dark in harness r14+r15, desktop + 390 px iPhone UA);
+  real-Safari look needed. (3) unidays spinner: iOS-only state, covered by the animated-glyph rule, unverified live.
+  (4) bridge fallback multiplies Core re-resolves on insertRule-heavy pages; onStylesUpdated backoff caps rescans —
+  perf run not done this round.
 
 ## r14 (2026-12-01) — light-wash backdrops, Core Patch 18, clean sampler, cheaper hit model. Evidence: .build/r14/
 - Verified: verify_all exit 0 (TP59/TN41/FP0/FN0, JSC C2, 3-way SHA, codesign); test_webkit 122/122; quick legibility 0;
@@ -18,25 +34,10 @@ unsigned iOS .ipa, never less legible than without Noir. Invariants: CLAUDE.md. 
 - Open: real-Safari check of the squarespace wash (pixel path; harness can't read its CDN), stripe hero-card backing,
   Vision Pro delayed flip with Dim Images; squarespace decorative black AI dots nearly invisible on the dimmed band.
 
-## r13 (2026-12-01, bc59526) — own-plate badges, translucent screenshots, collapsed plates, glyphs over media. 119/119.
-  Pushed + uploaded to Drive (user-authorized): `Noir-2026.2.4-Fixed-{macOS,iOS}-2026-12-01-bc59526.{zip,ipa}`.
+## r13 (bc59526) — own-plate badges, translucent screenshots, collapsed plates, glyphs over media. 119/119; pushed + on Drive.
 
-## r12 (2026-12-01, 8e65299) — sRGB scrims, gradient swatches, dimmed-media ink, rails, dots, capture validity
-- verify_all 0, test_webkit 112/112, mutants 16/16, captures 7/7 valid. Builds uploaded to Drive (user-authorized),
-  `…-2026-12-01-8e65299.zip/.ipa`. Git: private repo github.com/Throckmorton69420/noir-2026-build.
-
-## r11 (2026-11-30) — sr-only controls, revealed pagination, mat frames, lost-write fix. Evidence: .build/PLAN_R11.md
-- Verified: verify_all exit 0 (TP59/TN41/FP0/FN0, 3-way SHA, codesign); test_webkit 106/106 (zero flakes, polls
-  replace fixed settles); quick legibility 0 regressions; r10 bundle fails all 6 r11/* gates; mutants 18/18 killed
-  (`.build/r11/mutants.py`); captures `.build/r11cap/final/` AirPods 0, Aesop 0, Persol 0, Stripe 1 (pre-existing).
-- Engine: glyph Core-paint memo (state-keyed, broker `enhanceOnly` refresh) -> no latch, no ping-pong;
-  releaseMatGlyphs on mat exit; hidden-label small controls; self dots + bars + group propagation; unrevealed set
-  (scale(0) before reveal) drained per repair/scroll/follow-up chain; mat frames (data-noir-timg-frame) for controls
-  straddling a cutout mat inside an author-light shell; withNoirSheetsOff now disables var-override sheet;
-  superseded writes re-dirty their planner (`src`) -> switch thumb 24/24.
-- Perf r10 -> r11 (2 runs, `.build/r11/perfsum.py`): engine max within +1 ms; nike/persol p95 flat; yahoo totals
-  swing 334-604 ms between loads (bisect: not attributable), idle Noir mutations 43/60 -> 1/7.
-- r10 (condensed): planSmallControlMarks (masked glyph ink + dot groups), split perf instrumentation (.build/r10/mkdev.py).
+## r12 (8e65299) / r11 — sRGB scrims, gradient swatches, dimmed-media ink, rails, dots, capture validity; sr-only
+  controls, revealed pagination, mat frames, lost-write fix (details: CHANGELOG.md, .build/PLAN_R11.md).
 
 ### How P1 was attributed (reuse this, don't guess)
 - `python3 .build/r9/mkprof2.py OUT.js` = dev bundle that wraps every enhance function + every rAF/timer/MO/IO/RO/
@@ -82,7 +83,9 @@ unsigned iOS .ipa, never less legible than without Noir. Invariants: CLAUDE.md. 
 - performance.now() is 1 ms granular in WebKit: slice numbers are integers.
 
 ## Next
-- Real-Safari spot check of r9-r11 (AirPods hero scrim + gallery dots, Aesop, Persol grid hearts/badges, stripe.com)
+- Viewport-first ordering for the in-flight full pass (r15 open 1); perf run (r15 open 4).
+- Real-Safari spot check of r15 (studentbeans search overlay + logo plates, unidays rows/spinner, persol, AirPods hero)
+  and of r9-r11 (AirPods hero scrim + gallery dots, Aesop, Persol grid hearts/badges, stripe.com)
   when the user next has Safari open — one batched session.
 - Yahoo: Web Inspector timeline of a scroll with Core only vs Core+enhance.
 

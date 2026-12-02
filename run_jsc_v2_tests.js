@@ -578,15 +578,13 @@ print("PASS 6-8: Modern CSS color spaces, mid-gray ramp, and clean teardown veri
   coreInv._bgImg = 'url("data:image/svg+xml;base64,' + btoa('<svg xmlns="http://www.w3.org/2000/svg"><defs><filter id="noir-inverted-image-filter"></filter></defs></svg>') + '")';
   only([cut, tiled, coreInv]);
   E.setTransparentMode("smart", "site"); E.repairNow(); drain();
-  assert(cut.attrs["data-noir-timg-bg"] === "studio-gray" && cut.attrs["data-noir-timg-bg-kind"] === "product-cutout", "bg product cutout must get the smart mat, got " + cut.attrs["data-noir-timg-bg"]);
-  assert(cut.attrs["data-noir-timg-bg-restore"] === "1" && cut.style._p["--noir-enh-bg-orig"] === 'url("https://cdn.example-assets.com/frames/round.png")', "owned bg cutout must pin its original image against Core's async inversion");
+  // r15: a cross-origin (unreadable) product background carries no pixel evidence of vanishing ink: no mat in any mode.
+  assert(!cut.attrs["data-noir-timg-bg"] && !cut.attrs["data-noir-timg-bg-kind"], "unreadable bg product image must not be matted on a guess, got " + cut.attrs["data-noir-timg-bg"]);
   assert(!tiled.attrs["data-noir-timg-bg"] && !coreInv.attrs["data-noir-timg-bg"], "tiled textures and Core-inverted icons must be left alone");
   var qsaMode = document.querySelectorAll;
   document.querySelectorAll = function (sel) { if (sel === "[data-noir-timg-bg-kind]") return [cut]; return sel === "*" ? [cut, tiled, coreInv] : origQsa3(sel); };
-  E.setTransparentMode("original", "site"); drain();
-  assert(!cut.attrs["data-noir-timg-bg"], "mode=original must remove the bg mat");
   E.setTransparentMode("neutral-pad", "site"); drain();
-  assert(cut.attrs["data-noir-timg-bg"] === "neutral-pad", "mode=neutral-pad must apply to bg cutouts, got " + cut.attrs["data-noir-timg-bg"]);
+  assert(!cut.attrs["data-noir-timg-bg"], "mode=neutral-pad must not invent a bg mat without pixels, got " + cut.attrs["data-noir-timg-bg"]);
   E.setTransparentMode("smart", "site"); drain();
   document.querySelectorAll = qsaMode; restore();
   var css3 = mockHead.querySelector("style[data-noir-enhance]").textContent;

@@ -186,7 +186,7 @@ function runPass(nodes) {
 
 var TP = 0, TN = 0, FP = 0, FN = 0;
 var failures = [];
-var cutoutPopIns = 0;
+var speculativeMats = 0;
 
 function record(id, expectPositive, actualPositive, detail) {
   if (expectPositive && actualPositive) TP++;
@@ -287,7 +287,9 @@ for (var i = 0; i < 5; i++) {
   record("08_radio_sync_" + i, true, !l1.attrs["data-noir-selected"] && l2.attrs["data-noir-selected"] === "pill-chip", "l1=" + l1.attrs["data-noir-selected"] + " l2=" + l2.attrs["data-noir-selected"]);
 }
 
-// --- Archetype 9 (5): Product Catalog Cutouts & Shared Media Slot (0 Pop-In Frames!) ---
+// --- Archetype 9 (5): Product catalog images before their pixels are known (r15: NO speculative mats) ---
+// A mat is justified only by pixel evidence (vanishing ink). The old pre-load "product context => studio-gray" guess
+// boxed every ink-free cutout in light grey (live: persol listings); an unloaded catalog image must stay unmatted.
 for (var i = 0; i < 5; i++) {
   var card = mk("ARTICLE", { cls: "product-card", text: "PO3007V $363.00 6 colors" });
   var isCardSel = function(sel){ return sel.indexOf("product") !== -1 || sel.indexOf("article") !== -1 ? card : null; };
@@ -296,9 +298,9 @@ for (var i = 0; i < 5; i++) {
   var slot = mk("DIV", { cls: "product-slot", w: 240, h: 140, parent: card, querySelectorAll: function(s){ return s === "img" ? [img1, img2] : []; } });
   img1.parentElement = slot; img2.parentElement = slot;
   runPass([card, slot, img1, img2]);
-  var slotPainted = slot.attrs["data-noir-timg-slot"] === "studio-gray" && !img1.attrs["data-noir-timg"];
-  if (!slotPainted) cutoutPopIns++;
-  record("09_cutout_slot_" + i, true, slotPainted, "slot=" + slot.attrs["data-noir-timg-slot"]);
+  var speculative = !!(slot.attrs["data-noir-timg-slot"] || img1.attrs["data-noir-timg"] || img2.attrs["data-noir-timg"]);
+  if (speculative) speculativeMats++;
+  record("09_no_speculative_mat_" + i, false, speculative, "slot=" + slot.attrs["data-noir-timg-slot"] + " img=" + img1.attrs["data-noir-timg"]);
 }
 
 // --- Archetype 10 (5): Opaque Photos & Editorial Heroes (True Negatives!) ---
@@ -319,12 +321,16 @@ function mkBuf(fn) {
 var bMono = mkBuf(function(b,i,x,y){ if(y>=6&&y<26&&x>=6&&x<58){b[i]=15;b[i+1]=15;b[i+2]=15;b[i+3]=255;} });
 var bMixed = mkBuf(function(b,i,x,y){ if(y>=6&&y<26){if(x<32){b[i]=0;b[i+1]=200;b[i+2]=230;b[i+3]=255;}else if(x<56){b[i]=30;b[i+1]=30;b[i+2]=30;b[i+3]=255;}} });
 var bDoodle = mkBuf(function(b,i,x,y){ if(y>=6&&y<26&&x>=4&&x<60){if(y===6||y===25){b[i]=20;b[i+1]=20;b[i+2]=20;b[i+3]=255;}else{b[i]=235;b[i+1]=140;b[i+2]=30;b[i+3]=255;}} });
-var bCutout = mkBuf(function(b,i,x,y){ if(y>=4&&y<28&&x>=6&&x<58){var v=(x*7+y*13)%255;b[i]=v;b[i+1]=v;b[i+2]=v;b[i+3]=255;} });
+// Solid dark product (black leather goods): most of the subject is vanishing ink -> backing needed.
+var bCutout = mkBuf(function(b,i,x,y){ if(y>=4&&y<28&&x>=6&&x<58){var v=(x*7+y*13)%5===0?190:22;b[i]=v;b[i+1]=v;b[i+2]=v;b[i+3]=255;} });
+// Thin tortoise frame + soft translucent shadow: mostly mid-tones, a little near-black -> legible on black, no mat.
+var bFrame = mkBuf(function(b,i,x,y){ if((y===8||y===9||y===20||y===21)&&x>=6&&x<58){var dk=(x%7===0);b[i]=dk?25:150;b[i+1]=dk?18:90;b[i+2]=dk?12:50;b[i+3]=255;} else if(y>=23&&y<27&&x>=10&&x<54){b[i]=40;b[i+1]=40;b[i+2]=40;b[i+3]=70;} });
 var bOpaque = mkBuf(function(b,i){ b[i]=120;b[i+1]=140;b[i+2]=160;b[i+3]=255; });
 record("11_5sig_mono", true, window.__noirEnhance.classifyPixelsByClusters(bMono, sw, sh, true, 120, 36, false) === "mono-dark", "mono");
 record("11_5sig_mixed", true, window.__noirEnhance.classifyPixelsByClusters(bMixed, sw, sh, true, 160, 48, false) === "mixed-dark", "mixed");
 record("11_5sig_doodle", true, window.__noirEnhance.classifyPixelsByClusters(bDoodle, sw, sh, true, 140, 48, false) === "colorful-art", "doodle");
 record("11_5sig_cutout", true, window.__noirEnhance.classifyPixelsByClusters(bCutout, sw, sh, false, 240, 120, true) === "product-cutout", "cutout");
+record("11_5sig_thin_frame_tn", false, window.__noirEnhance.classifyPixelsByClusters(bFrame, sw, sh, false, 240, 120, true) === "product-cutout", "frame");
 record("11_5sig_opaque", false, window.__noirEnhance.classifyPixelsByClusters(bOpaque, sw, sh, false, 400, 300, false) !== "opaque", "opaque");
 
 // --- Archetype 12 (5): Multi-Color Brand SVGs (True Negatives -> MUST NOT invert!) ---
@@ -438,14 +444,14 @@ print("============================================================");
 print("TIER 2 TORTURE SUITE SCORECARD (" + total + " fixtures)");
 print("TP=" + TP + " TN=" + TN + " FP=" + FP + " FN=" + FN);
 print("Sensitivity=" + sens.toFixed(4) + " Specificity=" + spec.toFixed(4) + " PPV=" + ppv.toFixed(4) + " NPV=" + npv.toFixed(4));
-print("CutoutPopInFrames=" + cutoutPopIns + " maxSliceMs=" + maxSliceMs.toFixed(2) + "ms");
+print("SpeculativeMats=" + speculativeMats + " maxSliceMs=" + maxSliceMs.toFixed(2) + "ms");
 print("============================================================");
 if (failures.length) {
   print("FAILURES:\n  " + failures.join("\n  "));
   throw new Error("Torture suite failed with " + failures.length + " defects");
 }
-if (total !== 100) throw new Error("Expected 100 fixtures, got " + total);
+if (total !== 101) throw new Error("Expected 101 fixtures (r15: + 11_5sig_thin_frame_tn), got " + total);
 if (sens < 1.0 || spec < 1.0 || ppv < 1.0 || npv < 1.0) throw new Error("Scorecard < 1.00");
-if (cutoutPopIns > 0) throw new Error("Cutout pop-in frames > 0");
+if (speculativeMats > 0) throw new Error("Speculative (pixel-free) mats > 0");
 if (maxSliceMs > 3.2) throw new Error("maxSliceMs exceeded 3.2ms budget: " + maxSliceMs);
 print("PASS: ALL 100 TIER-2 FIXTURES ACHIEVED 1.00 / 1.00 / 1.00 / 1.00 WITH 0 POP-IN FRAMES & <= 3.2ms SLICE!");

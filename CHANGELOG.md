@@ -11,6 +11,97 @@ All notable changes to the patched Noir 2026.2.4 Safari extension (macOS WebExte
 
 ---
 
+## [2026.2.4-r15] — 2026-12-01 (Architectural pass: Core CSSOM contract, image plates, ink-based mats, author scrims)
+
+Triggered by real-world reports outside the capture list (Student Beans, UNiDAYS iOS, Persol listings/PDP, AirPods Max).
+Diagnosed as four conflicts between Core Noir and `noir-enhance.js`, fixed at the boundary that owns each decision
+instead of adding per-site compensations. Every live claim below was probed in real WebKit (`.build/r15/probes/`).
+
+### Fixed — Core ↔ CSSOM contract (`noir-main-bridge.js`)
+- **CSS-in-JS rules inserted after Core's first read were never themed** (UNiDAYS: MUI/emotion "speedy" sheet — empty
+  `<style>`, 1,136 rules via `insertRule`; Core's managed copy mirrored 385, so offer rows `rgb(237,240,242)` and cards
+  `#fff` stayed light). Core re-resolves a sheet only on `noir-style-update`, sent by its own page-world helper
+  (`dist/noirhelper.js`, an extension `<script src>`); when that script does not run (page CSP; the https harness) the
+  events never come. Proven by dispatching one event by hand: managed rules 385 → 740, rows black. The bridge (already
+  wrapping `insertRule/deleteRule/replace/replaceSync`, now also `CSSGroupingRule.insert/deleteRule`) sends the helper's
+  exact events until `noir-helper-ready` is seen, then stops (no double dispatch). Result: 741 managed, 0 missing.
+
+### Fixed — image model (`noir-enhance.js`)
+- **Image plates (`data-noir-plate`, replaces logo guessing).** A tight, text-free light backdrop the author painted under
+  exactly one image — the `<img>`'s own background+padding (Student Beans `bg-white-300` 56×56 logo `<img>`), or a wrapper
+  hugging it (74×74 white card badges, search-result tiles) — is part of that image, not a page surface. Core darkened
+  it and the dark logo inside vanished; the logos were 1:1, extension-less, cross-origin CDN PNGs, so every pixel/URL/alt
+  heuristic in `runAsyncImageJob` returned before classifying. A plate (author bg L ≥ .5 read with Noir off, now-dark,
+  ≤ 1.6×image+40 px, ≤ 260 px, one `<img>`, no text/svg/video) keeps the light-pill tone `#e6e8ec`; no pixels needed.
+  Plated images get no mat of their own; surface/elevation planning skips plates.
+- **Mats only from vanishing ink; all speculative mats removed.** Persol cutouts measured 0.00–0.34 vanishing ink
+  (opaque px with L < .08, i.e. < 2.6:1 on black; 120 live cutouts) — thin frames, even black acetate, read clearly on
+  black — yet every one got a bright `#c4c8ce` box because (a) `readElementPlan` cached `product-cutout` for loaded product
+  images **without sampling**, (b) Stage-1 `collectFastCutoutCandidate/flushFastCutoutBatch` pre-matted unloaded ones,
+  (c) the classifier returned `product-cutout` for any transparent image when `maybeCutout`, (d) tainted pixels fell back
+  to `product-cutout`, (e) CSS-background products ditto, and (f) cohorts spread a sibling's mat over siblings judged
+  clean. Now: `product-cutout` needs vanishing ink ≥ 0.40 (`CUTOUT_BACKING_MIN`; solid dark goods/mono marks run 0.6+),
+  `mixed-dark` logos need some vanishing ink; (a)(b) deleted, (d)(e) leave unreadable products as drawn, cohorts only
+  fill siblings whose pixels are unknown. Translucent shadows and mid-greys no longer count as "dark".
+- **No mats on animated glyphs.** A mat on a spinning image rotates with it (UNiDAYS iOS: tilted grey square behind the
+  loading spinner); animated images/parents are never matted or plated.
+
+### Fixed — text over media (`noir-enhance.js`)
+- **Author light scrim over light media is kept** (AirPods Max hero: Core flipped the author's `rgba(255,255,255,.56)`
+  gradient-masked scrim and r9–r12's alpha guarantee raised it to a flat grey band across the white product video).
+  When every line on the scrim was author-dark and the readable media rows under the band have mean L ≥ .45, the
+  author's scrim colour is restored (`data-noir-scrim="author"`), `rasterBehind` sees through it, and the copy keeps its
+  dark ink. Dark or unreadable media keep the flip + sRGB alpha guarantee (r12 hero B: 16:1 vs 2.9:1 author pairing).
+  Media without a decoded frame (hero `<video>`) defers the verdict (≤ 6 retries) instead of settling on the slab.
+- **Copy over `<picture>`/`pointer-events:none` banners inked** (Persol "Clarity born from calm"; exposed once the banner
+  JPG stopped being mis-matted): the DOM walk now judges the positioned, painted `<img>` inside a static `<picture>` or
+  `display:contents` wrapper (skipping a 0×0 art-directed sibling), and `peNoneMediaUnder` searches outward from the
+  text instead of the first 8 media of `<body>`.
+- **Raster ink only from a stack that shows the text**: an in-view hit-test whose stack does not contain the text — row
+  clipped inside an animating `overflow:hidden` list, unrevealed `visibility:hidden` caption, or `pointer-events:none`
+  copy whose pe:none row surfaces the stack cannot see (UNiDAYS ticker rows were inked onto their black rows over the
+  page's backdrop image) — is ignored and the DOM model decides; off-screen, an opaque surface between the text and the
+  media container means the text sits on it.
+- **Image plates vs readable pixels**: when an image's pixels are readable, a plate also needs ≥ 4 % vanishing ink (a
+  selected swatch's light state fill around a beige cutout stays a page surface — Persol PDP).
+
+### Tests
+- `fixtures/gates/r15.html` + `fixtures/probe-r15.js`, 6 pixel-judged gates: CSS-in-JS late insert themed by Core;
+  cross-origin logos keep author light plates (own-bg `<img>` and hugging badge), the card around them does not;
+  ink-free cutout unmatted / solid dark cutout matted; spinner never matted/plated; author scrim kept + copy inked;
+  copy over `<picture>` pe:none photo inked.
+- Re-specified to the new model: r9 `light-scrim-over-bright-media-kept-copy-inked`, r12 hero A (author scrim + ink,
+  hero B unchanged); JSC grader Archetype 9 → `09_no_speculative_mat_*` (TN), Archetype 11 cutout = solid dark product
+  + new `11_5sig_thin_frame_tn` (101 fixtures), `CutoutPopInFrames` → `SpeculativeMats = 0`; JSC v2 #22: unreadable CSS
+  background product → no mat in any mode. CLAUDE.md invariant updated accordingly.
+- Harness: `NOIR_PROBE_WIDTH` / `NOIR_PROBE_UA` (phone layout probes).
+
+### Verification
+- `python3 patch_noir_all.py && python3 verify_all.py` → exit 0: TP=54 TN=47 FP=0 FN=0, SpeculativeMats=0, 3-way SHA-256
+  parity, archive integrity, CODESIGN DEEP STRICT OK.
+- `./.build/test_webkit "$PWD"` → 128/128 (122 + 6 r15), quick legibility matrix 0 regressions. One earlier full run
+  failed only `gemini/typing-frame-p95-within-8ms-of-baseline` (p95 28 vs 17 ms); 5/5 isolated reruns pass (+0…6 ms) and
+  the final full rerun is 128/128 — timing flake, recorded.
+- `./.build/test_webkit --legibility full "$PWD"` → 12 pages × 42 setting combos, 0 regressions.
+- Live captures (`.build/r15/capfinal/`, PNGs inspected): studentbeans 0 (logo tiles + search-overlay results on light
+  plates), myunidays 0 (rows themed, logos plated), persol listing 0 (cutouts on black, banner copy inked), persol PDP 0
+  (swatches unboxed), apple airpods-max 0 (author hero scrim + ink); regression set stripe/enterprise 0, aesop 0,
+  squarespace 0, apple-vision-pro 0 in 3/4 runs (1 run: "Book a demo" 3.55 vs 3.83 over the hero's animating fade;
+  r14 bundle 0 in its run — timing, tracked with the existing Vision Pro delayed-flip item).
+- Before/after reproduction: `.build/r15/base/` (r14), `.build/r15/search_r14_after.png` vs `search_after.png`,
+  `.build/r15/msearch*_after.png` (390 px iPhone UA).
+
+### Not reproduced / open
+- First full pass on heavy, constantly-mutating pages is slow (Persol: list grows 6.8k → 8k elements, ~100 el/s for
+  ~15 s, finishes ~18 s — same with the r14 bridge): mid-page copy over media gets its ink late (Persol banner copy is
+  clean at 12–22 s settle, light-on-light at 7 s). Needs viewport-first ordering of the in-flight pass.
+- Student Beans **white** search overlay: dark in the harness with both r14 and r15 (desktop and 390-px iPhone UA); only
+  the result logos differed (black/invisible in r14, plated in r15). Likely a Safari-only path (e.g. the helper blocked
+  by CSP, which the bridge fallback now covers) — needs one real-Safari look.
+- UNiDAYS spinner: no live repro in the harness (iOS-only loading state); fixed by the general animated-glyph rule.
+
+---
+
 ## [2026.2.4-r14] — 2026-12-01 (Light-Wash Backdrops, Core Own-Plate Badges (Patch 18), Clean Sampler After Taint, Cheaper Raster Hit Model)
 
 Each item probed live in real WebKit with and without Noir before any change (`.build/r14/probes/`).

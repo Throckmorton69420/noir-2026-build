@@ -377,6 +377,28 @@
     return false;
   }
 
+  // r15: Core <-> CSSOM contract. Core re-resolves a page sheet only when it receives "noir-style-update" — sent by its
+  // own page-world helper (dist/noirhelper.js, injected as <script src=extension-URL>). When that script never runs
+  // (page CSP; the https harness), CSS-in-JS rules added with insertRule after Core's first read (emotion/MUI "speedy"
+  // sheets: empty <style>, rules only in the CSSOM) were never themed: whole card grids stayed white (live: myunidays
+  // 385 of 1136 rules mirrored). Until the helper announces itself ("noir-helper-ready") the bridge sends the helper's
+  // exact events itself; afterwards the helper owns them (no double dispatch). Core coalesces them per microtask.
+  var noirHelperReady = false;
+  try { document.addEventListener("noir-helper-ready", function () { noirHelperReady = true; }, { once: true }); } catch (_) {}
+  function coreStyleUpdate(sheet, type, index, nested) {
+    if (noirHelperReady || !sheet) return;
+    try {
+      var on = sheet.ownerNode;
+      if (on && on.classList && on.classList.contains("noir")) return;
+      var detail = { type: type };
+      if (index !== undefined) detail.index = index;
+      if (nested) detail.nested = true;
+      if (!on || type === "replace") detail.standalone = !on;
+      if (nested && !on) return;
+      (on && type !== "replace" ? on : document).dispatchEvent(new CustomEvent("noir-style-update", { detail: detail }));
+    } catch (_) {}
+  }
+
   try {
     if (typeof CSSStyleSheet !== "undefined" && CSSStyleSheet.prototype) {
       ["insertRule", "deleteRule", "replace", "replaceSync"].forEach(function (method) {
@@ -384,12 +406,36 @@
         if (typeof orig === "function" && !orig.__noirMainPatched) {
           var wrapped = function () {
             var res = orig.apply(this, arguments);
-            if (!isNoirOwnedSheet(this)) notifyCssomMutated();
+            if (!isNoirOwnedSheet(this)) {
+              notifyCssomMutated();
+              var sh = this;
+              if (method === "insertRule") coreStyleUpdate(sh, "insert", arguments[1]);
+              else if (method === "deleteRule") coreStyleUpdate(sh, "delete", arguments[0]);
+              else if (method === "replaceSync") coreStyleUpdate(sh, "replace");
+              else if (res && typeof res.then === "function") res.then(function () { coreStyleUpdate(sh, "replace"); }, function () {});
+            }
             return res;
           };
           wrapped.__noirMainPatched = true;
           CSSStyleSheet.prototype[method] = wrapped;
         }
+      });
+    }
+  } catch (_) {}
+
+  try {
+    if (typeof CSSGroupingRule !== "undefined" && CSSGroupingRule.prototype) {
+      ["insertRule", "deleteRule"].forEach(function (method) {
+        var orig = CSSGroupingRule.prototype[method];
+        if (typeof orig !== "function" || orig.__noirMainPatched) return;
+        var wrapped = function () {
+          var res = orig.apply(this, arguments);
+          var ps = this.parentStyleSheet;
+          if (ps && !isNoirOwnedSheet(ps)) { notifyCssomMutated(); coreStyleUpdate(ps, method === "insertRule" ? "insert" : "delete", undefined, true); }
+          return res;
+        };
+        wrapped.__noirMainPatched = true;
+        CSSGroupingRule.prototype[method] = wrapped;
       });
     }
   } catch (_) {}

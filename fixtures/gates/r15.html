@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>r15 gates</title>
+<style id="authored">
+  body { margin: 0; font: 15px/1.4 -apple-system, Helvetica, sans-serif; background: #fff; color: #111; height: 1600px; }
+  .row { position: absolute; left: 0; width: 1280px; }
+  /* (b) brand logo tiles: the <img> paints its OWN white plate (padding + radius), and a 74px white badge hugging a logo,
+     both inside a light offer card with copy. Logos are cross-origin (unreadable pixels) dark marks on transparency. */
+  .offer { position: absolute; top: 20px; width: 300px; height: 120px; background: #f4f5f7; border-radius: 12px; }
+  .offer .logo { position: absolute; left: 16px; top: 32px; width: 56px; height: 56px; padding: 4px; box-sizing: border-box; background-color: #ffffff; border-radius: 8px; }
+  .offer .txt { position: absolute; left: 90px; top: 40px; font-weight: 600; }
+  .badge { position: absolute; left: 16px; top: 23px; width: 74px; height: 74px; background-color: #ffffff; border-radius: 16px; overflow: hidden; }
+  .badge img { width: 74px; height: 74px; object-fit: contain; }
+  /* (c) product cards: an ink-free mid-tone cutout and a solid dark cutout (both readable). */
+  .product-card { position: absolute; top: 180px; width: 280px; height: 230px; background: #f5f5f5; }
+  .product-card img { position: absolute; left: 20px; top: 20px; width: 240px; height: 140px; }
+  .product-card .price { position: absolute; left: 20px; top: 180px; }
+  /* (d) a spinning loading glyph on the page. */
+  @keyframes spin { to { transform: rotate(360deg); } }
+  #spin { position: absolute; left: 1000px; top: 220px; width: 48px; height: 48px; animation: spin 1s linear infinite; }
+  /* (e) light photo + the author's LIGHT translucent scrim + dark copy on it (product hero). */
+  .hero { position: absolute; top: 440px; left: 0; width: 640px; height: 360px; overflow: hidden; }
+  .hero img { position: absolute; left: 0; top: 0; width: 640px; height: 360px; }
+  .hero .scrim { position: absolute; left: 0; bottom: 0; width: 640px; height: 130px; background-color: rgba(255, 255, 255, 0.82); }
+  .hero h2 { position: absolute; left: 32px; bottom: 40px; margin: 0; font-size: 36px; color: #1d1d1f; }
+  /* (f) copy over a <picture>-wrapped, pointer-events:none, absolutely positioned light banner photo. */
+  .banner { position: absolute; top: 440px; left: 660px; width: 600px; height: 300px; }
+  .banner picture img { position: absolute; left: 0; top: 0; width: 600px; height: 300px; pointer-events: none; }
+  .banner .copy { position: relative; padding: 180px 24px 0; }
+  .banner h5 { margin: 0; font-size: 22px; font-weight: 500; color: #222223; }
+</style>
+<style id="cssjs"></style>
+</head>
+<body>
+<div class="row">
+  <div class="offer" style="left:20px"><img id="ownplate" class="logo" alt="Acme" src="noir-ext://fixtures/r15/logo.png"><div class="txt">50% off for students</div></div>
+  <div class="offer" style="left:340px"><div class="badge" id="wrapplate"><img id="badgeimg" alt="" src="noir-ext://fixtures/r15/logo.png"></div><div class="txt" style="left:104px">Free delivery</div></div>
+  <!-- (a) CSS-in-JS: the rule for this card is inserted into an EMPTY <style> after load (insertRule only, no text). -->
+  <div id="cjcard" class="cj-card" style="position:absolute;left:680px;top:20px;width:300px;height:120px">Late-inserted rule card</div>
+</div>
+<div class="row">
+  <div class="product-card" style="left:20px"><img id="cutlight" alt="Frame"><div class="price">$120.00</div></div>
+  <div class="product-card" style="left:320px"><img id="cutdark" alt="Tote"><div class="price">$480.00</div></div>
+  <img id="spin" alt="">
+</div>
+<section class="hero"><img id="heroimg" alt=""><div class="scrim" id="scrim"></div><h2 id="heroh">Listening. Refined.</h2></section>
+<div class="banner"><picture><img id="bannerimg" alt=""></picture><div class="copy"><h5 id="bannerh">Clarity born from calm.</h5></div></div>
+<script>
+  function png(w, h, draw) { var c = document.createElement("canvas"); c.width = w; c.height = h; draw(c.getContext("2d")); return c.toDataURL("image/png"); }
+  // Ink-free mid-tone frame on transparency (thin rims + a soft translucent shadow), like a catalogue eyewear cutout.
+  document.getElementById("cutlight").src = png(240, 140, function (x) {
+    x.lineWidth = 7; x.strokeStyle = "#a8683a"; x.beginPath(); x.ellipse(70, 66, 44, 34, 0, 0, 7); x.stroke(); x.beginPath(); x.ellipse(170, 66, 44, 34, 0, 0, 7); x.stroke();
+    x.fillStyle = "rgba(40,40,40,0.25)"; x.fillRect(30, 118, 180, 8);
+  });
+  // Solid dark product (black leather tote): most of the subject vanishes on black.
+  document.getElementById("cutdark").src = png(240, 140, function (x) {
+    x.fillStyle = "#141414"; x.beginPath(); x.moveTo(50, 40); x.lineTo(190, 40); x.lineTo(210, 130); x.lineTo(30, 130); x.closePath(); x.fill();
+    x.strokeStyle = "#141414"; x.lineWidth = 8; x.beginPath(); x.arc(120, 40, 34, Math.PI, 0); x.stroke();
+  });
+  // Dark spinner arcs on transparency.
+  document.getElementById("spin").src = png(48, 48, function (x) { x.strokeStyle = "#1a1a1a"; x.lineWidth = 6; x.beginPath(); x.arc(24, 24, 18, 0, 4.5); x.stroke(); });
+  // Light, detailed product photo (opaque).
+  document.getElementById("heroimg").src = png(640, 360, function (x) {
+    x.fillStyle = "#f2f2f4"; x.fillRect(0, 0, 640, 360); x.fillStyle = "#d9d4e6";
+    for (var i = 0; i < 14; i++) { x.beginPath(); x.arc(120 + i * 30, 150 + (i % 3) * 20, 60, 0, 7); x.fill(); }
+  });
+  document.getElementById("bannerimg").src = png(600, 300, function (x) {
+    x.fillStyle = "#eeeeee"; x.fillRect(0, 0, 600, 300); x.fillStyle = "#8a8f96"; x.fillRect(360, 0, 240, 300);
+  });
+  // (a) late CSS-in-JS insert, after Noir's first pass.
+  setTimeout(function () {
+    var sh = document.getElementById("cssjs").sheet;
+    sh.insertRule(".cj-card { background-color: rgb(237, 240, 242); border-radius: 16px; padding: 16px; color: #111111; }", sh.cssRules.length);
+  }, 1200);
+</script>
+</body></html>
