@@ -1,23 +1,24 @@
-# STATE — Noir 2026.2.4 patched build   (updated 2026-12-07, r16)
+# STATE — Noir 2026.2.4 patched build   (updated 2026-12-07, r17)
 
 ## Goal
 Zero-lag, zero-pop-in OLED dark mode across macOS Extension.appex, Mac Extension.appex and the unsigned iOS .ipa,
 never less legible than without Noir. Invariants: CLAUDE.md. History: CHANGELOG.md.
 
-## r16 (2026-12-07) — v4 engine. Evidence: .build/r16/ (captures cap_v4/ vs cap_r15/, logs cap_all.log)
-- noir-enhance.js = v4 (~2.7k lines, 7 attrs in DATA_ATTRS). Core owns every colour; enhance models: text floor,
-  transparent images (pixel evidence → invert / author plate; glass `drift` → plate), text over media (scroll-idle
-  re-judge, composed/slot-aware layer chain, stale-pair release, own-box overlap guard), surfaces (dark themes only +
-  swatches), Model 6 ink (`data-noir-ink`), Model 7 CSS glyph images, washes, gradient swatches.
-- Core: 21 patches. Patch 19 exports --noir-o-bg/-fg/-bi/-bd (bi/bd/bg registered non-inheriting by enhance).
-- authorFg: empty --noir-o-fg = author `color: var(--x)` invalid at computed time → inherit nearest ancestor's
-  (Bootstrap `--bs-heading-color: inherit`; patagonia hero headline was inked black).
-- Copy under an inverting ancestor filter (Core site rules, e.g. apple.com .rf-ccard-content-info) is Core's: floor and
-  media model skip it (`invertedAncestor`). Plate changes re-queue the image's copy scan.
-- Verified (final build): test_webkit 134/134, JSC 6/6, verify_all exit 0, legibility full: see CHANGELOG r16.
-  Captures: 35 sites paired; after fixes rei/etsy/patagonia/khan/duolingo/warbyparker 0, apple shop 6 (r15 12).
+## r17 (2026-12-07) — real pixel path. Evidence: .build/r17/ (cap_dev3 vs cap_r16b, partial*.json, vpbench*.log)
+- Harness grades Safari's extension world: captures default NOIR_PIXELS=extension (cross-origin <img> readable);
+  `tainted` grades the structural fallback. Image-ink metric = masked 1/99-pct contrast inside each image.
+- Engine: one sampler (samplePlaced); copyOver (media under copy = its backdrop; SVG shapes kept dark `flip`);
+  CSS-background media sampled; over-media floor = min(AA, author contrast). Order: clearly-better author pairing,
+  then Core if it meets the floor, then adapt only on media Noir changed. Unknown pixels use the author's pairing
+  (canvas: Core). `uninvert` drops a foreign negative that hides recoloured SVG ink. Viewport-first first pass.
+- Core: 22 patches. Patch 22 = append-only CSS-in-JS sheets themed incrementally (cssom-heavy long frames 48 → 0).
+- Gates added: pixels/media-copy-{extension,tainted}-{black/smart,gray/studio-gray}, perf/cssom-append-bursts-…,
+  cssom/appended-css-in-js-rules-themed; verify_all prepaint↔enhance timg parity.
+- Verified: test_webkit 144/144, legibility full 15 fixtures × 42 combos 0 regressions, JSC 6/6, verify_all 0.
+  Live (extension path, 9 targeted sites): r16 17 text / 9 img → r17 10 / 5 (rest inspected: video / carousel timing).
+  Perf (paired, repeated): no consistent r17↔r16 difference; yahoo still architectural (+0.2–0.5 s p95, noisy).
 
-## Key commands (r16)
+## Key commands (r17)
 - Bundles: `python3 tools/bench/devbuild.py [--no-core]` → .build/dev.js (forensics) + .build/rel.js; r15 baseline
   .build/r16/standalone.r15.js.
 - Partial gates: `NOIR_STANDALONE=.build/rel.js NOIR_GATES_ONLY=auditRound,generalProbe,bgCutouts,closedShadow
@@ -25,20 +26,22 @@ never less legible than without Noir. Invariants: CLAUDE.md. History: CHANGELOG.
 - Probe a live page in the noir world (dev bundle exposes window.__noirDevHooks verdict/layer/surface and
   el.__noirOverMedia forensics): `NOIR_STANDALONE=.build/dev.js NOIR_PROBE_URL=https://… NOIR_PROBE_SETTLE_MS=5000
   ./.build/test_webkit --probe SCRIPT.js black "$PWD"` (examples .build/r16/p_*.js).
-- Paired captures: `.build/r16/capall.sh` (v4 vs r15 per site over tools/bench/diverse.txt, alarm 240 s).
+- Paired captures: `python3 tools/bench/capsweep.py LIST OUTDIR --bundle .build/rel.js --workers 3` (kills hung
+  sites by process group). Crops: `tools/bench/crop.py CAPDIR SHOT X Y W H OUT --pad 40`; element at a point:
+  `tools/bench/whatis.py` (`--sel CSS`). r16 baseline bundle: .build/r17/standalone.r16.js.
+- First-pass lag: `.build/r17/vpbench.sh` (settle recorder: lagP50/P95, vpSettleMs, dcl/enhStyle/firstEnh).
 
 ## Open (with evidence)
-- Capture hangs (harness/site, both bundles): bbc, guardian, ars, npr. zara (0-px main) / uniqlo (403) / apple shop
-  (0-px main heuristic) invalid-flagged. Harness can't read cross-origin img pixels → full-card art gets author plates.
-- Pre-existing in r15 too: target "Ask Target", atlassian "Flexible project management" (author 1.62:1), shopify
-  dimmed back-cards of a decorative carousel, carousel/cookie timing flags (hubspot, warbyparker).
-- r15 opens still open: viewport-first ordering of the first full pass on heavy mutating pages (persol); bridge
-  fallback re-resolve cost on insertRule-heavy pages (perf run not done this round).
-- Real-Safari spot check (one batched session when the user has Safari open): studentbeans search overlay, unidays
-  spinner (iOS), persol, AirPods hero, etsy price pills, rei category grid, patagonia hero.
+- Capture hangs (harness/site, both bundles): bbc, guardian, ars, npr; zara / uniqlo / apple shop invalid-flagged.
+- tailwindcss.com native-dark site re-darkened by upstream Core after mount (detection at document_start, no body;
+  Core never disables once mounted) → swatches flattened. Needs a post-mount native-dark re-check in Core.
+- target "Ask Target" stacked animated label (~3.1:1); shopify decorative carousel back-cards (pre-existing).
+- persol first-pass lag is page jank (35 long frames without Noir); enhance gets ~11 slices/s there.
+- Real-Safari batched check (when the user has Safari open): studentbeans search overlay, unidays spinner (iOS),
+  atlassian, persol, rei logo, etsy price pills.
 
 ## Next
-- Perf run (`--perf urls-perf.txt`) on v4 vs r15 for scroll p95 / slices (settle bench done: v4 ≈ Core-only + 0.1–1.5 s).
+- Post-mount native-dark detection (tailwind) as a Core patch, gated on a fixture.
 - Real-Safari batched check (above).
 
 ## How P1 perf was attributed (reuse, don't guess)
@@ -48,7 +51,7 @@ never less legible than without Noir. Invariants: CLAUDE.md. History: CHANGELOG.
 - Core-only bundle: `python3 .build/r9/mkcoreonly.py OUT.js`.
 
 ## Known limits / harness fidelity
-- Harness can't read cross-origin <img> pixels (Safari's extension world can) → structural fallback there.
+- Gates run the tainted path unless NOIR_PIXELS=extension; captures default to extension (Safari parity).
 - performance.now() is 1 ms granular in WebKit: slice numbers are integers.
 - iOS: no simulator runs (user preference); iOS JS = macOS JS (SHA parity).
 - Safari relaunch disables the unsigned extension until the user runs their script + password → never relaunch.

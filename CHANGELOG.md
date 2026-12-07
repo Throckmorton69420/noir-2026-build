@@ -11,6 +11,100 @@ All notable changes to the patched Noir 2026.2.4 Safari extension (macOS WebExte
 
 ---
 
+## [2026.2.4-r17] — 2026-12-07 (real pixel path, unified sampler, append-only CSS-in-JS, viewport-first)
+
+r16 was verified in a harness that could not read cross-origin `<img>` pixels, while Safari's extension world can.
+The engine's main path (pixel evidence) had therefore only been graded on its structural fallback. r17 closes that
+gap first, then fixes what the real path exposed.
+
+### Verification (harness, `test_webkit.swift`, `tools/capture.py`)
+- **Extension pixel path**: captures default to `NOIR_PIXELS=extension` (WKWebView `webSecurityEnabled=false` = Safari's
+  extension world reading cross-origin rasters); `tainted` still grades the structural fallback. Every capture records
+  `pixelPath`.
+- **Image-ink metric**: internal 1st/99th-percentile luminance contrast inside each on-screen image, masked by a 10×8
+  hit-test grid (only cells where the image itself is on top; corner cells skipped for rounded clips). A regression is
+  with < 0.7 × min(without, 3) where without ≥ 2. Overlaid price pills and rounded card corners no longer read as ink loss.
+- **New gates** (`runPixelGates`, also `NOIR_GATES_ONLY=pixelGates`): `fixtures/media-copy.html` (price pills, copy on
+  shapes / badges, transparent logo row, scrimmed hero, CSS-background panel, glyph icons, an SVG logo under a foreign
+  negative, chips) × extension and tainted paths × black/smart and gray/studio-gray, with no text or image-ink
+  regressions. `fixtures/cssom-heavy.html` (emotion-style speedy sheet: 2,000 rules, then 25-rule bursts every 120 ms)
+  gates long frames ≤ 3 and that appended rules are themed.
+- `verify_all.py`: Stage-0 prepaint `img[data-noir-timg]` rules must equal enhance's (8 verdicts, identical declarations).
+- `legibility-probe.js`: text whose hit stack shows a painted SVG under it is over-media, whether the SVG is hit
+  directly or inside a hit shadow host. The DOM cannot composite filtered or shadow-root fills, and it had measured
+  "Gifts under $25" against the page in both runs. That copy is graded by rendered pixels. A pixel-graded fixture
+  (`media-copy`) meets the coverage gate with ≥ 10 DOM-measured texts.
+
+### Engine (`noir-enhance.js`)
+- **One sampler**: `samplePlaced` draws every raster the engine reads (`<img>`, CSS glyph images, CSS-background media)
+  into the shared 64×32 canvas. Taint is recorded per origin in one place (`urlTainted`), and the three copies of
+  canvas setup and taint handling are gone.
+- **Copy on its own backdrop**: an image or SVG shape with copy laid over it (`copyOver`: direct-text elements of the
+  media's container whose glyph box mostly lies on it and paints after it) is that copy's backdrop. It stays as drawn
+  (images), or is kept dark like every surface (SVG shapes, `flip`), and the copy is judged against it. CSS-background
+  media is sampled (`bgImage` + `bgPlace`) and copy inside it counts as over-media. Glyph boxes use the text's line
+  boxes (`textRect`), not a flex container's box.
+- **Over-media policy**: the floor is min(AA, contrast without Noir), from `mediaSample` returning both the rendered and
+  the author's luminance range. In order:
+  1. The author's pairing wins when it is clearly more legible.
+  2. Otherwise Core's colours stay when they meet the floor.
+  3. Only media Noir changed (dimmed / flipped / plated) can get a third, adapted colour.
+  4. With unknown pixels the author's pairing is used, except on a bridge-darkened canvas.
+- An adapted colour that reaches the floor is always taken; before, it also had to gain more than 0.3:1, which skipped
+  small but needed steps such as 4.27 → 4.5.
+- **Exact flip model** (`flipRGB`): Noir's `invert(1) hue-rotate(180deg)` is modelled with the sRGB filter matrix,
+  matching WebKit's paint (#ffdd65 → rgb(70,36,0)), instead of a plain negative. It is used by SVG fills, image
+  sampling and the `uninvert` test.
+- **`uninvert`**: a foreign negative on an SVG (Core site data `filter: invert(100%) hue-rotate(180deg)`) over fills Core
+  already recoloured as ink flipped the ink twice. When the negative is what loses the ink, it is removed (rei logo: image regs 2 → 0).
+- **Group fallback**: only a member judged on the same flipped backdrop vouches for unreadable siblings. A self-backed
+  ghost logo on its own dark tile no longer spares the dark logos next to it a plate.
+- **Scheduler**:
+  - The first pass is viewport-first: queued regions are sorted by viewport distance, and image jobs or media scans
+    wait while on-screen regions are pending.
+  - `onRegionIntersect` no longer forces a computed-style read per region (persol: ~5k forced reads, ~180 ms).
+- Dead code removed (`rgbToHsl`, `LEVEL`, `glyphReadable`); one shared `INVERT_RE`.
+- Stage-0 prepaint gains the `wash` and `halo` rules, so the first paint matches enhance for all 8 verdicts.
+
+### Core (`tools/patch_core_engine.py`, 22 patches)
+- **Patch 22 — append-only CSS-in-JS sheets themed incrementally**: every `insertRule` burst re-translated the whole
+  sheet and rewrote Core's managed copy (O(N) delete + insert). An identity check on the already-themed rules now
+  translates only the appended ones and appends them, falling back to the full resolve on any other change.
+  `cssom-heavy.html`: long frames 48 in 3.5 s → 0 (worst 103 → 39 ms), with identical theming (120/120 cards, 3,250 rules).
+
+### Measured (2026-12-07)
+- Targeted live captures, extension path (airtable, spotify, shopify, hubspot, tailwind, rei, target, dropbox, coinbase):
+  r16 17 text / 9 image regressions → r17 10 / 5. The remaining text flags were inspected:
+  - looping-video backdrop measured in different shots (spotify);
+  - carousel and promo items with no engine record (airtable, hubspot);
+  - shopify animated carousel back-cards;
+  - tailwind native-dark swatches (see open items);
+  - target animated stacked labels.
+- `media-copy.html`: r16 5 text / 1 image regression → 0 / 0 on both pixel paths.
+- First-pass lag (settle bench, first-screen elements): no difference r16 ↔ r17.
+  - persol p50 ≈ 5 s / p95 ≈ 9.5 s; ikea p50 ≈ 1.3–1.7 s.
+  - Persol is frame-starved by the page itself: 35 long frames / 5.6 s without Noir, Core-only ≈ 7.8 s. Enhance got
+    172 slices in 15 s (894 ms total).
+- `test_webkit` full: **144/144** gates (incl. 6 new r17 gates). `--legibility full`: 15 fixtures × 42 combos →
+  **0 regressions**. Coverage on every pre-r17 fixture equals r16's; media-copy is 35 %, the rest being pixel-graded.
+  JSC 6/6. `verify_all.py` exit 0 (3-way SHA parity).
+- `--perf urls-perf.txt` (report-only, release bundles, scroll p95 without → with Noir; repeated paired runs):
+  - stripe, ikea, wikipedia and mui are flat on both builds.
+  - airbnb: flat in 3 of 4 r17 runs; one outlier per build (r17 +38, r16 +43 ms).
+  - dailymail: r17 +4 / +16 ms vs r16 +377 / +33 ms.
+  - reddit: about +20 ms on both.
+  - yahoo: +224 / +510 ms for r17 vs +163 / +320 ms for r16. This is architectural (its own per-frame mutations
+    restyled over Core's sheets), and its no-Noir baseline swings 58–102 ms between runs.
+  - No consistent r17 ↔ r16 difference beyond that noise.
+
+### Open
+- tailwindcss.com: a natively dark site is re-darkened by upstream Core after mount (Core never disables once mounted;
+  native-dark detection runs at `document_start` before `<body>`). Swatches are flattened.
+- target "Ask Target" stacked animated label (~3.1:1); shopify decorative carousel back-cards.
+- Real-Safari check pending: studentbeans search overlay, unidays spinner (iOS), atlassian, persol.
+
+---
+
 ## [2026.2.4-r16] — 2026-12-07 (v4 engine: Core owns every colour, enhance decides only what CSS can't)
 
 `noir-enhance.js` rewritten (7,040 → 2,655 lines; 75 → 7 owned attributes). r15 had accreted per-symptom
