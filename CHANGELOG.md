@@ -11,6 +11,98 @@ All notable changes to the patched Noir 2026.2.4 Safari extension (macOS WebExte
 
 ---
 
+## [2026.2.4-r16] — 2026-12-07 (v4 engine: Core owns every colour, enhance decides only what CSS can't)
+
+`noir-enhance.js` rewritten (7,040 → 2,655 lines; 75 → 7 owned attributes). r15 had accreted per-symptom
+attributes and context guesses whose interactions caused the regressions the last rounds kept patching. v4 keeps
+Core Noir as the single colour authority. Enhance runs small explicit models over ≤300-element regions planned near
+the viewport, with post-paint read slices ≤2.8 ms and writes flushed at slice end.
+
+### Engine models (`noir-enhance.js`)
+- **Text floor**: every text ≥ min(author contrast, 4.5 / 3.0), hue-preserving; strict after channel rounding (the old
+  0.5 % slack let a Gray-theme `-webkit-text-fill-color` trap sit at 4.48:1; picks now aim 1 % over).
+- **Transparent images**: continuous pixel evidence → invert / author plate, one verdict per visual group, nothing
+  boxed behind motion. New: light translucent glass drawn for a white card (UI screenshots: band `rgba(235,239,244,.72)`
+  turned mid-grey, L 0.41) is pixel evidence for the author plate (`drift`); dark soft shadows are not.
+- **Text over media**: author colour and scrims kept unless a pixel sample proves better. New: re-judged on scroll
+  idle when the media's own opacity / brightness chain changes (scroll-driven classes change no observed attribute;
+  dimmed sticky media copy was left inked dark, 2.33:1 → 5.90:1).
+- **Surfaces**: separation capped at 3:1 of the author's; flattening behind motion; text controls one surface with
+  their container. Light themes (Sepia, custom light) keep Core's poles — enhance only restores swatches there.
+- **Model 6 — pseudo ink marks** (`data-noir-ink`): small / thin / masked empty pseudos keep min(author separation, 3:1);
+  over media the author paint; the judge reads Core's paint under our own (no ping-pong on re-plans). Control borders
+  over media return to the author colour (Core turned a cream CTA outline dark olive on a dark photo: 2.22 → ≥3:1).
+- **Model 7 — CSS glyph images**: url() backgrounds on text-less boxes / empty pseudos / knockout text (sprite logos,
+  rail arrows, product cut-outs). Drawn for the author's light backdrop that Core darkened: hue-preserving invert only
+  where the visible sprite region's ink vanishes (unreadable pixels: backdrop polarity alone); never a plate. Knockout
+  text no longer inverts art that already reads (amber 3.05 → passes ≥4.5). Original mode tags `keep`. A glyph Core
+  had already photo-negatived (its inline-image manager won the race) shows the author's inline image again.
+- **Swatches**: gradient / two-tone swatches restore the author's image (`data-noir-swatch="g"`, max channel error 202 → ≤24),
+  keyed on the author gradient (`--noir-o-bi`) rather than Core's current composite (a late-mounted row lost its tag
+  when its `transitionend` re-plan caught Core mid-restyle).
+- **Washes**: decorative page-sized light, smooth, achromatic images dimmed (curvature metric, not first difference).
+
+### Capture-driven fixes (paired v4 / r15 captures over `tools/bench/diverse.txt`)
+- **Copy over media must lie mostly on the media** (≥50 % of its text box): hit-testing reaches an element through its
+  pseudo boxes (stretched-link `::after` over a whole card) and a paragraph's last line can graze an illustration —
+  rei category labels and the khanacademy intro were inked with the author's dark colour on black (1.16:1). The layer
+  chain is composed / slot-aware (etsy shadow-DOM price pills, target buttons); pairs that stop overlapping are released.
+- **Author colour through an invalid `var()`**: `color: var(--x)` with `--x` invalid at computed-value time inherits,
+  but Core's mirrored `--noir-o-fg` became empty → black. Empty now inherits the nearest ancestor's (Bootstrap
+  `--bs-heading-color: inherit`; patagonia hero headline black on a photo, 7.99 → 2.5).
+- **Fixed overlays in collapsed wrappers are planned**: a 0-px static parent of `position: fixed` content (cookie
+  banners mounted at the end of `<body>`) was observed at the page bottom and never planned; such regions now observe
+  their children, like `display: contents` (hubspot white buttons lost all separation on the dark banner).
+- **Enhance rules outrank author ID chains**: the document prefix carries eight ID weights on `:root` (was two); a
+  4-ID `!important` author rule (rewritten by Core) kept hubspot's lifted cookie buttons black. A surface the author
+  drew as one with its parent, split only by our own lift of that parent, now follows it (`flat`; no two-tone banner).
+- **Motion**: a finished finite entrance animation (kept by `fill: forwards`) no longer counts as motion;
+  `animationend` re-plans, and patch re-plans drop their subtree's cached layers.
+- **Hue-preserving surface lifts**: a chromatic card Core darkened too close to the page is lifted along its own hue
+  toward white instead of replaced by neutral grey (apple.com dark-purple cards turned grey 40,40,40 → 67,17,79).
+- **Sibling media under images**: a positioned photo / video sibling painted under a logo is its backdrop — an
+  unreadable cross-origin white logo no longer gets the card's placeholder grey as a plate (airtable ebay logo).
+- **Copy under an inverting filter is Core's**: Core's site rules invert card overlays (apple.com
+  `.rf-ccard-content-info`) so its light text reads dark over light art; the media model inked that copy with the
+  author's dark colour, which the filter then flipped back to light (Apple Shop "Ways to save" 16.83 → 1.31). Text whose
+  ancestor carries an inverting filter (not one of ours) is left to Core by both the floor and the media model.
+- **Plates re-judge their copy**: a plate change re-queues the image's text-over-media scan, and a scan of media not
+  laid out yet (lazy art, 0 px) no longer marks it scanned for the generation.
+
+### Core (`tools/patch_core_engine.py`, 21 patches)
+- Patch 19 also exports author gradient images (`--noir-o-bi`) and borders (`--noir-o-bd`), registered non-inheriting.
+- Patch 21: realm-independent inline-style scan / declaration check (frame and srcdoc documents keep their Core tags).
+- Patches 4b/4c/6/9 selectors reduced to the v4 attributes.
+
+### Closed shadow roots
+- Light themes: the bridge's `card`/`base` tags had no rule (the light-theme CSS branch returned before them) — closed
+  roots stayed white on Sepia.
+
+### Tests
+- `test_webkit.swift`: r8–r15 attribute gates converted to rendered-pixel outcomes (contrast, separation, legibility,
+  nothing boxed behind spinners; `Vis` helper); general-classes probe in the default run; partial runs
+  (`NOIR_GATES_ONLY=auditRound,bgCutouts,closedShadow,…`) write `.build/webkit_partial.json`. The r13 ring negative
+  control no longer demands a lift of a ring invisible without Noir too (no legibility requirement).
+- `run_jsc_v4_tests.js` replaces v2/v3/torture-grader JSC suites (6 suites; classifier now covers glass/shadow drift).
+- `fixtures/general-classes.html` + `general_probe.js`: inherited author colour through an invalid var() over a dark
+  photo, a fixed banner in a collapsed wrapper far below the fold, and a cross-origin white logo over a sibling photo
+  (served by the harness's `noir-ext://fixtures/` origin). Each new check fails on a mutant without its fix.
+
+### Verified
+- `test_webkit` default: **134/134** (audit-round 63/63, bg-cutouts 3/3, sepia closed shadow, 3× stability).
+- `run_jsc_v4_tests.js` 6/6; `verify_all.py` exit 0 (static contracts, 3-way SHA, archives, codesign deep strict).
+- Settle bench (2-sample mean ms, Core-only / v4 / r15): persol 9575/11038/13912, nike 3430/3580/6252, yahoo
+  5088/5992/6413, ikea 1860/2870/4741, verge 4830/5366/6644, bestbuy 4254/4300/5820, github 1942/2223/3040.
+- Legibility full matrix (6 themes × 7 modes × antiSmear/hdrLimit = 42 combos) over 12 fixtures + torture page:
+  **26/26 gates, 0 regressions** (528 text boxes; coverage 79–100 %).
+- Paired captures (v4 vs r15, black/smart) over 35 sites of `tools/bench/diverse.txt`; after the capture-driven fixes:
+  rei 15 → 0, etsy 2 → 0, patagonia 1 → 0, khanacademy 1 → 0, duolingo 2 → 0, warbyparker 2 → 0, hubspot 1 → 0
+  (carousel timing), Apple Shop 30 → 6 (r15: 12; the remaining 6 are also flagged in r15). Pre-existing in r15 too:
+  target "Ask Target", atlassian (author 1.62:1), tailwind, shopify decorative back-cards. Harness hangs in both
+  bundles: bbc, guardian, ars, npr; zara / uniqlo / apple shop carry the INVALID_CAPTURE flag (0-px main / 403).
+
+---
+
 ## [2026.2.4-r15] — 2026-12-01 (Architectural pass: Core CSSOM contract, image plates, ink-based mats, author scrims)
 
 Triggered by real-world reports outside the capture list (Student Beans, UNiDAYS iOS, Persol listings/PDP, AirPods Max).
