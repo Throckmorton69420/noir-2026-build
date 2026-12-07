@@ -66,6 +66,8 @@
         "html body img[data-noir-timg=\"light-pill\"]{background-color:#e6e8ec!important;background-image:none!important;border-radius:10px!important;box-shadow:inset 0 0 0 1px rgba(0,0,0,0.08)!important;filter:none!important}" +
         "html body img[data-noir-timg=\"white-mat\"]{background-color:#ffffff!important;background-image:none!important;border-radius:10px!important;box-shadow:inset 0 0 0 1px rgba(0,0,0,0.08)!important;filter:none!important}" +
         "html body img[data-noir-timg=\"neutral-pad\"]{background-color:#2c2f36!important;background-image:none!important;border-radius:10px!important;box-shadow:inset 0 0 0 1px rgba(255,255,255,0.14)!important;filter:none!important}" +
+        "html body img[data-noir-timg=\"wash\"]{filter:brightness(0.1)!important}" +
+        "html body img[data-noir-timg=\"halo\"]{filter:drop-shadow(0 0 0.65px rgba(255,255,255,0.92)) drop-shadow(0 0 0.65px rgba(255,255,255,0.92))!important}" +
         "}";
     }
     try { (document.head || root).appendChild(style); } catch (_) {}
