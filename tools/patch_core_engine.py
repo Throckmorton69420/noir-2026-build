@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Unified Core Engine Patcher for Noir 2026.2.4.
-Applies 21 surgical root-cause & integration patches directly to Noir's core engine in BOTH:
+Applies 22 surgical root-cause & integration patches directly to Noir's core engine in BOTH:
   - standalone.js (used by macOS Mac Extension.appex)
   - shared.js     (used by macOS Extension.appex and iOS/iPadOS Extension.appex)
 
@@ -37,6 +37,8 @@ Patches:
      `instanceof Element/DocumentFragment` — nodes of a same-origin srcdoc iframe adopted as a sub-container belong
      to the frame's realm; and WNStyleDeclaration accepts any declaration object (cross-realm CSSStyleProperties:
      the parent's sub-container parsed the frame body's style as EMPTY and cleared the frame Core's inline tags)
+ 22. Append-only CSSOM sheets (CSS-in-JS insertRule at the end) are themed incrementally: only the new rules are
+     translated and appended to the managed sheet instead of re-resolving and re-inserting the whole sheet per burst
 """
 import os
 import re
@@ -686,6 +688,38 @@ def patch_core_js(src, label):
         f'_getInlineStyledElements({ie}){{var {ia}=[];return {ie}&&{ie}.nodeType===1&&{ie}.matches({ig}.inlineStyleSelector)&&{ia}.push({ie}),'
         f'({ie}&&({ie}.nodeType===1||{ie}.nodeType===9||{ie}.nodeType===11)&&typeof {ie}.querySelectorAll==="function")'
     ) + patched[m_inl.end():]
+
+    # --- PATCH 22: append-only CSSOM sheets are themed incrementally ---
+    # CSS-in-JS "speedy" sheets (emotion / MUI / styled-components) grow by insertRule on every render. Core re-parsed
+    # all N source rules and then deleted and re-inserted N managed rules per burst (O(N) translation + 2N CSSOM edits
+    # each time: 48 long frames / 3.5 s of jank on a 2k-rule sheet growing by 25 rules every 120 ms, vs 0 without Noir).
+    # When the source rule list is the previous one plus rules at the end (same CSSRule objects in place), only the
+    # new rules are translated and appended to the managed sheet; any other change (delete, insert in the middle,
+    # textContent edit, fetch path, an in-place rule edit on its own) falls back to the full resolve. Known limit: an
+    # in-place edit of an existing rule in the SAME burst as appended rules is not re-translated (CSS-in-JS speedy
+    # sheets never edit rules in place; the next non-append change re-resolves everything).
+    m22 = re.search(r'(\w)&&\(this\._createWNStyle\(this\.sourceStyleElement\.sheet\),this\.status\.resolveMethod="sheetRules",'
+                    r'this\._loadManagedStyle\(\),this\.shouldCancelFetchResolve=!0\)', patched)
+    if not m22 or patched.count('_onLoadStyle=()=>{this._resolveStyle()};') != 1:
+        raise RuntimeError(f"[{label}] Patch 22 failed: sheetRules resolve pattern not found")
+    v22 = m22.group(1)
+    patched = patched[:m22.start()] + (
+        f'{v22}&&(this.__noirAppend(this.sourceStyleElement.sheet)||(this._createWNStyle(this.sourceStyleElement.sheet),'
+        f'this.status.resolveMethod="sheetRules",this._loadManagedStyle(),this.__noirSnap(this.sourceStyleElement.sheet)),'
+        f'this.shouldCancelFetchResolve=!0)'
+    ) + patched[m22.end():]
+    patched = patched.replace('_onLoadStyle=()=>{this._resolveStyle()};',
+        '__noirRules=null;__noirFor=null;'
+        '__noirSnap(e){try{this.__noirRules=Array.prototype.slice.call(e.cssRules);this.__noirFor=this.managedStyle}catch(a){this.__noirRules=null}}'
+        '__noirAppend(e){try{var a=this.__noirRules,o=this.managedStyle,t=this.managedElement&&this.managedElement.sheet;'
+        'if(!a||!o||!o.root||this.__noirFor!==o||!t||!this._didLoadManagedStyleBefore)return!1;'
+        'var i=e.cssRules,r=i.length,n=a.length;if(r<=n)return!1;for(var s=n-1;s>=0;s--)if(i[s]!==a[s])return!1;'
+        'var l=[];for(s=n;s<r;s++)l.push(i[s]);'
+        'var d=new o.root.constructor({ruleGroup:{cssRules:l},theme:o.theme,containerDelegate:o.containerDelegate}),c=d.updatedCSSRules,u=t.cssRules.length;'
+        'for(s=0;s<c.length;s++)try{t.insertRule(c[s],u),u++}catch(h){}'
+        'for(s=0;s<d.nodes.length;s++)o.root.nodes.push(d.nodes[s]);for(s=0;s<l.length;s++)a.push(l[s]);'
+        'this.status.resolveMethod="sheetRules-append";this.containerDelegate?.host.onStyleDidComplete(this);return!0}catch(h){return!1}}'
+        '_onLoadStyle=()=>{this._resolveStyle()};', 1)
 
     # Prepend the WeakMap-cached multi-color brand SVG helper
     patched = MULTI_COLOR_SVG_HELPER + "\n" + BG_LONGHAND_HELPER + "\n" + OUT_OF_BODY_HELPER + "\n" + ORIG_PROPS_HELPER + "\n" + patched
