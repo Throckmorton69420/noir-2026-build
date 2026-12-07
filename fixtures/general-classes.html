@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>General classes: spinners, transparent logos, sibling groups, text over media, surfaces</title>
+<style>
+  body { margin: 0; font: 16px/1.4 -apple-system, Helvetica, sans-serif; background: #fff; color: #222; }
+  section { padding: 24px; border-bottom: 1px solid #ddd; }
+  h2 { font-size: 18px; margin: 0 0 12px; }
+  .row { display: flex; gap: 24px; align-items: center; flex-wrap: wrap; }
+  .cell { width: 120px; text-align: center; font-size: 12px; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @keyframes pulse { 50% { opacity: .4; } }
+  .spin { animation: spin 1s linear infinite; }
+  .ring { width: 40px; height: 40px; border: 4px solid #eee; border-top-color: #333; border-radius: 50%; animation: spin .9s linear infinite; }
+  .boxwrap { width: 64px; height: 64px; background: #fff; display: grid; place-items: center; animation: spin 1.2s linear infinite; }
+  .anc { animation: spin 1.4s linear infinite; display: inline-block; }
+  .loader-box { width: 56px; height: 56px; background: #ffffff; border-radius: 8px; display: grid; place-items: center; }
+  .band { background: #101214; color: #fff; padding: 20px; }
+  .plate { background: #fff; padding: 8px; display: inline-block; border: 1px solid #e5e5e5; }
+  .logos { display: flex; gap: 20px; }
+  .logos .logo-item { width: 140px; height: 60px; display: grid; place-items: center; }
+  .hero { position: relative; height: 260px; }
+  .hero img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .hero .copy { position: absolute; left: 32px; top: 40px; color: #111; font-size: 28px; font-weight: 700; }
+  .hero .scrimmed { position: absolute; left: 32px; bottom: 32px; background: rgba(255,255,255,.82); color: #222; padding: 10px 14px; }
+  .chips { display: flex; gap: 8px; }
+  .chip { background: #e4e4e4; border-radius: 999px; padding: 6px 12px; font-size: 13px; color: #333; }
+  .dots { display: flex; gap: 8px; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: #c8c8c8; }
+  .dot.on { background: #333; }
+  .card { background: #f0f2f5; padding: 16px; width: 280px; }
+  .muted { color: #9a9a9a; }
+  /* Bootstrap-style heading colour that is invalid at computed-value time: `color` then inherits (white here). */
+  :root { --hx-heading: inherit; }
+  .hero.dark { color: #fff; margin-top: 12px; }
+  .fbanner { position: fixed; right: 16px; bottom: 16px; width: 300px; background: #000; color: #fff; padding: 12px; font-size: 13px; }
+  .fbtn { background: #fff; color: #1f1f1f; border: 0; padding: 8px 16px; font: inherit; }
+  /* Card art (logo served cross-origin by the harness: unreadable pixels, like a CDN logo): a positioned photo sibling paints under the logo; the card's own light grey is only a placeholder. */
+  .vcard { position: relative; height: 220px; margin-top: 12px; background: #ccc; overflow: hidden; }
+  .vcard-media { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .vcard-copy { position: relative; padding: 24px 32px; color: #fff; }
+  .hero.dark h3 { position: absolute; left: 32px; top: 40px; margin: 0; font-size: 28px; color: var(--hx-heading); }
+</style>
+</head>
+<body>
+<!-- Every raster below is generated in-page (same origin, readable pixels). -->
+<section id="spinners">
+  <h2>Spinners (nothing boxed behind anything that moves)</h2>
+  <div class="row">
+    <div class="cell"><img id="sp-img" class="spin" width="40" height="40" alt=""><br>img, transparent arc</div>
+    <div class="cell"><img id="sp-gif" class="spin" width="40" height="40" alt=""><br>img on white square</div>
+    <div class="cell"><svg id="sp-svg" class="spin" width="40" height="40" viewBox="0 0 40 40"><circle cx="20" cy="20" r="16" fill="none" stroke="#222" stroke-width="4" stroke-dasharray="70 40"/></svg><br>svg arc</div>
+    <div class="cell"><div id="sp-ring" class="ring" style="margin:auto"></div><br>div border ring</div>
+    <div class="cell"><img id="sp-js" width="40" height="40" alt=""><br>JS-rotated img</div>
+    <div class="cell"><div id="sp-waapi" style="width:40px;height:40px;margin:auto"><img id="sp-waapi-img" width="40" height="40" alt=""></div><br>WAAPI-rotated</div>
+    <div class="cell"><span class="anc" id="sp-anc"><img id="sp-anc-img" width="40" height="40" alt=""></span><br>ancestor animated</div>
+    <div class="cell"><div class="boxwrap" id="sp-box"><img id="sp-box-img" width="40" height="40" alt=""></div><br>white box rotating</div>
+    <div class="cell"><div class="loader-box" id="sp-loader" role="progressbar"><img id="sp-loader-img" width="36" height="36" alt=""></div><br>loader container</div>
+  </div>
+</section>
+
+<section id="logos">
+  <h2>Transparent logos</h2>
+  <div class="row">
+    <div class="cell"><img id="lg-dark" width="160" height="40" alt="Acme"><br>dark wordmark</div>
+    <div class="cell"><img id="lg-thin" width="160" height="40" alt="Thin"><br>thin strokes (5 % ink)</div>
+    <div class="cell"><img id="lg-square" width="64" height="64" alt="Sq"><br>square mark</div>
+    <div class="cell"><img id="lg-accent" width="160" height="40" alt="Accent"><br>dark + small accent</div>
+    <div class="cell"><svg id="lg-svg" width="120" height="40" viewBox="0 0 120 40"><path d="M4 4h28v32H4z" fill="#141414"/><text x="38" y="29" font-size="24" font-weight="700" fill="#141414">Svg</text></svg><br>inline svg mark</div>
+    <div class="cell"><div class="plate"><img id="lg-plated" width="120" height="30" alt="Plated"></div><br>own white plate</div>
+  </div>
+  <p><img id="lg-color" width="160" height="40" alt="Color"> colourful mark + dark text (its own slot)</p>
+  <div class="band"><img id="lg-white" width="160" height="40" alt="White"> white logo on an author-dark band</div>
+</section>
+
+<section id="group">
+  <h2>Sibling group (one verdict for the whole strip)</h2>
+  <div class="logos" id="strip">
+    <div class="logo-item"><img class="g" width="120" height="40" alt="g1"></div>
+    <div class="logo-item"><img class="g" width="120" height="40" alt="g2"></div>
+    <div class="logo-item"><img class="g" width="120" height="40" alt="g3"></div>
+    <div class="logo-item"><img class="g" width="120" height="40" alt="g4"></div>
+    <div class="logo-item"><img class="g" width="120" height="40" alt="g5"></div>
+    <div class="logo-item"><img class="g" width="120" height="40" alt="g6"></div>
+  </div>
+</section>
+
+<section id="media">
+  <h2>Text over media</h2>
+  <div class="hero"><img id="hero-img" alt=""><div class="copy" id="hero-copy">Dark copy on a light photo</div><div class="scrimmed" id="hero-scrim">Caption on a light scrim</div></div>
+  <div class="vcard"><img id="vcard-photo" class="vcard-media" alt=""><div class="vcard-copy"><div><img id="vcard-logo" width="120" height="40" alt="Brand" src="noir-ext://fixtures/white-wordmark.png"></div><p>Customer name</p></div></div>
+  <div class="hero dark"><img id="hero-dark-img" alt=""><h3><span id="hero-inherit">Light copy, inherited colour</span></h3></div>
+</section>
+
+<section id="surfaces">
+  <h2>Surfaces</h2>
+  <div class="chips"><span class="chip" id="chip1">Filter</span><span class="chip">Sort</span><span class="chip">Size</span></div>
+  <div class="dots" style="margin-top:12px"><span class="dot on"></span><span class="dot" id="dot2"></span><span class="dot"></span></div>
+  <div class="card" style="margin-top:12px" id="card"><b>Card</b> <span class="muted" id="muted">muted caption</span></div>
+</section>
+
+<!-- A fixed banner mounted in a collapsed (0-px) wrapper far below the fold: its box is where its content isn't.
+     The spacer's 360 empty nodes make the page big enough that the wrapper is its own planning region. -->
+<div style="height:3200px"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+<div id="fixed-wrap"><div id="fixed-banner" class="fbanner">Cookies? <button id="fixed-btn" class="fbtn">Accept all</button></div></div>
+
+<script>
+(function () {
+  function png(w, h, draw) { var c = document.createElement("canvas"); c.width = w; c.height = h; var x = c.getContext("2d"); draw(x, w, h); return c.toDataURL("image/png"); }
+  function arc(x, w, h, col) { x.strokeStyle = col; x.lineWidth = w / 8; x.beginPath(); x.arc(w / 2, h / 2, w * 0.38, 0, Math.PI * 1.4); x.stroke(); }
+  function word(x, w, h, col, txt, weight) { x.fillStyle = col; x.font = (weight || "bold") + " " + Math.round(h * 0.7) + "px Helvetica"; x.textBaseline = "middle"; x.fillText(txt, 4, h / 2); }
+  var transparentArc = png(80, 80, function (x, w, h) { arc(x, w, h, "#222"); });
+  var whiteSquareArc = png(80, 80, function (x, w, h) { x.fillStyle = "#fff"; x.fillRect(0, 0, w, h); arc(x, w, h, "#333"); });
+  ["sp-img", "sp-js", "sp-waapi-img", "sp-anc-img", "sp-box-img", "sp-loader-img"].forEach(function (id) { document.getElementById(id).src = transparentArc; });
+  document.getElementById("sp-gif").src = whiteSquareArc;
+  var deg = 0, js = document.getElementById("sp-js");
+  (function tick() { deg = (deg + 7) % 360; js.style.transform = "rotate(" + deg + "deg)"; requestAnimationFrame(tick); })();
+  document.getElementById("sp-waapi").animate([{ transform: "rotate(0deg)" }, { transform: "rotate(360deg)" }], { duration: 1000, iterations: Infinity });
+
+  document.getElementById("lg-dark").src = png(320, 80, function (x, w, h) { word(x, w, h, "#111", "ACME CORP"); });
+  document.getElementById("lg-thin").src = png(320, 80, function (x, w, h) { x.strokeStyle = "#1a1a1a"; x.lineWidth = 2; x.strokeRect(4, 4, w - 8, h - 8); x.font = "200 40px Helvetica"; x.fillStyle = "#1a1a1a"; x.textBaseline = "middle"; x.fillText("thin", 16, h / 2); });
+  document.getElementById("lg-square").src = png(128, 128, function (x, w, h) { x.fillStyle = "#0d0d0d"; x.beginPath(); x.moveTo(64, 8); x.lineTo(120, 120); x.lineTo(8, 120); x.fill(); });
+  document.getElementById("lg-color").src = png(320, 80, function (x, w, h) { x.fillStyle = "#e4002b"; x.fillRect(0, 0, 80, 80); x.fillStyle = "#0057b8"; x.fillRect(80, 10, 60, 60); word(x, w, h, "#111", "        Brand"); });
+  document.getElementById("lg-accent").src = png(320, 80, function (x, w, h) { word(x, w, h, "#111", "ACCENT"); x.fillStyle = "#f5a000"; x.fillRect(290, 30, 14, 14); });
+  document.getElementById("lg-plated").src = png(240, 60, function (x, w, h) { word(x, w, h, "#111", "PLATED"); });
+  document.getElementById("lg-white").src = png(320, 80, function (x, w, h) { word(x, w, h, "#fff", "WHITE"); });
+  // Group: same slot, ink share from 3 % to 60 % (the r15 40 % cliff split such strips).
+  var inks = [0.03, 0.08, 0.2, 0.35, 0.45, 0.6];
+  [].forEach.call(document.querySelectorAll("img.g"), function (img, i) {
+    img.src = png(240, 80, function (x, w, h) { x.fillStyle = "#151515"; var cols = Math.round(inks[i] * 24); for (var k = 0; k < cols; k++) x.fillRect(k * 10, 0, 10, h); });
+  });
+  document.getElementById("vcard-photo").src = png(400, 220, function (x, w, h) { var g = x.createLinearGradient(0, 0, w, 0); g.addColorStop(0, "#2a2118"); g.addColorStop(1, "#3a3a30"); x.fillStyle = g; x.fillRect(0, 0, w, h); });
+  document.getElementById("hero-dark-img").src = png(400, 200, function (x, w, h) { var g = x.createLinearGradient(0, 0, w, h); g.addColorStop(0, "#3b2a1e"); g.addColorStop(1, "#1d2733"); x.fillStyle = g; x.fillRect(0, 0, w, h); });
+  document.getElementById("hero-img").src = png(400, 200, function (x, w, h) { var g = x.createLinearGradient(0, 0, w, h); g.addColorStop(0, "#f4efe6"); g.addColorStop(1, "#dfe8f1"); x.fillStyle = g; x.fillRect(0, 0, w, h); });
+})();
+</script>
+</body>
+</html>
