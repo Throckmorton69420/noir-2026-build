@@ -212,20 +212,6 @@
     return { r: Math.round(clamp01(r) * 255), g: Math.round(clamp01(g) * 255), b: Math.round(clamp01(b) * 255), a: clamp01(a === undefined ? 1 : a) };
   }
 
-  function rgbToHsl(r, g, b) {
-    r /= 255; g /= 255; b /= 255;
-    var max = Math.max(r, g, b), min = Math.min(r, g, b);
-    var h = 0, s = 0, l = (max + min) / 2;
-    if (max !== min) {
-      var d = max - min;
-      s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
-      if (max === r) h = ((g - b) / d + (g < b ? 6 : 0)) / 6;
-      else if (max === g) h = ((b - r) / d + 2) / 6;
-      else h = ((r - g) / d + 4) / 6;
-    }
-    return { h: h, s: s, l: l };
-  }
-
   function parseColor(str, depth) {
     depth = depth || 0;
     if (depth > 2 || !str || typeof str !== "string") return null;
@@ -552,6 +538,7 @@
       pre + "[data-noir-ink~=\"bd\"] { border-color: var(--noir-enh-bd) !important; }\n" +
       pre + "[data-noir-ink~=\"ib\"]::before, " + pre + "[data-noir-ink~=\"ia\"]::after { filter: invert(1) hue-rotate(180deg) !important; }\n" +
       "html body img[data-noir-timg=\"wash\"] { filter: brightness(0.1) !important; }\n" +
+      pre + "[data-noir-timg=\"uninvert\"] { filter: none !important; }\n" +
       "html body img[data-noir-timg=\"halo\"], " + pre + "[data-noir-timg=\"halo\"] { filter: drop-shadow(0 0 0.65px rgba(255, 255, 255, 0.92)) drop-shadow(0 0 0.65px rgba(255, 255, 255, 0.92)) !important; }\n" +
       matCSS("html body img[data-noir-timg=\"studio-gray\"], " + pre + "[data-noir-timg=\"studio-gray\"]", "#c4c8ce", "rgba(0, 0, 0, 0.08)") +
       matCSS("html body img[data-noir-timg=\"light-pill\"], " + pre + "[data-noir-timg=\"light-pill\"]", "#e6e8ec", "rgba(0, 0, 0, 0.08)") +
@@ -775,13 +762,12 @@
         // display: contents has no box, and a collapsed wrapper (a 0-px static parent of position: fixed / absolute
         // content, e.g. a cookie banner mounted at the end of <body>) sits where its content isn't: in both cases
         // IntersectionObserver reports the wrong box, so observe the children instead.
-        try {
-          if (getComputedStyle(r.el).display === "contents" || (br.width * br.height === 0 && r.el.firstElementChild)) {
-            r.deep = false; r.near = true; enqueue(r); any = true;
-            for (var ch = r.el.firstElementChild; ch; ch = ch.nextElementSibling) buildRegionsFor(ch);
-            continue;
-          }
-        } catch (_) {}
+        // (A zero-area box with element children covers both cases; no style read is needed — persol forced ~5k.)
+        if (r.el.firstElementChild) {
+          r.deep = false; r.near = true; enqueue(r); any = true;
+          for (var ch = r.el.firstElementChild; ch; ch = ch.nextElementSibling) buildRegionsFor(ch);
+          continue;
+        }
       }
       r.near = entries[i].isIntersecting;
       r.dist = viewportDist(entries[i].boundingClientRect);
@@ -815,12 +801,20 @@
     var t1 = now();
     var deadline = t1 + CHUNK_BUDGET_MS;
     try {
-      if (!cursor && queue.length > 1) queue.sort(function (a, b) { return a.dist - b.dist; });
+      // Viewport first: distances are re-read now (IntersectionObserver only reports crossings of the 100% margin, so a
+      // region scrolled from "near" into view would keep a stale distance), and work for what is on screen — verify
+      // jobs, image loads, copy over media — runs before any walk of a region outside the viewport.
+      if (!cursor && queue.length > 1) {
+        for (var qi = 0; qi < queue.length && qi < 200; qi++) queue[qi].dist = viewportDist(queue[qi].el.getBoundingClientRect());
+        queue.sort(function (a, b) { return a.dist - b.dist; });
+      }
+      var far = cursor ? viewportDist(cursor.region.el.getBoundingClientRect()) > 0 : !queue.length || queue[0].dist > 0;
       while (now() < deadline) {
+        var first = far || (!cursor && !queue.length);
+        if (first && imageJobs.length) { runImageJob(imageJobs.shift()); continue; }
+        if (first && mediaQueue.length) { scanMedia(mediaQueue.shift()); continue; }
         if (cursor) { stepCursor(deadline); continue; }
-        if (queue.length) { startRegion(queue.shift()); continue; }
-        if (imageJobs.length) { runImageJob(imageJobs.shift()); continue; }
-        if (mediaQueue.length) { scanMedia(mediaQueue.shift()); continue; }
+        if (queue.length) { var nx = queue.shift(); far = nx.dist > 0; startRegion(nx); continue; }
         break;
       }
     } catch (e) {
@@ -982,7 +976,10 @@
       curOwn = (rec && rec.ovBg) ? rec.baseBg : (parseColor(cs.backgroundColor) || TRANSPARENT);
       var ao = authorOwnBg(el, cs, curOwn);
       authOwn = ao.c; unknown = !!ao.unknown;
-      if (hasUrlImage(cs.backgroundImage) && !/^(HTML|BODY)$/.test(el.tagName)) media = el;
+      // A loaded <img>'s own background-image is a load placeholder (Next.js blur, LQIP) painted only until the file
+      // arrives — not media under it. A transparent 1-2px carrier image (sprite tricks) is the exception: its
+      // background IS what it shows.
+      if (hasUrlImage(cs.backgroundImage) && !/^(HTML|BODY)$/.test(el.tagName) && !(el.tagName === "IMG" && el.complete && el.naturalWidth > 2)) media = el;
       else if (cs.backgroundImage && cs.backgroundImage.indexOf("gradient(") !== -1) gstops = gradientStops(cs.backgroundImage);
       motion = ownMotion(el, cs);
     }
@@ -1124,11 +1121,12 @@
   // ---------------------------------------------------------------------------------------------------
   // Copy inside an inverting filter (Core's site rules invert card overlays so its light text reads dark over light
   // art): every colour we pick there is flipped on screen, and Core chose that subtree's polarity. Hands off.
+  var INVERT_RE = /invert\(\s*(1|100%|0?\.[6-9]\d*|[6-9]\d%)\s*\)/;
   function invertedAncestor(el) {
     for (var e = el, d = 0; e && d < 12 && e !== document.body; e = parentOf(e), d++) {
-      if (e.hasAttribute && (e.hasAttribute("data-noir-timg") || e.hasAttribute("data-noir-glyph"))) continue;   // our own flips
+      if (e.hasAttribute && e.hasAttribute("data-noir-timg")) continue;   // our own flips
       var c = layerOf(e).cs;
-      if (c && c.filter && c.filter !== "none" && /invert\(\s*(1|100%|0?\.[6-9]\d*|[6-9]\d%)\s*\)/.test(c.filter)) return e;
+      if (c && c.filter && c.filter !== "none" && INVERT_RE.test(c.filter)) return e;
     }
     return null;
   }
@@ -1433,15 +1431,11 @@
   // where Core darkened it, ink that vanishes (pixel evidence; unreadable pixels: the backdrop polarity alone) gets the
   // hue-preserving invert. Never a plate or mat: sprite glyphs share sheet coordinates with their neighbours.
   // ---------------------------------------------------------------------------------------------------
-  var glyphImgs = new Map();   // url -> { img, state: 0 loading | 1 ready | 2 failed, waiters: Set }
+  var glyphImgs = new Map();   // url -> { img, state: 0 loading | 1 ready | 2 failed, waiters: Map(el -> onReady) }
   function glyphUrl(bi) {
     if (!bi || bi.indexOf(",") !== -1 && /url\(.*,.*url\(|gradient\(/.test(bi)) return null;
     var m = bi.match(/^url\(\s*(["']?)(.*?)\1\s*\)$/);
     return m ? m[2] : null;
-  }
-  function glyphReadable(url) {
-    if (/^data:/i.test(url)) return true;
-    try { return new URL(url, document.baseURI).origin === location.origin; } catch (_) { return false; }
   }
   function textHidden(el, cs) {
     var t = (el.textContent || "").trim();
@@ -1457,22 +1451,24 @@
     if (/%$/.test(v)) return free * parseFloat(v) / 100;
     return parseFloat(v) || 0;
   }
-  // Glyph pixels visible in a bw x bh box, classified against (cur, auth). null = no evidence, "defer" = loading.
-  function glyphStats(url, cs, bw, bh, cur, auth, waiter) {
+  // CSS background images (glyphs and media share it): one cached Image per url — a plain cache hit of what the page
+  // already loaded (never a CORS re-fetch). onReady(waiter) runs for every element that asked while it loaded.
+  function bgImage(url, waiter, onReady) {
     var e = glyphImgs.get(url);
     if (!e) {
       if (glyphImgs.size >= 64) return null;
-      e = { img: new Image(), state: 0, waiters: new Set() };
+      e = { img: new Image(), state: 0, waiters: new Map() };
       glyphImgs.set(url, e);
       e.img.decoding = "async";
-      e.img.onload = function () { e.state = 1; e.waiters.forEach(function (w) { if (w.isConnected) imageJobs.push({ el: w, glyph: true }); }); e.waiters.clear(); if (active) schedule(); };
+      e.img.onload = function () { e.state = 1; e.waiters.forEach(function (fn, w) { if (w.isConnected) fn(w); }); e.waiters.clear(); if (active) schedule(); };
       e.img.onerror = function () { e.state = 2; e.waiters.clear(); };
       e.img.src = url;
     }
-    if (e.state === 0) { e.waiters.add(waiter); return "defer"; }
-    if (e.state === 2) return null;
-    var img = e.img, nw = img.naturalWidth, nh = img.naturalHeight;
-    if (!nw || !nh) return null;
+    if (e.state === 0) { if (waiter) e.waiters.set(waiter, onReady); return "defer"; }
+    return e.state === 1 && e.img.naturalWidth && e.img.naturalHeight ? e.img : null;
+  }
+  // Where a single, non-repeating background image is drawn in a bw x bh box (background-size / -position).
+  function bgPlace(cs, nw, nh, bw, bh) {
     var sz = String(cs.backgroundSize || "auto").split(/\s+/), dw = nw, dh = nh;
     if (sz[0] === "cover" || sz[0] === "contain") {
       var sc = sz[0] === "cover" ? Math.max(bw / nw, bh / nh) : Math.min(bw / nw, bh / nh); dw = nw * sc; dh = nh * sc;
@@ -1482,10 +1478,14 @@
     }
     if (dw < 1 || dh < 1) return null;
     var pos = String(cs.backgroundPosition || "0px 0px").split(/\s+/);
-    var x = bgPos(pos[0], bw - dw), y = bgPos(pos[1] || "50%", bh - dh);
-    var fx = nw / dw, fy = nh / dh;
-    var sx = Math.max(0, -x * fx), sy = Math.max(0, -y * fy);
-    var sw = Math.min(nw, (bw - x) * fx) - sx, sh = Math.min(nh, (bh - y) * fy) - sy;
+    return { x: bgPos(pos[0], bw - dw), y: bgPos(pos[1] || "50%", bh - dh), dw: dw, dh: dh };
+  }
+  // Draw the part of `img` under box-relative rect (l, t, r, b) into the shared sample canvas (<= mw x mh).
+  // Returns ImageData, null (nothing there) or { tainted: true }.
+  function samplePlaced(img, P, l, t, r, b, mw, mh) {
+    var nw = img.naturalWidth, nh = img.naturalHeight, fx = nw / P.dw, fy = nh / P.dh;
+    var sx = Math.max(0, (l - P.x) * fx), sy = Math.max(0, (t - P.y) * fy);
+    var sw = Math.min(nw, (r - P.x) * fx) - sx, sh = Math.min(nh, (b - P.y) * fy) - sy;
     if (sw < 1 || sh < 1) return null;
     if (!sharedSampleCanvas) {
       sharedSampleCanvas = document.createElement("canvas"); sharedSampleCanvas.width = 64; sharedSampleCanvas.height = 32;
@@ -1493,23 +1493,41 @@
     }
     var ctx = sharedSampleCtx;
     if (!ctx) return null;
-    var s2 = Math.min(64 / sw, 32 / sh, 1), w = Math.max(1, Math.round(sw * s2)), h = Math.max(1, Math.round(sh * s2));
+    var s2 = Math.min(mw / sw, mh / sh, 1), w = Math.max(1, Math.round(sw * s2)), h = Math.max(1, Math.round(sh * s2));
     try {
       ctx.clearRect(0, 0, 64, 32);
       ctx.drawImage(img, sx, sy, sw, sh, 0, 0, w, h);
-      return classifyImagePixels(ctx.getImageData(0, 0, w, h).data, w, h, cur, auth);
+      return ctx.getImageData(0, 0, w, h);
     } catch (_) {
+      // A cross-origin draw taints the canvas for good: drop it (the next read gets a clean one), remember the origin.
+      try { var o = new URL(img.currentSrc || img.src, document.baseURI).origin; if (o && o !== "null") taintedOrigins.add(o); } catch (_) {}
       sharedSampleCanvas.width = 0; sharedSampleCanvas = null; sharedSampleCtx = null;
-      return null;
+      return { tainted: true };
     }
+  }
+  function urlTainted(url) {
+    if (/^data:/i.test(url)) return false;
+    try { return taintedOrigins.has(new URL(url, document.baseURI).origin); } catch (_) { return false; }
+  }
+  // Glyph pixels visible in a bw x bh box, classified against (cur, auth). null = no evidence, "defer" = loading,
+  // { tainted: true } = pixels unreadable in this world.
+  function glyphStats(url, cs, bw, bh, cur, auth, waiter) {
+    if (urlTainted(url)) return { tainted: true };
+    var img = bgImage(url, waiter, function (w) { imageJobs.push({ el: w, glyph: true }); });
+    if (!img || img === "defer") return img;
+    var P = bgPlace(cs, img.naturalWidth, img.naturalHeight, bw, bh);
+    if (!P) return null;
+    var d = samplePlaced(img, P, 0, 0, bw, bh, 64, 32);
+    if (!d || d.tainted) return d;
+    return classifyImagePixels(d.data, d.width, d.height, cur, auth);
   }
   // Pure verdict: the glyph's ink was drawn for (auth) and now sits on (cur).
   function glyphInverts(url, cs, bw, bh, cur, auth, waiter) {
     if (themeVars.isLightTheme || getActiveTransparentMode() === "original") return false;
     if (relativeLuminance(cur) >= 0.2 || relativeLuminance(auth) <= 0.5) return false;
-    if (!glyphReadable(url)) return true;                       // unreadable: drawn for the light backdrop it lost
     var st = glyphStats(url, cs, bw, bh, cur, auth, waiter);
     if (st === "defer") return null;
+    if (st && st.tainted) return true;                          // unreadable: drawn for the light backdrop it lost
     if (!st || st.opaqueShare < 0.02) return false;
     return st.vanish >= 0.08;
   }
@@ -1605,7 +1623,6 @@
   // invert (achromatic ink) vs. the author's plate (colourful ink); unreadable pixels -> plate; one monotonic
   // verdict per visual group; nothing boxed behind anything that moves.
   // ---------------------------------------------------------------------------------------------------
-  var LEVEL = { none: 0, invert: 1, plate: 2 };
   function flippedBackdrop(L) {
     if (!themeVars || themeVars.isLightTheme || L.media) return false;
     return relativeLuminance(L.auth) > 0.4 && relativeLuminance(L.curBase) < 0.2;
@@ -1638,10 +1655,48 @@
     }
     var src = img.currentSrc || img.src || "";
     if (!img.complete || !img.naturalWidth) { decide(img, "pending", L, rect); return; }   // load listener re-plans
+    // An image with copy laid over it is that copy's BACKDROP (a badge shape, a card blob), not ink: the author paired
+    // the copy with these pixels, so they stay as drawn and the media model judges the copy against them. Inverting or
+    // plating it would leave the copy on a backdrop it was never designed for.
+    if (copyOver(img, rect).length) { decide(img, "none", L, rect); return; }
     var stats = pixelStats(img, src, { cur: L.curBase, auth: L.auth });
     if (stats === "defer") { decide(img, "pending", L, rect); return; }
     if (stats && !stats.tainted) { var orc = record.get(img) || {}; orc.opaqueShare = stats.opaqueShare; record.set(img, orc); }
     decide(img, classify(stats, L.motion), L, rect);
+  }
+  // Direct-text elements of the media's own container whose text box mostly lies on M and that paint after it
+  // (document order; positioned copy in the same host). Layout reads only — usable off-screen, unlike hit-testing.
+  // Flat-tree containment (an <svg> inside a web component's shadow root is "inside" its host's wrappers).
+  function composedContains(a, b) {
+    for (var n = b, d = 0; n && d < 40; n = n.parentNode || n.host, d++) if (n === a) return true;
+    return false;
+  }
+  function outerHost(M) { var r = M.getRootNode && M.getRootNode(); return r && r.host ? outerHost(r.host) : M; }
+  function mediaHost(M, r) {
+    var host = parentOf(M);
+    if (!host || host === document.body) return null;
+    // Climb the media's own wrappers (picture, link, layered divs, shadow hosts) to the container its copy lives in.
+    for (var up = 0; up < 6 && parentOf(host) && parentOf(host) !== document.body; up++) {
+      var hr0 = host.getBoundingClientRect();
+      if (hr0.width * hr0.height > r.width * r.height * 1.1 && host.getRootNode() === document) break;
+      host = parentOf(host);
+    }
+    return host;
+  }
+  function copyOver(M, r) {
+    var host = mediaHost(M, r), out = [], Mh = outerHost(M);
+    if (!host) return out;
+    var all = host.querySelectorAll("*");
+    for (var q = 0; q < all.length && q < 160 && out.length < 4; q++) {
+      var T = all[q];
+      if (T === M || T === Mh || composedContains(M, T) || composedContains(T, M) || !hasDirectText(T)) continue;
+      if (!(Mh.compareDocumentPosition(T) & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
+      var tb = textRect(T);
+      if (tb.width < 1 || tb.height < 1) continue;
+      var ow = Math.min(tb.right, r.right) - Math.max(tb.left, r.left), oh = Math.min(tb.bottom, r.bottom) - Math.max(tb.top, r.top);
+      if (ow > 0 && oh > 0 && ow * oh >= 0.5 * tb.width * tb.height) out.push(T);
+    }
+    return out;
   }
   // SVG: shape paint colours stand in for pixels (fill/stroke after Core, currentColor resolved).
   function planSvg(svg, L) {
@@ -1652,6 +1707,29 @@
     if (V === "defer") return;
     L = V;
     try { if (svg.closest(MATH_SELECTOR)) return; } catch (_) {}
+    // A shape copy is laid on (badge, sticker, speech bubble) is that copy's SURFACE. Core recolours SVG fills as ink
+    // (light on dark themes): in a dark theme the surface is kept dark — the same polarity Core gives backgrounds — and
+    // the copy is then judged against the shape as rendered, exactly like copy over an image.
+    var copy = themeVars.isLightTheme ? [] : copyOver(svg, rect);
+    if (copy.length) {
+      var fl = svgFill(svg, L.curBase, false);
+      decide(svg, fl && fl.hi > 0.4 ? "flip" : "none", L, rect);
+      for (var ci = 0; ci < copy.length; ci++) planTextOverMedia(copy[ci], svg, []);
+      return;
+    }
+    // A negative someone else put on the SVG itself (Core site data written for an older <img> logo) on top of fills
+    // Core already recoloured as ink flips the ink twice: when the negative is what loses it, the negative goes.
+    if (!themeVars.isLightTheme && (svg.getAttribute("data-noir-timg") === "uninvert" || INVERT_RE.test(L.cs.filter || ""))) {
+      var lost = 0, kept = 0, sh0 = svg.querySelectorAll("path, circle, rect, polygon, ellipse, text");
+      for (var u = 0; u < sh0.length && u < 24; u++) {
+        if (sh0[u].closest("defs, symbol, mask, clipPath, pattern, marker")) continue;
+        var uc = parseColor(getComputedStyle(sh0[u]).fill);
+        if (!uc || uc.a < 0.2) continue;
+        var plain = blendOver(uc, uc.a, L.curBase), neg = blendOver(flipRGB(uc), uc.a, L.curBase);
+        if (contrastRatio(neg, L.curBase) < 1.6 && contrastRatio(plain, L.curBase) >= 3) lost++; else kept++;
+      }
+      if (lost > kept) { decide(svg, "uninvert", L, rect); return; }
+    }
     var flipped = flippedBackdrop(L) && !siblingMediaUnder(svg, 6), hasText = !!svg.querySelector("text");
     if (!flipped && !hasText) { decide(svg, "none-light", L, rect); return; }
     var shapes = svg.querySelectorAll("path, circle, rect, polygon, polyline, ellipse, line, text, use");
@@ -1686,6 +1764,27 @@
     }
     if (!n) { decide(svg, "none", L, rect); return; }
     decide(svg, classify({ opaqueShare: 0, vanish: vanish / n, visible: visible / n, colour: colour / n, edgeLight: 0, tainted: false }, L.motion), L, rect);
+  }
+  // Noir's flip as rendered: `invert(1) hue-rotate(180deg)` in sRGB (the CSS filter matrix; checked against WebKit's
+  // paint: #ffdd65 -> rgb(70, 36, 0)). Hue survives, lightness flips.
+  function flipRGB(c) {
+    var r = 255 - c.r, g = 255 - c.g, b = 255 - c.b, k = function (v) { return Math.max(0, Math.min(255, Math.round(v))); };
+    return { r: k(-0.574 * r + 1.43 * g + 0.144 * b), g: k(0.426 * r + 0.43 * g + 0.144 * b), b: k(0.426 * r + 1.43 * g - 0.856 * b), a: c.a };
+  }
+  // Rendered luminance range of an SVG's painted fills over `under` (inverted when Noir flips it): {lo, hi} or null.
+  function svgFill(svg, under, inv) {
+    var shapes = svg.querySelectorAll("path, circle, rect, polygon, ellipse"), lo = 1, hi = 0;
+    for (var i = 0; i < shapes.length && i < 12; i++) {
+      if (shapes[i].closest("defs, symbol, mask, clipPath, pattern, marker")) continue;
+      var scs = getComputedStyle(shapes[i]);
+      if (scs.display === "none" || scs.visibility === "hidden") continue;
+      var c = parseColor(scs.fill);
+      if (!c || c.a < 0.2) continue;
+      var fo = parseFloat(scs.fillOpacity), op = parseFloat(scs.opacity);
+      var px = blendOver(inv ? flipRGB(c) : c, c.a * (isNaN(fo) ? 1 : fo) * (isNaN(op) ? 1 : op), under);
+      var l = relativeLuminance(px); lo = Math.min(lo, l); hi = Math.max(hi, l);
+    }
+    return hi >= lo ? { lo: lo, hi: hi } : null;
   }
   function selfPlate(svg, shapes, rect) {
     var area = rect.width * rect.height;
@@ -1757,9 +1856,7 @@
   function pixelStats(img, src, L) {
     var key = src + "|" + Math.round(relativeLuminance(L.cur) * 50) + "|" + Math.round(relativeLuminance(L.auth) * 50);
     if (imageUrlCache.has(key)) return imageUrlCache.get(key);
-    var origin = "";
-    try { origin = new URL(src, document.baseURI).origin; } catch (_) {}
-    if (origin && origin !== "null" && taintedOrigins.has(origin)) return { tainted: true };
+    if (urlTainted(src)) return { tainted: true };
     var nw = img.naturalWidth, nh = img.naturalHeight;
     if (nw * nh > 65536 && img.decode && !decoding.has(img) && !img.__noirDecoded) {
       decoding.add(img);
@@ -1768,30 +1865,12 @@
       return "defer";
     }
     if (decoding.has(img)) return "defer";
-    if (!sharedSampleCanvas) {
-      sharedSampleCanvas = document.createElement("canvas");
-      sharedSampleCanvas.width = 64; sharedSampleCanvas.height = 32;
-      sharedSampleCtx = sharedSampleCanvas.getContext("2d", { willReadFrequently: true });
-    }
-    var ctx = sharedSampleCtx;
-    if (!ctx) return { tainted: true };
-    var s = Math.min(64 / nw, 32 / nh, 1);
-    var w = Math.max(1, Math.round(nw * s)), h = Math.max(1, Math.round(nh * s));
-    var data;
-    try {
-      ctx.clearRect(0, 0, 64, 32);
-      ctx.drawImage(img, 0, 0, w, h);
-      data = ctx.getImageData(0, 0, w, h).data;
-      
-    } catch (e) {
-      // A cross-origin draw taints the canvas for good: drop it (the next image gets a clean one) and remember the origin.
-      if (origin) taintedOrigins.add(origin);
-      sharedSampleCanvas.width = 0; sharedSampleCanvas = null; sharedSampleCtx = null;
-      return { tainted: true };
-    }
-    var st = classifyImagePixels(data, w, h, L.cur, L.auth);
-    if (imageUrlCache.size >= IMG_CACHE_MAX) imageUrlCache.delete(imageUrlCache.keys().next().value);
-    imageUrlCache.set(key, st);
+    // One sampler for every raster the engine reads (img, CSS glyphs, media): the whole image at <= 64 x 32.
+    var d = samplePlaced(img, { x: 0, y: 0, dw: nw, dh: nh }, 0, 0, nw, nh, 64, 32);
+    if (!d || d.tainted) return d || { tainted: true };
+    
+    var st = classifyImagePixels(d.data, d.width, d.height, L.cur, L.auth);
+    cacheImgSet(key, st);
     return st;
   }
   // Shares over opaque pixels: vanish = ink visible on the author backdrop that now disappears into the current one;
@@ -1910,7 +1989,9 @@
     var g = rec.group || groupFor(el);
     if (g) {
       rec.group = g; g.members.add(el);
-      if (own !== "unknown" && own !== "pending") g.readable = true;
+      // Only a member judged on the same flipped backdrop vouches for unreadable siblings (a self-backed ghost logo
+      // on its own dark tile says nothing about the dark ink next to it).
+      if (own !== "unknown" && own !== "pending" && flippedBackdrop(L)) g.readable = true;
       var lv = own === "plate" ? 2 : own === "invert" ? 1 : 0;
       if (lv > g.level) {
         g.level = lv;
@@ -1921,7 +2002,9 @@
   }
   // Pure policy: (own evidence, visual group, motion, user mode) -> data-noir-timg value (null = untouched).
   function resolveTimg(kind, g, motion, mode) {
-    if (kind === "wash") return mode === "original" ? null : "wash";   // decorative light wash: not a cutout, every mode dims it
+    if (kind === "wash") return mode === "original" ? null : "wash";
+    if (kind === "flip") return "invert";   // a light surface shape under copy, kept dark like every surface (all modes)
+    if (kind === "uninvert") return "uninvert";   // a foreign negative that hides recoloured ink: the ink as Core drew it
     var eff = effective(kind, g);
     if (motion && eff === "plate") eff = "none";
     if (eff === "none" || mode === "original") return null;
@@ -2013,6 +2096,8 @@
     if (!M || !M.isConnected) return;
     
     releaseStaleCopy(M);
+    // A CSS background image paints under its own element's content: copy inside it is copy over the media.
+    var bgMedia = M.tagName !== "IMG" && M.tagName !== "VIDEO" && M.tagName !== "CANVAS" && M.tagName !== "svg" && M.tagName !== "SVG";
     var r = M.getBoundingClientRect();
     var vw = window.innerWidth, vh = window.innerHeight;
     var x0 = Math.max(r.left, 0), x1 = Math.min(r.right, vw), y0 = Math.max(r.top, 0), y1 = Math.min(r.bottom, vh);
@@ -2026,7 +2111,7 @@
         if (mi <= 0) continue;
         var top = stack[0];
         var cands = [];
-        for (var s = 0; s < mi; s++) if (hasDirectText(stack[s]) && !M.contains(stack[s])) { cands.push(stack[s]); break; }
+        for (var s = 0; s < mi; s++) if (hasDirectText(stack[s]) && (bgMedia || !M.contains(stack[s]))) { cands.push(stack[s]); break; }
         if (!cands.length && top && !top.contains(M) && top.querySelectorAll) {
           var kids = top.querySelectorAll("*");
           for (var k = 0; k < kids.length && k < 60 && cands.length < 8; k++) {
@@ -2045,18 +2130,12 @@
     }
     // The grid only finds copy under its 12 points: a short line between rows (an eyebrow above a headline) is missed.
     // Every direct-text element of the media's own container that overlaps the media is judged at its own centre.
-    var host = M.parentElement;
-    if (host && host !== document.body) {
-      // Climb the media's own wrappers (picture, link, layered divs) to the container its copy lives in.
-      for (var up = 0; up < 5 && host.parentElement && host.parentElement !== document.body; up++) {
-        var hr0 = host.getBoundingClientRect();
-        if (hr0.width * hr0.height > r.width * r.height * 1.1) break;
-        host = host.parentElement;
-      }
+    var host = bgMedia ? M : mediaHost(M, r);
+    if (host) {
       var all = host.querySelectorAll("*"), n = 0;
       for (var q = 0; q < all.length && q < 160 && n < 24; q++) {
         var T = all[q];
-        if (seen.has(T) || T === M || M.contains(T) || T.contains(M) || !hasDirectText(T)) continue;
+        if (seen.has(T) || T === M || (!bgMedia && M.contains(T)) || T.contains(M) || !hasDirectText(T)) continue;
         var tb = T.getBoundingClientRect();
         if (tb.width < 1 || tb.height < 1 || tb.right <= x0 || tb.left >= x1 || tb.bottom <= y0 || tb.top >= y1) continue;
         n++;
@@ -2075,72 +2154,91 @@
       }
     }
   }
+  // Luminance range of sampled pixels as the user sees them: optionally inverted (Noir's flip), composited over
+  // `under` through their transparency, scaled by the sRGB dimming factor k.
+  function lumRange(d, inv, under, k) {
+    var lo = 1, hi = 0;
+    for (var i = 0; i < d.length; i += 4) {
+      var a = d[i + 3] / 255, pr = d[i], pg = d[i + 1], pb = d[i + 2];
+      if (inv) { var fp = flipRGB({ r: pr, g: pg, b: pb, a: 1 }); pr = fp.r; pg = fp.g; pb = fp.b; }
+      pr = (pr * a + under.r * (1 - a)) * k; pg = (pg * a + under.g * (1 - a)) * k; pb = (pb * a + under.b * (1 - a)) * k;
+      var lum = 0.2126 * srgbToLinear(pr / 255) + 0.7152 * srgbToLinear(pg / 255) + 0.0722 * srgbToLinear(pb / 255);
+      lo = Math.min(lo, lum); hi = Math.max(hi, lum);
+    }
+    return hi >= lo ? { lo: lo, hi: hi } : null;
+  }
+  // Pixels under the copy's glyph box `tr`: { lo, hi } as rendered now, { alo, ahi } as the author drew them (no Noir
+  // treatment, the author's backdrop through transparent pixels, no Noir dimming; null when unknown) and alt = Noir
+  // changed what the user sees there. null = no pixel evidence.
   function mediaSample(M, tr, T) {
-    try {
-      if (M.tagName === "CANVAS") {
-        if (M.hasAttribute("data-noir-canvas-adapt")) return null;   // the bridge darkened it: the grid is pre-adaptation
-        var grid = M.getAttribute("data-noir-canvas-lum") || "";
-        if (grid.length !== 40) return null;
-        var mr = M.getBoundingClientRect(), lo = 1, hi = 0;
-        for (var c = 0; c < 40; c++) {
-          var cx = c % 8, cy = (c / 8) | 0;
-          var l = mr.left + cx * mr.width / 8, t = mr.top + cy * mr.height / 5;
-          if (l > tr.right || l + mr.width / 8 < tr.left || t > tr.bottom || t + mr.height / 5 < tr.top) continue;
-          var ch = grid.charAt(c); if (ch === "-") continue;
-          var v = parseInt(ch, 16) / 15; lo = Math.min(lo, v); hi = Math.max(hi, v);
-        }
-        return hi >= lo ? { lo: lo, hi: hi } : null;
+    var tag = M.tagName;
+    if (tag === "CANVAS") {
+      if (M.hasAttribute("data-noir-canvas-adapt")) return null;   // the bridge darkened it: the grid is pre-adaptation
+      var grid = M.getAttribute("data-noir-canvas-lum") || "";
+      if (grid.length !== 40) return null;
+      var mr = M.getBoundingClientRect(), lo = 1, hi = 0;
+      for (var c = 0; c < 40; c++) {
+        var cx = c % 8, cy = (c / 8) | 0;
+        var l = mr.left + cx * mr.width / 8, t = mr.top + cy * mr.height / 5;
+        if (l > tr.right || l + mr.width / 8 < tr.left || t > tr.bottom || t + mr.height / 5 < tr.top) continue;
+        var ch = grid.charAt(c); if (ch === "-") continue;
+        var v = parseInt(ch, 16) / 15; lo = Math.min(lo, v); hi = Math.max(hi, v);
       }
-      if (M.tagName !== "IMG" || !M.complete || !M.naturalWidth) return null;
-      var src = M.currentSrc || M.src || "", origin = "";
-      try { origin = new URL(src, document.baseURI).origin; } catch (_) {}
-      if (origin && taintedOrigins.has(origin)) return null;
-      var r = M.getBoundingClientRect();
-      if (r.width < 1 || r.height < 1) return null;
-      // object-fit: fill/cover/contain mapping of the text box into natural pixels.
+      return hi >= lo ? { lo: lo, hi: hi, alo: lo, ahi: hi, alt: false } : null;
+    }
+    if (tag === "svg" || tag === "SVG") {
+      // Core recolours SVG fills: the rendered fill is known, the author's is not.
+      var sr = record.get(M), sf = svgFill(M, layerOf(M).cur, !!(sr && sr.timg === "invert"));
+      if (!sf) return null;
+      var sk = Math.pow(mediaDim(M, T, false), 2.2);
+      return { lo: clamp01(sf.lo * sk), hi: clamp01(sf.hi * sk), alo: null, ahi: null, alt: true };
+    }
+    if (tag === "VIDEO") return null;
+    var r = M.getBoundingClientRect();
+    if (r.width < 1 || r.height < 1) return null;
+    var img, P;
+    if (tag === "IMG") {
+      if (!M.complete || !M.naturalWidth) return null;
+      var src = M.currentSrc || M.src || "";
+      if (urlTainted(src)) return null;
+      // object-fit: fill / cover / contain placement of the file in the box (object-position centre).
       var nw = M.naturalWidth, nh = M.naturalHeight, fit = getComputedStyle(M).objectFit;
-      var sx = nw / r.width, sy = nh / r.height, ox = 0, oy = 0;
+      P = { x: 0, y: 0, dw: r.width, dh: r.height };
       if (fit === "cover" || fit === "contain") {
         var sc = fit === "cover" ? Math.max(r.width / nw, r.height / nh) : Math.min(r.width / nw, r.height / nh);
-        sx = sy = 1 / sc; ox = (nw - r.width * sx) / 2; oy = (nh - r.height * sy) / 2;
+        P = { dw: nw * sc, dh: nh * sc }; P.x = (r.width - P.dw) / 2; P.y = (r.height - P.dh) / 2;
       }
-      var ix = Math.max(0, (Math.max(tr.left, r.left) - r.left) * sx + ox), iy = Math.max(0, (Math.max(tr.top, r.top) - r.top) * sy + oy);
-      var iw = Math.min(nw - ix, (Math.min(tr.right, r.right) - Math.max(tr.left, r.left)) * sx), ih = Math.min(nh - iy, (Math.min(tr.bottom, r.bottom) - Math.max(tr.top, r.top)) * sy);
-      if (iw < 1 || ih < 1) return null;
-      if (!sharedSampleCanvas) {
-        sharedSampleCanvas = document.createElement("canvas"); sharedSampleCanvas.width = 64; sharedSampleCanvas.height = 32;
-        sharedSampleCtx = sharedSampleCanvas.getContext("2d", { willReadFrequently: true });
-      }
-      var ctx = sharedSampleCtx;
-      ctx.clearRect(0, 0, 16, 8);
-      ctx.drawImage(M, ix, iy, iw, ih, 0, 0, 16, 8);
-      var d = ctx.getImageData(0, 0, 16, 8).data, lo2 = 1, hi2 = 0;
-      for (var i = 0; i < d.length; i += 4) {
-        if (d[i + 3] < 128) continue;
-        var lum = 0.2126 * srgbToLinear(d[i] / 255) + 0.7152 * srgbToLinear(d[i + 1] / 255) + 0.0722 * srgbToLinear(d[i + 2] / 255);
-        lo2 = Math.min(lo2, lum); hi2 = Math.max(hi2, lum);
-      }
-      if (hi2 < lo2) return null;
-      // Core's Dim Images filter (brightness) applies to what the user sees.
-      // Brightness filters and opacity on the media and its own wrappers (not on the copy's ancestors) dim what is seen.
-      var k = mediaDim(M, T);
-      var mrec = record.get(M);
-      if (mrec && mrec.kind === "wash" && !/brightness/.test(getComputedStyle(M).filter || "")) k *= 0.1;   // verdict not flushed yet
-      k = Math.pow(k, 2.2);   // brightness() and opacity scale sRGB channel values: linear light falls with the power
-      // Robust range: ignore the extreme 10 % at each end by shrinking toward the mean.
-      return { lo: clamp01(lo2 * k), hi: clamp01(hi2 * k) };
-    } catch (e) {
-      try { var o = new URL(M.currentSrc || M.src, document.baseURI).origin; if (o) taintedOrigins.add(o); } catch (_) {}
-      if (sharedSampleCanvas) { sharedSampleCanvas.width = 0; sharedSampleCanvas = null; sharedSampleCtx = null; }
-      return null;
+      img = M;
+    } else {
+      // A CSS background image (hero bands, cards): the copy is usually INSIDE the element that paints it.
+      var mcs = getComputedStyle(M), url = glyphUrl(mcs.backgroundImage);
+      if (!url || urlTainted(url)) return null;
+      img = bgImage(url, M, function (w) { mediaScanned.delete(w); if (mediaQueue.indexOf(w) === -1) mediaQueue.push(w); });
+      if (!img || img === "defer") return null;
+      P = bgPlace(mcs, img.naturalWidth, img.naturalHeight, r.width, r.height);
+      if (!P) return null;
     }
+    var d = samplePlaced(img, P, Math.max(tr.left, r.left) - r.left, Math.max(tr.top, r.top) - r.top,
+                         Math.min(tr.right, r.right) - r.left, Math.min(tr.bottom, r.bottom) - r.top, 16, 8);
+    if (!d || d.tainted) return null;
+    var mrec = record.get(M), tv = mrec && mrec.timg, inv = tv === "invert";
+    var ML = layerOf(M), mUnder = tag === "IMG" ? ML.cur : ML.curBase, aUnder = tag === "IMG" ? ML.auth : blend(ML.authOwn, ML.auth);
+    var under = (mrec && mrec.timgBg && !inv) ? blend(parseColor(mrec.timgBg) || WHITE, mUnder) : mUnder;
+    // Dimming: every brightness() / opacity on the media and its own wrappers is what the user sees; only opacity is
+    // the author's (Noir's Dim Images and wash are brightness filters).
+    var k = mediaDim(M, T, false), kA = mediaDim(M, T, true);
+    if (mrec && mrec.kind === "wash" && !/brightness/.test(getComputedStyle(M).filter || "")) k *= 0.1;   // verdict not flushed yet
+    var now = lumRange(d.data, inv, under, k), was = lumRange(d.data, false, aUnder, kA);
+    if (!now) return null;
+    var alt = inv || !!(mrec && mrec.timgBg) || k < kA * 0.97 || (was && Math.abs(was.lo - now.lo) + Math.abs(was.hi - now.hi) > 0.04);
+    return { lo: now.lo, hi: now.hi, alo: was ? was.lo : null, ahi: was ? was.hi : null, alt: alt };
   }
   // Brightness filters and opacity on the media and its own wrappers (up to the copy's ancestor), sRGB factor.
-  function mediaDim(M, T) {
+  function mediaDim(M, T, opacityOnly) {
     var k = 1;
     for (var A = M, up = 0; A && A.nodeType === 1 && up < 8 && A !== document.body; A = A.parentElement, up++) {
       if (T && A !== M && A.contains(T)) break;
-      var acs = getComputedStyle(A), f = acs.filter || "", bm = f.match(/brightness\(([\d.]+)(%?)\)/);
+      var acs = getComputedStyle(A), f = acs.filter || "", bm = opacityOnly ? null : f.match(/brightness\(([\d.]+)(%?)\)/);
       if (bm) k *= parseFloat(bm[1]) / (bm[2] ? 100 : 1);
       var op = parseFloat(acs.opacity); if (op < 1) k *= op;   // over Core's dark page
     }
@@ -2192,8 +2290,26 @@
     if (!M || !M.isConnected) return true;
     return !mostlyOver(T, M);
   }
+  // The copy's own glyph box: union of its direct text nodes' line boxes (a flex/grid container's element box can be
+  // far larger than the words it paints — a centred label in a badge-sized box).
+  var textRange = null;
+  function textRect(T) {
+    var l = 1e9, t = 1e9, r = -1e9, b = -1e9;
+    try {
+      if (!textRange) textRange = document.createRange();
+      for (var c = T.firstChild, i = 0; c && i < 30; c = c.nextSibling, i++) {
+        if (c.nodeType !== 3 || !/\S/.test(c.nodeValue)) continue;
+        textRange.selectNodeContents(c);
+        var q = textRange.getBoundingClientRect();
+        if (q.width < 1 || q.height < 1) continue;
+        l = Math.min(l, q.left); t = Math.min(t, q.top); r = Math.max(r, q.right); b = Math.max(b, q.bottom);
+      }
+    } catch (_) {}
+    if (r <= l) return T.getBoundingClientRect();
+    return { left: l, top: t, right: r, bottom: b, width: r - l, height: b - t };
+  }
   function mostlyOver(T, M) {
-    var a = T.getBoundingClientRect(), b = M.getBoundingClientRect();
+    var a = textRect(T), b = M.getBoundingClientRect();
     var ow = Math.min(a.right, b.right) - Math.max(a.left, b.left), oh = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
     return ow > 0 && oh > 0 && ow * oh >= 0.5 * a.width * a.height;
   }
@@ -2214,7 +2330,7 @@
   function composedLayersOf(T, M) {
     var out = [];
     for (var e = T.assignedSlot || parentOf(T), d = 0; e && d < 16 && e !== document.body && e !== document.documentElement; d++) {
-      if (e.contains(M)) break;
+      if (composedContains(e, M)) break;
       out.push(e);
       e = e.assignedSlot || parentOf(e);
     }
@@ -2254,7 +2370,7 @@
       if (co.a >= 0.95 || ao.a >= 0.95) return;
       scr.push({ el: E, cur: co, auth: ao });
     }
-    var tr = T.getBoundingClientRect();
+    var tr = textRect(T);
     var smp = mediaSample(M, tr, T);
     var target = aaTarget(TL.cs);
     function over(lumList, useAuth) {
@@ -2266,20 +2382,30 @@
       }
       return out;
     }
-    var choice = "cur", pick = null;
+    // The reference is the page without Noir: the author's copy and scrims over the media as the author drew it. The
+    // floor is min(AA, that contrast). Core's colours stay when they meet it; else the author's pairing comes back
+    // (exactly the no-Noir rendering when Noir left the media as drawn); only media Noir changed (dimmed, flipped,
+    // plated) can need a third colour. Unknown pixels: the author's pairing, designed against this media.
+    var choice = "auth", pick = null;
     if (smp) {
-      var lums = [smp.lo, smp.hi];
-      var bc = over(lums, false), ba = over(lums, true);
+      var bc = over([smp.lo, smp.hi], false), ba = over([smp.lo, smp.hi], true);
       var sc = minContrastOver(fgCur, fgCur.a, bc), sa = minContrastOver(fgAuth, fgAuth.a, ba);
-      if (sa > sc + 0.3) choice = "auth";
-      var best = Math.max(sc, sa);
-      if (best < target) {
-        var ad = adaptiveContrastColor(fgCur, fgCur.a, bc, target, true);
-        if (minContrastOver(ad, fgCur.a, bc) > best + 0.3) { choice = "adapt"; pick = ad; }
+      var s0 = smp.alo != null ? minContrastOver(fgAuth, fgAuth.a, over([smp.alo, smp.ahi], true)) : target;
+      var tgt = Math.min(target, s0);
+      // The author's pairing wins when it is clearly the more legible one (r15: a light scrim kept over bright media —
+      // the scrim model cannot see masks / gradients, so a "passing" Core flip can still be a grey slab or worse).
+      if (sa > sc + 0.3 && sa + 0.02 >= tgt) choice = "auth";
+      else if (sc + 0.02 >= tgt) choice = "cur";
+      else if (sa + 0.02 < tgt && smp.alt) {
+        var ad = adaptiveContrastColor(fgCur, fgCur.a, bc, tgt, true);
+        var sd = minContrastOver(ad, fgCur.a, bc);
+        // Take the adapted colour when it reaches the floor (a small, needed step: 4.27 -> 4.5) or clearly helps.
+        if (sd + 0.02 >= tgt || sd > Math.max(sc, sa) + 0.3) { choice = "adapt"; pick = ad; }
+        else if (sc > sa) choice = "cur";
       }
-    } else if (M.tagName === "IMG" || M.tagName === "VIDEO") {
-      // Unknown pixels: the author's text + scrim pairing was designed against this media; Noir did not change it.
-      choice = "auth";
+    } else if (M.tagName === "CANVAS") {
+      // A canvas the bridge darkened (its luminance grid is pre-adaptation): Core's colours, made for the dark canvas.
+      choice = "cur";
     }
     overMedia.set(T, gen);
     if (smp) noteJudgedMedia(M, T);
@@ -2449,6 +2575,7 @@
     }
   }
   function freeSampler() {
+    textRange = null;
     if (sharedSampleCanvas) { try { sharedSampleCanvas.width = 0; sharedSampleCanvas.height = 0; } catch (_) {} }
     sharedSampleCanvas = null; sharedSampleCtx = null;
   }
