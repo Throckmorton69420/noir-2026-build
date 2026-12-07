@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>CSSOM-heavy (CSS-in-JS speedy sheets)</title>
+<style>body { margin: 0; font: 15px/1.4 -apple-system, Helvetica, sans-serif; background: #fff; color: #222; }</style></head>
+<body>
+<h1 style="margin:24px">CSS-in-JS: rules live only in the CSSOM</h1>
+<div id="grid" style="display:flex;flex-wrap:wrap;gap:12px;padding:0 24px"></div>
+<script>
+  // emotion / MUI "speedy" mode: one empty <style>, every rule added with insertRule. 2000 rules at start-up, then a
+  // render burst every 120 ms for 6 s (new class names per render), like a live React app.
+  // Long frames (> 50 ms) from the first script until the last burst (read by test_webkit's r17 pixel gates).
+  window.__longFrames = 0; window.__worstFrame = 0;
+  (function () { var last = 0; function f(t) { if (last) { var d = t - last; if (d > 50) window.__longFrames++; if (d > window.__worstFrame) window.__worstFrame = Math.round(d); } last = t; if (!/done$/.test(document.title)) requestAnimationFrame(f); } requestAnimationFrame(f); })();
+  var st = document.createElement("style"); st.setAttribute("data-emotion", "css"); document.head.appendChild(st);
+  var sh = st.sheet, n = 0, grid = document.getElementById("grid");
+  function rule(i) {
+    var h = (i * 37) % 360;
+    return ".css-" + i.toString(36) + "{background-color:hsl(" + h + ",60%,96%);color:hsl(" + h + ",40%,22%);border:1px solid hsl(" + h + ",30%,85%);border-radius:10px;padding:12px 14px;width:150px}";
+  }
+  function burst(k) {
+    for (var j = 0; j < k; j++) { sh.insertRule(rule(n), sh.cssRules.length); n++; }
+    for (var c = 0; c < 6; c++) { var d = document.createElement("div"); d.className = "css-" + (n - 1 - c).toString(36); d.textContent = "Card " + (n - c); grid.appendChild(d); if (grid.childElementCount > 120) grid.firstElementChild.remove(); }
+  }
+  burst(2000);
+  var t = 0, iv = setInterval(function () { burst(25); if (++t >= 50) { clearInterval(iv); document.title += " done"; } }, 120);
+</script>
+</body></html>

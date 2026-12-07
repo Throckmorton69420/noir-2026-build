@@ -45,6 +45,19 @@ assert "crossOrigin" not in enh_rel, "Pixel sampler must never set crossOrigin (
 prep_rel = open(f"{bdir}/noir-prepaint.built.js", encoding="utf-8").read()
 assert 'isLightTheme' in prep_rel, "noir-prepaint.js missing Sepia light-theme guard!"
 assert 'img[data-noir-timg=\\"invert\\"]' in prep_rel and 'img[data-noir-timg=\\"studio-gray\\"]' in prep_rel, "Stage-0 prepaint missing transparent-image treatments"
+# r17: Stage-0 image treatments are a copy of noir-enhance's sheet; they must stay declaration-identical (a drift is a
+# one-frame flash between prepaint and enhance) and cover every img verdict enhance can write.
+import re as _re
+def _norm(d): return _re.sub(r"\s+", "", d).rstrip(";")
+_pre = {m.group(1): _norm(m.group(2)) for m in _re.finditer(r'html body img\[data-noir-timg=\\"([\w-]+)\\"\]\{([^}]*)\}', prep_rel)}
+_enh_src = open(f"{bdir}/noir-enhance.js", encoding="utf-8").read()
+_enh = {m.group(1): _norm(m.group(2)) for m in _re.finditer(r'"html body img\[data-noir-timg=\\"([\w-]+)\\"\][^{\n]*\{ ([^}]*)\}', _enh_src)}
+for m in _re.finditer(r'matCSS\("html body img\[data-noir-timg=\\"([\w-]+)\\"\][^)]*?, "([^"]+)", "([^"]+)"\)', _enh_src):
+    _enh[m.group(1)] = _norm(f"background-color: {m.group(2)} !important; background-image: none !important; border-radius: 10px !important; box-shadow: inset 0 0 0 1px {m.group(3)} !important; filter: none !important;")
+assert len(_enh) >= 8, f"could not parse enhance img treatments: {sorted(_enh)}"
+assert set(_pre) == set(_enh), f"Stage-0 prepaint img treatments {sorted(_pre)} != enhance {sorted(_enh)}"
+for _k in _enh:
+    assert _pre[_k] == _enh[_k], f"Stage-0 prepaint '{_k}' drifted from noir-enhance: {_pre[_k]} vs {_enh[_k]}"
 for gone in ("data-noir-timg-slot", "data-noir-on-light-mat", "data-noir-dark-btn", "data-noir-timg-bg"):
     assert gone not in prep_rel and gone not in enh_rel, f"r15 attribute {gone} must be gone (v4 writes only DATA_ATTRS)"
 bridge_src = open(f"{bdir}/noir-main-bridge.js", encoding="utf-8").read()

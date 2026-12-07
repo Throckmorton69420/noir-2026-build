@@ -82,13 +82,18 @@ def summarize(d):
     if i:
         lines.append(f"- Noir: coreActive={i.get('coreActive')} enhActive={i.get('enhActive')} shield={i.get('shieldPresent')} "
                      f"bodyBg={i.get('bodyBg')} surfaces={i.get('surfaceTagged')}")
+    iregs = c.get("imageRegressions", [])
+    lines.insert(3, f"- {c.get('images', 0)} on-screen images measured; **{len(iregs)} image-ink regressions** "
+                    f"(with Noir < 0.7 x min(without, 3.0)); pixel path: {c.get('pixelPath', 'tainted')}")
+    for r in iregs[:12]:
+        lines.append(f"- IMG {r['src']} {r['without']} → {r['with']} (viewport {r.get('shotWith')}, box {r.get('box')})")
     by = {}
     for r in regs:
         by.setdefault(r.get("shotWith", 0), []).append(r)
     for shot in sorted(by):
         lines.append(f"\n## viewport {shot} → side_{shot}.png")
         for r in by[shot][:12]:
-            lines.append(f"- \"{r['text']}\" {r['without']} → {r['with']} (bg spread {r.get('spreadWith')})")
+            lines.append(f"- \"{r['text']}\" {r['without']} → {r['with']} (bg spread {r.get('spreadWith')}, box {r.get('box')})")
     for k in ("consoleWithout", "consoleWith"):
         try:
             logs = json.loads(c.get(k) or "[]")
@@ -126,7 +131,8 @@ def main():
         regs = summarize(d)
         v = json.load(open(os.path.join(d, "capture.json"))).get("validity", {})
         tag = "" if v.get("valid", True) else f" INVALID_CAPTURE ({v.get('why')})"
-        print(f"{d}: {n} viewports, {regs} pixel regressions{tag} → summary.md")
+        ir = len(json.load(open(os.path.join(d, "capture.json"))).get("imageRegressions", []))
+        print(f"{d}: {n} viewports, {regs} pixel regressions, {ir} image regressions{tag} → summary.md")
     return 0
 
 

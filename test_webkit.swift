@@ -131,6 +131,13 @@ final class Harness {
     var report: [String: Any] = [:]
     let siteHost = "noir-torture.test"
     static let extScheme = "noir-ext"
+    /// r17: Safari's extension world reads cross-origin <img> pixels (host permissions); a plain WKWebView taints them,
+    /// so every live/capture/perf/audit run used to grade only the structural fallback. When true, the web view runs
+    /// with web security off (WKPreferences webSecurityEnabled = false → the document gets universal access), which
+    /// makes canvas reads of cross-origin images clean exactly as in Safari's extension world. Applied to BOTH the
+    /// without- and with-Noir runs so comparisons stay paired. Fixture gates keep tainted noir-ext:// assets (they test
+    /// the fallback path); NOIR_PIXELS=tainted|extension overrides either default.
+    nonisolated(unsafe) static var extensionPixels = false
     let extRoot = "/Applications/Patched-Noir.app/Contents/PlugIns/Mac Extension.appex/Contents/Resources"
     var extHandler: ExtResourceHandler?
     /// --capture: when set, pixelSweep saves each viewport snapshot as <captureDir>/<captureTag>_<n>.png
@@ -285,7 +292,26 @@ final class Harness {
      if(cs.pointerEvents!=='none' && hit && hit!==el && !el.contains(hit) && !hit.contains(el)) continue;
      var fs=parseFloat(cs.fontSize)||16, fw=parseInt(cs.fontWeight)||400;
      out.push({k:key(el),t:s.slice(0,40),x:b.left,y:b.top,w:b.width,h:b.height,L:(fs>=24||(fs>=18.66&&fw>=700))?1:0}); n++;}
-    return JSON.stringify({vh:vh,sy:scrollY,boxes:out});
+    // r17: image ink boxes — <img>, outer <svg>, and url() background images up to 640x360 (logos, glyphs, product
+    // cut-outs). Graded like text: the image's rendered ink must not vanish into what Noir paints around it.
+    var imgs=[], m=0, els=document.querySelectorAll('img,svg,[style*="url("],a,span,i,div,button');
+    for(var j=0;j<els.length&&m<260;j++){var e=els[j], tag=e.localName, src='';
+     if(tag==='svg'){if(e.parentElement&&e.parentElement.closest('svg'))continue; src='svg';}
+     else if(tag==='img'){src=(e.currentSrc||e.src||'').split('?')[0].split('/').pop().slice(-40)||'img';}
+     else{var bi=getComputedStyle(e).backgroundImage; if(!bi||bi.indexOf('url(')<0)continue; src='bg:'+bi.split('?')[0].split('/').pop().slice(-36);}
+     var q=e.getBoundingClientRect(); if(q.width<12||q.height<12||q.top<2||q.bottom>vh-2||q.left<0||q.right>vw)continue;
+     if(tag!=='img'&&tag!=='svg'&&(q.width>640||q.height>360))continue;
+     if(q.width*q.height>vw*vh*0.35)continue;
+     var ce=getComputedStyle(e); if(ce.visibility!=='visible'||unrendered(e))continue;
+     var h2=document.elementFromPoint(q.left+q.width/2,q.top+q.height/2); if(h2&&h2!==e&&!e.contains(h2)&&!h2.contains(e))continue;
+     // Ink is graded only where the image itself is on top (a 10x8 hit-test mask): pills, captions and buttons laid
+     // over a photo are text/surfaces graded elsewhere, not the image's ink; corner cells are skipped (a rounded
+     // card's clipped corners show the page, not the image).
+     var mk='',own=0; for(var gy=0;gy<8;gy++)for(var gx=0;gx<10;gx++){var hp=document.elementFromPoint(q.left+(gx+.5)*q.width/10,q.top+(gy+.5)*q.height/8);
+      var o=!((gx===0||gx===9)&&(gy===0||gy===7))&&hp&&(hp===e||e.contains(hp)||(tag!=='img'&&hp.contains(e)&&hp.childElementCount<2)); mk+=o?'1':'0'; if(o)own++;}
+     if(own<12)continue;
+     imgs.push({k:key(e),t:src,x:q.left,y:q.top,w:q.width,h:q.height,mk:mk}); m++;}
+    return JSON.stringify({vh:vh,sy:scrollY,boxes:out,imgs:imgs});
     """#
 
     static func lin(_ c: Double) -> Double { let v = c / 255; return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
@@ -311,6 +337,23 @@ final class Harness {
         let ink = inner[min(inner.count - 1, Int(Double(inner.count) * 0.97))]
         let spread = wcag(border[border.count / 10], border[border.count * 9 / 10])
         return (ink, bg, spread)
+    }
+
+    /// r17 image ink: internal 95/5 luminance contrast of the image's box as rendered. A transparent logo's box holds
+    /// its ink AND the page showing through: dark ink on a light page reads high, the same ink lost on a black page ~1;
+    /// inverted or plated it reads high again. Opaque photos only drop when their own detail is crushed (not when the
+    /// page around them changes).
+    static func imageInk(_ px: UnsafePointer<UInt8>, w: Int, h: Int, x0: Int, y0: Int, x1: Int, y1: Int, ring: Int, mask: String = "") -> Double? {
+        let X0 = max(0, x0), Y0 = max(0, y0), X1 = min(w - 1, x1), Y1 = min(h - 1, y1)
+        let mk = Array(mask.utf8), bw = max(1, x1 - x0), bh = max(1, y1 - y0)
+        var ls: [Double] = []
+        let step = max(1, Int(sqrt(Double((X1 - X0) * (Y1 - Y0)) / 120)))
+        var y = Y0; while y <= Y1 { var x = X0; while x <= X1 {
+            if mk.count == 80 { let c = min(9, (x - x0) * 10 / bw) + 10 * min(7, (y - y0) * 8 / bh); if mk[c] != 49 { x += step; continue } }
+            let o = (y * w + x) * 4; ls.append(lumOf((Double(px[o]), Double(px[o + 1]), Double(px[o + 2])))); x += step }; y += step }
+        ls.sort()
+        if ls.count < 16 { return nil }
+        return wcag(ls[ls.count / 100], ls[ls.count * 99 / 100])
     }
 
     /// Scroll a loaded page viewport by viewport; returns best on-screen pixel contrast per text key.
@@ -350,7 +393,18 @@ final class Harness {
                     let id = k + "|" + t
                     if let prev = best[id], (prev["r"] as? Double ?? 0) >= m.0 { continue }
                     best[id] = ["t": t, "r": (m.0 * 100).rounded() / 100, "bgL": (m.1 * 1000).rounded() / 1000,
-                                "spread": (m.2 * 100).rounded() / 100, "L": b["L"] ?? 0, "y": Int(y + by), "shot": shots]
+                                "spread": (m.2 * 100).rounded() / 100, "L": b["L"] ?? 0, "y": Int(y + by), "shot": shots,
+                                "box": [Int(bx), Int(by), Int(bw), Int(bh)]]
+                }
+                for b in (info["imgs"] as? [[String: Any]]) ?? [] {
+                    guard let bx = b["x"] as? Double, let by = b["y"] as? Double, let bw = b["w"] as? Double, let bh = b["h"] as? Double,
+                          let k = b["k"] as? String, let t = b["t"] as? String else { continue }
+                    guard let r = Harness.imageInk(bp.baseAddress!, w: W, h: H, x0: Int(bx * scale), y0: Int(by * scale),
+                                                  x1: Int((bx + bw) * scale), y1: Int((by + bh) * scale), ring: Int(3 * scale), mask: b["mk"] as? String ?? "") else { continue }
+                    let id = "IMG " + k + "|" + t
+                    if let prev = best[id], (prev["r"] as? Double ?? 0) >= r { continue }
+                    best[id] = ["t": t, "r": (r * 100).rounded() / 100, "img": 1, "y": Int(y + by), "shot": shots,
+                                "box": [Int(bx), Int(by), Int(bw), Int(bh)]]
                 }
             }
             shots += 1
@@ -360,6 +414,58 @@ final class Harness {
         }
         _ = try? await wv.evaluateJavaScript("window.scrollTo(0,0); 0")
         return best
+    }
+
+    /// The capture invariant: text keeps >= 0.85 x min(without, 4.5 | 3.0 large); an image whose ink was visible
+    /// (>= 2:1) keeps >= 0.7 x min(without, 3:1). Returns (text regressions, image regressions), worst first.
+    static func pixelRegressions(base: [String: [String: Any]], got: [String: [String: Any]]) -> ([[String: Any]], [[String: Any]]) {
+        var fails: [[String: Any]] = [], imgFails: [[String: Any]] = []
+        for (id, b) in base where b["img"] != nil {
+            guard let br = b["r"] as? Double, br >= 2.0, let g = got[id], let nr = g["r"] as? Double else { continue }
+            if nr < min(br, 3.0) * 0.7 { imgFails.append(["src": b["t"] ?? "", "key": id, "without": br, "with": nr, "pageY": g["y"] ?? 0, "shotWith": g["shot"] ?? 0, "box": g["box"] ?? []]) }
+        }
+        for (id, b) in base where b["img"] == nil {
+            guard let br = b["r"] as? Double, br >= 1.5, let g = got[id], let nr = g["r"] as? Double else { continue }
+            let req = min(br, (b["L"] as? Int ?? 0) == 1 ? 3.0 : 4.5)
+            if nr < req * 0.85 { fails.append(["text": b["t"] ?? "", "without": br, "with": nr, "pageY": g["y"] ?? 0, "shotWith": g["shot"] ?? 0, "shotWithout": b["shot"] ?? 0, "spreadWith": g["spread"] ?? 0, "box": g["box"] ?? []]) }
+        }
+        fails.sort { ($0["with"] as? Double ?? 0) < ($1["with"] as? Double ?? 0) }
+        imgFails.sort { ($0["with"] as? Double ?? 0) < ($1["with"] as? Double ?? 0) }
+        return (fails, imgFails)
+    }
+
+    /// r17 gates on rendered pixels: fixtures/media-copy.html (copy over photos / shapes / CSS media, transparent logo
+    /// strip, foreign negatives) on BOTH pixel paths — Safari's extension world (cross-origin pixels readable) and the
+    /// tainted fallback — and fixtures/cssom-heavy.html (CSS-in-JS append bursts: no long frames, every card themed).
+    func runPixelGates() async throws -> [String: Any] {
+        print("== r17 pixel gates (media-copy on both pixel paths, cssom-heavy)")
+        var out: [String: Any] = [:]
+        let saved = Harness.extensionPixels
+        defer { Harness.extensionPixels = saved }
+        for ext in [true, false] {
+            Harness.extensionPixels = ext
+            let path = ext ? "extension" : "tainted"
+            let base = try await pixelLoad("fixtures/media-copy.html", noir: false, config: [:])
+            for c in [Combo(theme: "black", mode: "smart", antiSmear: false, hdr: true), Combo(theme: "gray", mode: "studio-gray", antiSmear: false, hdr: true)] {
+                let got = try await pixelLoad("fixtures/media-copy.html", noir: true, config: comboConfig(c))
+                let (t, i) = Harness.pixelRegressions(base: base, got: got)
+                let imgs = base.values.filter { $0["img"] != nil }.count
+                out["\(path)/\(c.label)"] = ["text": Array(t.prefix(6)), "img": Array(i.prefix(6)), "imagesMeasured": imgs]
+                gate("pixels/media-copy-\(path)-\(c.label)-no-text-or-ink-regressions", t.isEmpty && i.isEmpty && imgs >= 10,
+                     ["text": Array(t.prefix(4)), "img": Array(i.prefix(4)), "imagesMeasured": imgs])
+            }
+        }
+        try await loadEntry("fixtures/cssom-heavy.html", noir: true, config: comboConfig(Combo(theme: "black", mode: "smart", antiSmear: false, hdr: true)))
+        await sleep(7500)
+        let r = try await call("""
+            var cards = document.querySelectorAll('#grid > div'), light = 0;
+            for (var i = 0; i < cards.length; i++) { var m = getComputedStyle(cards[i]).backgroundColor.match(/\\d+/g); if (m && (+m[0] + +m[1] + +m[2]) / 3 > 80) light++; }
+            return JSON.stringify({ done: /done$/.test(document.title), cards: cards.length, light: light, long: window.__longFrames || 0, worst: window.__worstFrame || 0 });
+            """, world: .page)
+        out["cssomHeavy"] = r
+        gate("perf/cssom-append-bursts-no-long-frames", r["done"] as? Bool == true && (r["long"] as? Int ?? 99) <= 3, r)
+        gate("cssom/appended-css-in-js-rules-themed", (r["cards"] as? Int ?? 0) >= 100 && (r["light"] as? Int ?? 1) == 0, r)
+        return out
     }
 
     func pixelLoad(_ entry: String, noir: Bool, config cfg: [String: Any]) async throws -> [String: [String: Any]] {
@@ -616,7 +722,7 @@ final class Harness {
             var compared = 0
             for c in combos {
                 let got = try await pixelLoad(e, noir: true, config: comboConfig(c))
-                for (id, b) in base {
+                for (id, b) in base where b["img"] == nil {
                     guard let br = b["r"] as? Double, let g = got[id], let nr = g["r"] as? Double else { continue }
                     // < 1.5:1 without Noir = not legible text to begin with (mid fade-in, decorative ghost text).
                     if br < 1.5 { continue }
@@ -661,20 +767,22 @@ final class Harness {
             let logsWith = (try? await webView?.evaluateJavaScript("JSON.stringify(window.__noirCap||[])") as? String) ?? "[]"
             let internals = (try? await call(internalsJS, world: noirWorld)) ?? [:]
             captureDir = nil
-            var fails: [[String: Any]] = []
-            for (id, b) in base {
-                guard let br = b["r"] as? Double, br >= 1.5, let g = got[id], let nr = g["r"] as? Double else { continue }
-                let req = min(br, (b["L"] as? Int ?? 0) == 1 ? 3.0 : 4.5)
-                if nr < req * 0.85 { fails.append(["text": b["t"] ?? "", "without": br, "with": nr, "pageY": g["y"] ?? 0, "shotWith": g["shot"] ?? 0, "shotWithout": b["shot"] ?? 0, "spreadWith": g["spread"] ?? 0]) }
+            var (fails, imgFails) = Harness.pixelRegressions(base: base, got: got)
+            // r17 explain: with a dev bundle (window.__noirDevHooks), each failing text gets the engine's own record.
+            if !fails.isEmpty {
+                let keys = fails.prefix(16).compactMap { f -> String? in (got.first { ($0.value["t"] as? String) == (f["text"] as? String) && $0.value["img"] == nil })?.key }
+                if let kd = try? JSONSerialization.data(withJSONObject: keys), let ks = String(data: kd, encoding: .utf8),
+                   let ex = try? await call("var keys = \(ks);\n" + explainJS, world: noirWorld), let list = ex["x"] as? [[String: Any]] {
+                    for i in 0..<min(list.count, fails.count) { fails[i]["explain"] = list[i] }
+                }
             }
-            fails.sort { ($0["with"] as? Double ?? 0) < ($1["with"] as? Double ?? 0) }
-            let rec: [String: Any] = ["entry": e, "theme": theme, "mode": mode, "boxes": base.count, "regressions": fails,
-                                      "consoleWithout": logsWithout, "consoleWith": logsWith, "internals": internals, "menu": lastMenuOpened ?? NSNull(),
+            let rec: [String: Any] = ["entry": e, "pixelPath": Harness.extensionPixels ? "extension" : "tainted", "theme": theme, "mode": mode, "boxes": base.count, "regressions": fails, "imageRegressions": imgFails,
+                                      "images": base.values.filter { $0["img"] != nil }.count, "consoleWithout": logsWithout, "consoleWith": logsWith, "internals": internals, "menu": lastMenuOpened ?? NSNull(),
                                       "hydration": hydration]
             let d = try JSONSerialization.data(withJSONObject: rec, options: [.prettyPrinted, .sortedKeys])
             try d.write(to: URL(fileURLWithPath: (dir as NSString).appendingPathComponent("capture.json")))
             let inval = e.hasPrefix("http") && (hydration["valid"] as? Bool) == false ? " INVALID_CAPTURE (\(hydration["why"] ?? ""))" : ""
-            print("== capture \(e): \(base.count) text boxes, \(fails.count) pixel regressions\(inval) → \(dir)")
+            print("== capture \(e): \(base.count) boxes, \(fails.count) pixel regressions, \(imgFails.count) image regressions\(inval) → \(dir)")
             out[e] = ["dir": dir, "regressions": fails.count]
         }
         return out
@@ -726,7 +834,11 @@ final class Harness {
             out[name] = rep
             if gating {
                 gate("legibility/\(name)-never-worse-\(full ? "full" : "quick")", nf == 0, ["regressions": nf, "combos": combos.count])
-                gate("legibility/\(name)-coverage>=75%", ((rep["coverage"] as? Double) ?? 0) >= 0.75, rep["coverage"] ?? 0)
+                // Pixel-graded fixtures (copy designed over media, which the DOM measure excludes) are covered by their
+                // pixels/<fixture>-* gates; here they need only a non-trivial DOM-measured set.
+                let pixelGraded: Set<String> = ["media-copy"]
+                let cov = (rep["coverage"] as? Double) ?? 0, meas = (rep["measured"] as? Int) ?? 0
+                gate("legibility/\(name)-coverage>=75%", cov >= 0.75 || (pixelGraded.contains(name) && meas >= 10), ["coverage": cov, "measured": meas, "pixelGraded": pixelGraded.contains(name)])
             }
         }
         return out
@@ -808,6 +920,7 @@ final class Harness {
     func newWebView(noir: Bool, config: [String: Any], width: CGFloat = 1280, height: CGFloat = 900) throws -> WKWebView {
         let cfg = WKWebViewConfiguration()
         cfg.websiteDataStore = .nonPersistent()
+        if Harness.extensionPixels { cfg.preferences.setValue(false, forKey: "webSecurityEnabled") }
         let handler = ExtResourceHandler(root: extRoot, fixturesRoot: (buildDir as NSString).appendingPathComponent("fixtures/assets"))
         cfg.setURLSchemeHandler(handler, forURLScheme: Harness.extScheme)
         extHandler = handler
@@ -885,6 +998,29 @@ final class Harness {
     // MARK: - Probes
 
     /// Noir internals, read from the Noir content world.
+    /// r17: engine forensics for failing text keys ("path|text", path = localName[i]/... from the root).
+    let explainJS = #"""
+    var H = window.__noirDevHooks, out = [];
+    function find(path) { var parts = path.split("/"), e = document.documentElement;
+      for (var i = 1; i < parts.length && e; i++) { var m = parts[i].match(/^(.*)\[(\d+)\]$/); if (!m) return null; var n = +m[2], c = e.firstElementChild, k = 0;
+        for (; c; c = c.nextElementSibling) if (c.localName === m[1] && ++k === n) break; e = c; } return e; }
+    function col(c) { return c ? "rgba(" + Math.round(c.r) + "," + Math.round(c.g) + "," + Math.round(c.b) + "," + (+(c.a === undefined ? 1 : c.a).toFixed(2)) + ")" : null; }
+    for (var i = 0; i < keys.length; i++) {
+      var el = find(keys[i].split("|")[0]);
+      if (!el) { out.push({ missing: true }); continue; }
+      var cs = getComputedStyle(el), o = { tag: el.tagName + "." + String(el.className).slice(0, 40), color: cs.color, oFg: cs.getPropertyValue("--noir-o-fg").trim(),
+        attrs: [].map.call(el.attributes, function (a) { return a.name; }).filter(function (n) { return n.indexOf("data-noir") === 0; }).join(",") };
+      try { o.rec = H ? H.verdict(el) : null; var L = H ? H.layer(el) : null; if (L) { o.cur = col(L.cur); o.auth = col(L.auth); o.media = L.media; o.motion = L.motion; } } catch (x) { o.err = String(x); }
+      try { o.overMedia = el.__noirOverMedia ? { m: el.__noirOverMedia.m, between: el.__noirOverMedia.between } : null; } catch (_) {}
+      var chain = [];
+      for (var a = el.parentElement, d = 0; a && d < 6; a = a.parentElement, d++) { var ac = getComputedStyle(a); chain.push(a.tagName + " bg=" + ac.backgroundColor + (ac.backgroundImage !== "none" ? " bi=" + ac.backgroundImage.slice(0, 40) : "") + (ac.opacity !== "1" ? " op=" + ac.opacity : "") + (ac.filter !== "none" ? " f=" + ac.filter : "")); }
+      o.chain = chain.join(" < ");
+      var r = el.getBoundingClientRect(); o.stack = document.elementsFromPoint(Math.max(1, r.left + 4), Math.max(1, Math.min(innerHeight - 1, r.top + r.height / 2))).slice(0, 5).map(function (x) { return x.tagName + "." + String(x.className && x.className.baseVal !== undefined ? x.className.baseVal : x.className).slice(0, 24); }).join(" | ");
+      out.push(o);
+    }
+    return JSON.stringify({ x: out });
+    """#
+
     let internalsJS = #"""
     function lum(c){ var m = String(c||"").match(/rgba?\(([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:[,\/\s]+([\d.]+))?/); if (!m) return null;
       if (m[4] !== undefined && +m[4] === 0) return null;
@@ -909,6 +1045,15 @@ final class Harness {
       bodyBg: bodyBg, rootBg: rootBg, bodyLum: lum(bodyBg), rootLum: lum(rootBg),
       bridgeMessages: window.__noirHarness ? window.__noirHarness.sent.slice(0, 40) : [],
       surfaceTagged: document.querySelectorAll("[data-noir-surface]").length,
+      // r17: which enhance models actually wrote on this page (attribute=value counts, open shadow roots included).
+      modelTags: (function(){ var out = {}, roots = [document], seen = 0;
+        while (roots.length && seen < 60) { var r = roots.shift(); seen++;
+          var all = r.querySelectorAll("*");
+          for (var i = 0; i < all.length; i++) { var e = all[i]; if (e.shadowRoot) roots.push(e.shadowRoot);
+            for (var j = 0; j < e.attributes.length; j++) { var a = e.attributes[j];
+              if (a.name.indexOf("data-noir-") !== 0 || a.name === "data-noir-enhance" || a.name === "data-noir-prepaint") continue;
+              var k = a.name.slice(10) + "=" + String(a.value).slice(0, 12); out[k] = (out[k] || 0) + 1; } } }
+        return out; })(),
       offscreenFrame: (function(){ try {
         var f = document.querySelector("#case-forms-iframe iframe"); if (!f) return null;
         var w = f.contentWindow, d = f.contentDocument, r = f.getBoundingClientRect();
@@ -1887,6 +2032,7 @@ final class Harness {
                 if want.contains("bgCutouts") { report["bgCutouts"] = try await runBgCutouts() }
                 if want.contains("svgLogos") { report["svgLogos"] = try await runLogoGate() }
                 if want.contains("generalProbe") { report["generalProbe"] = try await runGeneralProbe() }
+                if want.contains("pixelGates") { report["pixelGates"] = try await runPixelGates() }
                 if want.contains("auditRound") { report["auditRound"] = try await runAuditRoundGates() }
                 if want.contains("gemini") { report["gemini"] = try await runGeminiGates() }
                 if want.contains("lifecycle") { report["lifecycle"] = try await runLifecycle() }
@@ -1938,6 +2084,7 @@ final class Harness {
             report["bgCutouts"] = try await runBgCutouts()
             report["svgLogos"] = try await runLogoGate()
             report["generalProbe"] = try await runGeneralProbe()
+            report["pixelGates"] = try await runPixelGates()
             report["auditRound"] = try await runAuditRoundGates()
             report["gemini"] = try await runGeminiGates()
             report["legibilityQuick"] = try await runLegibility(full: false, filter: nil, gate: true)
@@ -2004,6 +2151,10 @@ if let i = args.firstIndex(of: "--legibility") {
 let buildDir = args.count > 1 ? args[1] : FileManager.default.currentDirectoryPath
 let suiteDir = args.count > 2 ? args[2] : ((buildDir as NSString).deletingLastPathComponent as NSString).appendingPathComponent("Noir and Dark Reader")
 
+let pixelEnv = ProcessInfo.processInfo.environment["NOIR_PIXELS"]
+Harness.extensionPixels = pixelEnv == "extension" || (pixelEnv != "tainted" &&
+    (probeFile != nil || captureList != nil || pixelList != nil || perfList != nil || auditList != nil || liveList != nil || linksList != nil))
+print("pixel path: \(Harness.extensionPixels ? "extension (cross-origin <img> readable, as in Safari)" : "tainted (structural fallback)")")
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 let globalTimeout: Double = (legibilityMode == "full" || liveList != nil || auditList != nil || perfList != nil || pixelList != nil || captureList != nil) ? 3600 : 900

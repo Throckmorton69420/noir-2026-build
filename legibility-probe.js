@@ -76,6 +76,14 @@ function backgroundsFor(el, rect, doc) {
     for (; i < stack.length; i++) {
       const it = stack[i];
       if (MEDIA[it.tagName] || it.namespaceURI === "http://www.w3.org/2000/svg" && it.tagName.toLowerCase() === "image") return null;
+      // A painted SVG shape under the text (a badge / blob the copy sits on) is media too: the DOM can't composite
+      // its fills (filters, shadow roots); such copy is graded by rendered pixels (pixels/* gates). Hit hosts are
+      // looked into (elementsFromPoint stops at a shadow host).
+      // (HTML copy only: an SVG <text> composites over its own chart's shapes like any layer.)
+      if (it !== el && !it.contains(el) && it.namespaceURI === "http://www.w3.org/2000/svg" &&
+          el.namespaceURI !== "http://www.w3.org/2000/svg") return null;
+      if (it !== el && !it.contains(el) && it.shadowRoot && it.shadowRoot.elementsFromPoint &&
+          it.shadowRoot.elementsFromPoint(px, py).some(s => s.namespaceURI === "http://www.w3.org/2000/svg" || MEDIA[s.tagName])) return null;
       const ls = layersOf(it); if (ls === null) return null;
       layers.push(...ls);
       if (ls.some(l => l.color && l.color[3] >= 0.999)) break;
