@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Unified Core Engine Patcher for Noir 2026.2.4.
-Applies 18 surgical root-cause & integration patches directly to Noir's core engine in BOTH:
+Applies 21 surgical root-cause & integration patches directly to Noir's core engine in BOTH:
   - standalone.js (used by macOS Mac Extension.appex)
   - shared.js     (used by macOS Extension.appex and iOS/iPadOS Extension.appex)
 
@@ -28,6 +28,15 @@ Patches:
  17. WNImageAnalyzerV2 opaque-photograph protection: never photo-negative opaque B&W/grayscale/low-sat photos
  18. Own-plate SVG badge guard in __noirIsProtectedSvg (Patches 2/3): a logo-sized mark drawn on its own light plate
      (plain fill= attributes: dark frame + white plate + dark glyph) keeps every paint instead of becoming a negative
+ 19. Author-colour contract: every rewritten stylesheet rule also carries the AUTHOR's original background-color /
+     color as --noir-o-bg / --noir-o-fg (same priority, same rule => same cascade winner), so noir-enhance reads
+     pre-Noir colours with one getComputedStyle instead of toggling Core's sheets off (2 full style recalcs each)
+ 20. Blend-mode polarity: only darkening author blend modes (multiply / darken / color-burn) are neutralised to
+     `normal`; lightening and polarity-free modes (screen, lighten, difference, ...) keep the author's value
+ 21. Cross-realm inline scan: WNInlineStyleManager._getInlineStyledElements tests nodeType instead of
+     `instanceof Element/DocumentFragment` — nodes of a same-origin srcdoc iframe adopted as a sub-container belong
+     to the frame's realm; and WNStyleDeclaration accepts any declaration object (cross-realm CSSStyleProperties:
+     the parent's sub-container parsed the frame body's style as EMPTY and cleared the frame Core's inline tags)
 """
 import os
 import re
@@ -152,6 +161,23 @@ MULTI_COLOR_SVG_HELPER = (
     + OWN_PLATE_SVG_HELPER
     + "window.__noirIsProtectedSvg=function(el){return window.__noirIsMultiColorSvg(el)||window.__noirIsQrSvg(el)||window.__noirIsDecorativeWatermarkSvg(el)||window.__noirIsOwnPlateSvg(el);};"
     + "};"
+)
+
+
+# Patch 19: author-colour contract. Core keeps {originalValue, updatedValue, priority} per property; emitting the
+# original next to the rewritten value in the SAME rule makes it win the cascade exactly where the rewritten colour
+# wins. --noir-o-bg is registered non-inheriting (@property in noir-enhance's sheet), --noir-o-fg inherits like
+# `color`. Background shorthands are exported only when they hold no url() (a quoted data: URI may carry ';'). Author
+# GRADIENT background-images (no url()) are exported as --noir-o-bi and the author border (border-color / border shorthand)
+# as --noir-o-bd (both registered non-inheriting by enhance) so gradient swatches and borders over media can be restored.
+ORIG_PROPS_HELPER = (
+    "function __noirOrigProps(p){try{var o='',b=p['background-color'],c=p.color;"
+    "if(!b&&p.background&&String(p.background.originalValue||'').indexOf('url(')<0)b=p.background;"
+    "if(b&&b.originalValue)o+='--noir-o-bg: '+b.originalValue+(b.priority?' !'+b.priority:'')+';';"
+    "if(c&&c.originalValue)o+='--noir-o-fg: '+c.originalValue+(c.priority?' !'+c.priority:'')+';';"
+    "var d=p['border-color']||p['border-top-color']||p.border||p['border-top'];if(d&&d.originalValue&&String(d.originalValue).indexOf('url(')<0)o+='--noir-o-bd: '+d.originalValue+(d.priority?' !'+d.priority:'')+';';"
+    "var g=p['background-image'];if(g&&g.originalValue&&String(g.originalValue).indexOf('gradient(')>=0&&String(g.originalValue).indexOf('url(')<0)o+='--noir-o-bi: '+g.originalValue+(g.priority?' !'+g.priority:'')+';';"
+    "return o}catch(_){return''}}"
 )
 
 
@@ -315,21 +341,21 @@ def patch_core_js(src, label):
         raise RuntimeError(f"[{label}] Patch 4b failed: WNRootStyleManager imageFilter rule not found")
     patched = (
         patched[:m_imgf.start()]
-        + '${this.imageFilter?`img:not([data-noir-timg]):not([data-noir-timg-kind]):not([data-noir-qr]) { filter: ${this.imageFilter}; }`:""}'
+        + '${this.imageFilter?`img:not([data-noir-timg]):not([data-noir-qr]) { filter: ${this.imageFilter}; }`:""}'
         + patched[m_imgf.end():]
     )
 
-    # Patch 4c: Scope WNRootStyleManager `svg text` fill to theme text token & exclude light-mat overlays and QR codes
+    # Patch 4c: Scope WNRootStyleManager `svg text` fill to theme text token & exclude QR codes and enhance-treated SVGs
     m_svgt = re.search(r'svg text \{ fill: rgb\(232, 230, 227\); \}', patched)
     if not m_svgt:
         raise RuntimeError(f"[{label}] Patch 4c failed: WNRootStyleManager svg text rule not found")
     patched = (
         patched[:m_svgt.start()]
-        + 'svg:not([data-noir-qr]):not([data-noir-on-light-mat]):not([data-noir-on-light-mat] *) text:not([data-noir-on-light-mat]) { fill: var(--noir-base-text, rgb(232, 230, 227)); }'
+        + 'svg:not([data-noir-qr]):not([data-noir-timg]) text { fill: var(--noir-base-text, rgb(232, 230, 227)); }'
         + patched[m_svgt.end():]
     )
 
-    # --- PATCH 6: WNInitStyleManager Exclusion for Transparent-Image Slots/Mats & Light-Mat Overlays ---
+    # --- PATCH 6: WNInitStyleManager Exclusion for Treated Transparent Images ---
     # Prevents original Noir's loading-phase `body :not(iframe) { background-color: #000 !important }` from flashing transparent cutouts black!
     m_init = re.search(
         r'html, body, body :not\(iframe\) \{',
@@ -339,7 +365,7 @@ def patch_core_js(src, label):
         raise RuntimeError(f"[{label}] Patch 6 failed: WNInitStyleManager selector not found")
     patched = (
         patched[:m_init.start()]
-        + 'html, body, body :where(:not(iframe):not([data-noir-timg-slot]):not([data-noir-timg]):not([data-noir-on-light-mat]):not([data-noir-on-light-mat] *)) {'
+        + 'html, body, body :where(:not(iframe):not([data-noir-timg])) {'
         + patched[m_init.end():]
     )
 
@@ -444,13 +470,13 @@ def patch_core_js(src, label):
     patched = patched.replace(host_lifecycle_old, host_lifecycle_new, 1)
 
     # --- PATCH 9: WNInlineStyleManager Transparent-Image, Light-Mat, QR & Swatch Exemption ---
-    # Prevents Core Noir's inline style rewriter from fighting [data-noir-timg], [data-noir-timg-slot], [data-noir-on-light-mat], [data-noir-qr], or [data-noir-swatch].
+    # Prevents Core Noir's inline style rewriter from fighting [data-noir-timg], [data-noir-qr], or [data-noir-swatch].
     inline_ign_old = 'static DefaultIgnoredSelectors=['
     if inline_ign_old not in patched:
         raise RuntimeError(f"[{label}] Patch 9 failed: WNInlineStyleManager.DefaultIgnoredSelectors not found")
     inline_ign_new = (
         'static DefaultIgnoredSelectors=['
-        '"[data-noir-timg]","[data-noir-timg-slot]","[data-noir-on-light-mat]","[data-noir-on-light-mat] *",'
+        '"[data-noir-timg]",'
         '"[data-noir-qr]","[data-noir-qr] *","[data-noir-swatch]",'
         # Swatch-like elements by structure too: enhance marks [data-noir-swatch] only AFTER Core has already rewritten
         # the inline colour (product colour swatches turned darker / white -> black).
@@ -556,8 +582,8 @@ def patch_core_js(src, label):
         f'get updatedPropertiesText(){{var {acc}="";return {each_fn}(Object.entries(this.properties),{ent}=>{{'
         f'const[{key},{val}]={ent};const _pn="background"==={key}?(__noirBgLonghand({val}.updatedValue)||{key}):{key};'
         f'{val}.priority?{acc}+=`${{_pn}}: ${{{val}.updatedValue}} !${{{val}.priority}};`'
-        f':{acc}+=`${{_pn}}: ${{{val}.updatedValue}};`}}),{acc}}}'
-    )
+        f':{acc}+=`${{_pn}}: ${{{val}.updatedValue}};`}}),{acc}+__noirOrigProps(this.properties)}}'
+    )  # PATCH 19 rides on the same getter: originals appended after the rewritten declarations
     patched = patched[:m_upt.start()] + new_upt + patched[m_upt.end():]
 
     # --- PATCH 15: Shopify `.gradient` special case: darkened variable, not `transparent` ---
@@ -621,8 +647,48 @@ def patch_core_js(src, label):
     )
     patched = patched[:m_img_inv.start()] + new_img_inv + patched[m_img_inv.end():]
 
+    # --- PATCH 20: blend-mode polarity ---
+    # Core rewrote EVERY author mix-blend-mode to `normal`. Right for darkening modes (multiply / darken / colour-burn
+    # on white-backed product photos go black on a dark page), wrong for lightening and polarity-free modes: a
+    # `screen` pill overlay drawn over its own label (live: vercel.com "New" badges) became an opaque box over the
+    # text (1:1). Only darkening modes are neutralised now.
+    m_blend = re.search(r'else if\("mix-blend-mode"==(\w+)\)(\w+)="normal";', patched)
+    if not m_blend:
+        raise RuntimeError(f"[{label}] Patch 20 failed: mix-blend-mode rewrite not found")
+    b_prop, b_out = m_blend.groups()
+    # The declaration value variable is the one tested by unparsableColors just before (n / o).
+    m_val = re.search(r'if\(!\w+\.unparsableColors\.has\((\w+)\.toLowerCase\(\)\)\)return;' + b_out + r'=\1\}' + re.escape(m_blend.group(0)), patched)
+    if not m_val:
+        raise RuntimeError(f"[{label}] Patch 20 failed: declaration value variable not found")
+    b_val = m_val.group(1)
+    patched = patched.replace(
+        m_blend.group(0),
+        f'else if("mix-blend-mode"=={b_prop}){b_out}=/^\\s*(multiply|darken|color-burn)\\b/i.test({b_val})?"normal":{b_val};', 1)
+
+    # --- PATCH 21: cross-realm inline scan (same-origin srcdoc iframes adopted as sub-containers) ---
+    m_inl = re.search(
+        r'_getInlineStyledElements\((\w)\)\{var (\w)=\[\];return \1 instanceof Element&&\1\.matches\((\w)\.inlineStyleSelector\)&&\2\.push\(\1\),'
+        r'\(\1 instanceof Element\|\|\1\.head\|\|\1 instanceof DocumentFragment\)', patched)
+    if not m_inl:
+        raise RuntimeError(f"[{label}] Patch 21 failed: _getInlineStyledElements pattern not found")
+    ie, ia, ig = m_inl.groups()
+    m_decl = re.search(r'\((\w) instanceof CSSStyleDeclaration\|\|"CSSStyleDeclaration"===\1\.constructor\.name\)', patched)
+    if not m_decl:
+        raise RuntimeError(f"[{label}] Patch 21 failed: WNStyleDeclaration realm check not found")
+    dv = m_decl.group(1)
+    patched = patched[:m_decl.start()] + (
+        f'({dv} instanceof CSSStyleDeclaration||!!({dv}&&typeof {dv}.getPropertyValue==="function"&&typeof {dv}.length==="number"))'
+    ) + patched[m_decl.end():]
+    m_inl = re.search(
+        r'_getInlineStyledElements\((\w)\)\{var (\w)=\[\];return \1 instanceof Element&&\1\.matches\((\w)\.inlineStyleSelector\)&&\2\.push\(\1\),'
+        r'\(\1 instanceof Element\|\|\1\.head\|\|\1 instanceof DocumentFragment\)', patched)
+    patched = patched[:m_inl.start()] + (
+        f'_getInlineStyledElements({ie}){{var {ia}=[];return {ie}&&{ie}.nodeType===1&&{ie}.matches({ig}.inlineStyleSelector)&&{ia}.push({ie}),'
+        f'({ie}&&({ie}.nodeType===1||{ie}.nodeType===9||{ie}.nodeType===11)&&typeof {ie}.querySelectorAll==="function")'
+    ) + patched[m_inl.end():]
+
     # Prepend the WeakMap-cached multi-color brand SVG helper
-    patched = MULTI_COLOR_SVG_HELPER + "\n" + BG_LONGHAND_HELPER + "\n" + OUT_OF_BODY_HELPER + "\n" + patched
+    patched = MULTI_COLOR_SVG_HELPER + "\n" + BG_LONGHAND_HELPER + "\n" + OUT_OF_BODY_HELPER + "\n" + ORIG_PROPS_HELPER + "\n" + patched
     return patched
 
 
