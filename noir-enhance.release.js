@@ -18,7 +18,7 @@
   // Every attribute this engine writes (teardown removes exactly these). Bridge-owned tags (data-noir-surface="card",
   // data-noir-text="base" in closed roots, data-noir-canvas-*) are cleaned by the bridge itself.
   var DATA_ATTRS = ["data-noir-fg", "data-noir-timg", "data-noir-qr", "data-noir-swatch", "data-noir-surface", "data-noir-scrim", "data-noir-ink"];
-  var INLINE_PROPS = ["--noir-enh-fg", "--noir-enh-bg", "--noir-enh-ink-b", "--noir-enh-ink-a", "--noir-enh-bd", "--noir-enh-bi"];
+  var INLINE_PROPS = ["--noir-enh-fg", "--noir-enh-bg", "--noir-enh-ink-b", "--noir-enh-ink-a", "--noir-enh-bd", "--noir-enh-bi", "--noir-enh-fill"];
 
   var VALID_MODES = ["smart", "studio-gray", "light-pill", "white-mat", "neutral-pad", "halo", "original"];
   var LEGACY_MAP = { muted: "studio-gray", light: "light-pill", off: "original" };
@@ -421,6 +421,12 @@
   var imageJobs = [];            // { el } images/svgs whose pixels or load are pending
   var writes = [];               // planned writes, flushed at slice end
   var sliceHandle = null;
+  // Catch-up (r18): on a page that is itself janky (frames > 50 ms apart: its own long tasks), one 2.8 ms slice per
+  // frame starves the first pass (persol: ~11 slices/s, viewport settled after ~11 s). Extra slices of the same cap
+  // then run as separate tasks between the page's tasks while on-screen work remains, up to 20% of the last frame
+  // interval; a smooth page (60/120 Hz) keeps exactly one post-paint slice per frame.
+  var frameGap = 16, lastFrameAt = 0, catchSpent = 0, chained = false;
+  var CATCH_GAP_MS = 50, CATCH_SHARE = 0.2;
   var trackedShadowRoots = new Set();
   var shadowObservers = new WeakMap();
   var trackedFrameDocs = new Set();
@@ -452,7 +458,46 @@
   function nextFramePostPaint(fn) {
     var h = { dead: false, to: 0 };
     
-    nextFrame(function () { if (!h.dead) h.to = setTimeout(function () { if (!h.dead) { h.dead = true; fn(); } }, 0); });
+    nextFrame(function () {
+      // Frame cadence (only between back-to-back slices: after an idle spell the gap says nothing about the page).
+      var t = now(); frameGap = chained && lastFrameAt ? t - lastFrameAt : 16; lastFrameAt = t; catchSpent = 0;
+      if (!h.dead) armTask(h, fn);
+    });
+    return h;
+  }
+  // A task right away (no 4 ms setTimeout clamp): catch-up slices between the page's own long tasks, and the
+  // post-paint hop. One MessageChannel, callbacks served in order; setTimeout only where MessageChannel is missing.
+  var taskPort = null, taskQ = [], starvedFrame = false, CATCH_SYNC = { dead: false, to: 0 };
+  function postTask(fn, h) {
+    try {
+      if (!taskPort) {
+        var mc = new MessageChannel(); taskPort = mc.port2;
+        mc.port1.onmessage = function () { var q = taskQ; taskQ = []; for (var i = 0; i < q.length; i++) q[i](); };
+      }
+      taskQ.push(fn);
+      if (taskQ.length === 1) taskPort.postMessage(0);
+    } catch (_) { h.to = setTimeout(fn, 0); }
+  }
+  // Run fn in a task of its own, at the latest in the next frame: a page with a backlog of its own tasks keeps every
+  // task source (timers, messages) waiting for seconds while frames still paint in between (persol: a posted slice
+  // waited 3.4 s, 11 frames), so a task still pending at the next frame runs in that frame's rAF callback instead.
+  function armTask(h, fn) {
+    var run = function () { if (!h.dead) { h.dead = true; fn(); } };
+    postTask(run, h);
+    try {
+      requestAnimationFrame(function () {
+        if (h.dead) return;
+        // Starved: the page's backlog is ahead of every task we post, so catch-up slices continue in this callback
+        // (each slice still <= CHUNK_BUDGET_MS; together within CATCH_SHARE of the page's own long frame).
+        starvedFrame = true;
+        try { run(); while (sliceHandle === CATCH_SYNC && active) runSlice(); }
+        finally { starvedFrame = false; if (sliceHandle === CATCH_SYNC) { sliceHandle = null; schedule(true); } }
+      });
+    } catch (_) {}
+  }
+  function nextTask(fn) {
+    var h = { dead: false, to: 0 };
+    armTask(h, fn);
     return h;
   }
   function cancelFrame(h) { if (h) { h.dead = true; if (h.to) clearTimeout(h.to); } }
@@ -529,6 +574,7 @@
       pre + "[data-noir-scrim=\"1\"] { background-color: var(--noir-enh-bg) !important; }\n" +
       pre + "[data-noir-surface=\"lift\"] { background-color: var(--noir-enh-bg) !important; }\n" +
       pre + "[data-noir-surface=\"mark\"] { background: var(--noir-enh-bg) !important; }\n" +
+      pre + "[data-noir-surface=\"fill\"] { background-image: var(--noir-enh-fill) !important; }\n" +
       pre + "[data-noir-ink~=\"b\"]::before { background-color: var(--noir-enh-ink-b) !important; }\n" +
       pre + "[data-noir-ink~=\"a\"]::after { background-color: var(--noir-enh-ink-a) !important; }\n" +
       pre + "[data-noir-surface=\"flat\"] { background-color: transparent !important; box-shadow: none !important; }\n" +
@@ -539,6 +585,7 @@
       pre + "[data-noir-ink~=\"ib\"]::before, " + pre + "[data-noir-ink~=\"ia\"]::after { filter: invert(1) hue-rotate(180deg) !important; }\n" +
       "html body img[data-noir-timg=\"wash\"] { filter: brightness(0.1) !important; }\n" +
       pre + "[data-noir-timg=\"uninvert\"] { filter: none !important; }\n" +
+      pre + "[data-noir-timg=\"ink\"] { filter: brightness(0) invert(0.85) !important; }\n" +
       "html body img[data-noir-timg=\"halo\"], " + pre + "[data-noir-timg=\"halo\"] { filter: drop-shadow(0 0 0.65px rgba(255, 255, 255, 0.92)) drop-shadow(0 0 0.65px rgba(255, 255, 255, 0.92)) !important; }\n" +
       matCSS("html body img[data-noir-timg=\"studio-gray\"], " + pre + "[data-noir-timg=\"studio-gray\"]", "#c4c8ce", "rgba(0, 0, 0, 0.08)") +
       matCSS("html body img[data-noir-timg=\"light-pill\"], " + pre + "[data-noir-timg=\"light-pill\"]", "#e6e8ec", "rgba(0, 0, 0, 0.08)") +
@@ -747,7 +794,9 @@
   }
   function viewportDist(rect) {
     var h = window.innerHeight || 800;
-    if (!rect) return 1e9;
+    // No box (display: none subtrees: menus, inactive swatch sets) paints nothing: far, not "at the top of the screen"
+    // (persol: ~2k hidden regions measured as distance 0 jumped ahead of the visible product grid every slice).
+    if (!rect || (rect.width === 0 && rect.height === 0)) return 1e9;
     return rect.bottom < 0 ? -rect.bottom : rect.top > h ? rect.top - h : 0;
   }
   function onRegionIntersect(entries) {
@@ -786,10 +835,16 @@
   // =====================================================================================================
   // Scheduler: one read slice right after each paint (<= CHUNK_BUDGET_MS), writes at slice end.
   // =====================================================================================================
-  function schedule() {
+  function schedule(fromSlice) {
     if (sliceHandle || !active) return;
     pruneTracked(false);
+    chained = !!fromSlice;
     sliceHandle = nextFramePostPaint(runSlice);
+  }
+  function viewportWork() {
+    if (imageJobs.length || mediaQueue.length) return true;
+    if (cursor) return !(cursor.region.dist > 0);
+    return queue.length > 0 && !(queue[0].dist > 0);
   }
   function hasWork() { return !!(cursor || queue.length || mediaQueue.length || imageJobs.length); }
   function runSlice() {
@@ -809,7 +864,18 @@
         queue.sort(function (a, b) { return a.dist - b.dist; });
       }
       var far = cursor ? viewportDist(cursor.region.el.getBoundingClientRect()) > 0 : !queue.length || queue[0].dist > 0;
+      // Verdicts for images on screen (decoded, loaded, scrolled in) go before any region walk.
+      if (imageJobs.length) {
+        var vpJobs = [], rest = [];
+        for (var ji = 0; ji < imageJobs.length; ji++) {
+          var jb = imageJobs[ji];
+          if (ji < 80 && jb.el && jb.el.isConnected && viewportDist(jb.el.getBoundingClientRect()) === 0) { jb.vp = true; vpJobs.push(jb); }
+          else rest.push(jb);
+        }
+        imageJobs = vpJobs.concat(rest);
+      }
       while (now() < deadline) {
+        if (imageJobs.length && imageJobs[0].vp) { runImageJob(imageJobs.shift()); continue; }
         var first = far || (!cursor && !queue.length);
         if (first && imageJobs.length) { runImageJob(imageJobs.shift()); continue; }
         if (first && mediaQueue.length) { scanMedia(mediaQueue.shift()); continue; }
@@ -823,7 +889,11 @@
     }
     flushWrites();
     
-    if (hasWork()) schedule();
+    if (hasWork()) {
+      catchSpent += now() - t0;
+      if (frameGap > CATCH_GAP_MS && catchSpent < frameGap * CATCH_SHARE && viewportWork()) { sliceHandle = starvedFrame ? CATCH_SYNC : nextTask(runSlice); return; }
+      schedule(true);
+    }
   }
 
   function startRegion(r) {
@@ -857,7 +927,9 @@
   // =====================================================================================================
   // Per-element read model
   // =====================================================================================================
-  function parentOf(el) { return el.parentElement || (el.parentNode && el.parentNode.nodeType === 11 ? el.parentNode.host : null) || null; }
+  // Rendering parent: slotted light-DOM content paints inside its slot's box (a web-component pill / badge drawn in the
+  // shadow tree is its backdrop), so the composed tree is followed, not the host's light-DOM parent.
+  function parentOf(el) { return el.assignedSlot || el.parentElement || (el.parentNode && el.parentNode.nodeType === 11 ? el.parentNode.host : null) || null; }
   var TRANSPARENT = { r: 0, g: 0, b: 0, a: 0 };
   var WHITE = { r: 255, g: 255, b: 255, a: 1 }, BLACK = { r: 0, g: 0, b: 0, a: 1 };
 
@@ -974,12 +1046,26 @@
     if (cs) {
       // Our own background writes (lift / swatch / flat / plates / mats) are modelled from the base Core colour.
       curOwn = (rec && rec.ovBg) ? rec.baseBg : (parseColor(cs.backgroundColor) || TRANSPARENT);
+      // Our colour write is not what paints (a layered !important rule — Core's own site rules — owns the cascade, or
+      // the base was taken mid-transition): the real paint is the surface, and the write is dropped for good (latch).
+      if (rec && rec.ovBg && rec.bgVal && (rec.bg === "lift" || rec.bg === "mark" || rec.bg === "swatch") && !finiteAnimRunning(el)) {
+        var shown = parseColor(cs.backgroundColor), meant = parseColor(rec.bgVal);
+        if (shown && meant && (Math.abs(shown.r - meant.r) > 6 || Math.abs(shown.g - meant.g) > 6 || Math.abs(shown.b - meant.b) > 6 || Math.abs(shown.a - meant.a) > 0.05)) {
+          rec.bgLost = true; rec.ovBg = !!rec.timgBg; curOwn = shown;
+        }
+      }
       var ao = authorOwnBg(el, cs, curOwn);
       authOwn = ao.c; unknown = !!ao.unknown;
       // A loaded <img>'s own background-image is a load placeholder (Next.js blur, LQIP) painted only until the file
       // arrives — not media under it. A transparent 1-2px carrier image (sprite tricks) is the exception: its
       // background IS what it shows.
-      if (hasUrlImage(cs.backgroundImage) && !/^(HTML|BODY)$/.test(el.tagName) && !(el.tagName === "IMG" && el.complete && el.naturalWidth > 2)) media = el;
+      if (hasUrlImage(cs.backgroundImage) && !/^(HTML|BODY)$/.test(el.tagName) && !(el.tagName === "IMG" && el.complete && el.naturalWidth > 2)) {
+        // A url() that does not load (url("") resolving to the page itself, a 404) paints nothing: not media. Unknown
+        // urls are looked up once (a cache hit of what the page loaded); a failure re-plans what is near.
+        var bu = glyphUrl(cs.backgroundImage), be = bu ? glyphImgs.get(bu) : null;
+        if (bu && !be && bgImage(bu, null, null)) { be = glyphImgs.get(bu); if (be) be.probe = true; }
+        if (!(be && be.state === 2)) media = el;
+      }
       else if (cs.backgroundImage && cs.backgroundImage.indexOf("gradient(") !== -1) gstops = gradientStops(cs.backgroundImage);
       motion = ownMotion(el, cs);
     }
@@ -1130,12 +1216,52 @@
     }
     return null;
   }
+  // ...unless the negative is what loses the copy: a full negative over a backdrop painted OUTSIDE it (Core's site rule
+  // for a card overlay applied to a card that is dark of its own: apple shop "Simple solutions" read 21:1 without Noir,
+  // 1:1 with it) flips Core's light text to dark on dark. With no media inside or under it, the negative goes and the
+  // copy is planned as Core drew it. Copy on a plate inside the negative flips together with it (contrast kept).
+  var FULL_NEG_RE = /^invert\((1|100%)\)( hue-rotate\(180deg\))?$/, negSeen = new WeakMap();
+  function negativeLosesCopy(N) {
+    var seen = negSeen.get(N);
+    if (seen && seen.g === gen) return seen.off;
+    var off = false;
+    try {
+      var NL = layerOf(N), f = (NL.cs && NL.cs.filter || "").trim();
+      if (!themeVars.isLightTheme && FULL_NEG_RE.test(f) && !NL.media && !N.querySelector("img, video, canvas, picture, iframe, object, embed")
+          && !siblingMediaUnder(N, 6)) {
+        var P = parentOf(N), below = P ? layerOf(P).cur : themeVars.bgRgb, lost = 0, kept = 0, done = new Set();
+        var w = document.createTreeWalker(N, NodeFilter.SHOW_TEXT), tn;
+        while ((tn = w.nextNode()) && done.size < 12) {
+          var t = tn.parentElement;
+          if (!t || done.has(t) || !tn.nodeValue.trim()) continue;
+          done.add(t);
+          var tL = layerOf(t);
+          if (tL.media) { kept = 1e9; break; }
+          var tr = record.get(t), fg = (tr && tr.fg) ? baseFgOf(t, tr) : parseColor(tL.cs && tL.cs.color);
+          if (!fg || fg.a < 0.2) continue;
+          var B = below, inside = false;
+          for (var e = t, d = 0; e && d < 12; e = parentOf(e), d++) {
+            if (layerOf(e).curOwn.a >= 0.995) { B = layerOf(e).cur; inside = true; break; }
+            if (e === N) break;
+          }
+          var plain = contrastRatio(blendOver(fg, fg.a, B), B);
+          var Bn = inside ? flipRGB(B) : B, neg = contrastRatio(blendOver(flipRGB(fg), fg.a, Bn), Bn);
+          if (neg < 1.6 && plain >= 3) lost++; else kept++;
+        }
+        off = lost > kept;
+      }
+    } catch (_) { off = false; }
+    negSeen.set(N, { g: gen, off: off });
+    if (off && N.getAttribute("data-noir-timg") !== "uninvert") writes.push({ el: N, attr: "data-noir-timg", val: "uninvert" });
+    return off;
+  }
   function planText(el, L) {
     var cs = L.cs, rec = record.get(el);
-    if (invertedAncestor(el)) { if (rec && rec.fg) queueFg(el, null); return; }
+    var negA = invertedAncestor(el);
+    if (negA && !negativeLosesCopy(negA)) { if (rec && rec.fg) queueFg(el, null); return; }
     if (rec && rec.overM && staleOverMedia(el, rec)) { rec.over = false; rec.overM = null; overMedia.delete(el); }
     else if (overMedia.get(el) === gen || (rec && rec.over)) return;   // decided by the media model
-    var fg = (rec && rec.fg) ? rec.baseFg : (parseColor(cs.webkitTextFillColor) || parseColor(cs.color));
+    var fg = (rec && rec.fg) ? baseFgOf(el, rec) : (parseColor(cs.webkitTextFillColor) || parseColor(cs.color));
     if (!fg || fg.a < 0.05) {   // transparent fill: gradient/clip text
       if (rec && rec.fg) queueFg(el, null);
       planClipText(el, L, rec);
@@ -1241,10 +1367,24 @@
     r2.clipInv = want; record.set(el, r2);
     writes.push({ el: el, attr: "data-noir-timg", val: want });
   }
+  // The colour an element shows without our override. An inherited one (no colour rule of its own) follows its parent:
+  // Core recolours inline author colours asynchronously, so a base taken before that is stale once the parent changes.
+  function inhColorOf(el) { var p = parentOf(el); if (!p || p.nodeType !== 1) return null; try { return getComputedStyle(p).color; } catch (_) { return null; } }
+  function baseFgOf(el, rec) {
+    if (rec.baseInh) {
+      var pc = inhColorOf(el);
+      if (pc && pc !== rec.baseInh) { var c = parseColor(pc); if (c) { rec.baseFg = c; rec.baseInh = pc; } }
+    }
+    return rec.baseFg;
+  }
   function queueFg(el, val, baseFg, over) {
     var rec = record.get(el) || {};
     if (val === rec.fg) { if (val) rec.over = !!over; return; }
-    if (val && !rec.fg) rec.baseFg = baseFg;
+    if (val && !rec.fg) {
+      rec.baseFg = baseFg;
+      var pc = baseFg ? inhColorOf(el) : null, pcc = pc ? parseColor(pc) : null;
+      rec.baseInh = pcc && rgbStr(pcc) === rgbStr(baseFg) ? pc : null;
+    }
     rec.fg = val; rec.over = !!(val && over);
     record.set(el, rec);
     writes.push({ el: el, attr: "data-noir-fg", val: val ? "1" : null, prop: "--noir-enh-fg", pval: val });
@@ -1254,6 +1394,24 @@
   // Model 5 — surface distinction: an author-distinct surface Core flattened gets back the author's separation
   // (capped at 3:1) as a neutral lift; inside moving subtrees, boxes the author never showed are flattened.
   // ---------------------------------------------------------------------------------------------------
+  // Highest surface luminance (lifting a dark surface toward white) that keeps a small control's glyph ink legible:
+  // icon <svg>s inside it paint with currentColor (their computed color); the floor is min(author glyph contrast
+  // against the author surface, 3:1). null: no measurable glyph (Core's / the lift's word stands).
+  function glyphLumCap(el, L) {
+    var svgs = el.querySelectorAll("svg"), cap = null, authS = blend(L.authOwn, WHITE);
+    for (var i = 0; i < svgs.length && i < 6; i++) {
+      var sv = svgs[i], q = sv.getBoundingClientRect();
+      if (q.width < 4 || q.height < 4) continue;
+      var cs = getComputedStyle(sv), ink = parseColor(cs.color), au = parseColor(cs.getPropertyValue("--noir-o-fg"));
+      if (!ink || ink.a < 0.5 || !au || au.a < 0.5) continue;
+      var need = Math.min(contrastRatio(blend(au, authS), authS), 3);
+      if (need < 1.5) continue;                                   // a decorative tint, not ink
+      var li = relativeLuminance(ink), c = (li + 0.05) / (need * 1.03) - 0.05;
+      if (c < 0) c = 0;
+      cap = cap === null ? c : Math.min(cap, c);
+    }
+    return cap;
+  }
   function planSurface(el, L) {
     var rec = record.get(el);
     var p = parentOf(el);
@@ -1262,9 +1420,11 @@
     // An opaque surface still rendered light on a backdrop Core darkened: a colour Core's parser missed (color-mix(),
     // relative colours, typed @property values, ...). Core's job, finished here as a neutral lift.
     var missed = rec && rec.scrim ? null : coreMissedSurface(el, L, p);
+    var fill = missed || (rec && rec.scrim) ? null : coreMissedFill(el, L, p, rec);
     if (rec && rec.scrim) { /* the media model owns this layer (author scrim over media) */ }
     else if (themeVars && themeVars.isLightTheme && !isSwatchLike(el)) { /* light themes: Core's light poles stand; only swatches are restored */ }
     else if (missed) { want = "lift"; val = missed; }
+    else if (fill) { want = "fill"; val = fill.bi; }
     // Gradient-only swatch: the author's own image. Keyed on the author gradient (Patch 19), not on Core's current
     // composite, which a re-plan can catch mid-restyle (a late-mounted swatch row lost its tag on transitionend).
     else if ((L.cs.getPropertyValue("--noir-o-bi") || "").indexOf("gradient(") >= 0 && isSwatchLike(el)) { want = "swatch"; val = "g"; }
@@ -1300,26 +1460,39 @@
         if (tgt && curD < tgt * 0.97) {
           var pl = relativeLuminance(P.cur), tg2 = tgt * 1.06;   // land above the target, not on it (8-bit rounding)
           var lum = clamp01(pl < 0.4 ? tg2 * (pl + 0.05) - 0.05 : (pl + 0.05) / tg2 - 0.05);
+          // The control's own glyph ink (currentColor icons) outranks its separation from the page: the lift stops
+          // where the glyph would drop below min(author glyph/surface contrast, 3:1). No useful lift fits → none.
+          if (sr && pl < 0.4) {
+            var cap = glyphLumCap(el, L);
+            if (cap !== null && cap < lum) {
+              var baseL = relativeLuminance(blend(L.curOwn, P.cur));
+              if (cap <= baseL + 0.01 || (cap + 0.05) / (pl + 0.05) < 1.15) tgt = 0; else lum = cap;
+            }
+          }
           // A chromatic Core colour (a dark purple card) is lifted along its own hue toward white; neutral stays grey.
           var base = blend(L.curOwn, P.cur), lifted = liftToward(base, lum);
           // A gradient fill would paint over a colour-only lift: the mark replaces the whole background.
-          want = (L.stops || (sr && Math.max(sr.width, sr.height) <= 48)) ? "mark" : "lift";
-          val = rgbStr(lifted);
+          if (tgt) { want = (L.stops || (sr && Math.max(sr.width, sr.height) <= 48)) ? "mark" : "lift"; val = rgbStr(lifted); }
         }
       }
     }
+    if (rec && rec.bgLost && (want === "lift" || want === "mark" || want === "swatch")) want = null;   // cascade not ours
     var prev = (rec && rec.bg) || null;
     if (want === prev && (!want || rec.bgVal === val)) return;
     var r2 = rec || {};
     if (want && !r2.ovBg) { r2.baseBg = L.curOwn; }
+    r2.baseBi = want === "fill" ? fill.base : null;
+    r2.fillAnim = want === "fill" && (r2.fillAnim !== false || prev !== "fill") && finiteAnimRunning(el);
     r2.bg = want; r2.bgVal = val; r2.ovBg = !!want || !!r2.timgBg;
     record.set(el, r2);
     if (want === "flat") L.cur = P ? P.cur : L.cur;
+    else if (want === "fill") { L.cur = blend(fill.c, layerOf(p).cur); L.stops = null; }
     else if (want) L.cur = blend(parseColor(val), layerOf(p).cur);
     else L.cur = L.curBase;
-    if (prev && prev !== want) writes.push({ el: el, attr: prev === "swatch" ? "data-noir-swatch" : "data-noir-surface", val: null, prop: "--noir-enh-bg", pval: null });
+    if (prev && prev !== want) writes.push({ el: el, attr: prev === "swatch" ? "data-noir-swatch" : "data-noir-surface", val: null, prop: prev === "fill" ? "--noir-enh-fill" : "--noir-enh-bg", pval: null });
     if (want === "swatch" && val === "g") writes.push({ el: el, attr: "data-noir-swatch", val: "g" });
     else if (want === "swatch") writes.push({ el: el, attr: "data-noir-swatch", val: "1", prop: "--noir-enh-bg", pval: val });
+    else if (want === "fill") writes.push({ el: el, attr: "data-noir-surface", val: "fill", prop: "--noir-enh-fill", pval: val });
     else if (want) writes.push({ el: el, attr: "data-noir-surface", val: want, prop: "--noir-enh-bg", pval: val });
   }
   // ---------------------------------------------------------------------------------------------------
@@ -1388,6 +1561,8 @@
   function siblingMediaUnder(el, depth) {
     var r = el.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2;
     for (var e = el, d = 0, dm = depth || 3; e && d < dm; e = e.parentElement, d++) {
+      // Media painted before an opaque layer of el's own chain (a button disc, a card) is covered by that paint.
+      if (e !== el && layerOf(e).curOwn.a >= 0.995) break;
       for (var s = e.previousElementSibling, k = 0; s && k < 6; s = s.previousElementSibling, k++) {
         var m = /^(IMG|VIDEO|PICTURE|CANVAS)$/.test(s.tagName) ? s : (s.querySelector ? s.querySelector("img, video, canvas") : null);
         if (!m || m.hasAttribute("data-noir-timg")) continue;              // a treated cutout: the page is its backdrop
@@ -1461,7 +1636,7 @@
       glyphImgs.set(url, e);
       e.img.decoding = "async";
       e.img.onload = function () { e.state = 1; e.waiters.forEach(function (fn, w) { if (w.isConnected) fn(w); }); e.waiters.clear(); if (active) schedule(); };
-      e.img.onerror = function () { e.state = 2; e.waiters.clear(); };
+      e.img.onerror = function () { var had = e.probe || e.waiters.size; e.state = 2; e.waiters.clear(); if (had && active) { gen++; requeueNear(); schedule(); } };
       e.img.src = url;
     }
     if (e.state === 0) { if (waiter) e.waiters.set(waiter, onReady); return "defer"; }
@@ -1603,6 +1778,69 @@
     var v = Math.round(255 * linearToSrgb(clamp01(tgt * (pl + 0.05) - 0.05)));
     return rgbStr({ r: v, g: v, b: v, a: 1 });
   }
+  // A solid gradient layer (every stop one colour) is a surface fill: the gradient-border pattern
+  // `linear-gradient(C, C) padding-box, <ring> border-box`. Core translates the gradient stops it can read, but a var()
+  // shorthand split by a later background-* longhand reaches the CSSOM as EMPTY pending-substitution longhands (WebKit
+  // keeps no text for them), so the fill stays light over a backdrop Core darkened while the copy on it is lightened.
+  // Only the solid light layers are replaced (by the surface colour coreMissedSurface would give); rings, sheens and
+  // other layers stay the author's. Judged on the author's composite (baseBi) while our own fill is showing.
+  function bgLayers(bi) {
+    var out = [], depth = 0, st = 0;
+    for (var i = 0; i < bi.length; i++) {
+      var ch = bi.charCodeAt(i);
+      if (ch === 40) depth++; else if (ch === 41) depth--;
+      else if (ch === 44 && depth === 0) { out.push(bi.slice(st, i).trim()); st = i + 1; }
+    }
+    out.push(bi.slice(st).trim());
+    return out;
+  }
+  function solidLayerColor(layer) {
+    if (!/^(?:repeating-)?(?:linear|radial|conic)-gradient\(/.test(layer)) return null;
+    var st = gradientStops(layer);
+    if (!st || st.length < 2) return null;
+    for (var i = 1; i < st.length; i++) {
+      if (Math.abs(st[i].r - st[0].r) > 2 || Math.abs(st[i].g - st[0].g) > 2 || Math.abs(st[i].b - st[0].b) > 2 || Math.abs(st[i].a - st[0].a) > 0.02) return null;
+    }
+    return st[0];
+  }
+  function finiteAnimRunning(el) {
+    try {
+      var an = el.getAnimations ? el.getAnimations() : [];
+      for (var i = 0; i < an.length; i++) if (an[i].playState === "running" && an[i].effect && an[i].effect.getComputedTiming().iterations !== Infinity) return true;
+    } catch (_) {}
+    return false;
+  }
+  function coreMissedFill(el, L, p, rec) {
+    if (!themeVars || themeVars.isLightTheme || L.media) return null;
+    var bi = L.cs.backgroundImage;
+    if (rec && rec.bg === "fill" && rec.baseBi) {
+      // Our !important fill is what shows now: judge the author's composite. A fill first taken during a finite intro
+      // animation (a spinning ring) is re-taken once, after it ends, so the ring rests where the author leaves it.
+      if (rec.fillAnim && !finiteAnimRunning(el)) {
+        rec.fillAnim = false;
+        try { el.removeAttribute("data-noir-surface"); rec.baseBi = getComputedStyle(el).backgroundImage; } finally { el.setAttribute("data-noir-surface", "fill"); }
+      }
+      bi = rec.baseBi;
+    }
+    if (!bi || bi.indexOf("gradient(") < 0 || hasUrlImage(bi)) return null;
+    var layers = bgLayers(bi), solid = null, i;
+    for (i = 0; i < layers.length && !solid; i++) {
+      var c = solidLayerColor(layers[i]);
+      if (c && c.a >= 0.9 && relativeLuminance(c) > 0.35) solid = c;
+    }
+    if (!solid) return null;
+    var P = layerOf(p);
+    if (relativeLuminance(P.cur) >= 0.2 || P.media || isSwatchLike(el)) return null;
+    var r = el.getBoundingClientRect();
+    if (r.width < 6 || r.height < 6) return null;
+    var tgt = Math.max(1, Math.min(contrastRatio(blend(solid, P.auth), P.auth), 1.35)), pl = relativeLuminance(P.cur);
+    var v = Math.round(255 * linearToSrgb(clamp01(tgt * (pl + 0.05) - 0.05))), d = { r: v, g: v, b: v, a: 1 }, ds = rgbStr(d);
+    for (i = 0; i < layers.length; i++) {
+      var sc = solidLayerColor(layers[i]);
+      if (sc && sc.a >= 0.9 && relativeLuminance(sc) > 0.35) layers[i] = "linear-gradient(" + ds + ", " + ds + ")";
+    }
+    return { bi: layers.join(", "), base: bi, c: d };
+  }
   // A colour swatch is a small, (nearly) text-free chip; a text box whose class merely says "swatch" is a surface.
   function isSwatchLike(el) {
     try {
@@ -1741,12 +1979,20 @@
       if (hasText) floorSvgText(svg, plate ? plate.el : null, plate ? plate.fill : null, L);
       return;
     }
-    var n = 0, vanish = 0, colour = 0, visible = 0;
+    var n = 0, vanish = 0, colour = 0, visible = 0, ext = 0;
     for (var i = 0; i < shapes.length && i < 40; i++) {
       if (shapes[i].closest("defs, symbol, mask, clipPath, pattern, marker")) continue;   // not painted where declared
       var scs = getComputedStyle(shapes[i]);
       if (scs.display === "none" || scs.visibility === "hidden") continue;
       var paints = [scs.fill, scs.stroke];
+      if (shapes[i].localName === "use") {
+        // A <use> paints its referenced shapes: their own fill= (currentColor = the use's colour), else what the use
+        // inherits. An external sprite's shapes are not in the DOM at all: its paint is unknown here.
+        var up = usePaints(shapes[i], scs);
+        if (up) paints = up;
+        else if (Math.max(rect.width, rect.height) <= 48) { ext++; continue; }
+        // A larger external graphic (sprite art, possibly coloured): judged by the paint it inherits, as before.
+      }
       for (var k = 0; k < 2; k++) {
         var pv = paints[k];
         if (!pv || pv === "none" || (k === 1 && (parseFloat(scs.strokeWidth) || 0) <= 0)) continue;
@@ -1762,8 +2008,33 @@
         if (chrom) colour++;
       }
     }
+    if (!n && ext) {
+      // A small icon painted only by an external sprite: its shapes are not in the DOM, and sprite systems mix
+      // fill="currentColor" (already light: Core recoloured the text colour) with fixed dark fills (lost on the flipped
+      // backdrop). Neither an invert nor a fill override is right for both; the ink is set by its coverage instead —
+      // every painted pixel becomes Core's light text tone, the shape's alpha intact.
+      decide(svg, "ink", L, rect);
+      return;
+    }
     if (!n) { decide(svg, "none", L, rect); return; }
     decide(svg, classify({ opaqueShare: 0, vanish: vanish / n, visible: visible / n, colour: colour / n, edgeLight: 0, tainted: false }, L.motion), L, rect);
+  }
+  // Paints of a <use>'s referenced shapes (same document): [fill, stroke] strings, or null when unknown (external).
+  function usePaints(use, ucs) {
+    var href = use.getAttribute("href") || use.getAttribute("xlink:href") || "";
+    if (href.charAt(0) !== "#") return null;
+    var t = null;
+    try { var root = use.getRootNode(); t = root.getElementById ? root.getElementById(href.slice(1)) : document.getElementById(href.slice(1)); } catch (_) {}
+    if (!t) return null;
+    var q = /^(path|circle|rect|polygon|polyline|ellipse|line|text)$/.test(t.localName) ? t : t.querySelector("path, circle, rect, polygon, polyline, ellipse, line, text");
+    if (!q) return null;
+    var res = function (attr, inh) {
+      var v = (q.style && q.style.getPropertyValue(attr)) || q.getAttribute(attr) || (t !== q && ((t.style && t.style.getPropertyValue(attr)) || t.getAttribute(attr))) || "";
+      v = v.trim();
+      if (!v || v === "inherit") return inh;
+      return /^currentcolor$/i.test(v) ? ucs.color : v;
+    };
+    return [res("fill", ucs.fill), res("stroke", ucs.stroke)];
   }
   // Noir's flip as rendered: `invert(1) hue-rotate(180deg)` in sRGB (the CSS filter matrix; checked against WebKit's
   // paint: #ffdd65 -> rgb(70, 36, 0)). Hue survives, lightness flips.
@@ -2005,6 +2276,7 @@
     if (kind === "wash") return mode === "original" ? null : "wash";
     if (kind === "flip") return "invert";   // a light surface shape under copy, kept dark like every surface (all modes)
     if (kind === "uninvert") return "uninvert";   // a foreign negative that hides recoloured ink: the ink as Core drew it
+    if (kind === "ink") return "ink";             // small external-sprite icon: light ink by coverage (all modes)
     var eff = effective(kind, g);
     if (motion && eff === "plate") eff = "none";
     if (eff === "none" || mode === "original") return null;
@@ -2098,6 +2370,7 @@
     releaseStaleCopy(M);
     // A CSS background image paints under its own element's content: copy inside it is copy over the media.
     var bgMedia = M.tagName !== "IMG" && M.tagName !== "VIDEO" && M.tagName !== "CANVAS" && M.tagName !== "svg" && M.tagName !== "SVG";
+    if (bgMedia && bgImageFailed(M)) return;   // its url() never loaded: no media (releaseStaleCopy freed its copy)
     var r = M.getBoundingClientRect();
     var vw = window.innerWidth, vh = window.innerHeight;
     var x0 = Math.max(r.left, 0), x1 = Math.min(r.right, vw), y0 = Math.max(r.top, 0), y1 = Math.min(r.bottom, vh);
@@ -2285,9 +2558,15 @@
   // A verdict against media the copy no longer overlaps (lazy art resized the layout, a slide moved on) is stale: the
   // text floor owns it again.
   var mediaTexts = new WeakMap();   // media -> copy judged against it
+  function bgImageFailed(M) {
+    if (M.nodeType !== 1 || /^(IMG|VIDEO|CANVAS|PICTURE|svg)$/.test(M.tagName)) return false;
+    var u = glyphUrl(getComputedStyle(M).backgroundImage), e = u ? glyphImgs.get(u) : null;
+    return !!(e && e.state === 2);
+  }
   function staleOverMedia(T, rec) {
     var M = rec.overM;
     if (!M || !M.isConnected) return true;
+    if (bgImageFailed(M)) return true;              // its url() never loaded: no media there after all
     return !mostlyOver(T, M);
   }
   // The copy's own glyph box: union of its direct text nodes' line boxes (a flex/grid container's element box can be
@@ -2341,12 +2620,12 @@
     // Hit-testing reaches an element through its pseudo boxes too (a stretched-link ::after covering a whole card), and
     // a paragraph's last line can graze an illustration below it: the copy is over the media only when most of its own
     // text box lies on the media's box. Otherwise the page (Core's colours) is its backdrop.
-    if (!mostlyOver(T, M)) return;
+    if (!mostlyOver(T, M) || bgImageFailed(M)) return;
     if (invertedAncestor(T)) { var irec = record.get(T); if (irec && irec.fg) queueFg(T, null); return; }
     var TL = layerOf(T);
     if (!TL.cs || TL.cs.visibility !== "visible") return;
     var rec = record.get(T);
-    var fgCur = (rec && rec.fg) ? rec.baseFg : (parseColor(TL.cs.webkitTextFillColor) || parseColor(TL.cs.color));
+    var fgCur = (rec && rec.fg) ? baseFgOf(T, rec) : (parseColor(TL.cs.webkitTextFillColor) || parseColor(TL.cs.color));
     if (!fgCur || fgCur.a < 0.05) return;
     var fgAuth = authorFg(T, TL.cs);
     // Layers painted between the media and the text (scrims), bottom-up.
