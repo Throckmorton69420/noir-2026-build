@@ -42,13 +42,30 @@ enum HarnessError: Error, CustomStringConvertible {
 @MainActor
 final class NavWaiter: NSObject, WKNavigationDelegate {
     private var cont: CheckedContinuation<Void, Error>?
-    func wait() async throws { try await withCheckedThrowingContinuation { self.cont = $0 } }
+    /// Cancellation-aware: a watchdog that cancels the waiting Task must end the wait (a page that never fires
+    /// didFinish otherwise hung the whole capture forever: the cancelled continuation was never resumed).
+    func wait() async throws {
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in
+                if Task.isCancelled { c.resume(throwing: CancellationError()); return }
+                self.cont = c
+            }
+        } onCancel: { Task { @MainActor in self.finish(CancellationError()) } }
+    }
     private func finish(_ err: Error?) {
         guard let c = cont else { return }
         cont = nil
         if let e = err { c.resume(throwing: e) } else { c.resume() }
     }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { finish(nil) }
+    /// WebCrypto master key from the delegate, never the login keychain: the harness is ad-hoc signed, so every rebuild
+    /// was a new keychain client and pages that store CryptoKeys (npr, guardian, …) blocked on a macOS "allow
+    /// access to WebCrypto Master Key" prompt until the capture timed out. A fixed throwaway key (test profile only).
+    static let cryptoKey = Data((0..<16).map { UInt8(0x4e ^ ($0 * 37 & 0xff)) })
+    @objc(_webCryptoMasterKeyForWebView:completionHandler:)
+    func harnessCryptoKey(_ webView: WKWebView, completionHandler: @escaping (Data?) -> Void) { completionHandler(NavWaiter.cryptoKey) }
+    @objc(_webCryptoMasterKeyForWebView:)
+    func harnessCryptoKeySync(_ webView: WKWebView) -> Data? { NavWaiter.cryptoKey }
     /// r12: last main-frame HTTP status (capture validity: 4xx/5xx pages must never count as "0 regressions").
     var lastMainStatus: Int? = nil
     func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse, decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
@@ -288,10 +305,20 @@ final class Harness {
      if(cs.visibility!=='visible' || unrendered(el)) continue;
      var r=document.createRange(); r.selectNodeContents(t); var rs=r.getClientRects(); if(!rs.length) continue; var b=rs[0];
      if(b.width<6||b.height<6||b.top<2||b.bottom>vh-2||b.left<0||b.right>vw) continue;
-     var cx=b.left+Math.min(b.width/2,10), cy=b.top+b.height/2, hit=document.elementFromPoint(cx,cy);
-     if(cs.pointerEvents!=='none' && hit && hit!==el && !el.contains(hit) && !hit.contains(el)) continue;
+     var cx=b.left+Math.min(b.width/2,10), cy=b.top+b.height/2;
+     // Covered at (x,y): something unrelated is hit there. Copy that hit testing skips (pointer-events: none: image
+     // credits, card overlays) is only taken as covered by a fixed / sticky layer (banner, modal backdrop, sticky bar)
+     // that does not contain it — an unrelated hit under it is just its own backdrop.
+     var pen=cs.pointerEvents==='none';
+     function occ(x,y){var h=document.elementFromPoint(x,y);if(!h||h===el||el.contains(h)||h.contains(el))return false;if(!pen)return true;
+      for(var a=h,d=0;a&&a.nodeType===1&&d<40;a=a.parentElement,d++){var po=getComputedStyle(a).position;if(po==='fixed'||po==='sticky')return !a.contains(el);}return false;}
+     if(occ(cx,cy)) continue;
+     // r18: only the visible run of the line is graded — a popover / sticky bar over the rest of it is not this
+     // copy's backdrop (one left-edge hit test graded the overlay's pixels as the text's).
+     var bw=b.width, vis=0; for(var ci=0;ci<10;ci++){if(occ(b.left+(ci+.5)*b.width/10,cy))break; vis++;}
+     if(vis<10){if(vis*b.width/10<24)continue; bw=vis*b.width/10;}
      var fs=parseFloat(cs.fontSize)||16, fw=parseInt(cs.fontWeight)||400;
-     out.push({k:key(el),t:s.slice(0,40),x:b.left,y:b.top,w:b.width,h:b.height,L:(fs>=24||(fs>=18.66&&fw>=700))?1:0}); n++;}
+     out.push({k:key(el),t:s.slice(0,40),x:b.left,y:b.top,w:bw,h:b.height,L:(fs>=24||(fs>=18.66&&fw>=700))?1:0}); n++;}
     // r17: image ink boxes — <img>, outer <svg>, and url() background images up to 640x360 (logos, glyphs, product
     // cut-outs). Graded like text: the image's rendered ink must not vanish into what Noir paints around it.
     var imgs=[], m=0, els=document.querySelectorAll('img,svg,[style*="url("],a,span,i,div,button');
@@ -403,7 +430,7 @@ final class Harness {
                                                   x1: Int((bx + bw) * scale), y1: Int((by + bh) * scale), ring: Int(3 * scale), mask: b["mk"] as? String ?? "") else { continue }
                     let id = "IMG " + k + "|" + t
                     if let prev = best[id], (prev["r"] as? Double ?? 0) >= r { continue }
-                    best[id] = ["t": t, "r": (r * 100).rounded() / 100, "img": 1, "y": Int(y + by), "shot": shots,
+                    best[id] = ["t": t, "r": (r * 100).rounded() / 100, "img": 1, "y": Int(y + by), "shot": shots, "mk": b["mk"] as? String ?? "",
                                 "box": [Int(bx), Int(by), Int(bw), Int(bh)]]
                 }
             }
@@ -422,7 +449,7 @@ final class Harness {
         var fails: [[String: Any]] = [], imgFails: [[String: Any]] = []
         for (id, b) in base where b["img"] != nil {
             guard let br = b["r"] as? Double, br >= 2.0, let g = got[id], let nr = g["r"] as? Double else { continue }
-            if nr < min(br, 3.0) * 0.7 { imgFails.append(["src": b["t"] ?? "", "key": id, "without": br, "with": nr, "pageY": g["y"] ?? 0, "shotWith": g["shot"] ?? 0, "box": g["box"] ?? []]) }
+            if nr < min(br, 3.0) * 0.7 { imgFails.append(["src": b["t"] ?? "", "key": id, "without": br, "with": nr, "pageY": g["y"] ?? 0, "shotWith": g["shot"] ?? 0, "shotWithout": b["shot"] ?? 0, "box": g["box"] ?? [], "boxWithout": b["box"] ?? [], "mkWith": g["mk"] ?? "", "mkWithout": b["mk"] ?? ""]) }
         }
         for (id, b) in base where b["img"] == nil {
             guard let br = b["r"] as? Double, br >= 1.5, let g = got[id], let nr = g["r"] as? Double else { continue }
@@ -465,7 +492,33 @@ final class Harness {
         out["cssomHeavy"] = r
         gate("perf/cssom-append-bursts-no-long-frames", r["done"] as? Bool == true && (r["long"] as? Int ?? 99) <= 3, r)
         gate("cssom/appended-css-in-js-rules-themed", (r["cards"] as? Int ?? 0) >= 100 && (r["light"] as? Int ?? 1) == 0, r)
+        out["nativeDark"] = try await runNativeDark()
         return out
+    }
+
+    /// r18 (Core Patch 23): a page already dark without Noir (dark mode in CSS nesting, no meta / top-level media
+    /// group: Tailwind v4) is measured after mount and Core stands down; a site theme toggle to light brings Noir back,
+    /// and toggling dark again stands it down again. The swatches keep the author's colours while Core is down.
+    func runNativeDark() async throws -> [String: Any] {
+        print("== r18 native-dark (measured after mount, theme toggles)")
+        try await loadEntry("fixtures/native-dark.html", noir: true, config: comboConfig(Combo(theme: "black", mode: "smart", antiSmear: false, hdr: true)))
+        await sleep(1800)
+        let state = """
+            var s = window.__noirCoreState || {}, h = document.documentElement, sw = document.querySelector('.swatches span');
+            return JSON.stringify({ active: !!s.active, nd: h.getAttribute('data-noir-native-dark'), bg: getComputedStyle(h).backgroundColor, sw: getComputedStyle(sw).backgroundColor });
+            """
+        let dark1 = try await call(state, world: noirWorld)
+        _ = try await call("document.documentElement.classList.add('light'); return '{}';", world: .page)
+        await sleep(900)
+        let light = try await call(state, world: noirWorld)
+        _ = try await call("document.documentElement.classList.remove('light'); return '{}';", world: .page)
+        await sleep(900)
+        let dark2 = try await call(state, world: noirWorld)
+        gate("nativeDark/nested-media-dark-page-left-alone", dark1["active"] as? Bool == false && dark1["nd"] as? String == "1"
+             && dark1["bg"] as? String == "rgb(11, 12, 16)" && dark1["sw"] as? String == "rgb(239, 68, 68)", dark1)
+        gate("nativeDark/theme-toggle-to-light-restores-noir", light["active"] as? Bool == true && light["nd"] is NSNull, light)
+        gate("nativeDark/theme-toggle-back-to-dark-stands-down", dark2["active"] as? Bool == false && dark2["bg"] as? String == "rgb(11, 12, 16)", dark2)
+        return ["dark": dark1, "light": light, "dark2": dark2]
     }
 
     func pixelLoad(_ entry: String, noir: Bool, config cfg: [String: Any]) async throws -> [String: [String: Any]] {
@@ -507,7 +560,13 @@ final class Harness {
     var title = document.title || "", body = document.body ? document.body.innerText.slice(0, 800) : "";
     var n = 0, w = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT);
     while (w.nextNode() && n < 5000) { var s = w.currentNode.nodeValue.trim(); if (s.length > 1) { var e = w.currentNode.parentElement; if (e && e.getClientRects().length) n++; } }
-    var m = document.querySelector("main, #app, #root, #__next") || document.body; var mh = m ? m.getBoundingClientRect().height : 0;
+    // Content height = union of the content's boxes (a display: contents <main>, or one whose children are positioned
+    // out of flow, has a 0-px box of its own on fully rendered pages: MDN, apple shop).
+    // The app root that holds the content (apple shop: an empty #root placeholder beside the rendered page).
+    var m = null, mt = 200;
+    [].forEach.call(document.querySelectorAll("main, #app, #root, #__next"), function (c) { var t = (c.textContent || "").length; if (t > mt) { mt = t; m = c; } });
+    m = m || document.body; var mh = 0;
+    if (m) { mh = m.getBoundingClientRect().height; if (mh < 300) { try { var rg = document.createRange(); rg.selectNodeContents(m); mh = Math.max(mh, rg.getBoundingClientRect().height); } catch (_) {} } }
     var wallRe = /just a moment|access denied|attention required|verify you are (a )?human|are you a robot|pardon our interruption|request (was )?blocked|403 forbidden|enable javascript and cookies/i;
     var wall = wallRe.test(title) || (n < 150 && wallRe.test(body));
     var why = wall ? "bot wall / challenge page" : n < 50 ? "only " + n + " visible text nodes (unhydrated shell?)" : mh < 300 ? "main content " + Math.round(mh) + "px tall" : "";
@@ -1817,14 +1876,16 @@ final class Harness {
         _ = try newWebView(noir: gNoir, config: config(theme: "black"), width: 1280, height: 900)
         if let wv = webView, let n = nav {
             wv.load(URLRequest(url: URL(string: "https://example.com/")!)); _ = try? await n.wait(); await sleep(1500)
-            firstVisit = (try? await call(#"return JSON.stringify({ bodyBg: getComputedStyle(document.body).backgroundColor, rootBg: getComputedStyle(document.documentElement).backgroundColor, fg: getComputedStyle(document.body).color });"#, world: .page)) ?? [:]
+            firstVisit = (try? await call(#"return JSON.stringify({ bodyBg: getComputedStyle(document.body).backgroundColor, rootBg: getComputedStyle(document.documentElement).backgroundColor, fg: getComputedStyle(document.body).color, enh: !!document.querySelector("style[data-noir-enhance]") });"#, world: .page)) ?? [:]
             wv.load(URLRequest(url: URL(string: "https://www.iana.org/help/example-domains")!)); _ = try? await n.wait(); await sleep(1500)
             if wv.canGoBack { wv.goBack(); _ = try? await n.wait(); await sleep(1500) }
         }
         let bf = try await call(#"return JSON.stringify({ host: location.hostname, bodyBg: getComputedStyle(document.body).backgroundColor, rootBg: getComputedStyle(document.documentElement).backgroundColor, fg: getComputedStyle(document.body).color, enh: !!document.querySelector("style[data-noir-enhance]") });"#, world: .page)
-        // Restored page must look exactly like the first visit (and be themed at all when Noir runs).
+        // Restored page must look exactly like the first visit, Noir's own state included (r18: example.com now ships a
+        // native dark theme, which Patch 23 rightly leaves alone, so "themed" is whatever the first visit was).
         let same = (bf["bodyBg"] as? String) == (firstVisit["bodyBg"] as? String) && (bf["rootBg"] as? String) == (firstVisit["rootBg"] as? String) && (bf["fg"] as? String) == (firstVisit["fg"] as? String)
-        gate("gemini/bfcache-back-restores-theme", (bf["host"] as? String) == "example.com" && same && (!gNoir || (bf["enh"] as? Bool) == true), ["first": firstVisit, "afterBack": bf])
+        let sameNoir = (bf["enh"] as? Bool) == (firstVisit["enh"] as? Bool)
+        gate("gemini/bfcache-back-restores-theme", (bf["host"] as? String) == "example.com" && !firstVisit.isEmpty && same && (!gNoir || sameNoir), ["first": firstVisit, "afterBack": bf])
         return out
     }
 
@@ -2033,6 +2094,7 @@ final class Harness {
                 if want.contains("svgLogos") { report["svgLogos"] = try await runLogoGate() }
                 if want.contains("generalProbe") { report["generalProbe"] = try await runGeneralProbe() }
                 if want.contains("pixelGates") { report["pixelGates"] = try await runPixelGates() }
+                if want.contains("nativeDark") { report["nativeDark"] = try await runNativeDark() }
                 if want.contains("auditRound") { report["auditRound"] = try await runAuditRoundGates() }
                 if want.contains("gemini") { report["gemini"] = try await runGeminiGates() }
                 if want.contains("lifecycle") { report["lifecycle"] = try await runLifecycle() }

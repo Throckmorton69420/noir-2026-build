@@ -31,7 +31,15 @@
   .feature .ic { width: 48px; height: 48px; display: block; background: url(noir-ext://fixtures/r17/shield.png) no-repeat; background-size: 48px; }
   .feature img { width: 48px; height: 48px; display: block; }
   .chip-row { display: flex; gap: 10px; }
+  .badge-wrap { position: absolute; left: 10px; bottom: 10px; margin: 0; color: #312b36; font-weight: 600; font-size: 14px; }
+  .badge-wrap s { color: #605957; font-weight: 400; }
   .chip { background: #ece9e1; color: #333; border-radius: 99px; padding: 6px 14px; }
+  .player { display: flex; gap: 14px; align-items: center; background: #052b61; color: #f5f5f5; padding: 16px 20px; border-radius: 10px; }
+  .player button { background: none; border: 0; padding: 0; color: #fff; }
+  .player .disc { display: flex; align-items: center; justify-content: center; width: 40px; height: 40px; border-radius: 50%; background: #fff; color: #1060d6; }
+  .player .disc svg { width: 22px; height: 22px; }
+  .brokenbg { background-image: url(""); padding: 20px 36px; }
+  .brokenbg h3 { margin: 0; font-size: 28px; color: #000d25; }
 </style></head>
 <body>
 <section><h2>Price pills over photos (one sibling row)</h2>
@@ -76,9 +84,26 @@
 <section><h2>Logo under a foreign negative</h2>
   <a class="neglogo" href="#"><svg viewBox="0 0 120 40" width="180" height="60" style="filter: invert(100%) hue-rotate(180deg)"><path fill="#ececec" d="M4 34 L20 6 L36 34 Z M44 8 h14 a10 10 0 0 1 0 20 h-6 v6 h-8 Z M76 8 h30 v6 h-11 v20 h-8 v-20 h-11 Z"/></svg></a>
 </section>
+<section><h2>Small control: white disc with a currentColor icon on a dark band</h2>
+  <svg width="0" height="0" style="position:absolute"><symbol id="ic-play" viewBox="0 0 24 24"><path fill="currentColor" d="M7 4 L20 12 L7 20 Z"/></symbol></svg>
+  <div class="player"><button><b class="disc"><svg><use href="#ic-play"></use></svg></b></button><span>Listen · 4 min</span></div>
+</section>
+<section><h2>Slotted price badges (pill painted in the component's shadow tree)</h2>
+  <div class="row">
+    <div class="card"><img src="noir-ext://fixtures/r17/p-mid.jpg" alt=""><p class="badge-wrap"><x-signal><span>$23.00</span></x-signal></p></div>
+    <div class="card"><img src="noir-ext://fixtures/r17/p-light.jpg" alt=""><p class="badge-wrap"><x-signal><span>$5.28</span> <s>$6.60</s></x-signal></p></div>
+  </div>
+</section>
+<section class="brokenbg"><h3>Copy on an empty url() background</h3></section>
 <section><div class="chip-row"><span class="chip">Jewelry</span><span class="chip">Home</span><span class="chip">Art</span></div></section>
 <script>
   // A web component painting its shape in an open shadow root (fill from the light-DOM stylesheet variables).
+  customElements.define("x-signal", class extends HTMLElement {
+    connectedCallback() {
+      if (this.shadowRoot) return;
+      this.attachShadow({ mode: "open" }).innerHTML = "<style>.pill{display:inline-flex;gap:4px;background:#faf8f5;border-radius:99px;padding:3px 10px}</style><span class='pill'><slot></slot></span>";
+    }
+  });
   customElements.define("clg-shape", class extends HTMLElement {
     connectedCallback() {
       if (this.shadowRoot) return;

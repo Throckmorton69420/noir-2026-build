@@ -1,23 +1,25 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="dark"><head><meta charset="utf-8"><meta name="color-scheme" content="dark"><title>Fixture: native dark site</title>
+<html lang="en"><head><meta charset="utf-8"><title>native dark via nested media + theme class</title>
 <style>
-  :root { color-scheme: dark; }
-  body { margin: 0; background: #0d1117; color: #e6edf3; font: 15px/1.5 -apple-system, sans-serif; }
-  header { background: #161b22; border-bottom: 1px solid #30363d; padding: 12px 16px; display: flex; gap: 14px; }
-  header a { color: #e6edf3; text-decoration: none; } header a.dim { color: #7d8590; }
-  main { max-width: 860px; margin: 20px auto; }
-  .box { background: #161b22; border: 1px solid #30363d; border-radius: 8px; padding: 14px; margin-bottom: 12px; }
-  .muted { color: #7d8590; } a { color: #2f81f7; } .green { color: #3fb950; } .red { color: #f85149; } .amber { color: #d29922; }
-  .label { border: 1px solid #30363d; border-radius: 999px; padding: 0 7px; font-size: 12px; color: #a371f7; }
-  .btn { background: #238636; color: #fff; border-radius: 6px; padding: 6px 12px; display: inline-block; font-weight: 600; }
-  .light-island { background: #ffffff; color: #1f2328; border-radius: 8px; padding: 12px; }
-  code { background: #343941; color: #e6edf3; padding: 1px 5px; border-radius: 4px; }
+  /* Dark mode in CSS nesting (Tailwind v4 `dark:` utilities): no top-level prefers-color-scheme group, no meta. */
+  html { color-scheme: light dark; background: #fff; color: #111;
+    @media (prefers-color-scheme: dark) { background: #0b0c10; color: #e8e8ea; } }
+  body { margin: 0; font: 16px/1.5 -apple-system, Helvetica, sans-serif; }
+  main { max-width: 900px; margin: 0 auto; padding: 32px; }
+  .card { border-radius: 12px; padding: 20px; margin: 16px 0; background: #f4f4f5;
+    @media (prefers-color-scheme: dark) { background: #16181d; } }
+  .swatches { display: flex; gap: 8px; }
+  .swatches span { width: 56px; height: 56px; border-radius: 8px; }
+  /* A site theme toggle forcing light (class on <html>, as next-themes / tailwind `dark` class toggles do). */
+  html.light { background: #fff; color: #111; }
+  html.light .card { background: #f4f4f5; }
 </style></head>
-<body>
-  <header><strong>DevHub</strong><a href="#">Pull requests</a><a class="dim" href="#">Issues</a><a class="dim" href="#">Marketplace</a></header>
-  <main>
-    <div class="box"><strong>noir/patched-build</strong> <span class="label">Public</span><p class="muted">Zero-lag OLED dark mode for Safari.</p><span class="green">● Passing</span> · <span class="red">2 failing checks</span> · <span class="amber">1 pending</span></div>
-    <div class="box"><p>Merge <a href="#">#412</a> into <code>main</code> after review.</p><span class="btn">Merge pull request</span></div>
-    <div class="light-island">Embedded light widget (third-party) — must stay readable.</div>
-  </main>
-</body></html>
+<body><main>
+  <h1>Rapidly build modern websites</h1>
+  <p>A page that is already dark when the OS is dark. Noir must leave it alone, and come back when the page turns light.</p>
+  <div class="card"><h3>Colour palette</h3><div class="swatches">
+    <span style="background:#ef4444"></span><span style="background:#f59e0b"></span><span style="background:#10b981"></span>
+    <span style="background:#3b82f6"></span><span style="background:#8b5cf6"></span><span style="background:#ec4899"></span></div></div>
+  <div class="card"><p>Second card on the dark surface.</p></div>
+  <div class="card"><p>Third card on the dark surface.</p></div>
+</main></body></html>
