@@ -11,6 +11,59 @@ All notable changes to the patched Noir 2026.2.4 Safari extension (macOS WebExte
 
 ---
 
+## [2026.2.4-r18] — 2026-12-08 (live sweep clean: harness stalls, cascade truth, composed backdrops, starvation)
+
+r17 ended with 4 live sites that never finished capturing and 21 text / 12 image flags on 27 valid sites. r18 found
+the stalls were the harness (a keychain dialog per rebuild), then fixed every remaining engine flag at its model.
+
+### Harness (`test_webkit.swift`)
+- **No keychain prompts**: `NavWaiter` supplies the WebCrypto master key (`_webCryptoMasterKeyForWebView:`). The
+  ad-hoc-signed binary was a new keychain client on every rebuild, and pages that store CryptoKeys (npr, guardian, bbc,
+  ars) waited on a macOS "allow access" dialog until the capture timed out. Root cause of every r16/r17 "capture hang".
+- `NavWaiter.wait` is cancellation-aware: the 25 s load watchdog really ends a page that never fires didFinish.
+- Text occlusion: graded only on its visible run (10-point hit row); `pointer-events: none` copy counts as covered only
+  under a fixed / sticky layer that does not contain it. Capture validity: content height = Range union of the
+  content-bearing app root (MDN, apple shop, zara no longer flagged invalid).
+- native-dark gates (Patch 23), image `mk` masks recorded.
+
+### Core (`tools/patch_core_engine.py`, 24 patches)
+- **Patch 23**: native dark measured after mount; Core stands down on pages already dark (tailwindcss.com).
+- **Patch 24**: single-alias variable variants are emitted without a var() fallback (exact; consumers fall back the
+  same way). persol root-variable restyle median 985 → 780 ms (paired, 7 sets).
+
+### Engine (`noir-enhance.js`)
+- **Scheduler starvation**: post-paint hops and catch-up slices run as MessageChannel tasks with a rAF fallback; a
+  page whose own task backlog starves every task source gets its catch-up slices inside the next frame (each ≤ 2.8 ms,
+  together ≤ 20 % of the page's own long frame). Zero-area regions sort last; on-screen image verdicts first.
+- **Cascade truth**: a colour write of ours that is not what paints (a layered `!important` rule — Core's own site
+  rules — or a base taken mid-transition) is dropped and latched; text is judged on the real paint (guardian CTA).
+- **Composed backdrops**: `parentOf` follows `assignedSlot`, so slotted copy is planned on the web component's shadow
+  surface (etsy price badges in `clg-signal`).
+- **Failed url() media**: a background url() that never loads (url("") → the page itself) is not media; stale
+  over-media verdicts on it are dropped and it is never scanned as media (twilio heading navy on black → white).
+- **Inherited base colours follow their parent**: an override's base taken from an inherited colour is re-taken when
+  the parent's colour changes (Core recolours inline author colours asynchronously: airtable headings were stuck on an
+  adapted 85-grey planned against the pre-Core dark ink; now Core's 231).
+- **Glyph-capped lifts**: a small control's separation lift stops where its own currentColor icon would drop below
+  min(author glyph contrast, 3:1) (npr play button 1.9 → 3.1:1).
+- **Foreign negative that loses the copy** (`negativeLosesCopy`): a full invert over a dark backdrop painted outside
+  it, with no media, is removed (`uninvert`) when it hides more copy than it keeps (apple shop cards).
+- Fill model for solid-gradient surface fills Core could not read (`--noir-enh-fill`); external-sprite icons inked by
+  coverage (`data-noir-timg="ink"`); sibling media stop at an opaque layer of the copy's own chain.
+
+### Verification
+- `test_webkit` **147/147** (release bundle byte-identical to the shipped `standalone.js`); new gates: media-copy
+  pixel cases for the npr-style glyph control, slotted web-component price badges and copy on `url("")`;
+  `gemini/bfcache-back-restores-theme` now compares Noir's state with the first visit (example.com ships native dark).
+- Legibility full: 15 fixtures × 42 combos, **0 regressions**. JSC 6/6. `verify_all.py` exit 0 (3-way SHA parity,
+  archive integrity, codesign deep strict).
+- Live sweep, 39 sites, extension pixel path (`.build/r18/sweep.txt`): **38 valid, 0 hangs** (r17 baseline: 27 valid,
+  4 hangs, 21 text / 12 image flags). Three r18 sweeps: 16/5 → 5/2 → 7/2; every remaining flag inspected — runs at
+  different frames of rotating or animating content (shopify carousel, tailwind curve draw, dropbox blur-in, spotify
+  promos, airtable photo late in one run), atlassian's text is 1.6:1 without Noir (fade-in placeholder).
+- Perf, paired ×2 vs r17 (`.build/r18/perf_*`): persol, react.dev, airbnb unchanged (p95 18–19 ms, 0 long frames);
+  yahoo / dailymail swing ±800 ms between runs of the same bundle (no consistent difference; architectural, as r17).
+
 ## [2026.2.4-r17] — 2026-12-07 (real pixel path, unified sampler, append-only CSS-in-JS, viewport-first)
 
 r16 was verified in a harness that could not read cross-origin `<img>` pixels, while Safari's extension world can.
