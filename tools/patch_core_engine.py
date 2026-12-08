@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Unified Core Engine Patcher for Noir 2026.2.4.
-Applies 22 surgical root-cause & integration patches directly to Noir's core engine in BOTH:
+Applies 24 surgical root-cause & integration patches directly to Noir's core engine in BOTH:
   - standalone.js (used by macOS Mac Extension.appex)
   - shared.js     (used by macOS Extension.appex and iOS/iPadOS Extension.appex)
 
@@ -39,6 +39,16 @@ Patches:
      the parent's sub-container parsed the frame body's style as EMPTY and cleared the frame Core's inline tags)
  22. Append-only CSSOM sheets (CSS-in-JS insertRule at the end) are themed incrementally: only the new rules are
      translated and appended to the managed sheet instead of re-resolving and re-inserting the whole sheet per burst
+ 23. Measured native-dark detection (WNHost.__noirMeasureDark): dark canvas + light default text + mostly dark viewport
+     surfaces, read once with Noir's sheets off; re-checked after mount (DOMContentLoaded, load, OS appearance,
+     theme-like html/body class/attribute changes), so a page that is dark without Noir is left alone (and regained
+     when it turns light)
+ 24. Single-alias variable variants are emitted fallback-free: `--noir-M-a: var(--noir-M-x, var(--x))` becomes
+     `--noir-M-a: var(--noir-M-x)` (also inside calc()/shorthands when that one reference is the variant's only change
+     from the author value). Same value wherever --noir-M-x exists; where it doesn't, the variant is invalid and every
+     consumer (`var(--noir-M-a, var(--a))`) falls back to --a, the value the old fallback produced.
+     WebKit resolves var() fallbacks again on every root restyle: a page script changing one root variable (--vh,
+     --header-height) on persol (984 alias variants) cost a median 985 ms → 780 ms of style recalc (paired, 7 sets)
 """
 import os
 import re
@@ -182,6 +192,64 @@ ORIG_PROPS_HELPER = (
     "return o}catch(_){return''}}"
 )
 
+
+# Patch 24: a variant that only aliases another variable keeps no var() fallback (see docstring item 24).
+ALIAS_VAR_HELPER = (
+    "function __noirAliasVar(v,m,a){if(!v||v.indexOf('var(--noir-')<0)return v;"
+    "var re=/var\\(\\s*--noir-([a-z]+)-([\\w-]+)\\s*,\\s*var\\(\\s*--([\\w-]+)\\s*\\)\\s*\\)/g,r,h=null,k=0;"
+    "while((r=re.exec(v))){if(r[1]!==m||r[2]!==r[3])return v;h=r;k++}"
+    "if(k!==1||v.split('var(--noir-').length!==2)return v;"
+    "var u=v.slice(0,h.index)+'var(--'+h[3]+')'+v.slice(h.index+h[0].length);"
+    "if(u.replace(/\\s+/g,'')!==String(a).replace(/\\s+/g,''))return v;"
+    "return v.slice(0,h.index)+'var(--noir-'+m+'-'+h[2]+')'+v.slice(h.index+h[0].length)}"
+)
+
+
+# Patch 23: WNHost methods (class-field syntax, inserted before pageHasActiveDarkMode).
+NATIVE_DARK_METHODS = (
+    '__noirNDAt=0;__noirNDV=!1;__noirNDW=0;'
+    '__noirMeasureDark(mc){const d=document,h=d.documentElement,b=d.body;'
+    'if(!h||!b||d.readyState==="loading")return!1;'
+    'if(this.__noirNDAt&&performance.now()-this.__noirNDAt<1e3)return this.__noirNDV;'
+    'const off=[];let v=!1;'
+    'try{d.querySelectorAll("style.noir,style[data-noir-enhance],#noir-prepaint-shield").forEach(s=>{s.disabled||(s.disabled=!0,off.push(s))});'
+    'let cx=null;'
+    'const col=c=>{if(!c)return null;const m=c.match(/^rgba?\\(\\s*([\\d.]+)[,\\s]+([\\d.]+)[,\\s]+([\\d.]+)(?:[,\\/\\s]+([\\d.]+%?))?/);'
+    'if(m)return[+m[1],+m[2],+m[3],m[4]===void 0?1:m[4].endsWith("%")?parseFloat(m[4])/100:+m[4]];'
+    'try{cx||(cx=Object.assign(d.createElement("canvas"),{width:1,height:1}).getContext("2d",{willReadFrequently:!0}));'
+    'cx.clearRect(0,0,1,1);cx.fillStyle="rgba(0,0,0,0)";cx.fillStyle=c;cx.fillRect(0,0,1,1);const p=cx.getImageData(0,0,1,1).data;'
+    'return[p[0],p[1],p[2],p[3]/255]}catch(_){return null}};'
+    'const L=c=>{const f=x=>(x/=255)<=.04045?x/12.92:Math.pow((x+.055)/1.055,2.4);return .2126*f(c[0])+.7152*f(c[1])+.0722*f(c[2])};'
+    'const hs=getComputedStyle(h),bs=getComputedStyle(b),hb=col(hs.backgroundColor),bb=col(bs.backgroundColor);'
+    'let cs=(hs.colorScheme||"normal").toLowerCase();"normal"===cs&&(cs=mc||"");'
+    'const sd=/dark/.test(cs)&&(!/light/.test(cs)||matchMedia("(prefers-color-scheme: dark)").matches);'
+    'const cv=hb&&hb[3]>.5?hb:bb&&bb[3]>.5?bb:sd?[18,18,18,1]:[255,255,255,1],fg=col(bs.color);'
+    'if(L(cv)<.05&&fg&&L(fg)>.35&&innerWidth>0&&innerHeight>0){const W=innerWidth,H=innerHeight;let k=0,l=0;'
+    'for(let i=0;i<5;i++)for(let j=0;j<5;j++){let y=null;'
+    'for(const e of d.elementsFromPoint(W*(i+.5)/5,H*(j+.5)/5)){'
+    'if(/^(img|video|canvas|picture|iframe|svg|embed|object)$/i.test(e.tagName)){y=-1;break}'
+    'const s=getComputedStyle(e);if(s.backgroundImage&&"none"!==s.backgroundImage){y=-1;break}'
+    'const c=col(s.backgroundColor);if(c&&c[3]>.85){y=L(c);break}}'
+    'null===y&&(y=L(cv));y<0||(k++,y>.4&&l++)}'
+    'v=k>=8&&l/k<=.25}'
+    '}catch(_){v=!1}finally{for(const s of off)s.disabled=!1}'
+    'this.__noirNDAt=performance.now();this.__noirNDV=v;return v}'
+    '__noirNDRecheck(){try{if(this.destroyed||!this.pageConfig||this.pageConfig.config.ignoreBuiltInDarkMode)return;'
+    'const w="activeDarkMode"===this.status.disabledReason||"darkModeNotEnabled"===this.status.disabledReason;'
+    'if(!this.enabled&&!w)return;const n=this.pageHasActiveDarkMode();(this.enabled?n:!n)&&this.updateState()}catch(_){}}'
+    '__noirNDWatch(){try{if(this.__noirNDW)return;this.__noirNDW=1;'
+    'const r=()=>{this.__noirNDAt=0,this.__noirNDRecheck()};'
+    'document.addEventListener("DOMContentLoaded",r,{once:!0,passive:!0});window.addEventListener("load",r,{once:!0,passive:!0});'
+    'const q=window.matchMedia("(prefers-color-scheme: dark)");q.addEventListener&&q.addEventListener("change",r);'
+    'let t=0;const rx=/dark|light|theme|night|dim|mode/i;'
+    'const mo=new MutationObserver(ms=>{for(const m of ms){const o=m.oldValue||"",n=m.target.getAttribute(m.attributeName)||"";let x=!1;'
+    'if("class"===m.attributeName){const a=o.split(/\\s+/),c=n.split(/\\s+/);x=a.some(k=>k&&!c.includes(k)&&rx.test(k))||c.some(k=>k&&!a.includes(k)&&rx.test(k))}'
+    'else x="style"===m.attributeName?o!==n&&/color-scheme/i.test(o+n):o!==n;'
+    'if(x){clearTimeout(t),t=setTimeout(r,150);return}}});'
+    'const F={attributes:!0,attributeOldValue:!0,attributeFilter:["class","style","data-theme","data-mode","data-color-mode","data-color-scheme","data-bs-theme","data-appearance"]};'
+    'const o=()=>{document.documentElement&&mo.observe(document.documentElement,F),document.body&&mo.observe(document.body,F)};'
+    'o(),document.addEventListener("DOMContentLoaded",o,{once:!0,passive:!0})}catch(_){}}'
+)
 
 def patch_core_js(src, label):
     """Apply all 5 surgical patches to a core Noir JS bundle (standalone.js core or shared.js)."""
@@ -426,20 +494,13 @@ def patch_core_js(src, label):
         f'else{{try{{'
         f'const _m=document.querySelector(\'meta[name="color-scheme"]:not([data-noir-meta])\');'
         f'const _mc=(_m?(_m.getAttribute("data-noir-orig-content")||_m.getAttribute("content")||""):"").toLowerCase().trim();'
-        f'if(_mc==="dark"||_mc==="only dark"){{{stat_v}=!0;}}'
-        f'else if((_mc.includes("dark")&&window.matchMedia("(prefers-color-scheme: dark)").matches)||'
-        f'(document.documentElement&&/^(dark|night|dim)$/i.test(document.documentElement.getAttribute("data-color-mode")||document.documentElement.getAttribute("data-theme")||document.documentElement.getAttribute("data-bs-theme")||""))){{'
-        f'const _b=document.body;const _hasNoir=!!document.querySelector("style.noir:not([disabled])");'
-        f'if(_b&&!_hasNoir){{const _ps=document.getElementById("noir-prepaint-shield");const _pDis=_ps?_ps.disabled:false;if(_ps)_ps.disabled=!0;const _bg=window.getComputedStyle(_b).backgroundColor;if(_ps)_ps.disabled=_pDis;'
-        f'const _bm=_bg&&_bg.match(/^rgba?\\(\\s*([\\d.]+)[,\\s]+([\\d.]+)[,\\s]+([\\d.]+)(?:[,\\/\\s]+([\\d.]+))?/);'
-        f'if(_bm){{const _a=_bm[4]!==undefined?+_bm[4]:1;'
-        f'const _lum=(0.2126*Math.pow(+_bm[1]/255,2.2)+0.7152*Math.pow(+_bm[2]/255,2.2)+0.0722*Math.pow(+_bm[3]/255,2.2));'
-        f'if(_a>=0.85&&_lum<0.08){stat_v}=!0;}}}}'
-        f'}}}}catch(_){{}}}}'
+        f'if(_mc==="dark"||_mc==="only dark"||this.__noirMeasureDark(_mc)){stat_v}=!0;'
+        f'}}catch(_){{}}}}'
         f'if({stat_v}){{try{{document.documentElement&&document.documentElement.setAttribute("data-noir-native-dark","1");}}catch(_){{}}return this.status.pageContainsDarkMode=!0,!0;}}'
         f'if({dyn_v}){{const {mm_v}=window.matchMedia("(prefers-color-scheme: dark)").matches;'
-        f'if({mm_v}){{try{{document.documentElement&&document.documentElement.setAttribute("data-noir-native-dark","1");}}catch(_){{}}}}'
+        f'try{{document.documentElement&&({mm_v}?document.documentElement.setAttribute("data-noir-native-dark","1"):document.documentElement.removeAttribute("data-noir-native-dark"))}}catch(_){{}}'
         f'return this.status.pageContainsDarkMode={mm_v},{mm_v}}}'
+        f'try{{document.documentElement&&document.documentElement.removeAttribute("data-noir-native-dark")}}catch(_){{}}'
         f'return this.status.pageContainsDarkMode=!1,!1}}'
     )
     patched = patched[:m_dark.start()] + new_dark + patched[m_dark.end():]
@@ -721,8 +782,32 @@ def patch_core_js(src, label):
         'this.status.resolveMethod="sheetRules-append";this.containerDelegate?.host.onStyleDidComplete(this);return!0}catch(h){return!1}}'
         '_onLoadStyle=()=>{this._resolveStyle()};', 1)
 
+    # --- PATCH 23: measured native-dark detection, re-checked after mount ---
+    # Core decided "native dark" once, at document_start (no <body>, sheets unloaded), from siteAssist, top-level
+    # `@media (prefers-color-scheme: dark)` groups or a color-scheme meta. Pages whose dark mode lives in CSS nesting
+    # (Tailwind v4 `dark:` utilities nest the media query inside the rule), in body/html classes set by a script, or in
+    # plain dark CSS were never seen, and Core never re-asked once mounted: it re-darkened already-dark pages (tailwind,
+    # medium, vercel, python docs, developer.apple measured: Core active over a page that is dark without Noir).
+    # The verdict is now measured from the page's own paint with Noir's sheets switched off for one synchronous read
+    # (no frame in between): the canvas (html bg, else body bg, else the used color-scheme's Canvas) is dark, the
+    # default text is light, and at most a quarter of a 5x5 viewport grid of resolved surfaces is light (dark-hero /
+    # light-content pages stay themed). Re-checked at DOMContentLoaded, load, OS appearance change and theme-like
+    # html/body class/attribute changes; a page that turns light again gets Noir back. Cached 1 s; the grid scan
+    # only runs when the canvas is already dark and the text light.
+    if patched.count('pageHasActiveDarkMode(){') != 1 or patched.count('registerObservers(){document.addEventListener("DOMContentLoaded",this.handleDOMContentLoaded') != 1:
+        raise RuntimeError(f"[{label}] Patch 23 failed: WNHost anchors not found")
+    patched = patched.replace('registerObservers(){document.addEventListener("DOMContentLoaded",this.handleDOMContentLoaded',
+        'registerObservers(){this.__noirNDWatch(),document.addEventListener("DOMContentLoaded",this.handleDOMContentLoaded', 1)
+    patched = patched.replace('pageHasActiveDarkMode(){', NATIVE_DARK_METHODS + 'pageHasActiveDarkMode(){', 1)
+
+    # --- PATCH 24: fallback-free single-alias variable variants ---
+    _av = re.compile(r'(_addVariableProperties\((\w),(\w),(\w)\)\{\w\(\w\.darkenModes,(\w)=>\{const \w=\2\.replace\("--",`--noir-\$\{\5\}-`\),\w=)this\._getModifiedDirtyString\(\3,\5\);')
+    if len(_av.findall(patched)) != 1:
+        raise RuntimeError(f"[{label}] Patch 24 failed: _addVariableProperties anchor not found")
+    patched = _av.sub(lambda m: m.group(1) + f"__noirAliasVar(this._getModifiedDirtyString({m.group(3)},{m.group(5)}),{m.group(5)},{m.group(3)});", patched, 1)
+
     # Prepend the WeakMap-cached multi-color brand SVG helper
-    patched = MULTI_COLOR_SVG_HELPER + "\n" + BG_LONGHAND_HELPER + "\n" + OUT_OF_BODY_HELPER + "\n" + ORIG_PROPS_HELPER + "\n" + patched
+    patched = MULTI_COLOR_SVG_HELPER + "\n" + BG_LONGHAND_HELPER + "\n" + OUT_OF_BODY_HELPER + "\n" + ORIG_PROPS_HELPER + "\n" + ALIAS_VAR_HELPER + "\n" + patched
     return patched
 
 
