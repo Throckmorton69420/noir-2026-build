@@ -470,7 +470,12 @@
               }
             }
           } catch (_) { hasNewPageSheet = true; }
-          if (hasNewPageSheet) notifyCssomMutated(false);
+          if (hasNewPageSheet) {
+            notifyCssomMutated(false);
+            if (!noirHelperReady) {
+              try { this.dispatchEvent(new CustomEvent("noir-set-adopted-styles")); } catch (_) {}
+            }
+          }
           return res;
         };
         wrappedSet.__noirMainPatched = true;
@@ -527,5 +532,21 @@
       wrappedClear.__noirMainPatched = true;
       proto.clearColor = wrappedClear;
     });
+  } catch (_) {}
+
+  try {
+    if (typeof window.history !== "undefined" && window.history) {
+      ["pushState", "replaceState"].forEach(function (method) {
+        var orig = window.history[method];
+        if (typeof orig !== "function" || orig.__noirMainPatched) return;
+        var wrapped = function () {
+          var res = orig.apply(this, arguments);
+          try { document.dispatchEvent(new CustomEvent("__noir_spa_nav")); } catch (_) {}
+          return res;
+        };
+        wrapped.__noirMainPatched = true;
+        window.history[method] = wrapped;
+      });
+    }
   } catch (_) {}
 })();

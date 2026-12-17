@@ -6,8 +6,8 @@ import zipfile
 
 bdir = os.path.dirname(os.path.abspath(__file__))
 app = "/Applications/Patched-Noir.app"
-ipa = os.path.join(bdir, "Noir-2026.2.4-Fixed-iOS.ipa")
-mac_zip = os.path.join(bdir, "Noir-2026.2.4-Fixed-macOS.zip")
+ipa = os.path.join(bdir, "Noir-2026.3-Fixed-iOS.ipa")
+mac_zip = os.path.join(bdir, "Noir-2026.3-Fixed-macOS.zip")
 jsc = "/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Helpers/jsc"
 
 def sha(data): return hashlib.sha256(data).hexdigest()
@@ -44,6 +44,7 @@ assert "fetchCorsImage" not in enh_rel, "Forbidden CORS image re-fetch found!"
 assert "crossOrigin" not in enh_rel, "Pixel sampler must never set crossOrigin (no CORS re-fetch)"
 prep_rel = open(f"{bdir}/noir-prepaint.built.js", encoding="utf-8").read()
 assert 'isLightTheme' in prep_rel, "noir-prepaint.js missing Sepia light-theme guard!"
+assert 'color-scheme:light only!important' in prep_rel, "noir-prepaint.js missing light-only Safari 27.3 Adaptive Dark Mode guard!"
 assert 'img[data-noir-timg=\\"invert\\"]' in prep_rel and 'img[data-noir-timg=\\"studio-gray\\"]' in prep_rel, "Stage-0 prepaint missing transparent-image treatments"
 # r17: Stage-0 image treatments are a copy of noir-enhance's sheet; they must stay declaration-identical (a drift is a
 # one-frame flash between prepaint and enhance) and cover every img verdict enhance can write.
@@ -99,6 +100,7 @@ for needle, why in (
     ("onStylesUpdated: function", "re-plan after Core's asynchronous stylesheet rewrites (Patch 13)"),
     ("restylePendingHidden", "no re-plans while the page is hidden (battery)"),
     ("@layer noir-floor {", "legibility floor duplicated into the first-declared cascade layer"),
+    ("color-scheme: light only !important;", "light-theme color-scheme opt-out against Safari 27.3 Adaptive Dark Mode"),
 ):
     assert needle in enh_rel, f"noir-enhance release missing: {why}"
 assert "-webkit-text-fill-color: var(--noir-enh-fg" not in enh_rel, "floor must not pin -webkit-text-fill-color (leaks onto descendants)"
@@ -212,3 +214,29 @@ print("ARCHIVE INTEGRITY OK (iOS .ipa + macOS .zip)")
 
 subprocess.run(["codesign", "--verify", "--deep", "--strict", app], check=True)
 print("CODESIGN DEEP STRICT OK")
+
+# 5. Patched-Noir.app macOS bundle identity, dylib bridge, and ad-hoc-safe entitlements
+import plistlib
+for sub, expected_bid in [
+    ("", "nl.jeffreykuiken.NoirApp.mac.patched"),
+    ("Contents/PlugIns/Extension.appex", "nl.jeffreykuiken.NoirApp.mac.patched.WebExtension"),
+    ("Contents/PlugIns/Mac Extension.appex", "nl.jeffreykuiken.NoirApp.mac.patched.Mac-Extension"),
+    ("Contents/PlugIns/Intents Handler.appex", "nl.jeffreykuiken.NoirApp.mac.patched.Intents-Handler"),
+    ("Contents/PlugIns/WidgetsExtension.appex", "nl.jeffreykuiken.NoirApp.mac.patched.WidgetsExtension"),
+]:
+    target = os.path.join(app, sub) if sub else app
+    pl = plistlib.loads(open(os.path.join(target, "Contents/Info.plist"), "rb").read())
+    assert pl.get("CFBundleIdentifier") == expected_bid, f"Bad CFBundleIdentifier in {target}: {pl.get('CFBundleIdentifier')}"
+    ent = subprocess.check_output(["codesign", "-d", "--entitlements", ":-", target], text=True, stderr=subprocess.DEVNULL)
+    assert "com.apple.developer.team-identifier" not in ent and "com.apple.application-identifier" not in ent, f"Restricted App Store entitlement leaked into {target}!"
+    assert "group.NoirApp.data.patched" in ent, f"Missing group.NoirApp.data.patched in {target}!"
+for bin_rel in [
+    "Contents/MacOS/Noir",
+    "Contents/PlugIns/Extension.appex/Contents/MacOS/Extension",
+    "Contents/PlugIns/Mac Extension.appex/Contents/MacOS/Mac Extension",
+    "Contents/PlugIns/Intents Handler.appex/Contents/MacOS/Intents Handler",
+    "Contents/PlugIns/WidgetsExtension.appex/Contents/MacOS/WidgetsExtension",
+]:
+    ot = subprocess.check_output(["otool", "-L", os.path.join(app, bin_rel)], text=True)
+    assert "libNoirMacGroupBridge.dylib" in ot, f"Missing libNoirMacGroupBridge.dylib in {bin_rel}!"
+print("PATCHED-NOIR MACOS IDENTITY, DYLIB BRIDGE & ENTITLEMENTS OK")

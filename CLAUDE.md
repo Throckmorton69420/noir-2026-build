@@ -1,14 +1,14 @@
-# Noir 2026.2.4 Patched Build — Project Invariants
+# Noir 2026.3 Patched Build — Project Invariants
 
 ## Storage & Workspace Rule (Internal SSD Space Preservation)
 - **Primary workspace:** Work off Google Drive first if a local Google Drive mount or Drive MCP is configured; otherwise work directly off the external SSD at `"/Volumes/Samsung PSSD T9 Media/Noir/noir-2026-build"` (1.3 TiB free vs. ~25 GiB free on the internal MacBook SSD).
 - **Keep builds, archives, scratch files, and git history on the external SSD** (avoid writing build caches or archives to `/Users/shashankpandya/Downloads`). The only internal-SSD target is `/Applications/Patched-Noir.app`, which macOS Safari requires in `/Applications` to load the extensions.
 
 ## What This Repo Builds
-Patched **Noir 2026.2.4** Safari dark-mode extension unifying Core Noir (`WNHost`/`WNContainer`/`WNColor`/`WNImageManager`) with a zero-thrash 120Hz OLED & transparent-image engine across three targets:
+Patched **Noir 2026.3** (build 377) Safari dark-mode extension unifying Core Noir (`WNHost`/`WNContainer`/`WNColorMapper3`/`WNImageManager`) with a zero-thrash 120Hz OLED & transparent-image engine across three targets:
 1. macOS WebExtension: `/Applications/Patched-Noir.app/Contents/PlugIns/Extension.appex` (`shared.js`)
 2. macOS App Extension: `/Applications/Patched-Noir.app/Contents/PlugIns/Mac Extension.appex` (`standalone.js`)
-3. iOS/iPadOS unsigned `.ipa` (for Feather sideloading): `Noir-2026.2.4-Fixed-iOS.ipa` (`shared.js`)
+3. iOS/iPadOS unsigned `.ipa` (for Feather sideloading): `Noir-2026.3-Fixed-iOS.ipa` (`shared.js`)
 
 ## Source vs. Generated Files
 - **Edit only source files:**

@@ -1,20 +1,25 @@
 #!/usr/bin/env python3
 import json
 import os
+import plistlib
 import re
 import shutil
+import struct
 import subprocess
 import sys
+import tempfile
 import zipfile
 
 BUILD_DIR = os.path.dirname(os.path.abspath(__file__))
 
+UPSTREAM_APP = "/Applications/Noir.app"
 APP_PATH = "/Applications/Patched-Noir.app"
+UPSTREAM_RES = os.path.join(UPSTREAM_APP if os.path.exists(UPSTREAM_APP) else APP_PATH, "Contents/PlugIns/Extension.appex/Contents/Resources")
 EXT_RES = os.path.join(APP_PATH, "Contents/PlugIns/Extension.appex/Contents/Resources")
 MAC_EXT_RES = os.path.join(APP_PATH, "Contents/PlugIns/Mac Extension.appex/Contents/Resources")
 IOS_IPA_SRC = os.path.join(BUILD_DIR, "Noir-iOS-base.ipa")
-IOS_IPA_OUT = os.path.join(BUILD_DIR, "Noir-2026.2.4-Fixed-iOS.ipa")
-MAC_ZIP_OUT = os.path.join(BUILD_DIR, "Noir-2026.2.4-Fixed-macOS.zip")
+IOS_IPA_OUT = os.path.join(BUILD_DIR, "Noir-2026.3-Fixed-iOS.ipa")
+MAC_ZIP_OUT = os.path.join(BUILD_DIR, "Noir-2026.3-Fixed-macOS.zip")
 
 CSP_BG_HANDLER = r"""
 ;(function noirCspAndSubframeBridge(){
@@ -164,6 +169,58 @@ def build_background(existing_bg_path):
     marker = ";(function noirCspAndSubframeBridge()"
     if marker in bg:
         bg = bg[:bg.index(marker)].rstrip() + "\n"
+
+    # 1. Multi-tier active-tab lookup for iPadOS (Stage Manager / Split View / multi-window / popover focus)
+    find_tab_helper = (
+        'function __noirFindActiveTab(cb,needUrl){'
+        'var pick=function(ts){if(!ts||!ts.length)return null;'
+        'if(needUrl){for(var i=0;i<ts.length;i++){if(ts[i]&&(ts[i].url||ts[i].pendingUrl))return ts[i]}}'
+        'return ts[0]||null};'
+        'try{chrome.tabs.query({active:!0,currentWindow:!0},function(t1){'
+        'var x=pick(t1);if(x&&(!needUrl||x.url||x.pendingUrl))return cb(x);'
+        'chrome.tabs.query({active:!0,lastFocusedWindow:!0},function(t2){'
+        'var y=pick(t2);if(y&&(!needUrl||y.url||y.pendingUrl))return cb(y);'
+        'chrome.tabs.query({active:!0},function(t3){'
+        'var z=pick(t3);if(z&&(!needUrl||z.url||z.pendingUrl))return cb(z);'
+        'if(needUrl)chrome.tabs.query({},function(t4){cb(pick(t4)||x||y||z||null)});'
+        'else cb(x||y||z||null)})})})}catch(_){cb(null)}}'
+    )
+    c_old = 'function c(e){return new Promise((a,o)=>{e&&e.tab&&e.tab.active&&e.tab.url?a(e.tab.url):chrome.tabs.query({active:!0,currentWindow:!0},function(e){e&&e.length>0?a(e[0].url):o()})})}'
+    c_new = find_tab_helper + 'function c(e){return new Promise((a,o)=>{if(e&&e.tab&&e.tab.active&&(e.tab.url||e.tab.pendingUrl))return a(e.tab.url||e.tab.pendingUrl);__noirFindActiveTab(function(t){var u=t&&(t.url||t.pendingUrl);u?a(u):o()},!0)})}'
+    if c_old not in bg:
+        raise RuntimeError("background.js getActiveTabURL helper c(e) anchor not found")
+    bg = bg.replace(c_old, c_new, 1)
+
+    send_old = 'else if("sendMessageToActiveTab"===o.type)chrome.tabs.query({active:!0,currentWindow:!0},a=>{a&&a.length>0?chrome.tabs.sendMessage(a[0].id,o.payload,a=>{e.postMessage({success:!0,response:a})}):e.postMessage({success:!1})});'
+    send_new = 'else if("sendMessageToActiveTab"===o.type)__noirFindActiveTab(a=>{a?chrome.tabs.sendMessage(a.id,o.payload,r=>{e.postMessage({success:!0,response:r})}):e.postMessage({success:!1})},!1);'
+    if send_old not in bg:
+        raise RuntimeError("background.js sendMessageToActiveTab anchor not found")
+    bg = bg.replace(send_old, send_new, 1)
+
+    priv_old = 'else if("getBrowserPrivateModeActive"===o.type)chrome.tabs.query({active:!0,currentWindow:!0},function(a){a&&a.length>0?e.postMessage({success:!0,response:a[0].incognito}):e.postMessage({success:!0,response:!1})});'
+    priv_new = 'else if("getBrowserPrivateModeActive"===o.type)__noirFindActiveTab(function(a){e.postMessage({success:!0,response:!!(a&&a.incognito)})},!1);'
+    if priv_old not in bg:
+        raise RuntimeError("background.js getBrowserPrivateModeActive anchor not found")
+    bg = bg.replace(priv_old, priv_new, 1)
+
+    icon_old = 'else if("setActiveTabIcon"==o.type)o.payload.iconType?chrome.tabs.query({active:!0,currentWindow:!0},function(a){if(a&&a.length>0){const e=a[0].id;'
+    icon_new = 'else if("setActiveTabIcon"==o.type)o.payload.iconType?__noirFindActiveTab(function(a){if(a){const e=a.id;'
+    if icon_old not in bg:
+        raise RuntimeError("background.js setActiveTabIcon anchor not found")
+    bg = bg.replace(icon_old, icon_new, 1)
+
+    tabs_old = '"getNumberOfTabsInWindow"==o.type?chrome.tabs.query({currentWindow:!0},function(a){e.postMessage({success:!0,response:a.length})})'
+    tabs_new = '"getNumberOfTabsInWindow"==o.type?chrome.tabs.query({currentWindow:!0},function(a){a&&a.length?e.postMessage({success:!0,response:a.length}):chrome.tabs.query({lastFocusedWindow:!0},function(b){e.postMessage({success:!0,response:(b&&b.length)||1})})})'
+    if tabs_old not in bg:
+        raise RuntimeError("background.js getNumberOfTabsInWindow anchor not found")
+    bg = bg.replace(tabs_old, tabs_new, 1)
+
+    # 2. Sequential fallback executeScript injection so shared.js defines WNHost before main.js/frame.js run
+    fallback_old = 'l({tabId:e,allFrames:!0},{file:"dist/content/shared.js"}),l({tabId:e,allFrames:!1},{file:"dist/content/main.js"}),l({tabId:e,allFrames:!0},{file:"dist/content/frame.js"})'
+    fallback_new = 'l({tabId:e,allFrames:!0},{file:"dist/content/noir-prepaint.js"}).then(()=>l({tabId:e,allFrames:!0},{file:"dist/content/shared.js"})).then(()=>Promise.all([l({tabId:e,allFrames:!1},{file:"dist/content/main.js"}),l({tabId:e,allFrames:!0},{file:"dist/content/frame.js"})])).then(()=>l({tabId:e,allFrames:!0},{file:"dist/content/noir-enhance.js"})).catch(()=>{})'
+    if fallback_old not in bg:
+        raise RuntimeError("background.js onDOMContentLoaded fallback injection anchor not found")
+    bg = bg.replace(fallback_old, fallback_new, 1)
     return bg.rstrip() + "\n" + CSP_BG_HANDLER.lstrip()
 
 def build_standalone(patched_core_js, prepaint_js, enhance_js):
@@ -171,12 +228,165 @@ def build_standalone(patched_core_js, prepaint_js, enhance_js):
 
 def build_popup_css(existing_css_path):
     css = read_text(existing_css_path)
+    css = css.replace("body:has(#container.Mac.webExtension.initializing){opacity:0;pointer-events:none}", "")
     idx = css.find("#noir-cutout-bar{")
     if idx != -1:
         css = css[:idx].rstrip()
     return css + "\n" + POPUP_CUTOUT_CSS.strip() + "\n"
 
+def build_popup_js(existing_js_path):
+    js = read_text(existing_js_path)
+    lcfg_old = 'getLocalConfig(){return new Promise(e=>{chrome.storage.local.get("config",t=>{e(t?.config?t.config:n)})})}'
+    lcfg_new = 'getLocalConfig(){return new Promise(e=>{try{chrome.storage.local.get("config",t=>{e(!chrome.runtime?.lastError&&t?.config?t.config:n)})}catch{e(n)}})}'
+    if lcfg_old not in js:
+        raise RuntimeError("popup.js getLocalConfig anchor not found")
+    js = js.replace(lcfg_old, lcfg_new, 1)
+
+    acfg_old = 'awaitConfig(){return new Promise(e=>{"ready"==this.state?e():this.configReadyRelay.push(()=>e())})}'
+    acfg_new = 'awaitConfig(){return new Promise(e=>{if("ready"==this.state)return e();let t=!1;const a=()=>{t||(t=!0,e())};this.configReadyRelay.push(a),setTimeout(a,1200)})}'
+    if acfg_old not in js:
+        raise RuntimeError("popup.js awaitConfig anchor not found")
+    js = js.replace(acfg_old, acfg_new, 1)
+
+    prep_old = 'setTimeout(()=>{this.loadTimedOut=!0},400),document.dispatchEvent(new CustomEvent("closeAllCovers")),e)this.tabURL=Lt(e);else{const e=await _t.shared.delegate.getActiveTabURL();e&&(this.tabURL=e)}this.showOnboardingSheet=this.tabURL?.url?.includes("getnoir.app/install"),_t.shared.delegate.sendMessageToActiveTab({type:"requestStatus"}),this.browserPrivateModeActive=await _t.shared.delegate.getBrowserPrivateModeActive()}'
+    prep_new = 'setTimeout(()=>{this.loadTimedOut=!0},400),setTimeout(()=>{this.isReady||(this.isReady=!0)},800),document.dispatchEvent(new CustomEvent("closeAllCovers")),e)this.tabURL=Lt(e);else{try{const e=await _t.shared.delegate.getActiveTabURL();e&&(this.tabURL=e)}catch{}}this.showOnboardingSheet=this.tabURL?.url?.includes("getnoir.app/install"),_t.shared.delegate.sendMessageToActiveTab({type:"requestStatus"});try{this.browserPrivateModeActive=await _t.shared.delegate.getBrowserPrivateModeActive()}catch{this.browserPrivateModeActive=!1}this.tabURL?.url||this.loadPageConfig()}'
+    if prep_old not in js:
+        raise RuntimeError("popup.js prepareForDisplay anchor not found")
+    js = js.replace(prep_old, prep_new, 1)
+
+    lpc_old = 'async loadPageConfig(){if(!this.tabURL.url)return;await St.shared.awaitConfig();'
+    lpc_new = 'async loadPageConfig(){try{await St.shared.awaitConfig();if(!this.tabURL?.url||!St.shared.config?.global)return;'
+    if lpc_old not in js:
+        raise RuntimeError("popup.js loadPageConfig head anchor not found")
+    js = js.replace(lpc_old, lpc_new, 1)
+
+    lpc_tail_old = 'setTimeout(()=>{this.isReady=!0},300)},parseStatus(e){'
+    lpc_tail_new = '}finally{setTimeout(()=>{this.isReady=!0},300)}},parseStatus(e){'
+    if lpc_tail_old not in js:
+        raise RuntimeError("popup.js loadPageConfig tail anchor not found")
+    js = js.replace(lpc_tail_old, lpc_tail_new, 1)
+    return js
+
+def build_popup_html(existing_html_path):
+    html = read_text(existing_html_path)
+    tag = '<script src="./js/noir-diag-bar.js"></script>'
+    if tag not in html:
+        html = html.replace('</body>', f'\t\t{tag}\n\t</body>')
+    return html
+
+
+PATCHED_ENTITLEMENTS = """<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>com.apple.security.app-sandbox</key>
+	<true/>
+	<key>com.apple.security.network.client</key>
+	<true/>
+	<key>com.apple.security.temporary-exception.files.home-relative-path.read-write</key>
+	<array>
+		<string>/Library/Group Containers/group.NoirApp.data.patched/</string>
+	</array>
+	<key>com.apple.security.temporary-exception.shared-preference.read-write</key>
+	<array>
+		<string>group.NoirApp.data.patched</string>
+	</array>
+</dict>
+</plist>
+"""
+
+def inject_load_dylib(macho_path, dylib_install_name):
+    """Idempotently inject LC_LOAD_DYLIB into every 64-bit Mach-O slice (fat or thin)."""
+    out_check = subprocess.check_output(["otool", "-L", macho_path], text=True)
+    if dylib_install_name in out_check:
+        return
+    data = bytearray(open(macho_path, "rb").read())
+    magic, = struct.unpack(">I", data[:4])
+    if magic == 0xcafebabe:
+        nfat, = struct.unpack(">I", data[4:8])
+        slices = [struct.unpack(">IIIII", data[8 + i * 20:28 + i * 20])[2] for i in range(nfat)]
+    else:
+        slices = [0]
+
+    name_bytes = dylib_install_name.encode("utf-8") + b"\x00"
+    cmdsize = (24 + len(name_bytes) + 7) & ~7
+    cmd_payload = struct.pack("<IIIIII", 0xC, cmdsize, 24, 2, 0x10000, 0x10000) + name_bytes
+    cmd_payload += b"\x00" * (cmdsize - len(cmd_payload))
+
+    for off in slices:
+        m, = struct.unpack("<I", data[off:off + 4])
+        if m != 0xfeedfacf:
+            raise RuntimeError(f"Unsupported Mach-O magic {hex(m)} in {macho_path}")
+        ncmds, sizeofcmds = struct.unpack("<II", data[off + 16:off + 24])
+        hdr_end = off + 32 + sizeofcmds
+        min_sec = len(data)
+        pos = off + 32
+        for _ in range(ncmds):
+            cmd, csz = struct.unpack("<II", data[pos:pos + 8])
+            if cmd == 0x19:  # LC_SEGMENT_64
+                nsects, = struct.unpack("<I", data[pos + 64:pos + 68])
+                spos = pos + 72
+                for _ in range(nsects):
+                    sec_off, = struct.unpack("<I", data[spos + 48:spos + 52])
+                    sec_size, = struct.unpack("<Q", data[spos + 40:spos + 48])
+                    if sec_size > 0 and sec_off > 0:
+                        min_sec = min(min_sec, off + sec_off)
+                    spos += 80
+            pos += csz
+        if min_sec - hdr_end < cmdsize:
+            raise RuntimeError(f"Insufficient Mach-O header padding ({min_sec - hdr_end} < {cmdsize}) in {macho_path}")
+        data[hdr_end:hdr_end + cmdsize] = cmd_payload
+        struct.pack_into("<II", data, off + 16, ncmds + 1, sizeofcmds + cmdsize)
+
+    with open(macho_path, "wb") as f:
+        f.write(data)
+
+def prepare_patched_mac_app():
+    """Clone clean /Applications/Noir.app -> /Applications/Patched-Noir.app and apply Mac Patched-Noir identity + group bridge."""
+    if os.path.exists(UPSTREAM_APP):
+        tmp_app = APP_PATH + ".staging"
+        if os.path.exists(tmp_app):
+            shutil.rmtree(tmp_app)
+        subprocess.run(["ditto", UPSTREAM_APP, tmp_app], check=True)
+        if os.path.exists(APP_PATH):
+            shutil.rmtree(APP_PATH)
+        os.rename(tmp_app, APP_PATH)
+
+    # 1. Install libNoirMacGroupBridge.dylib
+    fw_dir = os.path.join(APP_PATH, "Contents/Frameworks")
+    os.makedirs(fw_dir, exist_ok=True)
+    shutil.copy2(os.path.join(BUILD_DIR, "tools/libNoirMacGroupBridge.dylib"), os.path.join(fw_dir, "libNoirMacGroupBridge.dylib"))
+
+    # 2. Patch Info.plist bundle IDs & display names across app + all 4 plugins
+    plist_updates = [
+        ("Contents/Info.plist", "nl.jeffreykuiken.NoirApp.mac.patched", "Patched Noir"),
+        ("Contents/PlugIns/Extension.appex/Contents/Info.plist", "nl.jeffreykuiken.NoirApp.mac.patched.WebExtension", "Patched Noir Web"),
+        ("Contents/PlugIns/Mac Extension.appex/Contents/Info.plist", "nl.jeffreykuiken.NoirApp.mac.patched.Mac-Extension", "Patched Noir"),
+        ("Contents/PlugIns/Intents Handler.appex/Contents/Info.plist", "nl.jeffreykuiken.NoirApp.mac.patched.Intents-Handler", None),
+        ("Contents/PlugIns/WidgetsExtension.appex/Contents/Info.plist", "nl.jeffreykuiken.NoirApp.mac.patched.WidgetsExtension", None),
+    ]
+    for rel, bid, dname in plist_updates:
+        p = os.path.join(APP_PATH, rel)
+        with open(p, "rb") as f:
+            pl = plistlib.load(f)
+        pl["CFBundleIdentifier"] = bid
+        if dname is not None:
+            pl["CFBundleDisplayName"] = dname
+        with open(p, "wb") as f:
+            plistlib.dump(pl, f)
+
+    # 3. Inject LC_LOAD_DYLIB into main app & all 4 plugins
+    inject_load_dylib(os.path.join(APP_PATH, "Contents/MacOS/Noir"), "@executable_path/../Frameworks/libNoirMacGroupBridge.dylib")
+    for bin_rel in [
+        "Contents/PlugIns/Extension.appex/Contents/MacOS/Extension",
+        "Contents/PlugIns/Mac Extension.appex/Contents/MacOS/Mac Extension",
+        "Contents/PlugIns/Intents Handler.appex/Contents/MacOS/Intents Handler",
+        "Contents/PlugIns/WidgetsExtension.appex/Contents/MacOS/WidgetsExtension",
+    ]:
+        inject_load_dylib(os.path.join(APP_PATH, bin_rel), "@executable_path/../../../../Frameworks/libNoirMacGroupBridge.dylib")
+
 def main():
+    prepare_patched_mac_app()
     # Ensure Phase 2 core bundles are freshly built from clean base_core
     subprocess.run([sys.executable, os.path.join(BUILD_DIR, "tools/patch_core_engine.py")], check=True)
 
@@ -189,17 +399,20 @@ def main():
     patched_standalone_core = read_text(os.path.join(BUILD_DIR, "standalone.core.patched.js"))
     patched_shared_js = read_text(os.path.join(BUILD_DIR, "shared.js"))
 
-    # 1. Build derived files
-    manifest_str = build_manifest(os.path.join(EXT_RES, "manifest.json"))
-    bg_str = build_background(os.path.join(EXT_RES, "dist/background.js"))
+    # 1. Build derived files from clean upstream Noir.app resources (fallback to Patched-Noir.app)
+    manifest_str = build_manifest(os.path.join(UPSTREAM_RES, "manifest.json"))
+    bg_str = build_background(os.path.join(UPSTREAM_RES, "dist/background.js"))
     standalone_str = build_standalone(patched_standalone_core, prepaint_js, enhance_js)
-    popup_css_str = build_popup_css(os.path.join(EXT_RES, "dist/popup/style/popup.css"))
+    popup_css_str = build_popup_css(os.path.join(UPSTREAM_RES, "dist/popup/style/popup.css"))
+    popup_js_str = build_popup_js(os.path.join(UPSTREAM_RES, "dist/popup/js/popup.js"))
+    popup_html_str = build_popup_html(os.path.join(UPSTREAM_RES, "dist/popup/popup.html"))
 
     # Save staged release copies in BUILD_DIR
     write_text(os.path.join(BUILD_DIR, "manifest.json"), manifest_str)
     write_text(os.path.join(BUILD_DIR, "background.js"), bg_str)
     write_text(os.path.join(BUILD_DIR, "standalone.js"), standalone_str)
     write_text(os.path.join(BUILD_DIR, "popup.css"), popup_css_str)
+    write_text(os.path.join(BUILD_DIR, "popup.js"), popup_js_str)
     write_text(os.path.join(BUILD_DIR, "noir-prepaint.built.js"), prepaint_js)
     write_text(os.path.join(BUILD_DIR, "noir-enhance.release.js"), enhance_js)
 
@@ -211,20 +424,30 @@ def main():
         write_text(os.path.join(target_res, "dist/content/shared.js"), patched_shared_js)
         write_text(os.path.join(target_res, "dist/content/standalone.js"), standalone_str)
         write_text(os.path.join(target_res, "dist/popup/js/noir-diag-bar.js"), diag_bar_js)
+        write_text(os.path.join(target_res, "dist/popup/js/popup.js"), popup_js_str)
         write_text(os.path.join(target_res, "dist/popup/style/popup.css"), popup_css_str)
+        write_text(os.path.join(target_res, "dist/popup/popup.html"), popup_html_str)
         write_text(os.path.join(target_res, "dist/background.js"), bg_str)
 
     write_text(os.path.join(EXT_RES, "manifest.json"), manifest_str)
     write_text(os.path.join(MAC_EXT_RES, "SafariExtensionViewUserScript.js"), user_script_js)
 
-    # 3. Strip macOS extended attributes and ad-hoc re-sign all PlugIns and Patched-Noir.app
+    # 3. Strip macOS extended attributes and ad-hoc sign dylib, all PlugIns, and Patched-Noir.app with ad-hoc-safe sandbox entitlements
     subprocess.run(["xattr", "-cr", APP_PATH], check=False)
-    plugins_dir = os.path.join(APP_PATH, "Contents/PlugIns")
-    for item in sorted(os.listdir(plugins_dir)):
-        if item.endswith(".appex"):
-            p = os.path.join(plugins_dir, item)
-            subprocess.run(["codesign", "--force", "--sign", "-", "--preserve-metadata=entitlements", p], check=True)
-    subprocess.run(["codesign", "--force", "--sign", "-", "--preserve-metadata=entitlements", APP_PATH], check=True)
+    subprocess.run(["codesign", "--force", "--sign", "-", os.path.join(APP_PATH, "Contents/Frameworks/libNoirMacGroupBridge.dylib")], check=True)
+    with tempfile.NamedTemporaryFile("w", suffix=".plist", delete=False) as tf:
+        tf.write(PATCHED_ENTITLEMENTS)
+        ent_path = tf.name
+    try:
+        plugins_dir = os.path.join(APP_PATH, "Contents/PlugIns")
+        for item in sorted(os.listdir(plugins_dir)):
+            if item.endswith(".appex"):
+                p = os.path.join(plugins_dir, item)
+                subprocess.run(["codesign", "--force", "--sign", "-", "--entitlements", ent_path, p], check=True)
+        subprocess.run(["codesign", "--force", "--sign", "-", "--entitlements", ent_path, APP_PATH], check=True)
+    finally:
+        if os.path.exists(ent_path):
+            os.remove(ent_path)
     subprocess.run(["codesign", "--verify", "--deep", "--strict", APP_PATH], check=True)
     print("OK: macOS Patched-Noir.app updated and codesign verified")
 
@@ -243,9 +466,11 @@ def main():
         zf.extractall(ios_work)
 
     ios_ext = os.path.join(ios_work, "Payload/Noir.app/PlugIns/Extension.appex")
-    ios_manifest_str = build_manifest(os.path.join(ios_ext, "manifest.json"))
-    ios_bg_str = build_background(os.path.join(ios_ext, "dist/background.js"))
-    ios_popup_css_str = build_popup_css(os.path.join(ios_ext, "dist/popup/style/popup.css"))
+    for rel in ["dist/content/main.js", "dist/content/frame.js", "dist/popup/js/popup.js"]:
+        shutil.copy2(os.path.join(EXT_RES, rel), os.path.join(ios_ext, rel))
+    ios_mf = json.loads(build_manifest(os.path.join(ios_ext, "manifest.json")))
+    ios_mf["version"] = "2026.3"
+    ios_manifest_str = json.dumps(ios_mf, indent=4) + "\n"
 
     write_text(os.path.join(ios_ext, "manifest.json"), ios_manifest_str)
     write_text(os.path.join(ios_ext, "dist/content/noir-prepaint.js"), prepaint_js)
@@ -254,8 +479,10 @@ def main():
     write_text(os.path.join(ios_ext, "dist/content/shared.js"), patched_shared_js)
     write_text(os.path.join(ios_ext, "dist/content/standalone.js"), standalone_str)
     write_text(os.path.join(ios_ext, "dist/popup/js/noir-diag-bar.js"), diag_bar_js)
-    write_text(os.path.join(ios_ext, "dist/popup/style/popup.css"), ios_popup_css_str)
-    write_text(os.path.join(ios_ext, "dist/background.js"), ios_bg_str)
+    write_text(os.path.join(ios_ext, "dist/popup/js/popup.js"), popup_js_str)
+    write_text(os.path.join(ios_ext, "dist/popup/style/popup.css"), popup_css_str)
+    write_text(os.path.join(ios_ext, "dist/popup/popup.html"), popup_html_str)
+    write_text(os.path.join(ios_ext, "dist/background.js"), bg_str)
 
     # The base .ipa stores every file 0644 (extractall drops modes anyway): give Mach-O binaries their execute bit
     # so the unsigned .ipa installs without relying on the sideloader to repair permissions.

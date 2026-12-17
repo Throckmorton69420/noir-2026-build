@@ -414,7 +414,7 @@
 
   var regions = new Set();       // { el, deep, gen, near, dist, patch: Set|null }
   var regionOf = new WeakMap();  // region root -> region
-  var regionIO = null, mediaIO = null, verifyIO = null, bodyObserver = null, headObserver = null;
+  var regionIO = null, mediaIO = null, verifyIO = null, bodyObserver = null, headObserver = null, pruneIntervalId = 0;
   var queue = [];                // regions waiting to be planned (near the viewport)
   var cursor = null;             // in-flight region plan { region, stack }
   var mediaQueue = [];           // media elements in the viewport waiting for a text-over-media scan
@@ -596,7 +596,7 @@
     // Bridge-owned closed-root tags map onto the active theme's poles (light themes too: Core cannot reach closed roots).
     var closedTags = isShadow && tv ? "[data-noir-surface=\"card\"] { background-color: " + tv.bg + " !important; }\n[data-noir-text=\"base\"] { color: " + tv.text + " !important; -webkit-text-fill-color: " + tv.text + " !important; }\n" : "";
     if (tv && tv.isLightTheme) {
-      return props + "@media screen {\n" + closedTags + common + floorLayerCSS() + "}\n";
+      return props + "@media screen {\n" + rootSel + " { color-scheme: light only !important; }\n" + closedTags + common + floorLayerCSS() + "}\n";
     }
     var varPrefix = isShadow && tv ? rootSel + " { --noir-base-bg: " + tv.bg + "; --noir-base-text: " + tv.text + "; --noir-base-border: " + tv.border + "; }\n" : "";
     var antiSmear = (!isShadow && tv.isTrueBlack && prefs.antiSmear);
@@ -609,8 +609,8 @@
       "::view-transition-old(root), ::view-transition-new(root), ::view-transition-group(root) { background-color: " + tv.bg + " !important; }\n" +
       (tv.isTrueBlack ? "body { -webkit-font-smoothing: antialiased; }\n" : "") +
       "::placeholder { color: #8c8c8c !important; opacity: 1 !important; }\n" +
-      "input, textarea, select, button, progress, meter, [contenteditable=\"true\"] { color-scheme: dark !important; }\n" +
-      "input, textarea, [contenteditable=\"true\"]:not(.cm-editor):not(.cm-editor *):not(.monaco-editor):not(.monaco-editor *) { caret-color: #ffffff; }\n" +
+      "input, textarea, select, button, progress, meter, [contenteditable=\"true\"], [role=\"textbox\"] { color-scheme: dark !important; }\n" +
+      "input, textarea, [contenteditable=\"true\"]:not(.cm-editor):not(.cm-editor *):not(.monaco-editor):not(.monaco-editor *), [role=\"textbox\"]:not(.cm-editor):not(.cm-editor *):not(.monaco-editor):not(.monaco-editor *) { caret-color: #ffffff; }\n" +
       "input[type=\"search\"]::-webkit-search-decoration, input[type=\"search\"]::-webkit-search-cancel-button { background-color: transparent !important; }\n" +
       "option, optgroup { background-color: " + tv.bg + "; color: " + tv.text + "; }\n" +
       "input:-webkit-autofill, input:-webkit-autofill:hover, input:-webkit-autofill:focus, textarea:-webkit-autofill, select:-webkit-autofill {\n" +
@@ -676,7 +676,7 @@
   }
 
   // Called on enable / reload / Core lifecycle / prefs: (re)activate or tear down.
-  var activateHandle = null;
+  var activateHandle = null, activateRetryCount = 0;
   function scheduleActivate() {
     if (activateHandle) return;
     activateHandle = nextFrame(function () { activateHandle = null; activate(); });
@@ -684,7 +684,12 @@
   function activate() {
     if (!isNoirActiveInDoc(document)) { if (active) teardownAll(); return; }
     var tv = readThemeVarsFresh(document);
-    if (!tv) return;
+    if (!tv) {
+      startObservers();
+      if (activateRetryCount < 8) { activateRetryCount++; scheduleActivate(); }
+      return;
+    }
+    activateRetryCount = 0;
     persistPrefsCache(tv);
     var key = tv.bg + "|" + tv.text + "|" + tv.isLightTheme + "|" + prefs.antiSmear + "|" + prefs.hdrLimit + "|" + getActiveTransparentMode();
     var changed = key !== themeKey;
@@ -692,14 +697,18 @@
     if (changed && active) resetVerdicts();
     themeKey = key;
     active = true;
-    try { window.sessionStorage && window.sessionStorage.removeItem("__noirHostDisabled"); } catch (_) {}
     // Our sheet first, then the shield goes: cutouts never flash for a frame.
     ensureStyleInRoot(document, false);
     trackedShadowRoots.forEach(function (sr) { ensureStyleInRoot(sr, true); });
     if (window.__noirPrepaint) {
       window.__noirPrepaint.removeShield();
-      if (tv.isLightTheme) window.__noirPrepaint.restoreMeta();
-      else { window.__noirPrepaint.ensureMeta("theme-color", tv.bg); window.__noirPrepaint.ensureMeta("color-scheme", "dark"); }
+      if (tv.isLightTheme) {
+        if (changed) window.__noirPrepaint.restoreMeta();
+        window.__noirPrepaint.ensureMeta("color-scheme", "light only");
+      } else {
+        window.__noirPrepaint.ensureMeta("theme-color", tv.bg);
+        window.__noirPrepaint.ensureMeta("color-scheme", "dark");
+      }
     }
     if (changed) shadowCssSync(false);
     startObservers();
@@ -1116,7 +1125,8 @@
   function isTextControl(el) {
     var t = el.tagName;
     if (t === "TEXTAREA" || t === "SELECT") return true;
-    return t === "INPUT" && TEXT_INPUT_RE.test((el.getAttribute("type") || "").toLowerCase());
+    if (t === "INPUT" && TEXT_INPUT_RE.test((el.getAttribute("type") || "").toLowerCase())) return true;
+    return !!(el.isContentEditable || (el.getAttribute && el.getAttribute("role") === "textbox"));
   }
   // Author text colour: own inline, else the Patch 19 inherited --noir-o-fg, unless a nearer ancestor's inline colour
   // is what the element actually inherited.
@@ -1415,13 +1425,20 @@
   function planSurface(el, L) {
     var rec = record.get(el);
     var p = parentOf(el);
-    if (!p || el.tagName === "BODY" || el.tagName === "HTML") return;
-    var want = null, val = null;
+    if (!p || el.tagName === "HTML") return;
+    var isBody = el.tagName === "BODY";
     // An opaque surface still rendered light on a backdrop Core darkened: a colour Core's parser missed (color-mix(),
     // relative colours, typed @property values, ...). Core's job, finished here as a neutral lift.
-    var missed = rec && rec.scrim ? null : coreMissedSurface(el, L, p);
+    var missed = rec && rec.scrim ? null : coreMissedSurface(el, L, p, isBody);
     var fill = missed || (rec && rec.scrim) ? null : coreMissedFill(el, L, p, rec);
-    if (rec && rec.scrim) { /* the media model owns this layer (author scrim over media) */ }
+    var want = null, val = null;
+    if (isBody) {
+      if (themeVars && !themeVars.isLightTheme) {
+        if (missed) { want = "lift"; val = themeVars.bg || missed; }
+        else if (fill) { want = "fill"; val = fill.bi; }
+      }
+      if (!want && !(rec && rec.bg)) return;
+    } else if (rec && rec.scrim) { /* the media model owns this layer (author scrim over media) */ }
     else if (themeVars && themeVars.isLightTheme && !isSwatchLike(el)) { /* light themes: Core's light poles stand; only swatches are restored */ }
     else if (missed) { want = "lift"; val = missed; }
     else if (fill) { want = "fill"; val = fill.bi; }
@@ -1438,8 +1455,8 @@
       } else if (authD < 1.06 && curD >= 1.06 && prc && (prc.bg === "lift" || prc.bg === "mark") && !isSwatchLike(el)) {
         // One author surface split in two by our own lift of its parent (a banner and its inner row): follow the parent.
         want = "flat";
-      } else if (isTextControl(el) && authD <= 1.15 && curD > 1.02 && !L.media) {
-        // A field the author drew as part of its container (search pills, inline editors): one surface, no inner box.
+      } else if (isTextControl(el) && L.authOwn.a < 0.05 && curD > 1.02 && !L.media) {
+        // Only flatten a text control if the author explicitly left its background transparent.
         want = "flat";
       } else if (isSwatchLike(el)) {
         var obi = L.cs.getPropertyValue("--noir-o-bi") || "";
@@ -1761,7 +1778,7 @@
     }
     return false;
   }
-  function coreMissedSurface(el, L, p) {
+  function coreMissedSurface(el, L, p, isBody) {
     if (!themeVars || themeVars.isLightTheme || L.media || L.motion || L.curOwn.a < 0.5) return null;
     if (relativeLuminance(L.curBase) <= 0.35) return null;
     // Core's deliberate light paints are author-DARK fills (mask/glyph polarity); a miss is light in both.
@@ -1771,7 +1788,9 @@
     var P = layerOf(p);
     if (relativeLuminance(P.cur) >= 0.2 || P.media) return null;
     if (isSwatchLike(el)) return null;
-    try { if (el.querySelector("img, video, canvas, picture, iframe, object, embed")) return null; } catch (_) { return null; }
+    if (!isBody) {
+      try { if (el.querySelector("img, video, canvas, picture, iframe, object, embed")) return null; } catch (_) { return null; }
+    }
     var r = el.getBoundingClientRect();
     if (r.width < 6 || r.height < 6) return null;
     var tgt = Math.max(1, Math.min(contrastRatio(L.auth, P.auth), 1.35)), pl = relativeLuminance(P.cur);
@@ -2129,7 +2148,7 @@
     if (imageUrlCache.has(key)) return imageUrlCache.get(key);
     if (urlTainted(src)) return { tainted: true };
     var nw = img.naturalWidth, nh = img.naturalHeight;
-    if (nw * nh > 65536 && img.decode && !decoding.has(img) && !img.__noirDecoded) {
+    if (nw * nh > 524288 && img.decode && !decoding.has(img) && !img.__noirDecoded) {
       decoding.add(img);
       img.decode().then(function () { img.__noirDecoded = true; }, function () { img.__noirDecoded = true; })
         .then(function () { decoding.delete(img); if (active) { imageJobs.push({ el: img }); schedule(); } });
@@ -2150,7 +2169,7 @@
   // illustrations carry neighbour-to-neighbour detail.
   function isWash(st) { return st.opaqueShare > 0.98 && st.colour < 0.05 && st.lumMean > 0.45 && st.detail < 0.01; }
   function classifyImagePixels(data, w, h, cur, auth) {
-    var total = w * h, drift = 0, opaque = 0, vanish = 0, visible = 0, colour = 0, edge = 0, edgeLight = 0, ls = 0, ls2 = 0, dsum = 0, dn = 0;
+    var total = w * h, drift = 0, opaque = 0, vanish = 0, visible = 0, colour = 0, edge = 0, edgeLight = 0, ls = 0, ls2 = 0, dsum = 0, dn = 0, achromBins = 0, lumBins = 0, achromDark = 0, hueBins = 0;
     var lrow = new Float32Array(w * h);
     var curL = relativeLuminance(cur), authL = relativeLuminance(auth);
     for (var y = 0; y < h; y++) {
@@ -2172,11 +2191,20 @@
         // Curvature (second difference): ~0 across gradients and soft light boxes, high across photo texture.
         if (x > 1) { dsum += Math.abs(lum - 2 * lrow[y * w + x - 1] + lrow[y * w + x - 2]); dn++; }
         if (y > 1) { dsum += Math.abs(lum - 2 * lrow[(y - 1) * w + x] + lrow[(y - 2) * w + x]); dn++; }
+        var mx = Math.max(r, g, b), mn = Math.min(r, g, b), diff = mx - mn;
+        // Detect both bright sRGB chroma and dark rich hues (tortoiseshell, forest green, navy, burgundy).
+        var chromatic = diff / 255 > 0.25 || (mx > 16 && diff > 10 && diff / mx > 0.22);
+        var bin = 1 << Math.min(31, (Math.sqrt(lum) * 32) | 0);
+        lumBins |= bin;
+        if (!chromatic) { achromBins |= bin; if (lum < 0.25) achromDark++; }
+        else if (diff > 0) {
+          var hue = mx === r ? ((g - b) / diff + (g < b ? 6 : 0)) : mx === g ? ((b - r) / diff + 2) : ((r - g) / diff + 4);
+          hueBins |= 1 << Math.min(11, (hue * 2) | 0);
+        }
         lum = lum * a + curL * (1 - a);
         var lumA = lum * a + authL * (1 - a);
         var cC = (Math.max(lum, curL) + 0.05) / (Math.min(lum, curL) + 0.05);
         var cA = (Math.max(lumA, authL) + 0.05) / (Math.min(lumA, authL) + 0.05);
-        var chromatic = (Math.max(r, g, b) - Math.min(r, g, b)) / 255 > 0.25;
         // Lost ink: gone (< 1.6:1) where it was visible, or - achromatic only, where inverting is hue-lossless - below
         // 3:1 where the author had >= 4.5:1 (dark ink on mid-dark themes such as Gray).
         if ((cC < 1.6 && cA >= 2) || (!chromatic && cC < 3 && cA >= 4.5)) vanish++;
@@ -2185,8 +2213,14 @@
         if (isEdge) { edge++; if (lum > 0.75) edgeLight++; }
       }
     }
+    var achromLevels = 0, lumLevels = 0, hueCount = 0;
+    for (var ab = achromBins; ab; ab >>>= 1) achromLevels += ab & 1;
+    for (var lb = lumBins; lb; lb >>>= 1) lumLevels += lb & 1;
+    for (var hb = hueBins; hb; hb >>>= 1) hueCount += hb & 1;
+    var singleHue = hueCount <= 1 || (hueCount === 2 && ((hueBins & (hueBins << 1)) !== 0 || ((hueBins & 1) !== 0 && (hueBins & 2048) !== 0)));
+    var opaqueShare = total ? opaque / total : 0;
     return {
-      opaqueShare: total ? opaque / total : 0,
+      opaqueShare: opaqueShare,
       drift: total ? drift / total : 0,
       vanish: opaque ? vanish / opaque : 0,
       visible: opaque ? visible / opaque : 0,
@@ -2195,6 +2229,11 @@
       lumMean: opaque ? ls / opaque : 0,
       detail: dn ? dsum / dn : 0,
       lumDev: opaque ? Math.sqrt(Math.max(0, ls2 / opaque - (ls / opaque) * (ls / opaque))) : 0,
+      achromLevels: achromLevels,
+      lumLevels: lumLevels,
+      singleHue: singleHue,
+      achromDarkShare: opaque ? achromDark / opaque : 0,
+      sparseStroke: opaqueShare < 0.28,
       tainted: false
     };
   }
@@ -2207,7 +2246,12 @@
       return (motion && st.edgeLight > 0.8 && st.colour < 0.1) ? "invert" : "none-light";
     }
     if (st.vanish < 0.02) return st.visible > 0.5 ? "none-light" : "none";
+    // Shaded / photographic product cutouts (monochrome or colored: eyewear, watches, apparel, swatches)
+    // already have tonal variation/highlights and must neither be photo-negative inverted nor boxed in #ffffff plates.
+    var shaded = (st.achromLevels >= 4 && st.lumDev >= 0.025 && st.detail >= 0.008) || (st.lumLevels >= 3 && st.detail >= 0.015 && st.lumDev >= 0.015);
+    if (shaded) return "none-light";
     if (st.colour < 0.12) return "invert";
+    if (st.sparseStroke && st.singleHue && st.achromDarkShare < 0.15) return "invert";
     return motion ? "none" : "plate";
   }
 
@@ -2376,9 +2420,10 @@
     var x0 = Math.max(r.left, 0), x1 = Math.min(r.right, vw), y0 = Math.max(r.top, 0), y1 = Math.min(r.bottom, vh);
     if (x1 - x0 < 24 || y1 - y0 < 16) { mediaScanned.delete(M); return; }   // not laid out yet (lazy art): the next intersection scans it
     var seen = new Set();
-    for (var gy = 0; gy < 3; gy++) {
+    var yFracs = [0.16, 0.48, 0.78, 0.93];
+    for (var gy = 0; gy < yFracs.length; gy++) {
       for (var gx = 0; gx < 4; gx++) {
-        var x = x0 + (gx + 0.5) * (x1 - x0) / 4, y = y0 + (gy + 0.5) * (y1 - y0) / 3;
+        var x = x0 + (gx + 0.5) * (x1 - x0) / 4, y = y0 + yFracs[gy] * (y1 - y0);
         var stack = document.elementsFromPoint(x, y);
         var mi = stack.indexOf(M);
         if (mi <= 0) continue;
@@ -2850,7 +2895,9 @@
       });
       window.addEventListener("pageshow", function (ev) { if (ev && ev.persisted) { themeKey = ""; scheduleActivate(); } }, { passive: true });
       window.addEventListener("pagehide", freeSampler, { passive: true });
-      setInterval(function () { if (active) pruneRegions(); }, 15000);
+    }
+    if (!pruneIntervalId) {
+      pruneIntervalId = setInterval(function () { if (active) pruneRegions(); }, 15000);
     }
   }
   function freeSampler() {
@@ -2872,11 +2919,12 @@
     }
   } catch (_) {}
   try {
-    if (!window.__noirHistoryHooked && window.history) {
+    if (!window.__noirHistoryHooked) {
       window.__noirHistoryHooked = true;
-      // SPA navigation replaces content through childList mutations already; only re-check that Noir is still on.
-      var onNav = function () { if (active) scheduleActivate(); };
+      // SPA navigation replaces content through childList mutations or delayed core hydration; unconditionally re-check activation.
+      var onNav = function () { scheduleActivate(); };
       window.addEventListener("popstate", onNav, { passive: true });
+      document.addEventListener("__noir_spa_nav", onNav, { passive: true });
     }
   } catch (_) {}
 
@@ -2908,6 +2956,7 @@
     cancelFrame(sliceHandle); sliceHandle = null;
     if (restyleTimer) { clearTimeout(restyleTimer); restyleTimer = null; }
     if (scrollIdleTimer) { clearTimeout(scrollIdleTimer); scrollIdleTimer = 0; }
+    if (pruneIntervalId) { clearInterval(pruneIntervalId); pruneIntervalId = 0; }
     judgedMedia = [];
     restylePendingHidden = false;
     queue.length = 0; mediaQueue.length = 0; imageJobs.length = 0; writes.length = 0; cursor = null;
@@ -2967,7 +3016,7 @@
     persistPrefsCache();
     if (!active) return;
     if (prevMode !== getActiveTransparentMode()) reapplyImageModes();
-    if (prevSmear !== prefs.antiSmear || prevHdr !== prefs.hdrLimit || prevMode !== getActiveTransparentMode()) { cachedCss.key = ""; themeKey = themeKey + "*"; scheduleActivate(); }
+    if (prevSmear !== prefs.antiSmear || prevHdr !== prefs.hdrLimit || prevMode !== getActiveTransparentMode()) { cachedCss.key = ""; themeKey = ""; scheduleActivate(); }
   }
   function loadPrefs() {
     try {

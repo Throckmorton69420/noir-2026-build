@@ -165,7 +165,42 @@ assert(kind(glass) === "plate", "light translucent glass -> plate, got " + kind(
 assert(kind(glass, true) !== "plate", "moving glass is never boxed");
 var shadow = buf(function (b, i, x, y) { if (x < 16 || x > 47 || y < 8 || y > 23) px(b, i, 0, 0, 0, 60); else px(b, i, 230, 120, 40); });
 assert(kind(shadow) !== "plate", "dark translucent shadow around a colour product is not drift, got " + kind(shadow));
-pass("pixel classifier: 1-90 % ink invert uniformly, thin strokes, accents, colour -> plate, light glass -> plate, opaque/white untouched, motion");
+// Shaded black/gray sunglasses cutout (black frame + gray lenses + silver hinges/highlights) -> none-light (clean on OLED black, never plated or inverted).
+var blackSunglasses = buf(function (b, i, x, y) {
+  if (y >= 8 && y <= 22 && x >= 8 && x <= 56) {
+    if (((x >= 12 && x <= 26) || (x >= 38 && x <= 52)) && y >= 11 && y <= 20) px(b, i, 70, 70, 70, 220);
+    else if ((x === 14 && y === 10) || (x === 40 && y === 10) || ((x === 9 || x === 55) && y === 12)) px(b, i, 210, 210, 210, 255);
+    else px(b, i, 18, 18, 18, 255);
+  }
+});
+assert(kind(blackSunglasses) === "none-light", "shaded black sunglasses cutout must stay none-light, got " + kind(blackSunglasses));
+// Dark tortoiseshell + dark green lens sunglasses cutout -> none-light (clean on OLED black, never plated or inverted).
+var tortoiseSunglasses = buf(function (b, i, x, y) {
+  if (y >= 8 && y <= 22 && x >= 8 && x <= 56) {
+    if (((x >= 12 && x <= 26) || (x >= 38 && x <= 52)) && y >= 11 && y <= 20) px(b, i, 53, 66, 41, 230);
+    else if ((x + y) % 5 === 0) px(b, i, 135, 78, 32, 255);
+    else px(b, i, 38, 24, 15, 255);
+  }
+});
+assert(kind(tortoiseSunglasses) === "none-light", "dark tortoiseshell sunglasses cutout must stay none-light, got " + kind(tortoiseSunglasses));
+// Dark navy glasses cutout with rim highlight + tinted lens -> none-light.
+var navyGlasses = buf(function (b, i, x, y) {
+  if (y >= 8 && y <= 22 && x >= 8 && x <= 56) {
+    if (y === 10) px(b, i, 160, 175, 200, 255);
+    else if (((x >= 12 && x <= 26) || (x >= 38 && x <= 52)) && y >= 12 && y <= 20) px(b, i, 55, 70, 95, 220);
+    else px(b, i, 18, 28, 72, 255);
+  }
+});
+assert(kind(navyGlasses) === "none-light", "dark navy glasses cutout must stay none-light, got " + kind(navyGlasses));
+// Flat 2-color thin-stroke brand logo (only 2 luminance levels) must still plate rather than being mistaken for shaded.
+var thin2ColorLogo = buf(function (b, i, x, y) {
+  if (y >= 6 && y <= 24) {
+    if (x >= 4 && x <= 18) px(b, i, 240, 110, 0, 255);
+    else if (x >= 24 && x <= 58 && (y === 8 || y === 9 || y === 15 || y === 22)) px(b, i, 17, 17, 17, 255);
+  }
+});
+assert(kind(thin2ColorLogo) === "plate", "flat 2-color thin logo must still plate, got " + kind(thin2ColorLogo));
+pass("pixel classifier: 1-90 % ink invert uniformly, thin strokes, accents, colour -> plate, shaded/tortoise/navy product cutouts -> none-light, light glass -> plate, opaque/white untouched, motion");
 
 // ---- 4. Verdict policy: one verdict per visual group, monotonic, nothing boxed behind motion ----
 var R = E.resolveTimg;
@@ -223,5 +258,93 @@ L.onState("enable"); drain();
 E.teardown();
 assert(E.isActive() === false, "explicit teardown");
 pass("Core lifecycle enable/disable/reload/onStylesUpdated/destroy + teardown");
+
+// ---- 7. Thin single-hue dark-navy ring vs bright red ring vs two-color thin logo ----
+function ring(r, g, b) {
+  var d = new Uint8ClampedArray(48 * 48 * 4);
+  for (var y = 0; y < 48; y++) for (var x = 0; x < 48; x++) {
+    var dist = Math.hypot(x - 23.5, y - 23.5);
+    if (dist >= 18 && dist <= 20.5) {
+      var i = (y * 48 + x) * 4;
+      d[i] = r; d[i + 1] = g; d[i + 2] = b; d[i + 3] = 255;
+    }
+  }
+  return d;
+}
+var navyRingStats = E.classifyImagePixels(ring(27, 42, 88), 48, 48, BLACK, WHITE);
+assert(navyRingStats.sparseStroke === true && navyRingStats.singleHue === true, "navy ring should be sparseStroke + singleHue");
+assert(E.classifyImage(navyRingStats, false) === "invert", "thin dark-navy ring must invert instead of getting #ffffff plate");
+var redRingStats = E.classifyImagePixels(ring(231, 25, 33), 48, 48, BLACK, WHITE);
+assert(E.classifyImage(redRingStats, false) === "none-light", "bright red alert ring stays clean on OLED black");
+var twoColorThin = ring(27, 42, 88);
+for (var ty = 12; ty < 16; ty++) for (var tx = 16; tx < 32; tx++) {
+  var ti = (ty * 48 + tx) * 4;
+  twoColorThin[ti] = 20; twoColorThin[ti + 1] = 20; twoColorThin[ti + 2] = 20; twoColorThin[ti + 3] = 255;
+}
+assert(E.classifyImage(E.classifyImagePixels(twoColorThin, 48, 48, BLACK, WHITE), false) === "plate", "two-color thin logo with dark ink still plates");
+pass("thin dark-navy ring -> invert, red alert ring -> none-light, two-color thin logo -> plate");
+
+// ---- 8. SPA navigation (__noir_spa_nav) & prepaint/main-bridge invariants ----
+assert(E.isActive() === false, "starts inactive after teardown");
+window.__noirCoreState = { active: true };
+(docListeners["__noir_spa_nav"] || []).forEach(function (fn) { fn({ type: "__noir_spa_nav" }); });
+drain();
+assert(E.isActive() === true, "__noir_spa_nav activates Noir even when previously inactive");
+E.teardown();
+if (typeof read === "function") {
+  var ppSrc = read(BUILD + "/noir-prepaint.js");
+  assert(ppSrc.indexOf("__noirHostDisabled") === -1, "noir-prepaint.js must never read/write __noirHostDisabled");
+  assert(ppSrc.indexOf("pageshow") !== -1, "noir-prepaint.js must register bfcache pageshow handler");
+  var mbSrc = read(BUILD + "/noir-main-bridge.js");
+  assert(mbSrc.indexOf("__noir_spa_nav") !== -1 && mbSrc.indexOf("pushState") !== -1 && mbSrc.indexOf("replaceState") !== -1, "noir-main-bridge.js must hook pushState/replaceState and dispatch __noir_spa_nav");
+}
+pass("SPA navigation (__noir_spa_nav) + prepaint/main-bridge invariants");
+
+// ---- 9. Core Patch 7 (light-text preservation) & Patch 5/23 (measured native-dark detection) ----
+if (typeof read === "function") {
+  var scSrc = read(BUILD + "/standalone.core.patched.js");
+  assert(scSrc.indexOf("Lr>=.6&&_out?.LCha") !== -1, "Patch 7 must preserve already-light text (Lr >= 0.6) on dark themes");
+  assert(scSrc.indexOf("v=ft>=2&&k>=8&&l/k<=.25") !== -1, "Patch 23 must require >=2 light-text samples or light body text");
+  assert(scSrc.indexOf("c[3]>.5") !== -1, "Patch 23 must composite translucent light wrappers (alpha > 0.5)");
+  assert(scSrc.indexOf("else if(this.status.wnStyleContainsDarkModeStyling)") === -1, "Patch 5 must not blindly trust partial prefers-color-scheme:dark rules without __noirMeasureDark");
+}
+pass("Core Patch 7 (already-light text preservation) + Patch 5/23 (measured native-dark detection)");
+
+// ---- 10. iPadOS popup & background.js robustness ----
+if (typeof read === "function") {
+  var bgSrc = read(BUILD + "/background.js");
+  assert(bgSrc.indexOf("__noirFindActiveTab") !== -1, "background.js must use multi-tier __noirFindActiveTab fallback");
+  assert(bgSrc.indexOf('file:"dist/content/shared.js"}).then(') !== -1, "background.js fallback injection must serialize shared.js before main.js/frame.js");
+  var popCss = read(BUILD + "/popup.css");
+  assert(popCss.indexOf("Mac.webExtension.initializing){opacity:0") === -1, "popup.css must not hide body at opacity:0 while initializing");
+  var popJs = read(BUILD + "/popup.js");
+  assert(popJs.indexOf("setTimeout(a,1200)") !== -1, "popup.js awaitConfig must have a safety timeout");
+  assert(popJs.indexOf("this.isReady||(this.isReady=!0)},800)") !== -1, "popup.js prepareForDisplay must have an 800ms isReady fallback");
+}
+pass("iPadOS popup (CSS/JS) & background.js multi-tier tab lookup + sequential injection");
+
+
+// ---- 11. 2026.3-r7: Textbox legibility, Patch 4/23, BODY missed-surface fallback, adoptedStyleSheets ----
+if (typeof read === "function") {
+  var scSrc7 = read(BUILD + "/standalone.core.patched.js");
+  var shSrc7 = read(BUILD + "/shared.js");
+  [scSrc7, shSrc7].forEach(function (src) {
+    assert(src.indexOf("html, body { background-color:") !== -1, "Patch 4 must set html, body background-color");
+    assert(src.indexOf("input, textarea, select, button { background-color:") !== -1, "Patch 4 must restore input/textarea/select/button background-color");
+    assert(src.indexOf("hasCanv=!!(hb&&hb[3]>.5||bb&&bb[3]>.5)") !== -1, "Patch 23 must check hasCanv before counting transparent grid points as dark");
+    assert(src.indexOf("null===y&&(y=hasCanv?lcv:-1)") !== -1, "Patch 23 must not count transparent canvas as opaque dark");
+    assert(src.indexOf("this.__noirNDLightAt||performance.now()-this.__noirNDLightAt>4e3") === -1, "Patch 23 must not suppress window.load re-check for 4s");
+  });
+  var mbSrc7 = read(BUILD + "/noir-main-bridge.js");
+  assert(mbSrc7.indexOf("noir-set-adopted-styles") !== -1, "noir-main-bridge.js must dispatch noir-set-adopted-styles when !noirHelperReady");
+  var ppSrc7 = read(BUILD + "/noir-prepaint.js");
+  assert(ppSrc7.indexOf("verifyStartedAt < 8000") !== -1, "noir-prepaint.js must allow 8000ms for slow extension startup");
+  var enhSrc7 = read(BUILD + "/noir-enhance.js");
+  assert(enhSrc7.indexOf('[role=\\"textbox\\"]') !== -1, "noir-enhance.js must cover [role=textbox]");
+  assert(enhSrc7.indexOf("L.authOwn.a < 0.05 && curD > 1.02") !== -1, "noir-enhance.js must only flatten explicitly transparent text controls");
+  assert(enhSrc7.indexOf("var isBody = el.tagName === \"BODY\"") !== -1, "noir-enhance.js planSurface must handle missed light BODY surfaces");
+  assert(enhSrc7.indexOf("coreMissedSurface(el, L, p, isBody)") !== -1 && enhSrc7.indexOf("if (!isBody) {") !== -1, "noir-enhance.js coreMissedSurface must bypass descendant media veto for BODY");
+}
+pass("2026.3-r7: Textbox legibility, Patch 4/23, BODY fallback, adoptedStyleSheets");
 
 print("ALL " + passes + " JSC v4 SUITES PASSED");

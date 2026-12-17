@@ -38,7 +38,6 @@
   var canvasHex = cachedThemeBg || (cachedAntiSmear ? "#010101" : "#000000");
 
   function injectPrepaintStyle() {
-    if (cachedIsLightTheme) return;
     if (document.getElementById(PREPAINT_ID)) return;
     var root = document.documentElement;
     if (!root) return;
@@ -47,7 +46,9 @@
     style.className = "stylus";
     style.setAttribute("data-noir-prepaint", "1");
     style.setAttribute("media", "screen");
-    if (isPlainText) {
+    if (cachedIsLightTheme) {
+      style.textContent = "@media screen{:root{color-scheme:light only!important}}";
+    } else if (isPlainText) {
       style.textContent =
         "@media screen{" +
         ":root,html,body{background-color:" + canvasHex + "!important;color:#e5e5e5!important;color-scheme:dark!important}" +
@@ -124,17 +125,12 @@
     } catch (_) {}
   }
 
-  var hostDisabled = false;
-  try {
-    hostDisabled = window.sessionStorage && window.sessionStorage.getItem("__noirHostDisabled") === "1";
-  } catch (_) {}
-
   // Cascade-layer order is fixed by FIRST appearance, and for !important declarations an EARLIER layer wins over
   // later layers and over all unlayered rules. Tailwind v4's "!" utilities are !important inside @layer utilities,
   // which beats any unlayered !important an extension injects. Declaring Noir's legibility-floor layer before the page's
   // own stylesheets lets those few floor rules (duplicated into it by noir-enhance) outrank author layers. Theme-
   // independent: the floor also runs under light themes. Kept for the page's lifetime (an empty statement paints nothing).
-  if (!hostDisabled && document.documentElement && !document.querySelector("style[data-noir-layer-order]")) {
+  if (document.documentElement && !document.querySelector("style[data-noir-layer-order]")) {
     try {
       var layerOrder = document.createElement("style");
       layerOrder.setAttribute("data-noir-layer-order", "1");
@@ -143,27 +139,40 @@
     } catch (_) {}
   }
 
-  if (!hostDisabled && !cachedIsLightTheme) {
-    injectPrepaintStyle();
-    if (document.head) {
-      ensureMetaTag("theme-color", canvasHex);
-      ensureMetaTag("color-scheme", "dark");
-    } else if (typeof MutationObserver !== "undefined" && document.documentElement) {
-      var headWaiter = new MutationObserver(function () {
-        if (document.head) {
-          headWaiter.disconnect();
-          if (document.getElementById(PREPAINT_ID)) {
-            ensureMetaTag("theme-color", canvasHex);
-            ensureMetaTag("color-scheme", "dark");
-          }
+  injectPrepaintStyle();
+  var prepaintScheme = cachedIsLightTheme ? "light only" : "dark";
+  if (document.head) {
+    if (!cachedIsLightTheme) ensureMetaTag("theme-color", canvasHex);
+    ensureMetaTag("color-scheme", prepaintScheme);
+  } else if (typeof MutationObserver !== "undefined" && document.documentElement) {
+    var headWaiter = new MutationObserver(function () {
+      if (document.head) {
+        headWaiter.disconnect();
+        if (document.getElementById(PREPAINT_ID)) {
+          if (!cachedIsLightTheme) ensureMetaTag("theme-color", canvasHex);
+          ensureMetaTag("color-scheme", prepaintScheme);
         }
-      });
-      headWaiter.observe(document.documentElement, { childList: true });
-      setTimeout(function () { try { headWaiter.disconnect(); } catch (_) {} }, 2500);
-    }
+      }
+    });
+    headWaiter.observe(document.documentElement, { childList: true });
+    setTimeout(function () { try { headWaiter.disconnect(); } catch (_) {} }, 2500);
   }
 
+  var verifyStartedAt = 0;
+  var verifyTimer = 0;
+  function scheduleVerify(delayMs) {
+    if (verifyTimer) clearTimeout(verifyTimer);
+    verifyTimer = setTimeout(verifyNoirOrRelease, delayMs);
+  }
   function verifyNoirOrRelease() {
+    verifyTimer = 0;
+    if (!verifyStartedAt) verifyStartedAt = Date.now();
+    if (window.__noirCoreState && window.__noirCoreState.active === true) return;
+    if (!window.__noirCoreState && document.readyState !== "complete" && !window.__noirPrepaintWaitedLoad) {
+      window.__noirPrepaintWaitedLoad = true;
+      window.addEventListener("load", function () { scheduleVerify(300); }, { once: true, passive: true });
+      return;
+    }
     var hasNoir = false;
     try {
       var styles = document.querySelectorAll("style.noir");
@@ -175,13 +184,13 @@
       }
     } catch (_) {}
     var enhActive = !!(window.__noirEnhance && window.__noirEnhance.isActive && window.__noirEnhance.isActive());
-    if (!hasNoir && !enhActive && !isPlainText) {
-      removePrepaintShield();
-      restoreMetaTags();
-      try { window.sessionStorage && window.sessionStorage.setItem("__noirHostDisabled", "1"); } catch (_) {}
-    } else if (hasNoir || enhActive) {
-      try { window.sessionStorage && window.sessionStorage.removeItem("__noirHostDisabled"); } catch (_) {}
+    if (hasNoir || enhActive || isPlainText) return;
+    if (!window.__noirCoreState && Date.now() - verifyStartedAt < 8000) {
+      scheduleVerify(300);
+      return;
     }
+    removePrepaintShield();
+    restoreMetaTags();
   }
 
   var BRIDGE_NONCE = "";
@@ -203,7 +212,7 @@
     }
     var inlineBridge = /*__NOIR_INLINE_BRIDGE__*/"";
     var inlineRan = false;
-    if (!hostDisabled && inlineBridge && document.documentElement) {
+    if (inlineBridge && document.documentElement) {
       var inlineScript = document.createElement("script");
       inlineScript.setAttribute("data-noir-bridge", "1");
       inlineScript.setAttribute("data-noir-nonce", BRIDGE_NONCE);
@@ -212,7 +221,7 @@
       inlineRan = !inlineScript.hasAttribute("data-noir-nonce");
       if (inlineScript.parentNode) inlineScript.parentNode.removeChild(inlineScript);
     }
-    if (!hostDisabled && !inlineRan && bridgeUrl && document.documentElement) {
+    if (!inlineRan && bridgeUrl && document.documentElement) {
       var bridgeScript = document.createElement("script");
       bridgeScript.src = bridgeUrl;
       bridgeScript.setAttribute("data-noir-bridge", "1");
@@ -228,9 +237,6 @@
     removePrepaintShield();
     if (window.__noirCoreState && window.__noirCoreState.active === false) {
       restoreMetaTags();
-      try { window.sessionStorage && window.sessionStorage.setItem("__noirHostDisabled", "1"); } catch (_) {}
-    } else if (window.__noirCoreState && window.__noirCoreState.active === true) {
-      try { window.sessionStorage && window.sessionStorage.removeItem("__noirHostDisabled"); } catch (_) {}
     }
   };
 
@@ -243,11 +249,22 @@
     bridgeNonce: BRIDGE_NONCE
   };
 
+  window.addEventListener("pageshow", function (ev) {
+    if (!ev || !ev.persisted) return;
+    if (window.__noirCoreState && window.__noirCoreState.active === false) return;
+    if (document.documentElement && document.documentElement.getAttribute("data-noir-native-dark") === "1") return;
+    injectPrepaintStyle();
+    verifyStartedAt = Date.now();
+    scheduleVerify(1200);
+  }, { passive: true });
+
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", function () {
-      setTimeout(verifyNoirOrRelease, 1200);
+      verifyStartedAt = Date.now();
+      scheduleVerify(1200);
     }, { once: true, passive: true });
   } else {
-    setTimeout(verifyNoirOrRelease, 1200);
+    verifyStartedAt = Date.now();
+    scheduleVerify(1200);
   }
 })();

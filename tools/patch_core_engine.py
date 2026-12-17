@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """
-Unified Core Engine Patcher for Noir 2026.2.4.
-Applies 24 surgical root-cause & integration patches directly to Noir's core engine in BOTH:
+Unified Core Engine Patcher for Noir 2026.3.
+Applies surgical root-cause & integration patches directly to Noir's core engine in BOTH:
   - standalone.js (used by macOS Mac Extension.appex)
   - shared.js     (used by macOS Extension.appex and iOS/iPadOS Extension.appex)
 
 Patches:
-  1. OLED surface tiers (#000000 / #0e1014 / #161920) in WNColor._modifyBGHSL
-  2. background-clip: text & url() -webkit-mask-image foreground polarity (gradient fade masks keep bg polarity) + currentColor/protected SVG guard in WNStyleDeclaration._parseDeclaration
+  1. Adopted upstream WNColorMapper3.mapBG (OKLCH perceptual mapper: #ffffff -> #000000 OLED + smooth surface tiers)
+  2. background-clip: text & url() -webkit-mask-image foreground polarity (gradient fade masks keep bg polarity) + currentColor/protected SVG guard in WNStyleDeclaration._parseDeclaration (preserving 2026.3 isDarkTheme color-scheme)
      (r9: the inline clip probe reads computed style only for inline url()/gradient backgrounds, memoized per element;
      the protected-SVG test is lazy — both forced a style/layout flush per inline declaration inside Core's observer)
   3. Protected SVG (multi-color brand, QR/2D-barcode, giant masthead watermark) & currentColor exemption in WNInlineStyleManager._styleInlineStyledElement
@@ -207,12 +207,16 @@ ALIAS_VAR_HELPER = (
 
 # Patch 23: WNHost methods (class-field syntax, inserted before pageHasActiveDarkMode).
 NATIVE_DARK_METHODS = (
-    '__noirNDAt=0;__noirNDV=!1;__noirNDW=0;'
+    '__noirNDAt=0;__noirNDV=!1;__noirNDW=0;__noirNDLightAt=0;'
     '__noirMeasureDark(mc){const d=document,h=d.documentElement,b=d.body;'
     'if(!h||!b||d.readyState==="loading")return!1;'
     'if(this.__noirNDAt&&performance.now()-this.__noirNDAt<1e3)return this.__noirNDV;'
-    'const off=[];let v=!1;'
+    'const off=[],mOff=[];let v=!1,lcv=1;'
     'try{d.querySelectorAll("style.noir,style[data-noir-enhance],#noir-prepaint-shield").forEach(s=>{s.disabled||(s.disabled=!0,off.push(s))});'
+    'd.querySelectorAll(\'meta[name="color-scheme"][data-noir-meta],meta[name="color-scheme"][data-noir-orig-content]\').forEach(m=>{'
+    'const cur=m.getAttribute("content");'
+    'if(m.hasAttribute("data-noir-orig-content")){mOff.push([m,cur,!1]);m.setAttribute("content",m.getAttribute("data-noir-orig-content")||"")}'
+    'else{mOff.push([m,cur,!0]);m.removeAttribute("name")}});'
     'let cx=null;'
     'const col=c=>{if(!c)return null;const m=c.match(/^rgba?\\(\\s*([\\d.]+)[,\\s]+([\\d.]+)[,\\s]+([\\d.]+)(?:[,\\/\\s]+([\\d.]+%?))?/);'
     'if(m)return[+m[1],+m[2],+m[3],m[4]===void 0?1:m[4].endsWith("%")?parseFloat(m[4])/100:+m[4]];'
@@ -220,26 +224,31 @@ NATIVE_DARK_METHODS = (
     'cx.clearRect(0,0,1,1);cx.fillStyle="rgba(0,0,0,0)";cx.fillStyle=c;cx.fillRect(0,0,1,1);const p=cx.getImageData(0,0,1,1).data;'
     'return[p[0],p[1],p[2],p[3]/255]}catch(_){return null}};'
     'const L=c=>{const f=x=>(x/=255)<=.04045?x/12.92:Math.pow((x+.055)/1.055,2.4);return .2126*f(c[0])+.7152*f(c[1])+.0722*f(c[2])};'
-    'const hs=getComputedStyle(h),bs=getComputedStyle(b),hb=col(hs.backgroundColor),bb=col(bs.backgroundColor);'
-    'let cs=(hs.colorScheme||"normal").toLowerCase();"normal"===cs&&(cs=mc||"");'
+    'const hs0=getComputedStyle(h),bs0=getComputedStyle(b),hb0=col(hs0.backgroundColor),bb0=col(bs0.backgroundColor),cs0=(hs0.colorScheme||"normal").toLowerCase();'
+    'let adm=null;if(!(hb0&&hb0[3]>.5)&&!(bb0&&bb0[3]>.5)&&!/dark/.test(cs0)&&!/dark/.test(mc||"")){adm=d.createElement("style");adm.textContent=":root{color-scheme:light only!important}";(d.head||h).appendChild(adm)}'
+    'const hs=adm?getComputedStyle(h):hs0,bs=adm?getComputedStyle(b):bs0,hb=adm?col(hs.backgroundColor):hb0,bb=adm?col(bs.backgroundColor):bb0;'
+    'let cs=cs0;"normal"===cs&&(cs=mc||"");'
     'const sd=/dark/.test(cs)&&(!/light/.test(cs)||matchMedia("(prefers-color-scheme: dark)").matches);'
-    'const cv=hb&&hb[3]>.5?hb:bb&&bb[3]>.5?bb:sd?[18,18,18,1]:[255,255,255,1],fg=col(bs.color);'
-    'if(L(cv)<.05&&fg&&L(fg)>.35&&innerWidth>0&&innerHeight>0){const W=innerWidth,H=innerHeight;let k=0,l=0;'
+    'const hasCanv=!!(hb&&hb[3]>.5||bb&&bb[3]>.5);'
+    'const cv=hb&&hb[3]>.5?hb:bb&&bb[3]>.5?bb:sd?[18,18,18,1]:[255,255,255,1],fg=col(bs.color);lcv=L(cv);'
+    'let ft=(fg&&L(fg)>.35)?2:0;'
+    'if(lcv<.05&&innerWidth>0&&innerHeight>0){const W=innerWidth,H=innerHeight;let k=0,l=0;'
     'for(let i=0;i<5;i++)for(let j=0;j<5;j++){let y=null;'
     'for(const e of d.elementsFromPoint(W*(i+.5)/5,H*(j+.5)/5)){'
     'if(/^(img|video|canvas|picture|iframe|svg|embed|object)$/i.test(e.tagName)){y=-1;break}'
-    'const s=getComputedStyle(e);if(s.backgroundImage&&"none"!==s.backgroundImage){y=-1;break}'
-    'const c=col(s.backgroundColor);if(c&&c[3]>.85){y=L(c);break}}'
-    'null===y&&(y=L(cv));y<0||(k++,y>.4&&l++)}'
-    'v=k>=8&&l/k<=.25}'
-    '}catch(_){v=!1}finally{for(const s of off)s.disabled=!1}'
-    'this.__noirNDAt=performance.now();this.__noirNDV=v;return v}'
+    'const s=getComputedStyle(e);if(ft<2){const fc=col(s.color);if(fc&&L(fc)>.35)ft++}'
+    'if(s.backgroundImage&&"none"!==s.backgroundImage){y=-1;break}'
+    'const c=col(s.backgroundColor);if(c&&c[3]>.5){y=c[3]>=.98?L(c):c[3]*L(c)+(1-c[3])*lcv;break}}'
+    'null===y&&(y=hasCanv?lcv:-1);y<0||(k++,y>.4&&l++)}'
+    'v=ft>=2&&k>=8&&l/k<=.25}'
+    '}catch(_){v=!1}finally{adm&&adm.remove();for(const s of off)s.disabled=!1;for(const[m,cur,rn]of mOff){rn&&m.setAttribute("name","color-scheme");cur===null?m.removeAttribute("content"):m.setAttribute("content",cur)}}'
+    'this.__noirNDAt=performance.now();this.__noirNDV=v;this.__noirNDLightAt=(!v&&lcv>=.25)?this.__noirNDAt:0;return v}'
     '__noirNDRecheck(){try{if(this.destroyed||!this.pageConfig||this.pageConfig.config.ignoreBuiltInDarkMode)return;'
     'const w="activeDarkMode"===this.status.disabledReason||"darkModeNotEnabled"===this.status.disabledReason;'
     'if(!this.enabled&&!w)return;const n=this.pageHasActiveDarkMode();(this.enabled?n:!n)&&this.updateState()}catch(_){}}'
     '__noirNDWatch(){try{if(this.__noirNDW)return;this.__noirNDW=1;'
     'const r=()=>{this.__noirNDAt=0,this.__noirNDRecheck()};'
-    'document.addEventListener("DOMContentLoaded",r,{once:!0,passive:!0});window.addEventListener("load",r,{once:!0,passive:!0});'
+    'document.addEventListener("DOMContentLoaded",r,{once:!0,passive:!0});window.addEventListener("load",()=>{if(!this.__noirNDAt||performance.now()-this.__noirNDAt>150)r()},{once:!0,passive:!0});'
     'const q=window.matchMedia("(prefers-color-scheme: dark)");q.addEventListener&&q.addEventListener("change",r);'
     'let t=0;const rx=/dark|light|theme|night|dim|mode/i;'
     'const mo=new MutationObserver(ms=>{for(const m of ms){const o=m.oldValue||"",n=m.target.getAttribute(m.attributeName)||"";let x=!1;'
@@ -258,38 +267,11 @@ def patch_core_js(src, label):
 
     patched = src
 
-    # --- PATCH 1: WNColor._modifyBGHSL OLED Surface Tiers (#000000 / #0e1014 / #161920) ---
-    # Matches both standalone.js ({h:e,s:a,l:o,a:t},i) and shared.js ({h:e,s:t,l:a,a:s},i)
-    m_bg = re.search(
-        r'_modifyBGHSL\(\{h:(\w+),s:(\w+),l:(\w+),a:(\w+)\},(\w+)\)\{'
-        r'const (\w+)=\2<\.12\|\|\3>\.8&&\(\1>200&&\1<280\);'
-        r'if\(\3<\.5\)\{if\(\5\.l<=\.02&&\6&&\3<=\.16\)\{return\{h:\5\.h,s:\5\.s,l:\3<=\.145\?\5\.l:this\._scale\(\3,\.145,\.5,\.05,\.32\),a:\4\}\}'
-        r'const (\w+)=this\._scale\(\3,0,\.5,0,\.4\);if\(\6\)\{return\{h:\5\.h,s:\5\.s,l:\7,a:\4\}\}return\{h:\1,s:\2,l:\7,a:\4\}\}'
-        r'const \7=this\._scale\(\3,\.5,1,\.4,\5\.l\);if\(\6\)\{return\{h:\5\.h,s:\5\.s,l:\7,a:\4\}\}',
-        patched,
-    )
-    if not m_bg:
-        raise RuntimeError(f"[{label}] Patch 1 failed: _modifyBGHSL pattern not found")
-    h, s, l, a, i, r_neu, n_var = m_bg.groups()
-    new_bg = (
-        f'_modifyBGHSL({{h:{h},s:{s},l:{l},a:{a}}},{i}){{'
-        f'const {r_neu}={s}<.12||{l}>.8&&({h}>200&&{h}<280);'
-        f'if({l}<.5){{'
-        f'if({i}.l<=.02&&{r_neu}){{'
-        f'if({l}<=.15)return{{h:0,s:0,l:0,a:{a}}};'
-        f'if({l}<=.24)return{{h:0,s:0,l:this._scale({l},.15,.24,.025,.075),a:{a}}};'
-        f'return{{h:0,s:0,l:this._scale({l},.24,.5,.075,.24),a:{a}}}}}'
-        f'const {n_var}=this._scale({l},0,.5,0,.4);'
-        f'if({r_neu}){{return{{h:{i}.h,s:{i}.s,l:{n_var},a:{a}}}}}'
-        f'return{{h:{h},s:{s},l:{n_var},a:{a}}}}}'
-        f'if({i}.l<=.02&&{r_neu}){{'
-        f'if({l}>=.935)return{{h:0,s:0,l:0,a:{a}}};'
-        f'if({l}>=.84)return{{h:0,s:0,l:this._scale({l},.84,.935,.065,.02),a:{a}}};'
-        f'return{{h:0,s:0,l:this._scale({l},.5,.84,.24,.065),a:{a}}}}}'
-        f'const {n_var}=this._scale({l},.5,1,.4,{i}.l);'
-        f'if({r_neu}){{return{{h:{i}.h,s:{i}.s,l:{n_var},a:{a}}}}}'
-    )
-    patched = patched[:m_bg.start()] + new_bg + patched[m_bg.end():]
+    # --- PATCH 1: WNColorMapper3.mapBG (2026.3 OKLCH perceptual mapper) ---
+    # Noir 2026.3 replaced _modifyBGHSL with WNColorMapper3.mapBG, which already maps #ffffff -> oklch(0 0 0) (#000000)
+    # and light grays to smooth perceptual OLED surface tiers while preserving Sepia/light themes.
+    if "WNColorMapper3=class{" not in patched:
+        raise RuntimeError(f"[{label}] Patch 1 check failed: WNColorMapper3 not found")
 
     # --- PATCH 2: WNStyleDeclaration._parseDeclaration ---
     # background-clip: text & -webkit-mask-image foreground polarity + currentColor & multi-color SVG exemption
@@ -298,7 +280,7 @@ def patch_core_js(src, label):
         r'if\((\w+)\(\1,(\w+)=>\{const (\w+)=\1\.getPropertyValue\(\6\)\.trim\(\);var (\w+);'
         r'if\(\7\)\{if\(\6\.startsWith\("--"\)\)\{if\(\6\.startsWith\("--noir-"\)\)return;'
         r'const \w+=\1\.getPropertyPriority\(\6\);return void this\._addVariableProperties\(\6,\7,\w+\)\}'
-        r'if\("color-scheme"===\6\)\8="only dark";'
+        r'if\("color-scheme"===\6\)\8=this\.theme\.isDarkTheme\?"dark":"light only";'
         r'else if\(\6\.includes\("color"\)&&"-webkit-print-color-adjust"!==\6\|\|"fill"===\6\|\|"stroke"===\6\|\|"stop-color"===\6\)\{'
         r'if\(\("fill"===\6\|\|"stroke"===\6\)&&\7\.startsWith\("url\("\)\)return;'
         r'let (\w+);\9=\6\.includes\("background"\)\?"bg":\6\.includes\("border"\)\|\|\6\.includes\("outline"\)\|\|\6\.includes\("text-decoration"\)\?"border":"text",'
@@ -335,7 +317,7 @@ def patch_core_js(src, label):
         f'if({val_v}){{if(_nc&&{prop_v}.indexOf("background")===0&&{val_v}.indexOf("url(")!==-1)return;'
         f'if({prop_v}.startsWith("--")){{if({prop_v}.startsWith("--noir-"))return;'
         f'const _pr={e_arg}.getPropertyPriority({prop_v});return void this._addVariableProperties({prop_v},{val_v},_pr)}}'
-        f'if("color-scheme"==={prop_v}){out_v}="only dark";'
+        f'if("color-scheme"==={prop_v}){out_v}=this.theme.isDarkTheme?"dark":"light only";'
         f'else if({prop_v}.includes("color")&&"-webkit-print-color-adjust"!=={prop_v}||"fill"==={prop_v}||"stroke"==={prop_v}||"stop-color"==={prop_v}){{'
         f'if(("fill"==={prop_v}||"stroke"==={prop_v}||"stop-color"==={prop_v})&&(_nSvgM()||{val_v}.startsWith("url(")||"currentcolor"==={val_v}.toLowerCase()||"none"==={val_v}.toLowerCase()))return;'
         f'let {pol_v};{pol_v}={prop_v}.includes("background")?_nbp:{prop_v}.includes("border")||{prop_v}.includes("outline")||{prop_v}.includes("text-decoration")?"border":"text",'
@@ -396,9 +378,8 @@ def patch_core_js(src, label):
         f'--noir-surface-0: ${{{bg_str_v}}};\\n\\t\\t\\t\\t'
         f'--noir-surface-1: color-mix(in srgb, ${{{bg_str_v}}} 94%, var(--noir-base-text));\\n\\t\\t\\t\\t'
         f'--noir-surface-2: color-mix(in srgb, ${{{bg_str_v}}} 89%, var(--noir-base-text));\\n\\t\\t\\t}}\\n\\t\\t\\t'
-        f'${{{is_iframe_v}?"":"html {{ background-color: "+{bg_str_v}+"; }}"}} '
-        f'select {{ background-color: ${{{bg_str_v}}}; }} '
-        f'textarea, input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]) {{ background-color: transparent; }}'
+        f'${{{is_iframe_v}?"":"html, body {{ background-color: "+{bg_str_v}+"; }} "}}'
+        f'input, textarea, select, button {{ background-color: ${{{bg_str_v}}}; }}'
     )
     patched = patched[:m_root.start()] + new_root + patched[m_root.end():]
 
@@ -439,31 +420,23 @@ def patch_core_js(src, label):
         + patched[m_init.end():]
     )
 
-    # --- PATCH 7: WNColor._modifyTextHSL Dark-Theme WCAG AA Floor & Low-Alpha Text Rescue ---
-    # Raises dark-theme mid-gray text floor from L=0.55 to L=0.62 and lifts low-alpha (0.15..0.72) text on dark themes so captions/prices never collapse on #000000 OLED. Preserves Sepia (i.l < 0.5) verbatim.
+    # --- PATCH 7: WNColorMapper3.mapText Low-Alpha Text Rescue on Dark Themes ---
+    # Lifts low-alpha (0.15..0.72) text on dark themes (bgColorPole.Lr <= 0.5) so captions/placeholders never collapse on #000000 OLED.
     m_txt = re.search(
-        r'_modifyTextHSL\(\{h:(\w+),s:(\w+),l:(\w+),a:(\w+)\},(\w+)\)\{'
-        r'const (\w+)=\.55,(\w+)=this;'
-        r'function (\w+)\(\1\)\{return \7\._scale\(\1,205,245,205,220\)\}'
-        r'const (\w+)=\3<\.2\|\|\2<\.24,(\w+)=!\9&&\1>205&&\1<245;'
-        r'if\(\3>\.5\)\{const (\w+)=this\._scale\(\3,\.5,1,\6,\5\.l\);if\(\9\)\{return\{h:\5\.h,s:\5\.s,l:\11,a:\4\}\}let (\w+)=\1;return \10&&\(\12=\8\(\1\)\),\{(?:h:)?\12,s:\2,l:\11,a:\4\}\}'
-        r'if\(\9\)\{return\{h:\5\.h,s:\5\.s,l:this\._scale\(\3,0,\.5,\5\.l,\6\),a:\4\}\}'
-        r'let (\w+),(\w+)=\1;return \10\?\(\14=\8\(\1\),\13=this\._scale\(\3,0,\.5,\5\.l,Math\.min\(1,\.6000000000000001\)\)\):\13=this\._scale\(\3,0,\.5,\5\.l,\6\),\{h:\14,s:\2,l:\13,a:\4\}\}',
+        r'static mapText\((\w+),(\w+)\)\{const (\w+)=\2\.textColorPole\.oklch,(\w+)=\2\.bgColorPole\.Lr,(.*?)return (\w+)\(\1,\3,([^)]+)\)\}',
         patched,
     )
     if not m_txt:
-        raise RuntimeError(f"[{label}] Patch 7 failed: _modifyTextHSL pattern not found")
-    th, ts, tl, ta, ti, tn, to, tr, tlf, tdf, to2, th2, th3, tc3 = m_txt.groups()
+        raise RuntimeError(f"[{label}] Patch 7 failed: WNColorMapper3.mapText pattern not found")
+    tc_arg, tt_arg, t_ok, t_lr, t_mid, t_fn, t_args = m_txt.groups()
     new_txt = (
-        f'_modifyTextHSL({{h:{th},s:{ts},l:{tl},a:{ta}}},{ti}){{'
-        f'const _isDark={ti}.l>=.7;'
-        f'const {tn}=_isDark?.62:.55,{to}=this;'
-        f'const _a=(_isDark&&typeof {ta}==="number"&&{ta}>=.15&&{ta}<.72)?.72:{ta};'
-        f'function {tr}({th}){{return {to}._scale({th},205,245,205,220)}}'
-        f'const {tlf}={tl}<.2||{ts}<.24,{tdf}=!{tlf}&&{th}>205&&{th}<245;'
-        f'if({tl}>.5){{const {to2}=this._scale({tl},.5,1,{tn},{ti}.l);if({tlf}){{return{{h:{ti}.h,s:{ti}.s,l:{to2},a:_a}}}}let {th2}={th};return {tdf}&&({th2}={tr}({th})),{{h:{th2},s:{ts},l:{to2},a:_a}}}}'
-        f'if({tlf}){{return{{h:{ti}.h,s:{ti}.s,l:this._scale({tl},0,.5,{ti}.l,{tn}),a:_a}}}}'
-        f'let {th3},{tc3}={th};return {tdf}?({tc3}={tr}({th}),{th3}=this._scale({tl},0,.5,{ti}.l,Math.min(1,_isDark?.65:.6000000000000001))):{th3}=this._scale({tl},0,.5,{ti}.l,{tn}),{{h:{tc3},s:{ts},l:{th3},a:_a}}}}'
+        f'static mapText({tc_arg},{tt_arg}){{'
+        f'const {t_ok}={tt_arg}.textColorPole.oklch,{t_lr}={tt_arg}.bgColorPole.Lr,{t_mid}'
+        f'const _isDark={t_lr}<=.5,_ea={tc_arg}.a,_e=(_isDark&&typeof _ea==="number"&&_ea>=.15&&_ea<.72)?{{oklch:{tc_arg}.oklch,Lr:{tc_arg}.Lr,a:.72}}:{tc_arg};'
+        f'const _out={t_fn}(_e,{t_ok},{t_args});'
+        f'if(_isDark&&{tc_arg}.Lr>=.6&&_out?.LCha&&{tc_arg}.oklch&&_out.LCha.L<{tc_arg}.oklch.L){{'
+        f'return new _out.constructor({{L:{tc_arg}.oklch.L,C:{tc_arg}.oklch.C,h:{tc_arg}.oklch.h,a:_e.a??1}})}}'
+        f'return _out}}'
     )
     patched = patched[:m_txt.start()] + new_txt + patched[m_txt.end():]
 
@@ -490,7 +463,6 @@ def patch_core_js(src, label):
         f'else if(this.siteAssist.builtInDarkModeSelector){{'
         f'(document.documentElement?.matches(this.siteAssist.builtInDarkModeSelector)||document.body?.matches(this.siteAssist.builtInDarkModeSelector))&&({stat_v}=!0);'
         f'this.registerDarkModeSelectorObservers()}}'
-        f'else if(this.status.wnStyleContainsDarkModeStyling){dyn_v}=!0;'
         f'else{{try{{'
         f'const _m=document.querySelector(\'meta[name="color-scheme"]:not([data-noir-meta])\');'
         f'const _mc=(_m?(_m.getAttribute("data-noir-orig-content")||_m.getAttribute("content")||""):"").toLowerCase().trim();'
@@ -704,9 +676,16 @@ def patch_core_js(src, label):
         f'const _tr={g3}.transparentRatio||0,_big=!!({g2}&&({g2}.width>48||{g2}.height>48));'
         f'if(_tr<.05&&(!{g2}||_big))return!1;'
         f'if({g2}&&({g2}.width>360||{g2}.height>140)&&_tr<.18)return!1;'
+        f'if(_big&&({g3}.lumLevels||0)>=5)return!1;'
         f'return!0}}'
-        f'_analyzeImage({g4}){{{g5}const {g6}={g7}/4,{g8}={g6}-{g9};'
-        f'return{{hasData:{g9}<{g6},isWhite:{g10}/{g8}>=.7,isSaturated:{g11}/{g8}>=.05,transparentRatio:{g6}?{g9}/{g6}:0}}}}'
+        f'_analyzeImage({g4}){{let _ab=0;'
+        + re.sub(
+            r'o=\.2126\*a\+\.7152\*s\+\.0722\*i,',
+            'o=.2126*a+.7152*s+.0722*i,_ab|=1<<Math.min(31,(o*32)|0),',
+            f'{g5}'
+        )
+        + f'const {g6}={g7}/4,{g8}={g6}-{g9};let _lv=0;for(let _x=_ab;_x;_x>>>=1)_lv+=_x&1;'
+        f'return{{hasData:{g9}<{g6},isWhite:{g10}/{g8}>=.7,isSaturated:{g11}/{g8}>=.05,transparentRatio:{g6}?{g9}/{g6}:0,lumLevels:_lv}}}}'
     )
     patched = patched[:m_img_inv.start()] + new_img_inv + patched[m_img_inv.end():]
 
@@ -797,8 +776,14 @@ def patch_core_js(src, label):
     if patched.count('pageHasActiveDarkMode(){') != 1 or patched.count('registerObservers(){document.addEventListener("DOMContentLoaded",this.handleDOMContentLoaded') != 1:
         raise RuntimeError(f"[{label}] Patch 23 failed: WNHost anchors not found")
     patched = patched.replace('registerObservers(){document.addEventListener("DOMContentLoaded",this.handleDOMContentLoaded',
-        'registerObservers(){this.__noirNDWatch(),document.addEventListener("DOMContentLoaded",this.handleDOMContentLoaded', 1)
+        'registerObservers(){this.__noirNDWatch(),window.addEventListener("pageshow",e=>{e.persisted&&(this.__noirNDAt=0,this.__noirNDLightAt=0,this.updateState(),this.rootContainer?.enforce?.())},{passive:!0}),window.addEventListener("popstate",()=>{this.updateTabURLIfNeeded()},{passive:!0}),document.addEventListener("__noir_spa_nav",()=>{this.updateTabURLIfNeeded()},{passive:!0}),document.addEventListener("DOMContentLoaded",this.handleDOMContentLoaded', 1)
     patched = patched.replace('pageHasActiveDarkMode(){', NATIVE_DARK_METHODS + 'pageHasActiveDarkMode(){', 1)
+
+    # --- PATCH 23b: Reset native-dark cache & enforce Noir on SPA URL changes (history.pushState/replaceState/popstate) ---
+    _ut = re.compile(r'updateTabURLIfNeeded\(\)\{window\.location\.href!==this\.tabURL\.url&&\(([^}]+)\)\}')
+    if len(_ut.findall(patched)) != 1:
+        raise RuntimeError(f"[{label}] Patch 23b failed: updateTabURLIfNeeded anchor not found")
+    patched = _ut.sub(lambda m: f"updateTabURLIfNeeded(){{window.location.href!==this.tabURL.url&&({m.group(1)},this.__noirNDAt=0,this.__noirNDLightAt=0,this.updateState(),this.rootContainer?.enforce?.())}}", patched, 1)
 
     # --- PATCH 24: fallback-free single-alias variable variants ---
     _av = re.compile(r'(_addVariableProperties\((\w),(\w),(\w)\)\{\w\(\w\.darkenModes,(\w)=>\{const \w=\2\.replace\("--",`--noir-\$\{\5\}-`\),\w=)this\._getModifiedDirtyString\(\3,\5\);')

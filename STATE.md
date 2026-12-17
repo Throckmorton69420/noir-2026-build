@@ -1,56 +1,99 @@
-# STATE — Noir 2026.2.4 patched build   (updated 2026-12-08, r18)
+# STATE — Noir 2026.3 patched build   (updated 2026-12-16, 2026.3-r7)
 
 ## Goal
 Zero-lag, zero-pop-in OLED dark mode across macOS Extension.appex, Mac Extension.appex and the unsigned iOS .ipa,
 never less legible than without Noir. Invariants: CLAUDE.md. History: CHANGELOG.md.
 
-## r18 (2026-12-08) — live sweep clean. Evidence: .build/r18/ (cap_full*, gates_full.log, tri_sheet.png)
-- Harness stalls were never the sites: the ad-hoc-signed test_webkit triggered a macOS "WebCrypto Master Key"
-  keychain prompt per rebuild. NavWaiter now supplies the key; NavWaiter.wait is cancellation-aware (watchdog works).
-- Core: 24 patches. P23 native dark measured after mount; P24 single-alias variants without var() fallback.
-- Engine: scheduler starvation (MessageChannel + rAF fallback, in-frame catch-up ≤20 % of the page's frame), cascade
-  truth (lost colour writes dropped/latched), composed parentOf (assignedSlot), failed url() is not media,
-  inherited base follows parent, glyph-capped lifts, negativeLosesCopy (uninvert), solid-gradient fills, external-sprite ink.
-- Verified: test_webkit 147/147, legibility full 15×42 0 regressions, JSC 6/6, verify_all 0. Live 39 sites:
-  38 valid, 0 hangs, last sweep 7 text / 2 img flags, all inspected as rotating/animating content. Perf = r17.
+## 2026.3-r7 (2026-12-16) — Multi-Engine & Adaptive Dark Mode Race Elimination, Textbox Legibility & BODY Surface Fix
+- **Fixed Core `WNRootStyleManager` & `noir-enhance.js` textbox illegibility (`tools/patch_core_engine.py` Patch 4, `noir-enhance.js`)**:
+  - **Patch 4**: Restored `input, textarea, select, button { background-color: ${bg_str_v}; }` and `html, body { background-color: ${bg_str_v}; }` (when not iframe), removing the `textarea, input { background-color: transparent; }` override that let light/parent backgrounds bleed through textboxes and dropped `button`.
+  - **`noir-enhance.js`**: Added `[role="textbox"]` to `buildEnhanceCSS()` dark `color-scheme` and `caret-color: #ffffff`, included `el.isContentEditable || el.getAttribute("role") === "textbox"` in `isTextControl()`, and updated `planSurface()` so text controls are only flattened when `L.authOwn.a < 0.05 && curD > 1.02 && !L.media` (preserving author-styled fills and focus `box-shadow`s).
+- **Fixed Safari 27.3 Adaptive Dark Mode false-positive disable & 4s suppression (`tools/patch_core_engine.py` Patch 23)**:
+  - Added `const hasCanv = !!(hb&&hb[3]>.5||bb&&bb[3]>.5);` and changed empty-grid fallback from `null===y&&(y=lcv)` to `null===y&&(y=hasCanv?lcv:-1)` in `__noirMeasureDark` so `color-scheme: light dark` pages with transparent `html`/`body` no longer count empty pixels as opaque dark surfaces and falsely disable Noir.
+  - Removed the 4000ms `__noirNDLightAt` suppression on `window.load`, keeping only a 150ms dedup guard (`!this.__noirNDAt||performance.now()-this.__noirNDAt>150`).
+- **Fixed `BODY` missed-surface fallback, `adoptedStyleSheets` sync & slow-startup shield timeout (`noir-enhance.js`, `noir-main-bridge.js`, `noir-prepaint.js`)**:
+  - Updated `planSurface()` and `coreMissedSurface(el, L, p, isBody)` in `noir-enhance.js` so `BODY` bypasses the descendant `img/video/canvas/iframe` veto and recovers `themeVars.bg` when Core misses a light `BODY` color (e.g., `color-mix()` / unparsed syntax).
+  - Updated `Document.prototype.adoptedStyleSheets` and `ShadowRoot.prototype.adoptedStyleSheets` setters in `noir-main-bridge.js` to dispatch `noir-set-adopted-styles` when `hasNewPageSheet && !noirHelperReady`.
+  - Extended `verifyNoirOrRelease()` timeout in `noir-prepaint.js` from `4000ms` to `8000ms` before releasing `#noir-prepaint-shield` and restoring meta tags when `!window.__noirCoreState`.
+- **Verified**: `python3 patch_noir_all.py && python3 verify_all.py` → exit 0 (`11/11` JSC v4 suites incl. Suite 11, fault injection, 7-file JSC syntax OK, static & Core patch contracts, 3-way SHA-256 parity across `Extension.appex`/`Mac Extension.appex`/`Noir-2026.3-Fixed-iOS.ipa` (`15,417,711` B), `Noir-2026.3-Fixed-macOS.zip` (`12,740,958` B), `codesign --verify --deep --strict`, `Patched-Noir.app` identity/dylib/entitlements).
+- **Pending host-Terminal / on-device verification**: `test_webkit` (`WKWebView` `WebContent` XPC service blocked in agent Seatbelt sandbox) and live iPadOS/iOS/macOS Safari visual verification.
+
+## 2026.3-r6 (2026-12-16) — iPadOS Blank Popup Fix, Partial Dark-Mode / `radiopaedia.org` Light-Mode Fix & Full-Stack Reliability Audit
+- **Fixed iPadOS blank Noir popup (`patch_noir_all.py`: `build_popup_css`, `build_popup_js`, `build_background`)**:
+  - Removed `body:has(#container.Mac.webExtension.initializing){opacity:0;pointer-events:none}` from `popup.css`, which hid the entire popup `<body>` (including Vue's `LoadingSheet`) whenever `isReady === false` (triggered on iPadOS because upstream module `8816` hardcodes `CURRENT_PLATFORM: "macOS"` -> `#container.Mac.webExtension`).
+  - Added `__noirFindActiveTab(cb, needUrl)` multi-tier tab lookup in `background.js` (`active+currentWindow` -> `active+lastFocusedWindow` -> `active` -> any tab with `.url || .pendingUrl`) across `getActiveTabURL` (`c(e)`), `sendMessageToActiveTab`, `getBrowserPrivateModeActive`, `setActiveTabIcon`, and `getNumberOfTabsInWindow`, fixing failures in iPadOS Stage Manager / Split View / popover focus where `currentWindow` returns empty or lacks `.url`.
+  - Hardened `popup.js`: wrapped `getLocalConfig()` in `try/catch` + `chrome.runtime?.lastError` guard, added a `1200ms` timeout to `awaitConfig()`, wrapped `prepareForDisplay()` (`getActiveTabURL` + `getBrowserPrivateModeActive`) in `try/catch` with an `800ms` `isReady` safety timeout and fallback `loadPageConfig()`, and wrapped `loadPageConfig()` in `try/finally` so `this.isReady = !0` always fires.
+- **Fixed inconsistent light-mode rendering on partial dark-mode sites (`tools/patch_core_engine.py` Patch 5 & Patch 23, `patch_noir_all.py` `build_background`)**:
+  - **Patch 5**: Removed the blind `else if(this.status.wnStyleContainsDarkModeStyling){dyn_v=!0;}` bypass so pages with partial `@media (prefers-color-scheme: dark)` rules (e.g., `radiopaedia.org` or embedded widgets) must pass `__noirMeasureDark(_mc)` instead of falsely disabling Noir.
+  - **Patch 23 (`__noirMeasureDark`)**: Changed `ft` from boolean `!!(fg && L(fg) > .35)` (where 1 stray white button flipped `ft = true`) to a counter `let ft = (fg && L(fg) > .35) ? 2 : 0;` requiring `ft >= 2`, and composited translucent wrappers (`c[3] > .5`) against `lcv` (`c[3] >= .98 ? L(c) : c[3] * L(c) + (1 - c[3]) * lcv`) instead of dropping `alpha <= 0.85` to dark `lcv`.
+  - **`background.js` `onDOMContentLoaded` fallback**: Serialized `noir-prepaint.js` -> `shared.js` -> `Promise.all([main.js, frame.js])` -> `noir-enhance.js` so `shared.js` always defines `window.WNHost` before `main.js`/`frame.js` execute.
+- **Fixed `pruneIntervalId` leak in `noir-enhance.js`**: Added `pruneIntervalId = 0`, guarded interval creation in `startObservers()`, and cleared it in `teardownAll()`.
+- **Verified**: `python3 patch_noir_all.py && python3 verify_all.py` → exit 0 (`10/10` JSC v4 suites incl. Suite 10 for iPadOS popup & `background.js` tab lookup + updated Suite 9 for Patch 5/23; fault injection; 7-file JSC syntax OK + `background.js`/`popup.js` JSC syntax OK; static & Core patch contracts; 3-way SHA-256 parity across `Extension.appex`/`Mac Extension.appex`/`Noir-2026.3-Fixed-iOS.ipa` (`15,417,474` B), `Noir-2026.3-Fixed-macOS.zip` (`12,740,452` B), `codesign --verify --deep --strict`, `Patched-Noir.app` identity/dylib/entitlements).
+- **Pending host-Terminal / on-device verification**: `test_webkit` (`WKWebView` `WebContent` XPC service blocked in agent Seatbelt sandbox) and live iPadOS/iOS/macOS Safari visual verification.
+
+## 2026.3-r5 (2026-12-15) — Fix Darkened Text/Links on Dark-Styled Pages & macOS 27.3 Safari
+- **Prevented `WNColorMapper3.mapText` from darkening already-light text (`tools/patch_core_engine.py` Patch 7)**:
+  - Upstream `WNColorMapper3.mapText`'s tent function `q(Lr)` (peaking at `Lr = 0.8`) plunged already-light colors (`Lr >= 0.60`, e.g. `#bdc1c6` -> `#585858`, `#8ab4f8` -> `#3c629f`, `#e8eaed` -> `#bcbcbc`) into dark, low-contrast muddy tones whenever Noir ran on pages with dark-mode styles (`light-dark()`, `prefers-color-scheme: dark`, `ignoreBuiltInDarkMode`, or dark headers/cards).
+  - Updated `Patch 7` so on dark themes (`bgColorPole.Lr <= 0.5`), when `tc.Lr >= 0.6` and `_out.LCha.L < tc.oklch.L`, `mapText` preserves the input OKLCH `L/C/h` (with alpha rescue `0.15..0.72 -> 0.72`).
+- **Viewport light-text fallback in native-dark detection (`tools/patch_core_engine.py` Patch 23)**:
+  - Removed the `L(getComputedStyle(body).color) > 0.35` precondition that skipped the `5x5` `elementsFromPoint` check when `body` had muted/inherited dark color (`#9aa0a6` or `#000`), checking `L(color) > 0.35` across sampled viewport elements instead.
+- **Verified**: `python3 patch_noir_all.py && python3 verify_all.py` → exit 0 (`9/9` JSC v4 suites, fault injection, 7-file syntax OK, static & Core patch contracts, 3-way SHA-256 parity across `Extension.appex`/`Mac Extension.appex`/`Noir-2026.3-Fixed-iOS.ipa` (`15,416,974` B), `Noir-2026.3-Fixed-macOS.zip` (`12,739,463` B), `codesign --verify --deep --strict`, `Patched-Noir.app` identity/dylib/entitlements).
+- **Pending host-Terminal / on-device verification**: `test_webkit` runtime (`WKWebView` `WebContent` XPC blocked in agent Seatbelt sandbox) and live Safari 27.3 visual check on `google.com`.
+
+## 2026.3-r4 (2026-12-15) — iOS Navigation/SPA/bfcache Light-Mode Fix, Thin Navy Ring Classification & Background Fallback Sync
+- **Eliminated all-white light-mode navigation & bfcache bugs on iPhone Safari (`noir-prepaint.js`, `noir-main-bridge.js`, `noir-enhance.js`, `tools/patch_core_engine.py` Patch 23 & 23b, `patch_noir_all.py`)**:
+  - `noir-prepaint.js`: Removed `sessionStorage.__noirHostDisabled` reads/writes and `hostDisabled` gating (eliminating cross-page light-mode poisoning after temporary disables/transitions); extended `verifyNoirOrRelease()` timeout to a bounded 4000ms retry loop when `!window.__noirCoreState`; added `pageshow` (`ev.persisted`) bfcache re-application handler.
+  - `noir-main-bridge.js`: Hooked `window.history.pushState` and `replaceState` in MAIN world (with `__noirMainPatched` guard) to dispatch `document.dispatchEvent(new CustomEvent("__noir_spa_nav"))`.
+  - `noir-enhance.js`: Added bounded `activateRetryCount` retries (up to 8 frames) when `readThemeVarsFresh(document)` is initially unavailable, removed `__noirHostDisabled` cleanup, made `__noirHistoryHooked` (`popstate` + `__noir_spa_nav`) unconditionally call `scheduleActivate()` even when `active` was false, and reset `themeKey = ""` cleanly in `applyPrefsUpdate`.
+  - `tools/patch_core_engine.py` (`Patch 23` & `Patch 23b`): Wired `pageshow` (`e.persisted`), `popstate`, and `__noir_spa_nav` into `WNHost.registerObservers()` and reset `__noirNDAt`/`__noirNDLightAt` + called `updateState()`/`rootContainer?.enforce?.()` inside `updateTabURLIfNeeded()`.
+  - `patch_noir_all.py` (`build_background`): Injected `dist/content/noir-prepaint.js` and `dist/content/noir-enhance.js` into `background.js`'s `onDOMContentLoaded` fallback injection sequence.
+- **Eliminated misplaced `#ffffff` plates on thin single-hue colored/dark-navy UI rings (`noir-enhance.js`)**:
+  - Added `achromDarkShare` and 12-bin `hueBins`/`singleHue` tracking + `sparseStroke` (`opaqueShare < 0.28`) in `classifyImagePixels()`.
+  - Updated `classify()` so `st.sparseStroke && st.singleHue && st.achromDarkShare < 0.15` routes to `"invert"` instead of `"plate"`, inverting thin dark-navy circular rings cleanly on OLED black while keeping red Alert rings as `"none-light"` and multi-color/dark-ink thin logos on `"plate"`.
+- **Verified**: `python3 patch_noir_all.py && python3 verify_all.py` → exit 0 (`8/8` JSC v4 suites incl. thin dark-navy ring, red Alert ring, two-color thin logo, `__noir_spa_nav`, and prepaint/main-bridge invariants; fault injection; 7-file syntax OK; static & Core patch contracts; 3-way SHA-256 parity across `Extension.appex`/`Mac Extension.appex`/`Noir-2026.3-Fixed-iOS.ipa` (`15,416,499` B), `Noir-2026.3-Fixed-macOS.zip` (`12,739,052` B), `codesign --verify --deep --strict`, `Patched-Noir.app` identity/dylib/entitlements).
+- **Pending host-Terminal / on-device verification**: `test_webkit` (`WKWebView` `WebContent` XPC service blocked in agent Seatbelt sandbox) and live iPhone Safari verification on `informeddelivery.usps.com`.
+
+## 2026.3-r3 (2026-12-14) — Shaded Product Plate Fix, Overlay Sampling & Load-Speed Optimization
+- **Eliminated `#ffffff` plates on shaded/colored product cutouts & swatches (`noir-enhance.js`)**:
+  - Moved the `shaded` check in `classify()` outside `if (st.colour < 0.12)` and routed shaded cutouts (monochrome and colored: tortoiseshell, amber, navy, charcoal) to `"none-light"` instead of `"plate"`/`"invert"`.
+  - Added perceptual `Math.sqrt(lum)` 32-bit `lumBins`/`lumLevels` tracking in `classifyImagePixels()` and required `st.lumLevels >= 3` alongside `st.detail >= 0.015 && st.lumDev >= 0.015`, keeping flat 2-color thin-stroke logos on `"plate"` while keeping 3D shaded cutouts clean on OLED black.
+- **Bottom-edge media overlay text detection (`noir-enhance.js`)**:
+  - Updated `scanMedia()` `yFracs` from 3 rows (`[0.167, 0.5, 0.833]`) to 4 rows (`[0.16, 0.48, 0.78, 0.93]`) to catch bottom-edge card labels (e.g. `"5 colors"`, `"6 colors"`).
+- **Page-load latency & Adaptive Dark Mode style-recalc elimination (`noir-enhance.js`, `tools/patch_core_engine.py` Patch 23)**:
+  - Raised `pixelStats()` async `img.decode()` threshold from `65536` (`256x256`) to `524288` (`~724x724`) to prevent async decode waterfalls on already-loaded product thumbnails and swatches.
+  - `Patch 23`: skipped injecting `:root{color-scheme:light only!important}` (`adm`) when `html` or `body` already has an opaque background (`hb0[3] > .5 || bb0[3] > .5`), and added `__noirNDLightAt` to skip redundant `window.load` sheet-toggle full-doc style recalcs when `DOMContentLoaded` already measured an explicitly light opaque page (`!v && lcv >= 0.25`) within `4000ms` (`MutationObserver` & `matchMedia` remain active).
+- **Verified**: `python3 patch_noir_all.py && python3 verify_all.py` → exit 0 (6/6 JSC v4 suites incl. `navyGlasses` & `thin2ColorLogo`, fault injection, 7-file syntax OK, static & Core patch contracts, 3-way SHA-256 parity across `Extension.appex`/`Mac Extension.appex`/`Noir-2026.3-Fixed-iOS.ipa` (`15,415,485` B), `Noir-2026.3-Fixed-macOS.zip` (`12,737,027` B), `codesign --verify --deep --strict`, `Patched-Noir.app` identity/dylib/entitlements).
+
+## 2026.3-r2 (2026-12-14) — Shaded Product Cutouts & Safari 27.3 Adaptive Dark Mode Harmony
+- **Transparent product cutout photo-negative fix (`noir-enhance.js`, `tools/patch_core_engine.py` Patch 17)**:
+  - `classifyImagePixels()` now detects dark rich hues (`mx > 16 && diff > 10 && diff / mx > 0.22` — tortoiseshell, dark green/amber lenses, navy) and tracks a 32-bit `achromLevels` luminance-bin bitmask for non-chromatic opaque pixels.
+  - `classify()` routes shaded multi-tone cutouts (`(achromLevels >= 4 && lumDev >= 0.025 && detail >= 0.008) || (detail >= 0.015 && lumDev >= 0.03)`) to `"plate"` (or `"none"` if moving) while flat monochrome ink continues to invert cleanly.
+  - `Patch 17` (`WNImageAnalyzerV2._analyzeImage` & `shouldInvertImage`) tracks 32-bit `lumLevels` and blocks Core's CSS `background-image: url(...)` photo-negative filter on large (`> 48x48`) multi-tone cutouts (`lumLevels >= 5`).
+- **Safari 27.3 Adaptive Dark Mode conflict & race-condition elimination (`noir-prepaint.js`, `tools/patch_core_engine.py` Patch 23)**:
+  - `verifyNoirOrRelease()` in `noir-prepaint.js` now defers until `window.load` (+300ms) when `!window.__noirCoreState && document.readyState !== "complete"`, preventing premature removal of `#noir-prepaint-shield` and `<meta name="color-scheme">` on slow/deferred pages.
+  - `Patch 23 (__noirMeasureDark)` now temporarily forces `:root{color-scheme:light only!important}` during its synchronous measurement whenever the page itself declared no `dark` `color-scheme`, ensuring Safari 27.3 Adaptive Dark Mode stands down and never tricks Noir into thinking a light site has native dark mode when Noir is toggled on or re-checked.
+- **Verified**: `python3 patch_noir_all.py && python3 verify_all.py` → exit 0 (6/6 JSC v4 suites incl. `blackSunglasses` & `tortoiseSunglasses`, fault injection, 7-file syntax OK, static & Core patch contracts, 3-way SHA-256 parity across `Extension.appex`/`Mac Extension.appex`/`Noir-2026.3-Fixed-iOS.ipa`, `codesign --verify --deep --strict`, `Patched-Noir.app` identity/dylib/entitlements).
+
+## 2026.3-r1 (2026-12-14) — Migrated to upstream Noir 2026.3 (build 377)
+- **Upstream 2026.3 changes adopted**:
+  - Replaced legacy `WNColor._modifyBGHSL` (Patch 1) with upstream `WNColorMapper3.mapBG` (OKLCH perceptual mapper, `#ffffff -> oklch(0.000 0.000 0.0 / 1)` `#000000` OLED, smooth surface tiers, and vastly improved Sepia/light themes).
+  - Updated Patch 2 in `WNStyleDeclaration._parseDeclaration` to preserve `this.theme.isDarkTheme ? "dark" : "light only"` for `color-scheme`.
+  - Updated Patch 7 in `WNColorMapper3.mapText` to lift low-alpha (`0.15..0.72 -> 0.72`) text on dark themes (`bgColorPole.Lr <= 0.5`).
+  - Patches `3, 4, 4b, 4c, 5, 6, 8..24` all ported cleanly to 2026.3 `shared.core.js` and `standalone.core.js`.
+  - Updated `patch_noir_all.py` to inject `<script src="./js/noir-diag-bar.js"></script>` into `popup.html` for both macOS extensions and iOS `.ipa`, and sync `2026.3` `main.js`, `frame.js`, `popup.js`, `popup.css`, `popup.html`, and `background.js` into `Noir-2026.3-Fixed-iOS.ipa` while preserving iOS `manifest.json` icon paths and setting `"version": "2026.3"`.
+- **Verified**: `patch_noir_all.py` + `verify_all.py` exit 0 (JSC 6/6 + fault injection, 7-file syntax OK, static contracts, Core patch contracts, 3-way SHA-256 parity across `Extension.appex`/`Mac Extension.appex`/`Noir-2026.3-Fixed-iOS.ipa`, `unzip -tq` on `.ipa` + `Noir-2026.3-Fixed-macOS.zip`, `codesign --verify --deep --strict`). `noir-enhance` `parseColor` verified in JSC on `WNColorMapper3` `oklch(...)` outputs.
+- **Pending host-Terminal / on-device verification**: `test_webkit` (`WKWebView` `WebContent` XPC service blocked in agent Seatbelt sandbox) and live Safari / iPhone sideload testing.
 
 ## Key commands
-- Bundles: `python3 tools/bench/devbuild.py [--no-core]` → .build/dev.js (forensics) + .build/rel.js.
-  Baselines: .build/r18/standalone.r17.js (r17), .build/r17/standalone.r16.js.
+- Build & verify: `python3 patch_noir_all.py && python3 verify_all.py`
+- Real-WebKit gate (run in host Terminal): `mkdir -p .build && swiftc -O test_webkit.swift -o .build/test_webkit && ./.build/test_webkit "$PWD"`
+- Bundles: `python3 tools/bench/devbuild.py [--no-core]` → `.build/dev.js` (forensics) + `.build/rel.js`.
 - Partial gates: `NOIR_STANDALONE=.build/rel.js NOIR_GATES_ONLY=pixelGates,gemini,nativeDark ./.build/test_webkit "$PWD"`
-  (sections: bgCutouts svgLogos generalProbe pixelGates nativeDark auditRound gemini lifecycle).
-- Probe a live page in the noir world: `NOIR_STANDALONE=.build/dev.js NOIR_PROBE_URL=… NOIR_PROBE_SETTLE_MS=5000
-  ./.build/test_webkit --probe SCRIPT.js black "$PWD"`. Guard scripts with
-  `if (!(window.__noirCoreLifecycle||window.__noirDevHooks)) return …` (probe runs in both worlds) and return an object.
-- Element at a point: `tools/bench/whatis.py URL PAGE_Y X [--sel CSS]` (dev bundle; layer model + records).
-- Paired captures: `python3 tools/bench/capsweep.py LIST OUTDIR --bundle .build/rel.js --workers 3 --timeout 280`;
-  list of record: .build/r18/sweep.txt (39 sites). Crops: `tools/bench/crop.py CAPDIR SHOT X Y W H OUT --pad 40`.
-- capture.py takes URLs only (no --out flag: extra args are read as URLs).
+- Paired captures: `python3 tools/bench/capsweep.py LIST OUTDIR --bundle .build/rel.js --workers 3 --timeout 280`
 - First-pass lag: `.build/r17/vpbench.sh`. Root-variable restyle cost: `.build/r18/p_ab2.js` (paired median).
 
-## Open (with evidence)
-- None known from the 39-site sweep (remaining flags inspected: personalised/rotating content between runs).
-- Real Safari after relaunch not driven by Claude (computer-use grants Safari read-only): user checks once.
-- 16×16 colour-swatch <img> on apple shop get hue-preserving invert (design choice, not a legibility loss).
-
-## How P1 perf was attributed (reuse, don't guess)
-- `python3 .build/r9/mkprof2.py OUT.js` = profiling dev bundle; `NOIR_STANDALONE=OUT.js ./.build/test_webkit --perf
-  LIST "$PWD"`; `python3 .build/r9/profsum2.py .build/perf_report.json`. Final numbers from un-instrumented bundles,
-  paired, ≥2 runs. Core-only bundle: `python3 .build/r9/mkcoreonly.py OUT.js`.
-
 ## Known limits / harness fidelity
-- Gates run the tainted path unless NOIR_PIXELS=extension; captures default to extension (Safari parity).
-- performance.now() is 1 ms granular in WebKit: slice numbers are integers.
+- Gates run the tainted path unless `NOIR_PIXELS=extension`; captures default to extension (Safari parity).
+- `performance.now()` is 1 ms granular in WebKit: slice numbers are integers.
 - iOS: no simulator runs (user preference); iOS JS = macOS JS (SHA parity).
-- Safari relaunch disables the unsigned extension until the user's script + password: relaunch only when needed,
-  batched, with a push notification first.
-- A silent capture "hang": sample the process (`sample PID 3`) before blaming the engine — main thread idle in the run
-  loop = waiting on a dialog or a callback.
-- Yahoo scroll cost = style recalc of the page's own per-frame mutations over Core's sheets (architectural).
-
-## Dead ends (don't repeat)
-- r10: per-slice predictive deadline, 2× headroom, chunk deferral after writes, Core JS throttling for Yahoo.
-- r15-style per-symptom attributes / context guesses: fix the model (pixel evidence, author originals, layer chain).
-- Grid fallback over hit-test stacks: pseudo boxes make text "hit" where its text box isn't.
-- r18: MessageChannel alone for catch-up (a page's task backlog starves messages too: needs the rAF fallback).
-- r18: Patch 24 anchored to whole-value aliases only (left 45 embedded aliases; generalised to one embedded ref).
+- Safari relaunch disables the unsigned extension until the user's script + password: relaunch only when needed, batched, with a push notification first.
