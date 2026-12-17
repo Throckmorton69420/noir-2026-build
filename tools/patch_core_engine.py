@@ -54,6 +54,11 @@ Patches:
      `light only`, so ADM never luminance-inverts Noir's output a second time
  26. WNHost enable() re-entrancy guard (r8): a disable() that runs inside rootContainer.enable() or while enable()
      waits for document.head is no longer overwritten by a stale __noirCoreState={active:true}
+ 27. Author subtractive-blend contract (r10): Core rewrites `mix-blend-mode: multiply | darken | color-burn` to
+     `normal` (on a dark backdrop they black the element out). The author's value now rides next to it as
+     --noir-o-mbm (Patch 19's helper; registered non-inheriting by enhance). It is the author's own statement that
+     the element's light pixels are BACKDROP: noir-enhance keys those pixels out of white-backed product photos,
+     cross-origin ones included, without reading a pixel or re-fetching anything.
 """
 import os
 import re
@@ -194,6 +199,9 @@ ORIG_PROPS_HELPER = (
     "if(c&&c.originalValue)o+='--noir-o-fg: '+c.originalValue+(c.priority?' !'+c.priority:'')+';';"
     "var d=p['border-color']||p['border-top-color']||p.border||p['border-top'];if(d&&d.originalValue&&String(d.originalValue).indexOf('url(')<0)o+='--noir-o-bd: '+d.originalValue+(d.priority?' !'+d.priority:'')+';';"
     "var g=p['background-image'];if(g&&g.originalValue&&String(g.originalValue).indexOf('gradient(')>=0&&String(g.originalValue).indexOf('url(')<0)o+='--noir-o-bi: '+g.originalValue+(g.priority?' !'+g.priority:'')+';';"
+    # Patch 27: the author's subtractive blend (multiply / darken / color-burn), which Core rewrites to `normal`, is
+    # exported as --noir-o-mbm: the author's own statement that the element's light pixels are backdrop, not content.
+    "var x=p['mix-blend-mode'];if(x&&x.originalValue&&/^\\s*(multiply|darken|color-burn)\\b/i.test(String(x.originalValue)))o+='--noir-o-mbm: '+String(x.originalValue).trim().split(/\\s/)[0].toLowerCase()+(x.priority?' !'+x.priority:'')+';';"
     "return o}catch(_){return''}}"
 )
 

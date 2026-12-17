@@ -173,8 +173,8 @@ var blackSunglasses = buf(function (b, i, x, y) {
     else px(b, i, 18, 18, 18, 255);
   }
 });
-assert(kind(blackSunglasses) === "none-light", "shaded black sunglasses cutout must stay none-light, got " + kind(blackSunglasses));
-// Dark tortoiseshell + dark green lens sunglasses cutout -> none-light (clean on OLED black, never plated or inverted).
+assert(kind(blackSunglasses) === "stage", "shaded black sunglasses cutout must be staged on black (r10), got " + kind(blackSunglasses));
+// Dark tortoiseshell + dark green lens sunglasses cutout -> stage (r10: kept on OLED black with a rim light, never plated or inverted).
 var tortoiseSunglasses = buf(function (b, i, x, y) {
   if (y >= 8 && y <= 22 && x >= 8 && x <= 56) {
     if (((x >= 12 && x <= 26) || (x >= 38 && x <= 52)) && y >= 11 && y <= 20) px(b, i, 53, 66, 41, 230);
@@ -182,8 +182,8 @@ var tortoiseSunglasses = buf(function (b, i, x, y) {
     else px(b, i, 38, 24, 15, 255);
   }
 });
-assert(kind(tortoiseSunglasses) === "none-light", "dark tortoiseshell sunglasses cutout must stay none-light, got " + kind(tortoiseSunglasses));
-// Dark navy glasses cutout with rim highlight + tinted lens -> none-light.
+assert(kind(tortoiseSunglasses) === "stage", "dark tortoiseshell sunglasses cutout must be staged on black (r10), got " + kind(tortoiseSunglasses));
+// Dark navy glasses cutout with rim highlight + tinted lens -> stage (r10).
 var navyGlasses = buf(function (b, i, x, y) {
   if (y >= 8 && y <= 22 && x >= 8 && x <= 56) {
     if (y === 10) px(b, i, 160, 175, 200, 255);
@@ -191,7 +191,7 @@ var navyGlasses = buf(function (b, i, x, y) {
     else px(b, i, 18, 28, 72, 255);
   }
 });
-assert(kind(navyGlasses) === "none-light", "dark navy glasses cutout must stay none-light, got " + kind(navyGlasses));
+assert(kind(navyGlasses) === "stage", "dark navy glasses cutout must be staged on black (r10), got " + kind(navyGlasses));
 // Flat 2-color thin-stroke brand logo (only 2 luminance levels) must still plate rather than being mistaken for shaded.
 var thin2ColorLogo = buf(function (b, i, x, y) {
   if (y >= 6 && y <= 24) {
@@ -200,7 +200,7 @@ var thin2ColorLogo = buf(function (b, i, x, y) {
   }
 });
 assert(kind(thin2ColorLogo) === "plate", "flat 2-color thin logo must still plate, got " + kind(thin2ColorLogo));
-pass("pixel classifier: 1-90 % ink invert uniformly, thin strokes, accents, colour -> plate, shaded/tortoise/navy product cutouts -> none-light, light glass -> plate, opaque/white untouched, motion");
+pass("pixel classifier: 1-90 % ink invert uniformly, thin strokes, accents, colour -> plate, shaded/tortoise/navy product cutouts -> stage, light glass -> plate, opaque/white untouched, motion");
 
 // ---- 4. Verdict policy: one verdict per visual group, monotonic, nothing boxed behind motion ----
 var R = E.resolveTimg;
@@ -537,6 +537,94 @@ pass("2026.3-r8: measureDark re-enables Noir sheets, enable() re-entrancy guard,
   assert(en15.indexOf('((!isShadow && tv.isTrueBlack) ? "html, body { background-color: " + (antiSmear ? "#010101" : tv.bg) + " !important; }') !== -1, "enhance: true-black themes pin the page canvas to the pole");
 }
 pass("2026.3-r9: grey native-dark pages get OLED black, true-black pages stand down, media scheme restored");
+
+// ---- Suite 16 (2026.3-r10): product imagery on OLED black — stage / merge / white-object guard / format rules ----
+{
+  var W16 = 64, H16 = 32;
+  function b16(fn) { var b = new Uint8ClampedArray(W16 * H16 * 4); for (var y = 0; y < H16; y++) for (var x = 0; x < W16; x++) fn(b, (y * W16 + x) * 4, x, y); return b; }
+  function st16(b) { return E.classifyImagePixels(b, W16, H16, BLACK, WHITE); }
+  var R16 = { x: 0, y: 0, width: 300, height: 150 }, LOGO = { x: 0, y: 0, width: 160, height: 28 };
+  // White-backed eyewear photo: white studio ring, dark frames (solid blobs), grey contact shadow.
+  function eyewear(bg) {
+    return b16(function (b, i, x, y) {
+      var inL = x >= 8 && x <= 29 && y >= 7 && y <= 21, inR = x >= 34 && x <= 55 && y >= 7 && y <= 21, br = x >= 29 && x <= 34 && y >= 9 && y <= 11;
+      if (inL || inR || br) px(b, i, 20, 22, 24);
+      else if (y >= 24 && y <= 27 && x >= 10 && x <= 53) px(b, i, 200, 200, 200);
+      else px(b, i, bg, bg, bg);
+    });
+  }
+  var ew = st16(eyewear(255));
+  assert(E.classifyImage(ew, false, R16) === "merge", "white-backed product photo -> merge (backdrop keyed out), got " + E.classifyImage(ew, false, R16));
+  var ew6 = st16(eyewear(246));
+  assert(E.classifyImage(ew6, false, R16) === "merge" && Math.abs(ew6.ringMean - 246 / 255) < 0.01, "#f6f6f6-backed photo -> merge with K = its backdrop");
+  assert(E.classifyImage(ew, true, R16) !== "merge", "a moving image is never keyed");
+  // White sneaker: white body inside a 1 px grey outline, dark sole. Keying it would erase the product.
+  var shoe = st16(b16(function (b, i, x, y) {
+    if (y >= 22 && y <= 25 && x >= 8 && x <= 56) px(b, i, 40, 40, 44);
+    else if (y >= 8 && y < 22 && x >= 8 && x <= 56) { if (y === 8 || x === 8 || x === 56) px(b, i, 150, 150, 155); else px(b, i, 250, 250, 250); }
+    else px(b, i, 255, 255, 255);
+  }));
+  assert(E.classifyImage(shoe, false, R16) !== "merge", "white product on white is never keyed (enclosed/box light guard), got " + E.classifyImage(shoe, false, R16));
+  // Document screenshot: thin dark text lines on white. Keying would only make black text on black.
+  var docShot = st16(b16(function (b, i, x, y) { if (y % 4 === 1 && x > 3 && x < 60 && (x % 7) !== 0) px(b, i, 20, 20, 20); else px(b, i, 255, 255, 255); }));
+  assert(E.classifyImage(docShot, false, R16) !== "merge", "a text screenshot is never keyed (stroke guard), got " + E.classifyImage(docShot, false, R16));
+  // A full-bleed opaque photo (no studio ring) keeps its pixels.
+  var photo = st16(b16(function (b, i, x, y) { px(b, i, 90 + (x * 3) % 80, 110 + (y * 5) % 60, 140 - (x + y) % 50); }));
+  assert(E.classifyImage(photo, false, R16) === "none-light", "full-bleed photo untouched");
+  // Flat coloured art whose ink still reads on black: an object (stage) when large, its plate when wordmark-sized.
+  var orange = st16(b16(function (b, i, x, y) { if (y > 4 && y < 28 && x > 4 && x < 60) { if (x < 30) px(b, i, 230, 140, 30); else px(b, i, 40, 160, 220); } else px(b, i, 0, 0, 0, 0); }));
+  var ko = E.classifyImage(orange, false, R16), kl = E.classifyImage(orange, false, LOGO);
+  assert(ko === "stage" || ko === "none-light", "readable flat colour art is never plated when large, got " + ko);
+  assert(kl === "plate" || kl === "none-light", "wordmark-sized flat colour art keeps the old path, got " + kl);
+  // Unreadable (cross-origin) pixels: the URL decides, never a re-fetch.
+  var K = E.kindByFormat;
+  assert(K("https://cdn.example.com/p/PO3019S__21_31.png?impolicy=x", R16) === "stage", "cross-origin PNG product -> stage");
+  assert(K("https://cdn.example.com/p/a.png", LOGO) === "unknown", "cross-origin wordmark-sized PNG -> old plate path");
+  assert(K("https://cdn.example.com/p/a.jpg?w=600", R16) === "none-light", "cross-origin JPEG -> untouched (no alpha, nothing behind it shows)");
+  assert(K("https://img.example.com/i/abc?fmt=jpeg&wid=600", R16) === "none-light", "fmt=jpeg query -> untouched");
+  assert(K("https://img.example.com/i/abc?fmt=png-alpha&wid=600", R16) === "stage", "fmt=png-alpha query -> stage");
+  assert(K("https://cdn.example.com/logo.svg", R16) === "unknown" && K("https://cdn.example.com/x.gif", R16) === "unknown", "SVG/GIF -> old path");
+  assert(K("https://cdn.example.com/image", R16) === "unknown", "no format in the URL -> old path");
+  // Policy: stage / merge pass through every group escalation; Original leaves them alone.
+  ["stage", "merge"].forEach(function (k) {
+    assert(E.resolveTimg(k, null, false, "smart") === k, k + " solo");
+    assert(E.resolveTimg(k, { level: 2, readable: true, size: 5 }, false, "smart") === k, k + " is never plated by its group");
+    assert(E.resolveTimg(k, null, false, "original") === null, k + ": original = untouched");
+  });
+  // The key's alpha row: the backdrop (and anything within 1.5 % of it) is fully transparent; ink ~30 % darker is opaque.
+  var mv = E.mergeFilterValues(1).split(" ").map(Number);
+  function alphaAt(v) { return mv[15] * v + mv[16] * v + mv[17] * v + mv[19]; }
+  assert(alphaAt(1) <= 0 && alphaAt(0.985) <= 0.001, "backdrop keyed to transparent");
+  assert(alphaAt(0.69) >= 1, "ink 31 % below the backdrop stays opaque");
+  assert(mv[4] === 1 && mv[9] === 1 && mv[14] === 1, "the key image is white (alpha carries the matte)");
+  // r11 — a dark product cutout (one connected body, transparent around it) lost on black is staged, never plated;
+  // a wordmark (separate letters) with the same lost ink keeps its plate.
+  function cutout(rgb) {
+    return b16(function (b, i, x, y) {
+      var dl = (x - 18) * (x - 18) / 100 + (y - 15) * (y - 15) / 49, dr = (x - 45) * (x - 45) / 100 + (y - 15) * (y - 15) / 49;
+      var lens = dl < 0.55 || dr < 0.55, rim = dl < 1 || dr < 1, bridge = x > 27 && x < 36 && y >= 10 && y <= 12;
+      if (lens) px(b, i, 40, 70, 50); else if (rim || bridge) px(b, i, rgb[0], rgb[1], rgb[2]);
+    });
+  }
+  var cBlack = st16(cutout([14, 14, 16])), cNavy = st16(cutout([16, 22, 58]));
+  assert(cBlack.parts <= 3 && cBlack.mainBody >= 0.75, "eyewear cutout reads as one object, got parts " + cBlack.parts + " body " + cBlack.mainBody);
+  assert(E.classifyImage(cBlack, false, { x: 0, y: 0, width: 64, height: 32 }) === "stage", "dark eyewear cutout at thumbnail size -> stage (no white box), got " + E.classifyImage(cBlack, false, { x: 0, y: 0, width: 64, height: 32 }));
+  assert(E.classifyImage(cNavy, false, R16) === "stage", "navy eyewear cutout -> stage, got " + E.classifyImage(cNavy, false, R16));
+  var word = st16(b16(function (b, i, x, y) { if (y > 9 && y < 23 && (x % 9) > 1 && (x % 9) < 7) px(b, i, (x < 18 ? 220 : 16), (x < 18 ? 20 : 16), (x < 18 ? 40 : 60)); }));
+  assert(word.parts >= 4 && E.classifyImage(word, false, R16) === "plate", "a dark multi-letter wordmark keeps its plate, got " + E.classifyImage(word, false, R16) + " parts " + word.parts);
+  var en16 = read(BUILD + "/noir-enhance.js");
+  assert(en16.indexOf('img[data-noir-timg=\\"merge\\"] { filter: var(--noir-enh-key, drop-shadow(0 0 0.5px') !== -1, "merge CSS reads the per-image key");
+  var pp16 = read(BUILD + "/noir-prepaint.js");
+  assert(pp16.indexOf('img[data-noir-timg=\\"merge\\"]{filter:var(--noir-enh-key,') !== -1, "prepaint Stage-0 mirrors the merge rule");
+  assert(en16.indexOf('[data-noir-timg=\\"stage\\"] { filter: var(--noir-enh-key, drop-shadow(0 0 0.5px') !== -1, "stage CSS reads the per-image rim filter");
+  assert(en16.indexOf("(doc.documentElement || doc.body)") !== -1, "filters live in a RENDERED tree (WebKit ignores <filter> under <head>)");
+  assert(en16.indexOf('return !el.querySelector("img, picture, video, canvas, svg image");') !== -1, "a swatch-classed button holding a product image is not a colour swatch");
+  assert(en16.indexOf('"], svg[" + STYLE_ATTR + "]"') !== -1, "teardown removes the filter <svg>s");
+  [["shared.js", read(BUILD + "/shared.js")], ["standalone.js", read(BUILD + "/standalone.js")]].forEach(function (pair) {
+    assert(pair[1].indexOf("--noir-o-mbm: ") !== -1, pair[0] + ": Patch 27 records the author's multiply blend");
+  });
+}
+pass("2026.3-r10/r11: product photos keyed or staged on OLED black, dark cutouts never boxed, white products and text screenshots protected, URL-format rules");
 
 function checkFallback(results) {
   assert(results && results.length === 5, "all fallback chains settle");

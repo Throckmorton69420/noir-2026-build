@@ -11,6 +11,32 @@ All notable changes to the patched Noir Safari extension (macOS WebExtension, ma
 
 ---
 
+## [2026.3-r10] — 2026-12-17 (One Image Model for OLED Black, Engine Ownership Map)
+
+Field report on r9 (persol.com product page on iPhone): product photos boxed in white plates or left as white rectangles, swatch buttons white, and the black brand header rendered grey. Root causes, from reading the engines together:
+
+- The transparent-image engine had two answers for a product on black: leave it (`none-light`, white-backed JPEGs stay white boxes) or give it back its author backdrop (`plate`, a white box). Neither is OLED black.
+- Merged SVG filters were defined under `<head>`; WebKit does not resolve a `<filter>` in a non-rendered subtree, so the image painted unfiltered.
+- A dark product cutout at thumbnail size read as "flat colourful ink lost on black" and got a white plate.
+- Surface separation lifted an author-black header to `#282828` to imitate its light-page contrast.
+
+### Added
+- **`stage` and `merge` image verdicts (`noir-enhance.js`)**: cutouts stay on black with a rim light built from the object's own alpha; white/light-backed photos have their backdrop keyed out by an SVG filter with an un-matte, keeping contact shadows dark. Each filter gets its own `<svg>` under `documentElement` (or the shadow root).
+- **Core Patch 27 (`tools/patch_core_engine.py`)**: records the author's `multiply|darken|color-burn` in `--noir-o-mbm` before Core rewrites it, so enhance can merge cross-origin photos without reading pixels.
+- **Format rules for cross-origin images** (`kindByFormat`): no pixel read, no CORS re-fetch.
+- **Object-vs-mark test**: connected components of the opaque mask (`mainBody`, `parts`, `bodyFill`) separate a product cutout from a wordmark.
+- Stage-0 prepaint copies of the `stage`/`merge` rules; `verify_all.py` checks for Patch 27, the r10 rules and filter hosting.
+- Suite 15 extended: merge on white and `#f6` backdrops, white-shoe and text-screenshot guards, full-bleed photo, dark eyewear cutout → stage, multi-letter wordmark → plate, format rules, filter matrix.
+
+### Fixed
+- White plates around dark product cutouts and colour swatches.
+- White-backed product photos left as white rectangles on black.
+- Author-black large surfaces (header, footer, promo band) lifted to grey; buttons and small controls keep their lift.
+- Swatch-classed buttons that hold a product image are no longer treated as colour swatches.
+
+### Verified
+16/16 JSC suites under Node; `verify_all.py`; WebKitGTK 2.52 screenshots of the eyewear PDP at iPhone, iPad and desktop sizes, scrolled with lazy images; regression pass over 18 earlier fixture renders. Live sites could not be reached from the cloud VM.
+
 ## [2026.3-r9] — 2026-12-17 (Native-Dark Sites Back to OLED Black, r8 Media Scheme Revert)
 
 Field report on r8: worse than r7. Root cause, from reading the three engines together (Noir Core, the enhance/transparent-image engine with the prepaint shield, Safari 27.3 Adaptive Dark Mode):

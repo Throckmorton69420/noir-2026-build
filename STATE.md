@@ -1,8 +1,43 @@
-# STATE — Noir 2026.3 patched build   (updated 2026-12-17, 2026.3-r9)
+# STATE — Noir 2026.3 patched build   (updated 2026-12-17, 2026.3-r10)
 
 ## Goal
 Zero-lag, zero-pop-in OLED dark mode across macOS Extension.appex, Mac Extension.appex and the unsigned iOS .ipa,
 never less legible than without Noir. Invariants: CLAUDE.md. History: CHANGELOG.md.
+
+## 2026.3-r10 (2026-12-17) — One Image Model for OLED Black, Engine Ownership Map
+Field report on r9 (persol.com PO3019S on iPhone): product photos and swatches were boxed in white plates or left as
+white rectangles, and the black brand header came out grey. r10 audits every engine from first principles and gives each
+layer exactly one owner.
+
+### Architecture map (load order, ownership)
+| # | Script (world, timing) | Owns | Writes |
+|---|---|---|---|
+| 0 | `noir-prepaint.js` (all frames, document_start) | first frame: `#noir-prepaint-shield`, `color-scheme: dark only`, Stage-0 copy of every `img[data-noir-timg=X]` rule | `<style id=noir-prepaint-shield>`, `<meta color-scheme>` |
+| 1 | Core `shared.js` / `standalone.js` (webpack, Patches 1–27) | page colours: author bg/fg/border tiers, `WNImageManager` for CSS background-images, Core image filter on `img:not([data-noir-timg]):not([data-noir-qr])`, mix-blend rewrite | Core sheets, `--noir-o-bg/fg/bd/bi/mbm` (author originals, Patch 19/27) |
+| 2 | `main.js` / `frame.js` | messaging, per-site config, frame propagation | — |
+| 3 | `noir-enhance.js` (content world, after Core) | what Core cannot see: per-image verdicts, surfaces Core missed, swatches, scrims, text over media | `data-noir-timg/surface/swatch/...`, `--noir-enh-*`, its own `<style>` + one `<svg>` per key filter |
+| 4 | `noir-main-bridge.js` (page world) | CSSOM/adoptedStyleSheets/WebGL hooks that only the page world can reach | — |
+| — | Safari 27.3 Adaptive Dark Mode | nothing on a Noir page: prepaint, Core (Patch 2/25) and enhance all declare `dark only` before first paint; Patch 23 stands Noir down only on true-black native-dark pages | — |
+
+Overlaps and their single owner:
+- **`<img>` pixels** — enhance owns every tagged image (`data-noir-timg`); Core's image filter excludes them (Patch 4b). Untagged images keep Core's filter.
+- **Author `mix-blend-mode: multiply`** — Core rewrites it to `normal` (needed on black); Patch 27 records the original in `--noir-o-mbm` so enhance knows the image's white was meant as backdrop (merge).
+- **CSS background-images** — Core `WNImageManager`; enhance only reads glyph ink (`glyphStats`), never re-fetches.
+- **Surfaces** — Core tiers first; enhance lifts only where Core missed or where a control loses its shape. r10: an author-black large surface (header, footer, promo band) stays true black.
+- **Stage-0 vs enhance** — the prepaint copy is declaration-identical (`verify_all.py` parity check), so the first frame and the settled frame match.
+
+Observers and timers: prepaint 1 MutationObserver; enhance 3 MutationObservers, 3 IntersectionObserver sites (lazy regions), 1 interval, rAF slices ≤ 2.8 ms; bridge 1 MutationObserver; Core `WNImageManager` slices ≤ 3 ms. Races closed: Stage-0/enhance parity (no flash), filters hosted under `documentElement` (WebKit ignores `<filter>` under `<head>`, which painted merged photos unfiltered white), Patch 23 measurement re-enables Noir sheets in `finally`.
+
+### Image model (enhance)
+- **stage**: a cutout on black keeps its own pixels plus a rim light built from its own alpha inside an SVG filter.
+- **merge**: a white or light-backed photo has its backdrop keyed out (ramp `.015–.30`, un-matte) so the product sits on black with its contact shadow.
+- **plate** only for marks (several separate glyphs) and wordmark-sized art whose ink is lost on black. A dark product cutout (one connected body: `mainBody ≥ .75`, `parts ≤ 3`, blob-like ink, not a solid block) is staged, never plated.
+- Guards: white products (`enclosedLight`, `boxLight`), text screenshots (`inkBlob`), full-bleed photos (no studio ring) keep their pixels.
+- Cross-origin pixels are unreadable (no CORS re-fetch, ever): author multiply → merge, JPEG → none-light, PNG → stage (logo-sized → unknown), SVG/GIF → unknown.
+
+### Verified (Linux, WebKitGTK 2.52)
+16/16 JSC suites, `verify_all.py` (incl. Patch 27 and r10 stage/merge contracts), pdp-eyewear at 390×844, 820×1180 (iPad UA) and 1280×900, scrolled and lazy-loaded; 14 earlier fixtures at 1280 and 4 at 390 compared with r10-pre: only intended changes (author-black bars stay black).
+Still needs his devices: real Safari 27.3 with ADM, live sites (blocked from the cloud VM), `codesign --verify`, `test_webkit.swift`.
 
 ## 2026.3-r9 (2026-12-17) — Native-Dark Sites Back to OLED Black, r8 Media Scheme Revert
 - Field report: r8 worse than r7. r7's dark-site measurement always crashed, so r7 themed every dark-grey site to true black; r8 fixed the crash and Noir began standing down there, leaving those sites grey.

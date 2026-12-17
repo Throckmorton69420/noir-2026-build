@@ -59,6 +59,10 @@ assert len(_enh) >= 8, f"could not parse enhance img treatments: {sorted(_enh)}"
 assert set(_pre) == set(_enh), f"Stage-0 prepaint img treatments {sorted(_pre)} != enhance {sorted(_enh)}"
 for _k in _enh:
     assert _pre[_k] == _enh[_k], f"Stage-0 prepaint '{_k}' drifted from noir-enhance: {_pre[_k]} vs {_enh[_k]}"
+# r10: product photos are staged (cutout + object-alpha rim) or merged (backdrop keyed by an SVG filter) on OLED black.
+assert "stage" in _enh and "merge" in _enh, "r10 stage/merge image treatments missing from noir-enhance"
+assert "var(--noir-enh-key," in _enh["stage"] and "background-color:transparent!important" in _enh["merge"], "r10 stage/merge rules must read the per-image key filter"
+assert "(doc.documentElement || doc.body)" in _enh_src, "r10 key filters must live in a rendered tree (WebKit drops <filter> under <head>)"
 for gone in ("data-noir-timg-slot", "data-noir-on-light-mat", "data-noir-dark-btn", "data-noir-timg-bg"):
     assert gone not in prep_rel and gone not in enh_rel, f"r15 attribute {gone} must be gone (v4 writes only DATA_ATTRS)"
 bridge_src = open(f"{bdir}/noir-main-bridge.js", encoding="utf-8").read()
@@ -127,6 +131,7 @@ for label, core in (("shared.js", shared_rel), ("standalone.js", standalone_rel)
     assert "body :where(:not(iframe):not([data-noir-timg]))" in core, f"Patch 6 zero-specificity :where() exclusion missing from {label}"
     assert "img:not([data-noir-timg]):not([data-noir-qr])" in core, f"Patch 4b imageFilter guard missing from {label}"
     assert "--noir-o-bg: " in core and "--noir-o-fg" in core and "--noir-o-bi: " in core and "--noir-o-bd: " in core, f"Patch 19 author-original properties missing from {label}"
+    assert "--noir-o-mbm: " in core, f"Patch 27 author mix-blend-mode original (--noir-o-mbm) missing from {label}"
     assert '"mix-blend-mode"==' in core and "(multiply|darken|color-burn)" in core, f"Patch 20 blend-mode polarity missing from {label}"
     assert 'typeof' in core and '.getPropertyValue==="function"&&typeof' in core and '.nodeType===1&&' in core, f"Patch 21 cross-realm inline scan missing from {label}"
 # 3a. Core Noir patch contracts (both bundles) — Patches 4c, 8, 9, 10, 11, 12 + QR guard

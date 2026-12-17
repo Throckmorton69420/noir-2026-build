@@ -1,0 +1,8 @@
+<!doctype html><html><head></head><body style="margin:0;background:#000;color:#ccc;font:12px sans-serif">
+<div>head-defs + var():</div><img id="a" style="width:120px;--k:url(#noir-merge-100);filter:var(--k) drop-shadow(0 0 0.5px rgba(255,255,255,.4))" src="assets/products/black.jpg">
+<div>shadow root:</div><div id="host"></div>
+<script>
+var s='<svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" style="position:absolute"><filter id="noir-merge-100" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB"><feColorMatrix type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 -1.4235 -1.4235 -1.4235 0 4.2069" result="m"/><feComposite in="SourceGraphic" in2="m" operator="in"/></filter></svg>';
+var t=document.createElement('template');t.innerHTML=s;var svg=t.content.firstChild;document.head.appendChild(svg);
+var sr=document.getElementById('host').attachShadow({mode:'open'});sr.innerHTML='<style>img{width:120px;filter:url(#noir-merge-100)}</style><img src="assets/products/navy.jpg">';
+</script></body></html>

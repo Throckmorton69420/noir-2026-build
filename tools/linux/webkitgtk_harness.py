@@ -47,9 +47,14 @@ while((n=w.nextNode())&&k<4000){k++;var t=n.nodeValue.trim();if(t.length<2)conti
  var s=getComputedStyle(e);if(s.visibility==="hidden"||+s.opacity<0.1)continue;var fg=s.webkitTextFillColor&&!/rgba\(0, 0, 0, 0\)/.test(s.webkitTextFillColor)?s.webkitTextFillColor:s.color,bg=bgOf(e);
  if(/url\(|gradient/.test(s.backgroundImage))continue;var c=cr(L(fg),L(bg));if(c<3)out.lowText.push({t:t.slice(0,40),tag:e.tagName,fg:fg,bg:bg,cr:+c.toFixed(2)})}
 out.lowText=out.lowText.slice(0,25);
+out.imgs=[].slice.call(document.querySelectorAll("img"),0,60).map(function(e){var s=getComputedStyle(e),r=e.getBoundingClientRect(),p=e.parentElement,ps=p?getComputedStyle(p):null;return {src:(e.currentSrc||e.src).slice(-40),timg:e.getAttribute("data-noir-timg"),w:Math.round(r.width),h:Math.round(r.height),filter:s.filter,bg:s.backgroundColor,mbm:s.mixBlendMode,pbg:ps&&ps.backgroundColor,psw:p&&p.getAttribute("data-noir-swatch"),psf:p&&p.getAttribute("data-noir-surface")}});
+out.defs=[].slice.call(document.querySelectorAll("svg[data-noir-enhance] filter")).map(function(f){return f.outerHTML.slice(0,1500)});
+out.fecs=[].slice.call(document.querySelectorAll("svg[data-noir-enhance] filter, svg[data-noir-enhance] feFlood, svg[data-noir-enhance] feComposite")).slice(0,6).map(function(e){var s=getComputedStyle(e);return e.tagName+" fc="+s.floodColor+" fo="+s.floodOpacity+" cif="+s.colorInterpolationFilters+" filt="+s.filter+" disp="+s.display});
 out.dbg={screen:matchMedia("screen").matches,dark:matchMedia("(prefers-color-scheme: dark)").matches,ready:document.readyState,
  styles:[].map.call(document.querySelectorAll("style"),function(s){return {id:s.id,cls:s.className,media:s.media,dis:s.disabled,sdis:s.sheet?s.sheet.disabled:null,rules:s.sheet?s.sheet.cssRules.length:-1,len:s.textContent.length,par:s.parentNode&&s.parentNode.nodeName}}),
- hostStatus:(function(){try{return JSON.stringify(window.__noirCoreState)}catch(e){return String(e)}})(), errs:window.__harnessErrs||[],dis:(window.__disLog||[]).slice(-60)};return JSON.stringify(out)})()"""
+ hostStatus:(function(){try{return JSON.stringify(window.__noirCoreState)}catch(e){return String(e)}})(), errs:window.__harnessErrs||[],dis:(window.__disLog||[]).slice(-60)};try{out.extra=eval(window.__noirExtra||"null")}catch(e){out.extra=String(e)};return JSON.stringify(out)})()"""
+if os.environ.get("NOIR_EXTRA"):
+    PROBE = "window.__noirExtra=" + json.dumps(os.environ["NOIR_EXTRA"]) + ";" + PROBE
 
 ucm = WebKit2.UserContentManager()
 if not OFF:
@@ -63,7 +68,14 @@ if proxy:
 wv = WebKit2.WebView.new_with_user_content_manager(ucm)
 s = wv.get_settings(); s.set_enable_developer_extras(True); s.set_enable_write_console_messages_to_stdout(True)
 s.set_user_agent("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.3 Safari/605.1.15")
-win = Gtk.OffscreenWindow(); win.set_default_size(1280, 900); win.add(wv); win.show_all()
+VP = os.environ.get("NOIR_VP", "1280x900").split("x"); VW, VH = int(VP[0]), int(VP[1])
+if VW < 500:   # phone: iPhone Safari UA so responsive pages pick their mobile layout
+    s.set_user_agent("Mozilla/5.0 (iPhone; CPU iPhone OS 27_3 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.3 Mobile/15E148 Safari/604.1")
+elif os.environ.get("NOIR_IPAD") == "1":
+    s.set_user_agent("Mozilla/5.0 (iPad; CPU OS 27_3 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.3 Mobile/15E148 Safari/604.1")
+SCROLL = int(os.environ.get("NOIR_SCROLL", "0"))   # after the first snapshot: scroll by this many px, wait, snapshot again (lazy loads)
+FULL = os.environ.get("NOIR_FULL") == "1"
+win = Gtk.OffscreenWindow(); win.set_default_size(VW, VH); win.add(wv); win.show_all()
 state = {"i": -1}
 
 def next_url():
@@ -86,12 +98,18 @@ def probe():
         except Exception as e:
             data = {"error": str(e)}
         json.dump(data, open(os.path.join(OUT, f"{i}.json"), "w"), indent=1)
-        v.get_snapshot(WebKit2.SnapshotRegion.VISIBLE, WebKit2.SnapshotOptions.NONE, None, got_snap)
+        v.get_snapshot(WebKit2.SnapshotRegion.FULL_DOCUMENT if FULL else WebKit2.SnapshotRegion.VISIBLE, WebKit2.SnapshotOptions.NONE, None, got_snap)
     def got_snap(v, res):
         try:
-            surf = v.get_snapshot_finish(res); surf.write_to_png(os.path.join(OUT, f"{i}.png"))
+            surf = v.get_snapshot_finish(res); surf.write_to_png(os.path.join(OUT, f"{i}{state.get('sfx','')}.png"))
         except Exception as e:
             print("snap fail", e, flush=True)
+        if SCROLL and not state.get("sfx"):
+            state["sfx"] = "s"
+            v.evaluate_javascript("window.scrollBy(0,%d);1" % SCROLL, -1, None, None, None, None)
+            GLib.timeout_add(int(WAIT * 1000), lambda: (v.get_snapshot(WebKit2.SnapshotRegion.VISIBLE, WebKit2.SnapshotOptions.NONE, None, got_snap), False)[1])
+            return
+        state["sfx"] = ""
         print("DONE", i, URLS[i], flush=True); next_url()
     wv.evaluate_javascript(PROBE, -1, None, None, None, got_js)
     return False
