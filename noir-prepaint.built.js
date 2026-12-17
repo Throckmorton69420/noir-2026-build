@@ -51,14 +51,14 @@
     } else if (isPlainText) {
       style.textContent =
         "@media screen{" +
-        ":root,html,body{background-color:" + canvasHex + "!important;color:#e5e5e5!important;color-scheme:dark!important}" +
+        ":root,html,body{background-color:" + canvasHex + "!important;color:#e5e5e5!important;color-scheme:dark!important;color-scheme:dark only!important}" +
         "pre{background-color:" + canvasHex + "!important;color:#e5e5e5!important}" +
         "}";
     } else {
       // Stage 0 Zero-Pop-In: OLED canvas + transparent-image treatments ready before first paint
       style.textContent =
         "@media screen{" +
-        ":root{background-color:" + canvasHex + "!important;color-scheme:dark!important;--noir-surface-0:" + canvasHex + ";--noir-surface-1:color-mix(in srgb," + canvasHex + " 94%,#ffffff);--noir-surface-2:color-mix(in srgb," + canvasHex + " 89%,#ffffff)}" +
+        ":root{background-color:" + canvasHex + "!important;color-scheme:dark!important;color-scheme:dark only!important;--noir-surface-0:" + canvasHex + ";--noir-surface-1:color-mix(in srgb," + canvasHex + " 94%,#ffffff);--noir-surface-2:color-mix(in srgb," + canvasHex + " 89%,#ffffff)}" +
         "::view-transition-old(root),::view-transition-new(root),::view-transition-group(root){background-color:" + canvasHex + "!important}" +
         // Stage 0: image treatments exist the moment their attribute lands (same values as noir-enhance's sheet).
         "html body img[data-noir-timg=\"invert\"]{filter:invert(1) hue-rotate(180deg)!important}" +
@@ -140,7 +140,10 @@
   }
 
   injectPrepaintStyle();
-  var prepaintScheme = cachedIsLightTheme ? "light only" : "dark";
+  // `only` on both poles: Safari 27.3 Adaptive Dark Mode recolours (luminance-inverts) any page it judges light unless its
+  // scheme carries `only` (or `light dark`); plain `dark` is not a documented opt-out. Script cannot see ADM's output, so
+  // the opt-out has to be declared, before first paint, on every path that themes the page.
+  var prepaintScheme = cachedIsLightTheme ? "light only" : "dark only";
   if (document.head) {
     if (!cachedIsLightTheme) ensureMetaTag("theme-color", canvasHex);
     ensureMetaTag("color-scheme", prepaintScheme);

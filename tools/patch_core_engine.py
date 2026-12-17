@@ -49,6 +49,11 @@ Patches:
      consumer (`var(--noir-M-a, var(--a))`) falls back to --a, the value the old fallback produced.
      WebKit resolves var() fallbacks again on every root restyle: a page script changing one root variable (--vh,
      --header-height) on persol (984 alias variants) cost a median 985 ms → 780 ms of style recalc (paired, 7 sets)
+ 25. Safari 27.3 Adaptive Dark Mode opt-out (r8): Core's dark root rule declares `color-scheme: dark` then
+     `color-scheme: dark only`, author color-scheme declarations map to `dark only`, and the inverted-PDF rule uses
+     `light only`, so ADM never luminance-inverts Noir's output a second time
+ 26. WNHost enable() re-entrancy guard (r8): a disable() that runs inside rootContainer.enable() or while enable()
+     waits for document.head is no longer overwritten by a stale __noirCoreState={active:true}
 """
 import os
 import re
@@ -211,7 +216,11 @@ NATIVE_DARK_METHODS = (
     '__noirMeasureDark(mc){const d=document,h=d.documentElement,b=d.body;'
     'if(!h||!b||d.readyState==="loading")return!1;'
     'if(this.__noirNDAt&&performance.now()-this.__noirNDAt<1e3)return this.__noirNDV;'
-    'const off=[],mOff=[];let v=!1,lcv=1;'
+    # r8: `adm` is declared with off/mOff, outside the try. Declared inside it (r7) it was out of scope in `finally`:
+    # `adm&&adm.remove()` threw a ReferenceError there, the loop that re-enables Noir's sheets never ran, and every
+    # page measured after DOMContentLoaded kept Core "active" with all of its sheets and the prepaint shield disabled
+    # (white page until a reload happened to measure while still loading). Reproduced in WebKitGTK 2.52.
+    'const off=[],mOff=[];let v=!1,lcv=1,adm=null;'
     'try{d.querySelectorAll("style.noir,style[data-noir-enhance],#noir-prepaint-shield").forEach(s=>{s.disabled||(s.disabled=!0,off.push(s))});'
     'd.querySelectorAll(\'meta[name="color-scheme"][data-noir-meta],meta[name="color-scheme"][data-noir-orig-content]\').forEach(m=>{'
     'const cur=m.getAttribute("content");'
@@ -225,7 +234,7 @@ NATIVE_DARK_METHODS = (
     'return[p[0],p[1],p[2],p[3]/255]}catch(_){return null}};'
     'const L=c=>{const f=x=>(x/=255)<=.04045?x/12.92:Math.pow((x+.055)/1.055,2.4);return .2126*f(c[0])+.7152*f(c[1])+.0722*f(c[2])};'
     'const hs0=getComputedStyle(h),bs0=getComputedStyle(b),hb0=col(hs0.backgroundColor),bb0=col(bs0.backgroundColor),cs0=(hs0.colorScheme||"normal").toLowerCase();'
-    'let adm=null;if(!(hb0&&hb0[3]>.5)&&!(bb0&&bb0[3]>.5)&&!/dark/.test(cs0)&&!/dark/.test(mc||"")){adm=d.createElement("style");adm.textContent=":root{color-scheme:light only!important}";(d.head||h).appendChild(adm)}'
+    'if(!(hb0&&hb0[3]>.5)&&!(bb0&&bb0[3]>.5)&&!/dark/.test(cs0)&&!/dark/.test(mc||"")){adm=d.createElement("style");adm.textContent=":root{color-scheme:light only!important}";(d.head||h).appendChild(adm)}'
     'const hs=adm?getComputedStyle(h):hs0,bs=adm?getComputedStyle(b):bs0,hb=adm?col(hs.backgroundColor):hb0,bb=adm?col(bs.backgroundColor):bb0;'
     'let cs=cs0;"normal"===cs&&(cs=mc||"");'
     'const sd=/dark/.test(cs)&&(!/light/.test(cs)||matchMedia("(prefers-color-scheme: dark)").matches);'
@@ -241,7 +250,7 @@ NATIVE_DARK_METHODS = (
     'const c=col(s.backgroundColor);if(c&&c[3]>.5){y=c[3]>=.98?L(c):c[3]*L(c)+(1-c[3])*lcv;break}}'
     'null===y&&(y=hasCanv?lcv:-1);y<0||(k++,y>.4&&l++)}'
     'v=ft>=2&&k>=8&&l/k<=.08}'
-    '}catch(_){v=!1}finally{adm&&adm.remove();for(const s of off)s.disabled=!1;for(const[m,cur,rn]of mOff){rn&&m.setAttribute("name","color-scheme");cur===null?m.removeAttribute("content"):m.setAttribute("content",cur)}}'
+    '}catch(_){v=!1}finally{try{adm&&adm.remove()}catch(_){}for(const s of off){try{s.disabled=!1}catch(_){}}for(const[m,cur,rn]of mOff){try{rn&&m.setAttribute("name","color-scheme");cur===null?m.removeAttribute("content"):m.setAttribute("content",cur)}catch(_){}}}'
     'this.__noirNDAt=performance.now();this.__noirNDV=v;this.__noirNDLightAt=(!v&&lcv>=.25)?this.__noirNDAt:0;return v}'
     '__noirNDRecheck(){try{if(this.destroyed||!this.pageConfig||this.pageConfig.config.ignoreBuiltInDarkMode)return;'
     'const w="activeDarkMode"===this.status.disabledReason||"darkModeNotEnabled"===this.status.disabledReason;'
@@ -317,7 +326,9 @@ def patch_core_js(src, label):
         f'if({val_v}){{if(_nc&&{prop_v}.indexOf("background")===0&&{val_v}.indexOf("url(")!==-1)return;'
         f'if({prop_v}.startsWith("--")){{if({prop_v}.startsWith("--noir-"))return;'
         f'const _pr={e_arg}.getPropertyPriority({prop_v});return void this._addVariableProperties({prop_v},{val_v},_pr)}}'
-        f'if("color-scheme"==={prop_v}){out_v}=this.theme.isDarkTheme?"dark":"light only";'
+        # r8: `dark only` — Safari 27.3 Adaptive Dark Mode skips elements whose scheme carries `only`; plain `dark` is not
+        # a documented opt-out, so a late-themed page could be luminance-inverted a second time (white-out, dark text).
+        f'if("color-scheme"==={prop_v}){out_v}=this.theme.isDarkTheme?"dark only":"light only";'
         f'else if({prop_v}.includes("color")&&"-webkit-print-color-adjust"!=={prop_v}||"fill"==={prop_v}||"stroke"==={prop_v}||"stop-color"==={prop_v}){{'
         f'if(("fill"==={prop_v}||"stroke"==={prop_v}||"stop-color"==={prop_v})&&(_nSvgM()||{val_v}.startsWith("url(")||"currentcolor"==={val_v}.toLowerCase()||"none"==={val_v}.toLowerCase()))return;'
         f'let {pol_v};{pol_v}={prop_v}.includes("background")?_nbp:{prop_v}.includes("border")||{prop_v}.includes("outline")||{prop_v}.includes("text-decoration")?"border":"text",'
@@ -778,20 +789,65 @@ def patch_core_js(src, label):
     if patched.count('pageHasActiveDarkMode(){') != 1 or patched.count('registerObservers(){document.addEventListener("DOMContentLoaded",this.handleDOMContentLoaded') != 1:
         raise RuntimeError(f"[{label}] Patch 23 failed: WNHost anchors not found")
     patched = patched.replace('registerObservers(){document.addEventListener("DOMContentLoaded",this.handleDOMContentLoaded',
-        'registerObservers(){this.__noirNDWatch(),window.addEventListener("pageshow",e=>{e.persisted&&(this.__noirNDAt=0,this.__noirNDLightAt=0,this.updateState(),this.rootContainer?.enforce?.())},{passive:!0}),window.addEventListener("popstate",()=>{this.updateTabURLIfNeeded()},{passive:!0}),document.addEventListener("__noir_spa_nav",()=>{this.updateTabURLIfNeeded()},{passive:!0}),document.addEventListener("DOMContentLoaded",this.handleDOMContentLoaded', 1)
+        'registerObservers(){this.__noirNDWatch(),window.addEventListener("pageshow",e=>{e.persisted&&this.pageConfig&&(this.__noirNDAt=0,this.__noirNDLightAt=0,this.updateState()?.catch?.(()=>{}),this.rootContainer?.enforce?.())},{passive:!0}),window.addEventListener("popstate",()=>{this.updateTabURLIfNeeded()},{passive:!0}),document.addEventListener("__noir_spa_nav",()=>{this.updateTabURLIfNeeded()},{passive:!0}),document.addEventListener("DOMContentLoaded",this.handleDOMContentLoaded', 1)
     patched = patched.replace('pageHasActiveDarkMode(){', NATIVE_DARK_METHODS + 'pageHasActiveDarkMode(){', 1)
 
     # --- PATCH 23b: Reset native-dark cache & enforce Noir on SPA URL changes (history.pushState/replaceState/popstate) ---
     _ut = re.compile(r'updateTabURLIfNeeded\(\)\{window\.location\.href!==this\.tabURL\.url&&\(([^}]+)\)\}')
     if len(_ut.findall(patched)) != 1:
         raise RuntimeError(f"[{label}] Patch 23b failed: updateTabURLIfNeeded anchor not found")
-    patched = _ut.sub(lambda m: f"updateTabURLIfNeeded(){{window.location.href!==this.tabURL.url&&({m.group(1)},this.__noirNDAt=0,this.__noirNDLightAt=0,this.updateState(),this.rootContainer?.enforce?.())}}", patched, 1)
+    patched = _ut.sub(lambda m: f"updateTabURLIfNeeded(){{window.location.href!==this.tabURL.url&&({m.group(1)},this.__noirNDAt=0,this.__noirNDLightAt=0,this.pageConfig&&this.updateState()?.catch?.(()=>{{}}),this.rootContainer?.enforce?.())}}", patched, 1)
 
+    # r8: both re-entries above run only once the page config has loaded (a pushState during startup reached
+    # shouldBeEnabled() with no pageConfig and rejected; WebKitGTK repro on fixtures/app-dynamic.html).
     # --- PATCH 24: fallback-free single-alias variable variants ---
     _av = re.compile(r'(_addVariableProperties\((\w),(\w),(\w)\)\{\w\(\w\.darkenModes,(\w)=>\{const \w=\2\.replace\("--",`--noir-\$\{\5\}-`\),\w=)this\._getModifiedDirtyString\(\3,\5\);')
     if len(_av.findall(patched)) != 1:
         raise RuntimeError(f"[{label}] Patch 24 failed: _addVariableProperties anchor not found")
     patched = _av.sub(lambda m: m.group(1) + f"__noirAliasVar(this._getModifiedDirtyString({m.group(3)},{m.group(5)}),{m.group(5)},{m.group(3)});", patched, 1)
+
+    # --- PATCH 25: Safari 27.3 Adaptive Dark Mode opt-out on Core's own root rule and PDF embeds ---
+    # ADM recolours a page it judges light at paint time (luminance inverted, hue kept). It is invisible to script and
+    # skips only schemes carrying `only` (or `light dark`). Core's dark root rule said plain `dark`; on a page Core themed
+    # after first paint ADM could invert Noir's dark output again. `dark` stays first for engines without `only`.
+    _rr = 'color-scheme: ${this.theme.isDarkTheme?"dark":"light only"};'
+    if patched.count(_rr) != 1:
+        raise RuntimeError(f"[{label}] Patch 25 failed: root color-scheme rule not found")
+    patched = patched.replace(_rr, 'color-scheme: ${this.theme.isDarkTheme?"dark;color-scheme: dark only":"light only"};', 1)
+    # The inverted-PDF rule must never be darkened twice: `light` alone is not an ADM opt-out.
+    _pdf = 'embed[type="application/pdf"] { color-scheme: light; filter: invert(100%) hue-rotate(180deg)}'
+    if patched.count(_pdf) != 1:
+        raise RuntimeError(f"[{label}] Patch 25 failed: inverted PDF rule not found")
+    patched = patched.replace(_pdf, 'embed[type="application/pdf"] { color-scheme: light only; filter: invert(100%) hue-rotate(180deg)}', 1)
+
+    # --- PATCH 26: WNHost enable() re-entrancy and stale-await guard ---
+    # r8: WebKitGTK trace on fixtures/native-dark.html with the default "auto" config. rootContainer.enable() creates the
+    # style managers synchronously; a manager's first style resolve re-enters updateState() -> shouldBeEnabled(), which
+    # (correctly) finds native dark and calls disable(). Control then returned to enable(), which wrote
+    # __noirCoreState={active:true} and fired onState("enable") over the disable: Core's sheets were all off while every
+    # consumer (enhance, prepaint release, popup) believed Noir was active. The same lie happened when enable() was parked
+    # on `await <domReady>` (no document.head at document_start) and a disable() ran meanwhile. A generation counter
+    # makes a parked enable() give up, and the state is only published when this host and its container are still on.
+    _en = re.compile(r'async enable\(\)\{if\(!this\.destroyed\)\{if\(!document\.head\)\{await (\w+)\(\)\}if\(this\.enabled=!0,')
+    if len(_en.findall(patched)) != 1:
+        raise RuntimeError(f"[{label}] Patch 26 failed: WNHost.enable anchor not found")
+    patched = _en.sub(lambda m: 'async enable(){if(!this.destroyed){const __ng=this.__noirGen=(this.__noirGen|0)+1;'
+                      f'if(!document.head){{await {m.group(1)}();if(__ng!==this.__noirGen||this.destroyed)return}}'
+                      'if(this.enabled=!0,', patched, 1)
+    _pub_old = ('this.rootContainer.enable(),'
+                'window.__noirCoreState={active:!0,theme:this.pageConfig?.theme?._primitive||null},'
+                'window.__noirCoreLifecycle?.onState?.("enable",window.__noirCoreState.theme)}}')
+    if patched.count(_pub_old) != 1:
+        raise RuntimeError(f"[{label}] Patch 26 failed: WNHost.enable state publish not found")
+    patched = patched.replace(_pub_old,
+                'this.rootContainer.enable(),'
+                '__ng===this.__noirGen&&this.enabled&&this.rootContainer?.enabled&&('
+                'window.__noirCoreState={active:!0,theme:this.pageConfig?.theme?._primitive||null},'
+                'window.__noirCoreLifecycle?.onState?.("enable",window.__noirCoreState.theme))}}', 1)
+    _dis_old = 'disable(){this.enabled=!1,this.rootContainer?.disable(),window.__noirCoreState={active:!1,theme:null},'
+    if patched.count(_dis_old) != 1:
+        raise RuntimeError(f"[{label}] Patch 26 failed: WNHost.disable anchor not found")
+    patched = patched.replace(_dis_old, 'disable(){this.__noirGen=(this.__noirGen|0)+1,this.enabled=!1,this.rootContainer?.disable(),window.__noirCoreState={active:!1,theme:null},', 1)
 
     # Prepend the WeakMap-cached multi-color brand SVG helper
     patched = MULTI_COLOR_SVG_HELPER + "\n" + BG_LONGHAND_HELPER + "\n" + OUT_OF_BODY_HELPER + "\n" + ORIG_PROPS_HELPER + "\n" + ALIAS_VAR_HELPER + "\n" + patched

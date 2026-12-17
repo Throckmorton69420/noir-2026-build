@@ -603,13 +603,13 @@
     var inputSurf = tv.isTrueBlack ? "#0a0a0a" : "color-mix(in srgb, var(--noir-base-bg) 94%, var(--noir-base-text))";
     return props +
       "@media screen {\n" + varPrefix +
-      rootSel + " { color-scheme: dark !important;" + (antiSmear ? " --noir-base-bg: #010101 !important; --noir-base-background: #010101 !important;" : "") + " }\n" +
+      rootSel + " { color-scheme: dark !important; color-scheme: dark only !important;" + (antiSmear ? " --noir-base-bg: #010101 !important; --noir-base-background: #010101 !important;" : "") + " }\n" +
       (antiSmear ? "html, body { background-color: #010101 !important; }\n" : "") +
       "::selection { background-color: rgba(59, 130, 246, 0.48) !important; color: #ffffff !important; -webkit-text-fill-color: #ffffff !important; text-shadow: none !important; }\n" +
       "::view-transition-old(root), ::view-transition-new(root), ::view-transition-group(root) { background-color: " + tv.bg + " !important; }\n" +
       (tv.isTrueBlack ? "body { -webkit-font-smoothing: antialiased; }\n" : "") +
       "::placeholder { color: #8c8c8c !important; opacity: 1 !important; }\n" +
-      "input, textarea, select, button, progress, meter, [contenteditable=\"true\"], [role=\"textbox\"] { color-scheme: dark !important; }\n" +
+      "input, textarea, select, button, progress, meter, [contenteditable=\"true\"], [role=\"textbox\"] { color-scheme: dark !important; color-scheme: dark only !important; }\n" +
       "input, textarea, [contenteditable=\"true\"]:not(.cm-editor):not(.cm-editor *):not(.monaco-editor):not(.monaco-editor *), [role=\"textbox\"]:not(.cm-editor):not(.cm-editor *):not(.monaco-editor):not(.monaco-editor *) { caret-color: #ffffff; }\n" +
       "input[type=\"search\"]::-webkit-search-decoration, input[type=\"search\"]::-webkit-search-cancel-button { background-color: transparent !important; }\n" +
       "option, optgroup { background-color: " + tv.bg + "; color: " + tv.text + "; }\n" +
@@ -620,8 +620,8 @@
       "dialog, [popover] { background-color: " + tv.bg + "; color: " + tv.text + "; }\n" +
       "dialog::backdrop, [popover]::backdrop { background-color: rgba(0, 0, 0, 0.82) !important; }\n" +
       ":fullscreen:not(video) { background-color: " + tv.bg + "; color: " + tv.text + "; }\n" +
-      "video, canvas, picture { color-scheme: normal; }\n" +
-      "iframe { color-scheme: dark !important; }\n" +
+      "video, canvas, picture { color-scheme: light only; }\n" +
+      "iframe { color-scheme: dark !important; color-scheme: dark only !important; }\n" +
       ".katex *, mjx-container *, math, math * { border-color: currentColor !important; }\n" +
       ".shiki, .shiki span { color: var(--shiki-dark, inherit) !important; background-color: var(--shiki-dark-bg, transparent) !important; }\n" +
       "apple-pay-button, .apple-pay-button { -apple-pay-button-style: white-outline !important; }\n" +
@@ -707,7 +707,7 @@
         window.__noirPrepaint.ensureMeta("color-scheme", "light only");
       } else {
         window.__noirPrepaint.ensureMeta("theme-color", tv.bg);
-        window.__noirPrepaint.ensureMeta("color-scheme", "dark");
+        window.__noirPrepaint.ensureMeta("color-scheme", "dark only");
       }
     }
     if (changed) shadowCssSync(false);
