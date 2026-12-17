@@ -1,0 +1,4 @@
+(function(){window.__disLog=[];function st(){return (new Error).stack.split("\n").slice(1,10).map(function(l){return l.replace(/user-script:\d+:/,"").slice(0,80)}).join(" | ")}
+function wrap(proto,name){var d=null,q=proto;while(q&&!d){d=Object.getOwnPropertyDescriptor(q,"disabled");q=Object.getPrototypeOf(q)}if(!d)return;
+Object.defineProperty(proto,"disabled",{configurable:true,get:d.get,set:function(v){var o=this.ownerNode||this;window.__disLog.push([name,(o.id||o.className||o.tagName),v,performance.now()|0,st()]);return d.set.call(this,v)}})}
+wrap(HTMLStyleElement.prototype,"el");var _cs;Object.defineProperty(window,"__noirCoreState",{configurable:true,get:function(){return _cs},set:function(v){_cs=v;window.__disLog.push(["STATE",JSON.stringify(v&&v.active),"",performance.now()|0,st()])}});})();
