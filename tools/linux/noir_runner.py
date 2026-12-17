@@ -68,17 +68,29 @@ if S in ("matrix", "legibility", "all"):
         i = 0
         for t in THEMES:
             for m in (MODES if S != "legibility" else MODES[:1]):
-                J("mx-%s-%s-%s" % (n, t, m), fx(n), vp="1280x2400", theme=t, settings=combo_settings(m, i), probes=["legibility"], wait=2.5); i += 1
+                J("mx-%s-%s-%s" % (n, t, m), fx(n), vp="1280x2400", theme=t, settings=combo_settings(m, i), probes=["legibility"], wait=float(os.environ.get("MXWAIT","2.5"))); i += 1
 if a.filter: jobs = [j for j in jobs if a.filter in j["id"]]
 os.makedirs(a.out, exist_ok=True)
 for f in glob.glob(os.path.join(a.out, "*.json")) + glob.glob(os.path.join(a.out, "*.png")): os.remove(f)
 N = max(1, min(a.procs, len(jobs))); t0 = time.time(); procs = []
-for k in range(N):
-    spec = os.path.join(a.out, "_jobs%d.spec" % k)
-    json.dump({"dist": DIST, "repo": REPO, "jobs": jobs[k::N]}, open(spec, "w"))
-    procs.append(subprocess.Popen(["xvfb-run", "-a", "/usr/bin/python3.12", os.path.join(HERE, "webkitgtk_harness.py"), spec],
-                                  stdout=open(os.path.join(a.out, "_log%d.txt" % k), "w"), stderr=subprocess.STDOUT))
-for p in procs: p.wait()
+def run_batch(js, tag):
+    n = max(1, min(N, len(js))); ps = []
+    for k in range(n):
+        spec = os.path.join(a.out, "_jobs%s%d.spec" % (tag, k))
+        json.dump({"dist": DIST, "repo": REPO, "jobs": js[k::n]}, open(spec, "w"))
+        ps.append(subprocess.Popen(["xvfb-run", "-a", "/usr/bin/python3.12", os.path.join(HERE, "webkitgtk_harness.py"), spec],
+                                   stdout=open(os.path.join(a.out, "_log%s%d.txt" % (tag, k)), "w"), stderr=subprocess.STDOUT))
+    for p in ps: p.wait()
+def broken(j):   # harness failure, not a Noir verdict: no result, a load that never finished, or a probe of the wrong page
+    try: d = json.load(open(j["out"] + ".json"))
+    except Exception: return True
+    return bool(d.get("timeout") or d.get("urlMismatch") or d.get("loadFail"))
+run_batch(jobs, "")
+for rnd in range(2):
+    redo = [j for j in jobs if broken(j)]
+    if not redo: break
+    print("retry %d: %d jobs (timeouts / wrong page)" % (rnd + 1, len(redo)), flush=True)
+    run_batch(redo, "r%d_" % rnd)
 srv.terminate()
 res = {}
 for j in jobs:

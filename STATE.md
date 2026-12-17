@@ -75,8 +75,19 @@ races 70/70 dark with no light sample > .05 over 6.5 s [WK]; 3× dup races 0 lea
 and probe-judged legibility vs the Noir-off run 0 failing elements [WK]; controls < 4.5:1 none, active pages whose root
 scheme lacks `only` none [WK static of the ADM opt-out; ADM itself DEVICE]; JSC 16/16 [UNIT].
 
+### Batch 5 (hypotheses and evidence)
+| # | Hypothesis | Evidence | Result |
+|---|---|---|---|
+| H18 | Dark copy over a light hero stays lightened because media are registered only when the walk reaches the IMG and scanned only after the whole on-screen walk | general-classes 21 cells and media-copy 14 cells failed, randomly per run [WK]; trace: verdict 1-3 s after first dark frame | fixed: register on-screen media at region start, scan them first, re-judge once after the walk; general-classes 42/42, media-copy 42/42 [WK] |
+| H19 | Under sepia/paper the copy on a badge shape is darkened while Core recolours the shape | media-copy sepia/custom-paper cells [WK] | fixed: planSvg judges copy over shapes under light themes too [WK] |
+| H20 | Matrix flakes (blank/stale probes, 60 s timeouts, native-dark "light surface 58-67 %") are harness faults | late timers from timed-out jobs probed the next page; concurrent AVIF encodes stalled origin B; transparent html read as white | fixed in harness (job-bound timers, URL check + retry, encode lock, canvas propagation) [WK] |
+| H21 | Harness verdict timing depends on this software renderer (~3 fps at 1280×2400 on general-classes, 263 ms/frame off vs 370 on) | cad.py frame cadence [WK] | probes now wait on `__noirEnhance.pending()` in every same-origin frame (≤ 8 s); latency on real GPUs is [DEVICE] |
+| H22 | pdp-eyewear never settled: the batch-5 runSlice rewrite dropped the off-screen `runImageJob` step, so with images below the fold media and image work stayed queued forever | trace: q 0, cursor none, mediaQueue 14, imageJobs 2 after 6 s [WK] | fixed: step restored; queues drain to 0 [WK]; JSC 16/16 [UNIT] |
+| H23 | gates-r9 "light surface 7 %" is a translucent author scrim over a light photo, i.e. part of the picture | elementsFromPoint stack: scrim (α .56) then IMG [WK] | light grid treats translucent layers over media as media; gates dark themes 0 failing [WK] |
+| H24 | gates-audit-r8 under Gray: the purple masthead becomes oklch(.68) with rgb(33,33,33) link text | Core's gray palette inverts lightness between the theme bg (#494D4A) and text (#E1E0E1); link contrast ≈ 6:1, unchanged since r7 [WK] | accepted as Core palette behaviour (legible); the only remaining comparator flag (7 cells, 1 element each) |
+
 ### Open (r11)
-6×7 matrix comparator run, mutants for r8..r11 guards (`tools/linux/mutants.py`), bundle rebuild.
+Full rerun of every suite after batch 5, mutants, bundle rebuild.
 
 ## 2026.3-r10 (2026-12-17) — One Image Model for OLED Black, Engine Ownership Map
 Field report on r9 (persol.com PO3019S on iPhone): product photos and swatches were boxed in white plates or left as

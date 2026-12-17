@@ -51,6 +51,19 @@ square plates, ADD TO BAG turned grey. Evidence tiers: [WK] WebKitGTK, [UNIT] st
   state colours are kept. Stand-down publishes the theme (`__noirCoreState.nd`). [WK] six native-dark fixtures incl.
   hydration and a dark→light switch; [UNIT] suite 14; live sites [DEVICE].
 - Removed `fixtures/proto-*.html`; fixtures no longer use brand look-alikes.
+- **Dark copy over a light hero lightened for 1-3 s** (`noir-enhance.js`): on-screen media hosts are registered when
+  their region starts and their copy is judged before the rest of the on-screen walk, then once more after the walk.
+  general-classes 42/42 and media-copy 42/42 matrix cells [WK].
+- **Copy on badge shapes under light themes (sepia, paper)** (`noir-enhance.js` planSvg): Core recolours the shape
+  there too, so the copy is judged against the shape as rendered; the shape stays Core's. media-copy 42/42 [WK].
+- **Off-screen image verdicts never ran after the walk** (`noir-enhance.js` runSlice, introduced earlier in r11 and
+  fixed before release): with images waiting below the fold the slice loop kept media and image work queued forever
+  (perpetual frames, `pending()` never false). Now drained in order; pdp-eyewear settles [WK].
+- `__noirEnhance.pending()` (dev and harness): true while enhance still has queued work.
+- Harness: steps bound to their job (late timers from a timed-out job no longer probe the next page), URL-mismatch and
+  retry, settle on `pending()` in every same-origin frame, CSS canvas propagation in the light grid, translucent scrims
+  over media judged as media, xo_server serialises image re-encoding (AVIF stalls). Repack ships popup.css and checks
+  popup.js/popup.css/background.js parity. [WK][UNIT]
 
 ### Added
 - `tools/linux/noir_runner.py`, `xo_server.py`, `assemble_dist.py`, `stage_linux.py`, `run_jsc_node.js`,

@@ -14,7 +14,7 @@ Job keys:
   vp "WxH", ua "mac"|"iphone"|"ipad";  wait s;  lazy: scroll the page in 800px steps first;  scroll: px for a 2nd shot
   full     full-document snapshot;  probes: ["core","legibility","audit"];  extra: JS evaluated in the noir world
   kind     "page" | "popup" (loads popup.html with a simulated background)"""
-import sys, os, json, gi
+import sys, os, json, gi, time
 gi.require_version("Gtk", "3.0"); gi.require_version("WebKit2", "4.1"); gi.require_foreign("cairo")
 from gi.repository import Gtk, WebKit2, GLib
 
@@ -98,9 +98,10 @@ PROBE = r"""(function(){
 var _cx=document.createElement("canvas").getContext("2d");function rgb(c){_cx.clearRect(0,0,1,1);_cx.fillStyle="rgba(0,0,0,0)";_cx.fillStyle=c;_cx.fillRect(0,0,1,1);var d=_cx.getImageData(0,0,1,1).data;return [d[0],d[1],d[2],d[3]/255]}
 function L(c){var m=rgb(c);var f=function(x){x/=255;return x<=.04045?x/12.92:Math.pow((x+.055)/1.055,2.4)};return .2126*f(+m[0])+.7152*f(+m[1])+.0722*f(+m[2])}
 function cr(a,b){var x=Math.max(a,b),y=Math.min(a,b);return (x+.05)/(y+.05)}
-function bgOf(e){for(;e;e=e.parentElement){var s=getComputedStyle(e),m=rgb(s.backgroundColor);if(m[3]>0.5)return s.backgroundColor}return getComputedStyle(document.documentElement).colorScheme.indexOf("dark")>=0?"rgb(18,18,18)":"rgb(255,255,255)"}
+function bgOf(e){for(;e;e=e.parentElement){var s=getComputedStyle(e),m=rgb(s.backgroundColor);if(m[3]>0.5)return s.backgroundColor}if(document.body&&rgb(getComputedStyle(document.body).backgroundColor)[3]>0.5&&rgb(getComputedStyle(document.documentElement).backgroundColor)[3]===0)return getComputedStyle(document.body).backgroundColor;return getComputedStyle(document.documentElement).colorScheme.indexOf("dark")>=0?"rgb(18,18,18)":"rgb(255,255,255)"}
 function overMedia(e){for(var d=0;e&&d<12;e=e.parentElement,d++){var s=getComputedStyle(e);if(/url\(|gradient/.test(s.backgroundImage))return true}return false}
-function lightGrid(){var W=innerWidth,H=innerHeight,n=0,l=0,ex=[];for(var i=0;i<8;i++)for(var j=0;j<12;j++){var e=document.elementFromPoint((i+.5)*W/8,(j+.5)*H/12);if(!e||/^(IMG|VIDEO|CANVAS|PICTURE|SVG|IFRAME|EMBED|OBJECT)$/i.test(e.tagName)||overMedia(e))continue;n++;var bg=bgOf(e);if(L(bg)>.2){l++;if(ex.length<6)ex.push(e.tagName+(e.id?"#"+e.id:"")+(typeof e.className=="string"&&e.className?"."+e.className.split(" ")[0]:"")+" "+bg)}}return {frac:n?+(l/n).toFixed(3):0,n:n,ex:ex}}
+function scrimOver(x,y){var st=document.elementsFromPoint(x,y);for(var k=0;k<st.length&&k<12;k++){var t=st[k];if(/^(IMG|VIDEO|CANVAS|PICTURE)$/i.test(t.tagName))return k>0;if(rgb(getComputedStyle(t).backgroundColor)[3]>=0.95)return false}return false}
+function lightGrid(){var W=innerWidth,H=innerHeight,n=0,l=0,ex=[];for(var i=0;i<8;i++)for(var j=0;j<12;j++){var e=document.elementFromPoint((i+.5)*W/8,(j+.5)*H/12);if(!e||/^(IMG|VIDEO|CANVAS|PICTURE|SVG|IFRAME|EMBED|OBJECT)$/i.test(e.tagName)||overMedia(e)||scrimOver((i+.5)*W/8,(j+.5)*H/12))continue;n++;var bg=bgOf(e);if(L(bg)>.2){l++;if(ex.length<6)ex.push(e.tagName+(e.id?"#"+e.id:"")+(typeof e.className=="string"&&e.className?"."+e.className.split(" ")[0]:"")+" "+bg)}}return {frac:n?+(l/n).toFixed(3):0,n:n,ex:ex}}
 var h=document.documentElement,b=document.body,out={url:location.href,title:document.title,
  core:window.__noirCoreState||null,enh:!!(window.__noirEnhance&&window.__noirEnhance.isActive&&window.__noirEnhance.isActive()),deep:(window.__noirEnhance&&window.__noirEnhance.deepState)?window.__noirEnhance.deepState():null,nd:h.getAttribute("data-noir-native-dark"),deepEls:document.querySelectorAll("[data-noir-deep]").length,
  shield:!!document.getElementById("noir-prepaint-shield"),meta:[].map.call(document.querySelectorAll('meta[name="color-scheme"]'),function(m){return m.content}),
@@ -118,7 +119,7 @@ out.dbg={dark:matchMedia("(prefers-color-scheme: dark)").matches,ready:document.
  filters:document.querySelectorAll("svg[data-noir-enhance] filter").length,styles:document.querySelectorAll("style").length};
 try{out.extra=window.__noirExtra?eval(window.__noirExtra):null}catch(e){out.extra=String(e)};return JSON.stringify(out)})()"""
 
-FLASH = "(function(){if(window!==window.top||window.__noirFlash)return;var F=window.__noirFlash={t0:performance.now(),max:0,maxAt:-1,firstDark:-1,s:[]};" + PROBE.split("var h=document.documentElement,b=document.body,out={")[0].replace("(function(){","",1) + "var last=-1e9;function tick(){var t=performance.now()-F.t0;if(t>6500)return;if(t-last>=120&&document.body){last=t;var g=lightGrid();F.s.push([Math.round(t),g.frac]);if(g.frac>F.max){F.max=g.frac;F.maxAt=Math.round(t)}if(F.firstDark<0&&g.n&&g.frac<.1)F.firstDark=Math.round(t)}var cs=window.__noirCoreState,k=(cs?String(cs.active):'none')+'/'+(document.getElementById('noir-prepaint-shield')?'S':'-')+(document.getElementById('noir-prepaint-veil')?'V':'-')+'/'+document.querySelectorAll('style.noir').length;if(k!==F.lk){F.lk=k;(F.ev=F.ev||[]).push(Math.round(t)+':'+k)}requestAnimationFrame(tick)}requestAnimationFrame(tick)})();"
+FLASH = ("window.__trackId=%s;" % json.dumps(os.environ.get("NOIR_TRACK_ID", ""))) + "(function(){if(window!==window.top||window.__noirFlash)return;var F=window.__noirFlash={t0:performance.now(),max:0,maxAt:-1,firstDark:-1,s:[]};" + PROBE.split("var h=document.documentElement,b=document.body,out={")[0].replace("(function(){","",1) + "var last=-1e9;function tick(){var t=performance.now()-F.t0;if(t>6500)return;if(t-last>=120&&document.body){last=t;var g=lightGrid();F.s.push([Math.round(t),g.frac]);if(g.frac>F.max){F.max=g.frac;F.maxAt=Math.round(t)}if(F.firstDark<0&&g.n&&g.frac<.1)F.firstDark=Math.round(t)}var cs=window.__noirCoreState,k=(cs?String(cs.active):'none')+'/'+(document.getElementById('noir-prepaint-shield')?'S':'-')+(document.getElementById('noir-prepaint-veil')?'V':'-')+'/'+document.querySelectorAll('style.noir').length+(window.__trackId&&document.getElementById(window.__trackId)?'/'+getComputedStyle(document.getElementById(window.__trackId)).color:'')+'/en'+(window.__noirEnhance&&window.__noirEnhance.isActive&&window.__noirEnhance.isActive()?1:0);if(k!==F.lk){F.lk=k;(F.ev=F.ev||[]).push(Math.round(t)+':'+k)}requestAnimationFrame(tick)}requestAnimationFrame(tick)})();"
 
 Gtk.Settings.get_default().set_property("gtk-application-prefer-dark-theme", True)
 ctx = WebKit2.WebContext.get_default()
@@ -153,7 +154,7 @@ def make_view(job):
     s = wv.get_settings(); s.set_enable_developer_extras(True); s.set_enable_write_console_messages_to_stdout(bool(job.get("console")))
     W, H = [int(x) for x in job.get("vp", "1280x900").split("x")]
     s.set_user_agent(UA[job.get("ua", "iphone" if W < 500 else "mac")])
-    win = Gtk.OffscreenWindow(); win.set_default_size(W, H); win.add(wv); win.show_all()
+    win = Gtk.OffscreenWindow() if os.environ.get("NOIR_OFFSCREEN") else Gtk.Window(); win.set_default_size(W, H); win.add(wv); win.show_all()
     state["win"], state["wv"] = win, wv
     wv.connect("load-changed", on_load); wv.connect("load-failed", on_fail)
     return wv
@@ -182,26 +183,44 @@ def on_load(view, ev):
     if ev == WebKit2.LoadEvent.FINISHED and not state["loaded"]:
         state["loaded"] = True
         job = state["job"]
+        i = state["i"]   # every deferred step is bound to its job: a late timer from a timed-out job must not probe the next one
         if job.get("lazy"):
-            GLib.timeout_add(600, lambda: (lazy_scroll(0), False)[1])
+            GLib.timeout_add(600, lambda: (state["i"] == i and lazy_scroll(0), False)[1])
         else:
-            GLib.timeout_add(int(job.get("wait", 4) * 1000), lambda: (probe(), False)[1])
+            GLib.timeout_add(int(job.get("wait", 4) * 1000), lambda: (state["i"] == i and settle(), False)[1])
 
 def lazy_scroll(y):
-    job = state["job"]
+    job = state["job"]; i = state["i"]
     state["wv"].evaluate_javascript("scrollTo(0,%d);Math.max(document.documentElement.scrollHeight,document.body?document.body.scrollHeight:0)" % y, -1, None, None, None,
-        lambda v, res: _lazy_next(y, _fin(v, res)))
+        lambda v, res: state["i"] == i and _lazy_next(y, _fin(v, res)))
 def _lazy_next(y, H):
+    i = state["i"]
     H = min(int(H) if isinstance(H, (int, float)) else 0, 6000)
-    if y + 800 <= H: GLib.timeout_add(300, lambda: (lazy_scroll(y + 800), False)[1])
+    if y + 800 <= H: GLib.timeout_add(300, lambda: (state["i"] == i and lazy_scroll(y + 800), False)[1])
     else:
         state["wv"].evaluate_javascript("scrollTo(0,0);1", -1, None, None, None, None)
-        GLib.timeout_add(int(state["job"].get("wait", 4) * 1000), lambda: (probe(), False)[1])
+        GLib.timeout_add(int(state["job"].get("wait", 4) * 1000), lambda: (state["i"] == i and settle(), False)[1])
 
 def on_fail(view, ev, uri, err):
     if uri == state["job"]["url"]: finish({"loadFail": err.message})
     return False
 
+SETTLE_JS = ("(function(){function p(w,d){var e;try{e=w.__noirEnhance}catch(_){return false}"
+             "if(e&&e.pending&&e.pending())return true;if(d>2)return false;var f;try{f=w.frames}catch(_){return false}"
+             "for(var i=0;i<f.length&&i<20;i++){try{void f[i].document;if(p(f[i],d+1))return true}catch(_){}}return false}"
+             "return JSON.stringify(p(window,0))})()")
+def settle():
+    """Probe once Noir's enhance pass has no queued work (bounded by settleMax s past the wait): verdicts are judged
+    after they land, whatever this software renderer's frame rate; the time it took is kept as settleMs."""
+    job = state["job"]; i = state["i"]; t0 = time.time(); lim = float(job.get("settleMax", 8))
+    world = None if job.get("world", "noir") == "page" else "noir"
+    if job.get("kind") == "popup" or job.get("inject") == "off" or job.get("nosettle"): return probe()
+    def chk(r):
+        if state["i"] != i: return
+        if r is True and time.time() - t0 < lim: GLib.timeout_add(150, lambda: (state["i"] == i and run_js(SETTLE_JS, world, chk), False)[1]); return
+        state["res"]["settleMs"] = int((time.time() - t0) * 1000); state["res"]["settled"] = r is not True
+        GLib.timeout_add(250, lambda: (state["i"] == i and probe(), False)[1])
+    run_js(SETTLE_JS, world, chk)
 def probe():
     job = state["job"]; world = None if job.get("world", "noir") == "page" else "noir"
     extra = ("window.__noirExtra=" + json.dumps(job["extra"]) + ";") if job.get("extra") else ""
@@ -212,7 +231,9 @@ def probe():
         steps.append(("core", world, extra + PROBE))
         if "legibility" in job.get("probes", []): steps.append(("legibility", None, "(function(){" + LEG + "})()"))
         if "audit" in job.get("probes", []): steps.append(("audit", None, "(function(){try{return JSON.stringify(collectAudit?collectAudit():null)}catch(e){return JSON.stringify({err:String(e)})}})()"))
+    i = state["i"]
     def go(k):
+        if state["i"] != i: return
         if k >= len(steps): return snap()
         name, w, js = steps[k]
         run_js(js, w, lambda r: (state["res"].__setitem__(name, r), go(k + 1)))
@@ -237,7 +258,8 @@ def snap():
             GLib.timeout_add(1500, lambda: (state["wv"].get_snapshot(WebKit2.SnapshotRegion.VISIBLE, WebKit2.SnapshotOptions.NONE, None, lambda v2, r2: got(v2, r2, "s")), False)[1])
             return
         finish({})
-    state["wv"].get_snapshot(region, WebKit2.SnapshotOptions.NONE, None, lambda v, r: got(v, r, ""))
+    i = state["i"]
+    state["wv"].get_snapshot(region, WebKit2.SnapshotOptions.NONE, None, lambda v, r: state["i"] == i and got(v, r, ""))
 
 def finish(extra):
     if state.get("done_i") == state["i"]: return
@@ -245,6 +267,8 @@ def finish(extra):
     try: GLib.source_remove(state["timer"])
     except Exception: pass
     state["res"].update(extra)
+    cu = (state["res"].get("core") or {}).get("url") if isinstance(state["res"].get("core"), dict) else None
+    if cu and cu.split("#")[0] != state["job"]["url"].split("#")[0] and state["job"].get("kind") != "popup": state["res"]["urlMismatch"] = cu
     json.dump(state["res"], open(state["job"]["out"] + ".json", "w"), indent=1)
     print("DONE", state["job"]["id"], flush=True)
     GLib.idle_add(next_job)

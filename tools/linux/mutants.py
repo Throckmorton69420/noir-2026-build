@@ -124,6 +124,16 @@ MUTANTS = [
          also=[("if(\"color-scheme\"==={prop_v}){out_v}=this.theme.isDarkTheme?\"dark only\":\"light only\";",
                 "if(\"color-scheme\"==={prop_v}){out_v}=this.theme.isDarkTheme?\"dark\":\"light only\";")],
          check=("runner", "fixtures", "news-article", pred_scheme_not_only)),
+    # Patch 25 alone survives at runtime because enhance pins the root scheme too (two independent layers); the pair
+    # must be needed together:
+    dict(name="r11-p25+enhance-root-pin", tier="Patch 25 + enhance root pin", file="tools/patch_core_engine.py",
+         old="'color-scheme: ${this.theme.isDarkTheme?\"dark;color-scheme: dark only\":\"light only\"};'",
+         new="'color-scheme: ${this.theme.isDarkTheme?\"dark\":\"light only\"};'",
+         also=[("if(\"color-scheme\"==={prop_v}){out_v}=this.theme.isDarkTheme?\"dark only\":\"light only\";",
+                "if(\"color-scheme\"==={prop_v}){out_v}=this.theme.isDarkTheme?\"dark\":\"light only\";")],
+         extra=[("noir-enhance.js", 'rootSel + " { color-scheme: dark !important; color-scheme: dark only !important;"',
+                 'rootSel + " { color-scheme: dark !important;"')],
+         check=("runner", "fixtures", "news-article", pred_scheme_not_only)),
 ]
 
 
@@ -179,7 +189,7 @@ def main():
         if only and m["name"] not in only:
             continue
         path = os.path.join(REPO, m["file"])
-        snap = {p: open(os.path.join(REPO, p), "rb").read() for p in set(GEN + [m["file"]])}
+        snap = {p: open(os.path.join(REPO, p), "rb").read() for p in set(GEN + [m["file"]] + [x[0] for x in m.get("extra", [])])}
         src = open(path, encoding="utf-8").read()
         if src.count(m["old"]) != 1:
             results.append((m["name"], m["tier"], "SKIP", f"anchor count {src.count(m['old'])}"))
@@ -192,6 +202,11 @@ def main():
         t0 = time.time()
         try:
             open(path, "w", encoding="utf-8").write(src)
+            for xf, xo, xn in m.get("extra", []):
+                xp = os.path.join(REPO, xf)
+                xs = open(xp, encoding="utf-8").read()
+                if xs.count(xo) == 1:
+                    open(xp, "w", encoding="utf-8").write(xs.replace(xo, xn, 1))
             if m.get("restage", True):
                 ok, log = stage()
                 if not ok:

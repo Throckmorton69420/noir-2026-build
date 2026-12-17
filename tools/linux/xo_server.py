@@ -17,6 +17,8 @@ def send(h, code, body, ctype, extra=None):
     h.send_header("Cache-Control", "no-store")
     for k, v in (extra or {}).items(): h.send_header(k, v)
     h.end_headers(); h.wfile.write(body)
+import threading
+_lock = threading.Lock()
 class A(SimpleHTTPRequestHandler):
     def log_message(self, *a): pass
     def do_GET(self):
@@ -50,10 +52,11 @@ class B(SimpleHTTPRequestHandler):
             c = [x for x in glob.glob(os.path.join(FIX, stem) + ".*") if os.path.isfile(x) and not x.endswith((".webp", ".avif"))]
             if not c or ext not in ("webp", "avif"): return send(self, 404, b"nf", "text/plain")
             k = (c[0], ext)
-            if k not in _cache:
-                from PIL import Image
-                im = Image.open(c[0]); im = im.convert("RGBA") if im.mode in ("RGBA", "LA", "P") else im.convert("RGB")
-                bio = io.BytesIO(); im.save(bio, ext.upper(), quality=90); _cache[k] = bio.getvalue()
+            with _lock:   # encoders are not thread-safe; concurrent AVIF encodes stalled pdp-xo loads past 60s at --procs 10
+                if k not in _cache:
+                    from PIL import Image
+                    im = Image.open(c[0]); im = im.convert("RGBA") if im.mode in ("RGBA", "LA", "P") else im.convert("RGB")
+                    bio = io.BytesIO(); im.save(bio, ext.upper(), quality=90); _cache[k] = bio.getvalue()
             return send(self, 200, _cache[k], "image/" + ext)
         if p.startswith("/fx/"):   # a fixture page served FROM origin B (cross-origin iframe content)
             f = os.path.normpath(os.path.join(FIX, p[4:]))

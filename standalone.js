@@ -788,6 +788,7 @@ function __noirAliasVar(v,m,a){if(!v||v.indexOf('var(--noir-')<0)return v;var re
   var regionIO = null, mediaIO = null, verifyIO = null, bodyObserver = null, headObserver = null, pruneIntervalId = 0;
   var queue = [];                // regions waiting to be planned (near the viewport)
   var cursor = null;             // in-flight region plan { region, stack }
+  var earlyMedia = new Set();      // media scanned ahead of the on-screen walk: re-judged once when the walk is done
   var mediaQueue = [];           // media elements in the viewport waiting for a text-over-media scan
   var imageJobs = [];            // { el } images/svgs whose pixels or load are pending
   var writes = [];               // planned writes, flushed at slice end
@@ -1236,7 +1237,7 @@ function __noirAliasVar(v,m,a){if(!v||v.indexOf('var(--noir-')<0)return v;var re
     if (cursor) return !(cursor.region.dist > 0);
     return queue.length > 0 && !(queue[0].dist > 0);
   }
-  function hasWork() { return !!(cursor || queue.length || mediaQueue.length || imageJobs.length); }
+  function hasWork() { return !!(cursor || queue.length || mediaQueue.length || imageJobs.length || earlyMedia.size); }
   function runSlice() {
     sliceHandle = null;
     if (!active) return;
@@ -1267,8 +1268,20 @@ function __noirAliasVar(v,m,a){if(!v||v.indexOf('var(--noir-')<0)return v;var re
       while (now() < deadline) {
         if (imageJobs.length && imageJobs[0].vp) { runImageJob(imageJobs.shift()); continue; }
         var first = far || (!cursor && !queue.length);
+        // r11 — copy over on-screen media is judged before the rest of the on-screen walk: Core has already recoloured
+        // it for a dark page, which over a light photo is near-invisible (dark copy lightened onto a light hero). Waiting
+        // for the whole viewport walk left it so for ~1 s on an idle machine and 2.5 s+ under load. The walk may still
+        // repaint a layer between the copy and the media, so each early verdict is judged once more after the walk.
+        if (mediaQueue.length && (!first || !imageJobs.length)) {
+          var EM = mediaQueue.shift();
+          if (!first && EM && EM.isConnected && !earlyMedia.has(EM)) earlyMedia.add(EM);
+          scanMedia(EM); continue;
+        }
+        if (first && earlyMedia.size) {
+          earlyMedia.forEach(function (m) { if (m.isConnected && mediaQueue.indexOf(m) === -1) mediaQueue.push(m); });
+          earlyMedia.clear(); continue;
+        }
         if (first && imageJobs.length) { runImageJob(imageJobs.shift()); continue; }
-        if (first && mediaQueue.length) { scanMedia(mediaQueue.shift()); continue; }
         if (cursor) { stepCursor(deadline); continue; }
         if (queue.length) { var nx = queue.shift(); far = nx.dist > 0; startRegion(nx); continue; }
         break;
@@ -1294,6 +1307,17 @@ function __noirAliasVar(v,m,a){if(!v||v.indexOf('var(--noir-')<0)return v;var re
     r.gen = gen;
     var roots = full ? [r.el] : (patch ? Array.from(patch) : []);
     if (!roots.length) return;
+    // r11 — on-screen media hosts are registered when their region starts, not when the walk reaches them in document
+    // order: the copy laid over a hero lower in the viewport is then judged in the first slices (see runSlice).
+    if (full && mediaIO) {
+      try {
+        var ms = r.el.querySelectorAll("img,video,canvas"), vh = window.innerHeight;
+        for (var mi = 0; mi < ms.length && mi < 300; mi++) {
+          var mb = ms[mi].getBoundingClientRect();
+          if (mb.width >= 160 && mb.height >= 90 && mb.bottom > 0 && mb.top < vh) registerMedia(ms[mi]);
+        }
+      } catch (_) {}
+    }
     var stack = [];
     for (var i = roots.length - 1; i >= 0; i--) {
       var el = roots[i];
@@ -2366,10 +2390,12 @@ function __noirAliasVar(v,m,a){if(!v||v.indexOf('var(--noir-')<0)return v;var re
     // A shape copy is laid on (badge, sticker, speech bubble) is that copy's SURFACE. Core recolours SVG fills as ink
     // (light on dark themes): in a dark theme the surface is kept dark — the same polarity Core gives backgrounds — and
     // the copy is then judged against the shape as rendered, exactly like copy over an image.
-    var copy = themeVars.isLightTheme ? [] : copyOver(svg, rect);
+    // r11 — light themes too: Core recolours the shape's fills there as well (a yellow badge turns ochre) while it
+    // darkens the copy on it, so the pairing is judged against the shape as rendered; the shape itself stays Core's.
+    var copy = copyOver(svg, rect);
     if (copy.length) {
-      var fl = svgFill(svg, L.curBase, false);
-      decide(svg, fl && fl.hi > 0.4 ? "flip" : "none", L, rect);
+      if (themeVars.isLightTheme) decide(svg, "none-light", L, rect);
+      else { var fl = svgFill(svg, L.curBase, false); decide(svg, fl && fl.hi > 0.4 ? "flip" : "none", L, rect); }
       for (var ci = 0; ci < copy.length; ci++) planTextOverMedia(copy[ci], svg, []);
       return;
     }
@@ -3731,7 +3757,7 @@ function __noirAliasVar(v,m,a){if(!v||v.indexOf('var(--noir-')<0)return v;var re
     if (pruneIntervalId) { clearInterval(pruneIntervalId); pruneIntervalId = 0; }
     judgedMedia = [];
     restylePendingHidden = false;
-    queue.length = 0; mediaQueue.length = 0; imageJobs.length = 0; writes.length = 0; cursor = null;
+    queue.length = 0; mediaQueue.length = 0; earlyMedia.clear(); imageJobs.length = 0; writes.length = 0; cursor = null;
     if (regionIO) { try { regionIO.disconnect(); } catch (_) {} regionIO = null; }
     if (mediaIO) { try { mediaIO.disconnect(); } catch (_) {} mediaIO = null; }
     if (verifyIO) { try { verifyIO.disconnect(); } catch (_) {} verifyIO = null; }
@@ -4084,6 +4110,8 @@ function __noirAliasVar(v,m,a){if(!v||v.indexOf('var(--noir-')<0)return v;var re
     repairNow: planAllNow,
     teardown: teardownAll,
     isActive: function () { return active; },
+    // Work still queued for this generation (on-screen walk, media, image verdicts): false once the page has settled.
+    pending: function () { return active && hasWork(); },
     deepState: function () { return deep ? { on: deep.on, target: deep.key, canvas: deep.cv, marked: deep.marked.size, pending: deep.stack.length } : null; },
     parseColor: parseColor,
     contrastRatio: contrastRatio,

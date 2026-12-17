@@ -13,9 +13,10 @@ FILES = {  # repo build output -> path inside an extension's resources
     "noir-prepaint.built.js": "dist/content/noir-prepaint.js", "noir-main-bridge.js": "dist/content/noir-main-bridge.js",
     "noir-enhance.release.js": "dist/content/noir-enhance.js", "shared.js": "dist/content/shared.js",
     "standalone.js": "dist/content/standalone.js", "noir-diag-bar.js": "dist/popup/js/noir-diag-bar.js",
-    "popup.js": "dist/popup/js/popup.js", "background.js": "dist/background.js"}
+    "popup.js": "dist/popup/js/popup.js", "popup.css": "dist/popup/style/popup.css", "background.js": "dist/background.js"}
 PARITY = ["dist/content/noir-prepaint.js", "dist/content/noir-main-bridge.js", "dist/content/noir-enhance.js",
-          "dist/content/shared.js", "dist/content/standalone.js", "dist/popup/js/noir-diag-bar.js"]
+          "dist/content/shared.js", "dist/content/standalone.js", "dist/popup/js/noir-diag-bar.js",
+          "dist/popup/js/popup.js", "dist/popup/style/popup.css", "dist/background.js"]
 os.makedirs(OUT, exist_ok=True)
 W = tempfile.mkdtemp(prefix="r8repack-")
 def unzip(src, dst):
