@@ -39,7 +39,7 @@ Patches:
      the parent's sub-container parsed the frame body's style as EMPTY and cleared the frame Core's inline tags)
  22. Append-only CSSOM sheets (CSS-in-JS insertRule at the end) are themed incrementally: only the new rules are
      translated and appended to the managed sheet instead of re-resolving and re-inserting the whole sheet per burst
- 23. Measured native-dark detection (WNHost.__noirMeasureDark): dark canvas + light default text + mostly dark viewport
+ 23. Measured native-dark detection (WNHost.__noirMeasureDark): dark canvas + light default text + mostly dark viewport (r8: <= 8% light viewport samples)
      surfaces, read once with Noir's sheets off; re-checked after mount (DOMContentLoaded, load, OS appearance,
      theme-like html/body class/attribute changes), so a page that is dark without Noir is left alone (and regained
      when it turns light)
@@ -240,7 +240,7 @@ NATIVE_DARK_METHODS = (
     'if(s.backgroundImage&&"none"!==s.backgroundImage){y=-1;break}'
     'const c=col(s.backgroundColor);if(c&&c[3]>.5){y=c[3]>=.98?L(c):c[3]*L(c)+(1-c[3])*lcv;break}}'
     'null===y&&(y=hasCanv?lcv:-1);y<0||(k++,y>.4&&l++)}'
-    'v=ft>=2&&k>=8&&l/k<=.25}'
+    'v=ft>=2&&k>=8&&l/k<=.08}'
     '}catch(_){v=!1}finally{adm&&adm.remove();for(const s of off)s.disabled=!1;for(const[m,cur,rn]of mOff){rn&&m.setAttribute("name","color-scheme");cur===null?m.removeAttribute("content"):m.setAttribute("content",cur)}}'
     'this.__noirNDAt=performance.now();this.__noirNDV=v;this.__noirNDLightAt=(!v&&lcv>=.25)?this.__noirNDAt:0;return v}'
     '__noirNDRecheck(){try{if(this.destroyed||!this.pageConfig||this.pageConfig.config.ignoreBuiltInDarkMode)return;'
@@ -422,6 +422,8 @@ def patch_core_js(src, label):
 
     # --- PATCH 7: WNColorMapper3.mapText Low-Alpha Text Rescue on Dark Themes ---
     # Lifts low-alpha (0.15..0.72) text on dark themes (bgColorPole.Lr <= 0.5) so captions/placeholders never collapse on #000000 OLED.
+    # Never darkens text that already reads light on the dark pole (r8: Lr >= min(0.6, bgLr + 0.35); upstream's tent curve
+    # dipped mid-greys such as #8c8c8c from L 0.64 to 0.58 on #000000, the darkest output of the whole grey ramp).
     m_txt = re.search(
         r'static mapText\((\w+),(\w+)\)\{const (\w+)=\2\.textColorPole\.oklch,(\w+)=\2\.bgColorPole\.Lr,(.*?)return (\w+)\(\1,\3,([^)]+)\)\}',
         patched,
@@ -434,7 +436,7 @@ def patch_core_js(src, label):
         f'const {t_ok}={tt_arg}.textColorPole.oklch,{t_lr}={tt_arg}.bgColorPole.Lr,{t_mid}'
         f'const _isDark={t_lr}<=.5,_ea={tc_arg}.a,_e=(_isDark&&typeof _ea==="number"&&_ea>=.15&&_ea<.72)?{{oklch:{tc_arg}.oklch,Lr:{tc_arg}.Lr,a:.72}}:{tc_arg};'
         f'const _out={t_fn}(_e,{t_ok},{t_args});'
-        f'if(_isDark&&{tc_arg}.Lr>=.6&&_out?.LCha&&{tc_arg}.oklch&&_out.LCha.L<{tc_arg}.oklch.L){{'
+        f'if(_isDark&&{tc_arg}.Lr>=Math.min(.6,{t_lr}+.35)&&_out?.LCha&&{tc_arg}.oklch&&_out.LCha.L<{tc_arg}.oklch.L){{'
         f'return new _out.constructor({{L:{tc_arg}.oklch.L,C:{tc_arg}.oklch.C,h:{tc_arg}.oklch.h,a:_e.a??1}})}}'
         f'return _out}}'
     )
