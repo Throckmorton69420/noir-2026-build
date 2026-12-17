@@ -108,6 +108,18 @@ assert "/*__NOIR_OLED_CORE_V3__*/" in shared_rel
 assert "/*__NOIR_OLED_CORE_V3__*/" in standalone_rel
 assert "const _isDark=" in shared_rel, "Patch 7 _modifyTextHSL WCAG floor missing from shared.js!"
 assert "const _isDark=" in standalone_rel, "Patch 7 _modifyTextHSL WCAG floor missing from standalone.js!"
+# r8 (WebKitGTK-found): __noirMeasureDark's `adm` lives outside try{} (r7 threw in finally{} and left every Noir sheet
+# disabled); WNHost.enable() never republishes active:true over a disable() that ran inside it (Patch 26); Core, prepaint
+# and enhance all declare an `only` color-scheme so Safari 27.3 Adaptive Dark Mode cannot invert Noir's output again.
+for _name, _src in (("shared.js", shared_rel), ("standalone.js", standalone_rel)):
+    assert "let v=!1,lcv=1,adm=null;try{" in _src, f"{_name}: __noirMeasureDark adm scope fix (Patch 23) missing!"
+    assert "const __ng=this.__noirGen=(this.__noirGen|0)+1;" in _src and "__ng===this.__noirGen&&this.enabled&&this.rootContainer?.enabled&&(" in _src, f"{_name}: Patch 26 enable() re-entrancy guard missing!"
+    assert "disable(){this.__noirGen=(this.__noirGen|0)+1,this.enabled=!1," in _src, f"{_name}: Patch 26 disable() generation bump missing!"
+    assert 'isDarkTheme?"dark;color-scheme: dark only":"light only"' in _src and 'isDarkTheme?"dark only":"light only"' in _src, f"{_name}: Core ADM opt-out (Patch 2/25) missing!"
+    assert 'embed[type="application/pdf"] { color-scheme: light only;' in _src, f"{_name}: inverted PDF ADM opt-out missing!"
+    assert "e.persisted&&this.pageConfig&&" in _src, f"{_name}: Patch 23b pageshow pageConfig guard missing!"
+assert prep_rel.count("color-scheme:dark!important;color-scheme:dark only!important") == 2, "noir-prepaint.js shields must declare dark only (ADM opt-out)"
+assert "color-scheme: dark !important; color-scheme: dark only !important;" in enh_rel and 'ensureMeta("color-scheme", "dark only")' in enh_rel, "noir-enhance.js must declare dark only (ADM opt-out)"
 for label, core in (("shared.js", shared_rel), ("standalone.js", standalone_rel)):
     assert "body :where(:not(iframe):not([data-noir-timg]))" in core, f"Patch 6 zero-specificity :where() exclusion missing from {label}"
     assert "img:not([data-noir-timg]):not([data-noir-qr])" in core, f"Patch 4b imageFilter guard missing from {label}"
@@ -121,7 +133,7 @@ for label, core in (("shared.js", shared_rel), ("standalone.js", standalone_rel)
     # Patch 8: lifecycle bridge on all four transitions; prepaint release ONLY on disable/destroy (zero-gap handoff)
     for ev in ("enable", "disable", "reload", "destroy"):
         assert f'window.__noirCoreLifecycle?.onState?.("{ev}"' in core, f"Patch 8 onState({ev}) missing from {label}"
-    m_en = re.search(r'this\.rootContainer\.enable\(\),window\.__noirCoreState=\{active:!0.*?\}\}disable\(\)\{', core)
+    m_en = re.search(r'this\.rootContainer\.enable\(\),(?:__ng===this\.__noirGen&&this\.enabled&&this\.rootContainer\?\.enabled&&\()?window\.__noirCoreState=\{active:!0.*?\}\}disable\(\)\{', core)
     assert m_en and "__noirPrepaintRelease" not in m_en.group(0), f"Patch 8: __noirPrepaintRelease must never run in WNHost.enable() ({label})"
     assert core.count("window.__noirPrepaintRelease?.()") == 2, f"Patch 8: prepaint release must be exactly disable+destroy ({label})"
     assert 'static DefaultIgnoredSelectors=["[data-noir-timg]","[data-noir-qr]","[data-noir-qr] *","[data-noir-swatch]",' in core, f"Patch 9 ignored selectors missing from {label}"

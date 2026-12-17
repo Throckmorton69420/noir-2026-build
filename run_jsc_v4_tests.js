@@ -413,6 +413,91 @@ if (typeof read === "function") {
 }
 pass("2026.3-r8: fringed navy ring -> invert, resilient fallback injection, runtime popup platform, Patch 7/23 thresholds");
 
+// ---- Suite 14 (2026.3-r8): WebKit-found faults — measureDark scope, enable() re-entrancy, ADM opt-out ----
+{
+  var cores14 = [["shared.js", read(BUILD + "/shared.js")], ["standalone.core.patched.js", read(BUILD + "/standalone.core.patched.js")]];
+  function method(src, head) {
+    var at = src.indexOf(head); assert(at !== -1, head + " present");
+    var i = src.indexOf("{", at), depth = 0;
+    for (; i < src.length; i++) { var c = src[i]; if (c === "{") depth++; else if (c === "}" && --depth === 0) break; }
+    return src.slice(at, i + 1);
+  }
+  cores14.forEach(function (pair) {
+    var name = pair[0], src = pair[1];
+    // (a) __noirMeasureDark must hand every Noir sheet back. r7 declared `adm` inside try{}, so finally{} threw a
+    //     ReferenceError before the re-enable loop: on real WebKit every style.noir sheet and the prepaint shield stayed
+    //     disabled while Core reported active (all-white page until refresh).
+    var md = method(src, "__noirMeasureDark(mc){");
+    var fn = (new Function("document", "getComputedStyle", "matchMedia", "performance", "innerWidth", "innerHeight",
+      "return function" + md.slice("__noirMeasureDark".length)));
+    function sheet(id) { return { id: id, disabled: false }; }
+    function runMeasure(throwInStyle) {
+      var sheets = [sheet("noir-root"), sheet("noir-inline"), sheet("noir-prepaint-shield")], added = [], removed = 0;
+      var html = { tagName: "HTML" }, body = { tagName: "BODY" };
+      var doc = {
+        documentElement: html, body: body, readyState: "complete", head: { appendChild: function (n) { added.push(n); } },
+        querySelectorAll: function (sel) { return sel.indexOf("style.noir") === 0 ? sheets : []; },
+        createElement: function (t) { return { tagName: t, textContent: "", remove: function () { removed++; } }; },
+        elementsFromPoint: function () { return []; }
+      };
+      var gcs = function () {
+        if (throwInStyle) throw new Error("boom");
+        return { backgroundColor: "rgba(0, 0, 0, 0)", colorScheme: "normal", color: "rgb(0, 0, 0)", backgroundImage: "none" };
+      };
+      var self = {}, threw = null, v;
+      try { v = fn(doc, gcs, function () { return { matches: false }; }, { now: function () { return 5000; } }, 1280, 900).call(self, ""); }
+      catch (e) { threw = e; }
+      return { threw: threw, v: v, sheets: sheets, added: added, removed: removed };
+    }
+    [false, true].forEach(function (boom) {
+      var r = runMeasure(boom);
+      assert(r.threw === null, name + ": __noirMeasureDark never throws (" + (r.threw && r.threw.message) + ")");
+      assert(r.v === false, name + ": a transparent-canvas light page is not native dark");
+      r.sheets.forEach(function (s) { assert(s.disabled === false, name + ": " + s.id + " re-enabled after the measurement" + (boom ? " (error path)" : "")); });
+      if (!boom) assert(r.added.length === 1 && r.removed === 1, name + ": the ADM light-only probe is added once and removed");
+    });
+    assert(/let v=!1,lcv=1,adm=null;try\{/.test(md), name + ": adm is declared outside try{} so finally{} can see it");
+    // (b) WNHost enable(): a disable() that runs inside rootContainer.enable() (style managers re-enter updateState)
+    //     must not be overwritten by a stale active:true. Executed with stub module bindings.
+    var en = src.indexOf("async enable(){if(!this.destroyed){const __ng=this.__noirGen=(this.__noirGen|0)+1;");
+    assert(en !== -1, name + ": Patch 26 generation counter in WNHost.enable");
+    var rl = src.indexOf("reload(){if(this.destroyed)return!1;", en);
+    var hostSrc = src.slice(en, rl);
+    var waitName = /if\(!document\.head\)\{await (\w+)\(\)/.exec(hostSrc)[1];
+    var ctorName = /=new (\w+)\(document,this\.pageConfig\.theme/.exec(hostSrc)[1];
+    var hmName = /this\.helperManager=new (\w+)\)/.exec(hostSrc)[1];
+    var states = [];
+    var win = { __noirCoreLifecycle: { onState: function (k) { states.push(k); } } };
+    var Host = (new Function(waitName, hmName, ctorName, "document", "window",
+      "return class{" + hostSrc + "}"))(function () { return Promise.resolve(); }, function () {}, function (d, t, sa, del) {
+        var c = { enabled: false, enable: function () { this.enabled = true; c.host.disable(); }, disable: function () { this.enabled = false; } };
+        return c;
+      }, { head: {} }, win);
+    var h = new Host();
+    h.pageConfig = { theme: { _primitive: { id: "t" } } };
+    // the stub container learns its host when enable() stores it, then disables the host from inside enable()
+    Object.defineProperty(h, "rootContainer", { configurable: true, get: function () { return this._rc; }, set: function (v) { if (v) v.host = this; this._rc = v; } });
+    h.enable();
+    assert(win.__noirCoreState && win.__noirCoreState.active === false, name + ": a disable() inside rootContainer.enable() stays disabled (" + JSON.stringify(win.__noirCoreState) + ")");
+    assert(states.join(",") === "disable", name + ": only the disable lifecycle event fires: " + states.join(","));
+    assert(/disable\(\)\{this\.__noirGen=\(this\.__noirGen\|0\)\+1,this\.enabled=!1,/.test(src), name + ": disable() retires any parked enable()");
+    // (c) Patch 23b: bfcache / SPA re-entry never runs before pageConfig exists.
+    assert(src.indexOf("e.persisted&&this.pageConfig&&") !== -1, name + ": pageshow re-measure waits for pageConfig");
+    assert(src.indexOf("this.__noirNDLightAt=0,this.pageConfig&&this.updateState()") !== -1, name + ": SPA URL change waits for pageConfig");
+    // (d) Patch 2/25: Safari 27.3 Adaptive Dark Mode opt-out on Core's output.
+    assert(src.indexOf('isDarkTheme?"dark only":"light only"') !== -1, name + ": author color-scheme maps to dark only / light only");
+    assert(src.indexOf('isDarkTheme?"dark;color-scheme: dark only":"light only"') !== -1, name + ": Core root rule declares dark only");
+    assert(src.indexOf('embed[type="application/pdf"] { color-scheme: light only;') !== -1, name + ": inverted PDFs opt out of ADM");
+  });
+  // (e) prepaint and enhance declare the ADM opt-out too (plain `dark` first for engines without `only`).
+  var pp14 = read(BUILD + "/noir-prepaint.js"), en14 = read(BUILD + "/noir-enhance.js");
+  assert(pp14.split("color-scheme:dark!important;color-scheme:dark only!important").length - 1 === 2, "prepaint: both shields declare dark only");
+  assert(pp14.indexOf('cachedIsLightTheme ? "light only" : "dark only"') !== -1, "prepaint: the color-scheme meta carries only");
+  assert(en14.split("color-scheme: dark !important; color-scheme: dark only !important;").length - 1 >= 3, "enhance: root, controls and iframes declare dark only");
+  assert(en14.indexOf('ensureMeta("color-scheme", "dark only")') !== -1, "enhance: active meta is dark only");
+}
+pass("2026.3-r8: measureDark re-enables Noir sheets, enable() re-entrancy guard, 23b pageConfig guards, ADM opt-out");
+
 function checkFallback(results) {
   assert(results && results.length === 5, "all fallback chains settle");
   results.forEach(function (r) {
