@@ -164,6 +164,24 @@ def build_manifest(existing_manifest_path):
     m["web_accessible_resources"] = war
     return json.dumps(m, indent=4) + "\n"
 
+# Background fallback injection (validateContentScriptLoaded): prepaint -> shared -> (main, frame) -> enhance, each step
+# settled independently so a single rejected executeScript cannot strand the page without Core.
+FALLBACK_INJECT_JS = (
+    '(()=>{const s=(a,f)=>Promise.resolve().then(()=>l({tabId:e,allFrames:a},{file:"dist/content/"+f})).catch(()=>{});'
+    'return s(!0,"noir-prepaint.js").then(()=>s(!0,"shared.js"))'
+    '.then(()=>Promise.all([s(!1,"main.js"),s(!0,"frame.js")])).then(()=>s(!0,"noir-enhance.js"))})()'
+)
+
+# Upstream popup.js hardcodes webpack module 8816 to {CURRENT_PLATFORM:"macOS"}, and the same file ships in the iOS
+# .ipa, so the iPad/iPhone popup rendered as #container.Mac with Mac-only branches. Decide at runtime instead
+# (iPadOS desktop-class Safari reports MacIntel with touch points). Core keeps its constant: its only platform use is
+# the iPad popup-disable workaround, which must stay off in this build.
+POPUP_PLATFORM_OLD = '8816:e=>{e.exports={CURRENT_PLATFORM:"macOS"}}'
+POPUP_PLATFORM_NEW = (
+    '8816:e=>{e.exports={CURRENT_PLATFORM:(()=>{try{const p=String(navigator.platform||""),t=+navigator.maxTouchPoints||0;'
+    'return/iPhone|iPad|iPod/.test(p)||(p==="MacIntel"&&t>1)?"iOS":"macOS"}catch(_){return"macOS"}})()}}'
+)
+
 def build_background(existing_bg_path):
     bg = read_text(existing_bg_path)
     marker = ";(function noirCspAndSubframeBridge()"
@@ -215,9 +233,11 @@ def build_background(existing_bg_path):
         raise RuntimeError("background.js getNumberOfTabsInWindow anchor not found")
     bg = bg.replace(tabs_old, tabs_new, 1)
 
-    # 2. Sequential fallback executeScript injection so shared.js defines WNHost before main.js/frame.js run
+    # 2. Sequential fallback executeScript injection so shared.js defines WNHost before main.js/frame.js run.
+    # Each step is settled on its own (r8): one rejected step (a frame the extension may not script, a page torn down
+    # mid-injection) must not abort the rest, or the page stays light until a manual refresh.
     fallback_old = 'l({tabId:e,allFrames:!0},{file:"dist/content/shared.js"}),l({tabId:e,allFrames:!1},{file:"dist/content/main.js"}),l({tabId:e,allFrames:!0},{file:"dist/content/frame.js"})'
-    fallback_new = 'l({tabId:e,allFrames:!0},{file:"dist/content/noir-prepaint.js"}).then(()=>l({tabId:e,allFrames:!0},{file:"dist/content/shared.js"})).then(()=>Promise.all([l({tabId:e,allFrames:!1},{file:"dist/content/main.js"}),l({tabId:e,allFrames:!0},{file:"dist/content/frame.js"})])).then(()=>l({tabId:e,allFrames:!0},{file:"dist/content/noir-enhance.js"})).catch(()=>{})'
+    fallback_new = FALLBACK_INJECT_JS
     if fallback_old not in bg:
         raise RuntimeError("background.js onDOMContentLoaded fallback injection anchor not found")
     bg = bg.replace(fallback_old, fallback_new, 1)
@@ -259,6 +279,10 @@ def build_popup_js(existing_js_path):
     if lpc_old not in js:
         raise RuntimeError("popup.js loadPageConfig head anchor not found")
     js = js.replace(lpc_old, lpc_new, 1)
+
+    if POPUP_PLATFORM_OLD not in js:
+        raise RuntimeError("popup.js platform module 8816 anchor not found")
+    js = js.replace(POPUP_PLATFORM_OLD, POPUP_PLATFORM_NEW, 1)
 
     lpc_tail_old = 'setTimeout(()=>{this.isReady=!0},300)},parseStatus(e){'
     lpc_tail_new = '}finally{setTimeout(()=>{this.isReady=!0},300)}},parseStatus(e){'
