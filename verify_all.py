@@ -156,6 +156,10 @@ for manifest_path in [
 bg_src = open(f"{app}/Contents/PlugIns/Extension.appex/Contents/Resources/dist/background.js", encoding="utf-8").read()
 assert "removeCSS" in bg_src, "background.js missing removeCSS teardown handler!"
 assert "@import" in bg_src, "background.js missing @import/url CSS validation!"
+# r8: the fallback injection settles each step on its own (one rejected executeScript must not strand the page light)
+assert 'Promise.resolve().then(()=>l({tabId:e,allFrames:a},{file:"dist/content/"+f})).catch(()=>{})' in bg_src, "background.js fallback injection is not per-step settled!"
+mac_popup_js = open(f"{app}/Contents/PlugIns/Extension.appex/Contents/Resources/dist/popup/js/popup.js", encoding="utf-8").read()
+assert '8816:e=>{e.exports={CURRENT_PLATFORM:"macOS"}}' not in mac_popup_js and 'p==="MacIntel"&&t>1' in mac_popup_js, "popup.js must detect its platform at runtime (it ships in the iOS .ipa)"
 mac_popup = open(f"{app}/Contents/PlugIns/Extension.appex/Contents/Resources/dist/popup/popup.html", encoding="utf-8").read()
 assert "./js/noir-diag-bar.js" in mac_popup, "macOS popup.html missing noir-diag-bar.js!"
 
@@ -195,6 +199,8 @@ with zipfile.ZipFile(ipa, "r") as z:
     assert z.testzip() is None, "IPA zip integrity failed"
     ios_popup = z.read("Payload/Noir.app/PlugIns/Extension.appex/dist/popup/popup.html").decode("utf-8")
     assert "./js/noir-diag-bar.js" in ios_popup, "iOS popup.html missing noir-diag-bar.js!"
+    ios_popup_js = z.read("Payload/Noir.app/PlugIns/Extension.appex/dist/popup/js/popup.js").decode("utf-8")
+    assert '8816:e=>{e.exports={CURRENT_PLATFORM:"macOS"}}' not in ios_popup_js, "iOS popup.js still hardcodes CURRENT_PLATFORM macOS!"
     for exe in ("Payload/Noir.app/Noir", "Payload/Noir.app/PlugIns/Extension.appex/Extension"):
         mode = (z.getinfo(exe).external_attr >> 16) & 0o777
         assert mode & 0o111, f"{exe} has no execute bit in the .ipa (mode {oct(mode)})"

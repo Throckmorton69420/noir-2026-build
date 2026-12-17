@@ -303,8 +303,8 @@ pass("SPA navigation (__noir_spa_nav) + prepaint/main-bridge invariants");
 // ---- 9. Core Patch 7 (light-text preservation) & Patch 5/23 (measured native-dark detection) ----
 if (typeof read === "function") {
   var scSrc = read(BUILD + "/standalone.core.patched.js");
-  assert(scSrc.indexOf("Lr>=.6&&_out?.LCha") !== -1, "Patch 7 must preserve already-light text (Lr >= 0.6) on dark themes");
-  assert(scSrc.indexOf("v=ft>=2&&k>=8&&l/k<=.25") !== -1, "Patch 23 must require >=2 light-text samples or light body text");
+  assert(/Lr>=Math\.min\(\.6,\w+\+\.35\)&&_out\?\.LCha/.test(scSrc), "Patch 7 must preserve already-light text (Lr >= min(0.6, bgLr + 0.35)) on dark themes");
+  assert(scSrc.indexOf("v=ft>=2&&k>=8&&l/k<=.08") !== -1, "Patch 23 must require >=2 light-text samples and an (almost) entirely dark viewport");
   assert(scSrc.indexOf("c[3]>.5") !== -1, "Patch 23 must composite translucent light wrappers (alpha > 0.5)");
   assert(scSrc.indexOf("else if(this.status.wnStyleContainsDarkModeStyling)") === -1, "Patch 5 must not blindly trust partial prefers-color-scheme:dark rules without __noirMeasureDark");
 }
@@ -314,7 +314,7 @@ pass("Core Patch 7 (already-light text preservation) + Patch 5/23 (measured nati
 if (typeof read === "function") {
   var bgSrc = read(BUILD + "/background.js");
   assert(bgSrc.indexOf("__noirFindActiveTab") !== -1, "background.js must use multi-tier __noirFindActiveTab fallback");
-  assert(bgSrc.indexOf('file:"dist/content/shared.js"}).then(') !== -1, "background.js fallback injection must serialize shared.js before main.js/frame.js");
+  assert(bgSrc.indexOf('.then(()=>s(!0,"shared.js")).then(()=>Promise.all([s(!1,"main.js"),s(!0,"frame.js")]))') !== -1, "background.js fallback injection must serialize shared.js before main.js/frame.js");
   var popCss = read(BUILD + "/popup.css");
   assert(popCss.indexOf("Mac.webExtension.initializing){opacity:0") === -1, "popup.css must not hide body at opacity:0 while initializing");
   var popJs = read(BUILD + "/popup.js");
@@ -347,4 +347,85 @@ if (typeof read === "function") {
 }
 pass("2026.3-r7: Textbox legibility, Patch 4/23, BODY fallback, adoptedStyleSheets");
 
-print("ALL " + passes + " JSC v4 SUITES PASSED");
+// ---- 12. 2026.3-r8: navy-ring fringe, resilient fallback injection, runtime popup platform, Patch 7/23 thresholds ----
+// (a) A thin dark-navy ring whose anti-aliased rim reads as near-black achromatic is ONE ink: invert, never a #ffffff plate.
+function fringedRing(core, rim) {
+  var d = new Uint8ClampedArray(48 * 48 * 4);
+  for (var y = 0; y < 48; y++) for (var x = 0; x < 48; x++) {
+    var dist = Math.hypot(x - 23.5, y - 23.5), c = null;
+    if (dist >= 18.6 && dist <= 20) c = core; else if ((dist >= 17.4 && dist < 18.6) || (dist > 20 && dist <= 21.2)) c = rim;
+    if (c) { var i = (y * 48 + x) * 4; d[i] = c[0]; d[i + 1] = c[1]; d[i + 2] = c[2]; d[i + 3] = 255; }
+  }
+  return d;
+}
+var fr = E.classifyImagePixels(fringedRing([27, 42, 88], [12, 13, 18]), 48, 48, BLACK, WHITE);
+assert(fr.sparseStroke && fr.singleHue, "fringed navy ring is a sparse single-hue stroke");
+assert(fr.achromDarkShare < 0.15, "near-black rim touching the navy ink is fringe, not a second ink (got " + fr.achromDarkShare + ")");
+assert(E.classifyImage(fr, false) === "invert", "fringed thin dark-navy ring must invert, not get a #ffffff plate");
+var frRed = E.classifyImagePixels(fringedRing([231, 25, 33], [40, 10, 12]), 48, 48, BLACK, WHITE);
+assert(E.classifyImage(frRed, false) !== "plate", "fringed red ring is never plated");
+var frText = fringedRing([27, 42, 88], [12, 13, 18]);
+for (var qy = 20; qy < 28; qy++) for (var qx = 14; qx < 34; qx++) { var qi = (qy * 48 + qx) * 4; frText[qi] = 20; frText[qi + 1] = 20; frText[qi + 2] = 20; frText[qi + 3] = 255; }
+assert(E.classifyImage(E.classifyImagePixels(frText, 48, 48, BLACK, WHITE), false) === "plate", "a separate dark-grey ink inside the ring still plates");
+if (typeof read === "function") {
+  // (b) Fallback injection: every step settles on its own, in order (prepaint -> shared -> main+frame -> enhance).
+  var bg8 = read(BUILD + "/background.js");
+  var fbAt = bg8.indexOf('(()=>{const s=(a,f)=>Promise.resolve()');
+  assert(fbAt !== -1, "background.js must use the per-step settled fallback injection");
+  var fbSrc = bg8.slice(fbAt, bg8.indexOf('"noir-enhance.js"))})()', fbAt) + '"noir-enhance.js"))})()'.length);
+  assert(bg8.indexOf(".catch(()=>{})", fbAt) - fbAt < 200, "each fallback step carries its own catch");
+  function runFallback(fail) {
+    var log = [];
+    var l = function (t, d) {
+      var f = d.file.replace("dist/content/", "");
+      log.push(f + (t.allFrames ? "*" : ""));
+      if (f === fail) return Promise.reject(new Error("Cannot access contents of the frame"));
+      if (f === fail + "!sync") throw new Error("sync");
+      return Promise.resolve([]);
+    };
+    var p = (new Function("l", "e", "return " + fbSrc))(l, 7);
+    return { p: p, log: log };
+  }
+  var fbRuns = ["noir-prepaint.js", "shared.js", "main.js", "noir-enhance.js", null].map(function (fail) {
+    var r = runFallback(fail);
+    return r.p.then(function () { return { fail: fail, log: r.log.join(",") }; }, function () { return { fail: fail, log: "REJECTED" }; });
+  });
+  // (c) popup.js platform: decided at runtime, never the hardcoded macOS constant.
+  var pop8 = read(BUILD + "/popup.js");
+  assert(pop8.indexOf('8816:e=>{e.exports={CURRENT_PLATFORM:"macOS"}}') === -1, "popup.js must not hardcode CURRENT_PLATFORM macOS (ships in the iOS .ipa)");
+  var mAt = pop8.indexOf("8816:e=>{"), mEnd = pop8.indexOf("})()}}", mAt) + 6;
+  assert(mAt !== -1 && mEnd > mAt, "popup.js platform module 8816 present");
+  var modSrc = pop8.slice(mAt + "8816:".length, mEnd);
+  function platformFor(platform, touch) {
+    var mod = { exports: null };
+    (new Function("navigator", "return (" + modSrc + ")"))({ platform: platform, maxTouchPoints: touch })(mod);
+    return mod.exports.CURRENT_PLATFORM;
+  }
+  assert(platformFor("iPad", 5) === "iOS", "iPad popup -> iOS");
+  assert(platformFor("MacIntel", 5) === "iOS", "iPadOS desktop-class Safari (MacIntel + touch) -> iOS");
+  assert(platformFor("iPhone", 5) === "iOS", "iPhone popup -> iOS");
+  assert(platformFor("MacIntel", 0) === "macOS", "macOS popup stays macOS");
+  // (d) Core thresholds, both bundles.
+  [read(BUILD + "/shared.js"), read(BUILD + "/standalone.core.patched.js")].forEach(function (src) {
+    assert(src.indexOf("l/k<=.08") !== -1 && src.indexOf("l/k<=.25") === -1, "Patch 23: a viewport with > 8% light surface is not native dark");
+    assert(/Lr>=Math\.min\(\.6,\w+\+\.35\)/.test(src), "Patch 7: mid-grey text already light on the dark pole is never darkened");
+  });
+}
+pass("2026.3-r8: fringed navy ring -> invert, resilient fallback injection, runtime popup platform, Patch 7/23 thresholds");
+
+function checkFallback(results) {
+  assert(results && results.length === 5, "all fallback chains settle");
+  results.forEach(function (r) {
+    assert(r.log !== "REJECTED", "fallback chain never rejects (fail=" + r.fail + ")");
+    assert(r.log === "noir-prepaint.js*,shared.js*,main.js,frame.js*,noir-enhance.js*", "every step still runs in order when " + r.fail + " fails: " + r.log);
+  });
+  pass("2026.3-r8: background fallback injection survives any single failed step");
+  print("ALL " + passes + " JSC v4 SUITES PASSED");
+}
+if (typeof fbRuns === "undefined") print("ALL " + passes + " JSC v4 SUITES PASSED");
+else {
+  var fbResults = null;
+  Promise.all(fbRuns).then(function (r) { fbResults = r; });
+  if (typeof drainMicrotasks === "function") { drainMicrotasks(); checkFallback(fbResults); }   // jsc: synchronous, a failure exits non-zero
+  else Promise.all(fbRuns).then(checkFallback).catch(function (e) { print("FAILED: " + e.message); if (typeof quit === "function") quit(1); throw e; });
+}
