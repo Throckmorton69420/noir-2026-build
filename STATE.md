@@ -1,8 +1,38 @@
-# STATE — Noir 2026.3 patched build   (updated 2026-12-17, 2026.3-r10)
+# STATE — Noir 2026.3 patched build   (updated 2026-12-17, 2026.3-r11 in progress)
 
 ## Goal
 Zero-lag, zero-pop-in OLED dark mode across macOS Extension.appex, Mac Extension.appex and the unsigned iOS .ipa,
 never less legible than without Noir. Invariants: CLAUDE.md. History: CHANGELOG.md.
+
+## 2026.3-r11 (in progress) — live hypothesis and evidence log
+Evidence tiers used everywhere below: **[WK]** verified in WebKitGTK 2.52 (Linux, xvfb), **[UNIT]** verified by
+static/unit check (JSC suites under node, verify_linux), **[DEVICE]** unverified, requires native Safari/macOS/device.
+
+### Runner (tools/linux)
+`python3 tools/linux/noir_runner.py <suite> [--filter X] [--out DIR] [--procs N]`, suites: smoke, fixtures, xo, races,
+popup, matrix, legibility. It assembles dist (assemble_dist.py), serves origin A (repo, `{{XO}}`/`{{SELF}}` tokens) and
+origin B (no CORS: `/cdn/<file w/o ext>`, `/fmt/<x>.webp|.avif`, `/fx/<fixture>.html` for cross-origin iframes) with
+xo_server.py, runs prepaint → shared → main → frame (all_frames) → enhance in WebKitGTK with a realistic background
+port (webkitgtk_harness.py), and writes PNGs (top + scrolled) and summary.json per job at 390×844 (iPhone UA),
+820×1180 (iPad UA) and 1280×900. Filter lab: tools/linux/lab/filter-lab.html renders every stage of the object filter.
+Interpreter: `/usr/bin/python3.12` (gi bindings). AVIF does not decode in this WebKitGTK: AVIF rows are [DEVICE].
+
+### Image filter (persol PO3019S report)
+| # | Hypothesis | Evidence | Result |
+|---|---|---|---|
+| H1 | r10 plates/none-light cross-origin pictures by extension, so CDN routes (.webp/.avif/extension-less) land in white boxes | pdp-xo before: main cutout and webp plated white, swatch JPGs white [WK] | confirmed, fixed |
+| H2 | One object filter (key white backdrop by luminance opening + un-matte + dark tile + rim) works on tainted images | lab + pdp-xo: frame on dark tile, rim visible [WK] | confirmed |
+| H3 | Blur-based global gates (solid-mass vs strokes; studio ring) can tell a studio shot from a document | r11a lab: 8-bit tails amplified by a steep ramp drew concentric bands, keyed parts of the spec sheet [WK] | **rejected (dead end)** |
+| H4 | A thin-ink morphology veto keeps documents white | r11b: cut unkeyed boxes around a frame's thin bridge/temples; a whole-picture density blur stayed below 1/255 [WK] | **rejected (dead end)** |
+| H5 | Which pictures are product objects is a markup question: schema.org Product / og:type product / swatch control; size guides, charts, documents (alt or file name) are shown as published; photos on other pages untouched | pdp-xo: swatches keyed, spec sheet white and legible, lifestyle unchanged [WK]; unit cases [UNIT] | adopted |
+| H6 | A studio floor gradient under a swatch stays a light bar because the soft key's zone only reaches rz from the hard key | lab swX vs swY: three geodesic steps through light low-chroma area remove the bar, highlights ringed by dark frame survive [WK] | fixed |
+| H7 | ADD TO BAG went grey because surface separation lifted an author-black control | before: #2a2a2a [WK]; after: black with a theme-text hairline (`surface=edge`) [WK] | fixed |
+Known limits: a clear crystal frame is un-matted to a translucent grey outline (physically what clear acetate shows
+on black) [WK]; product pages whose lifestyle photos have large blown-out whites get those keyed [WK, by design].
+
+### Open (r11)
+native-dark classification (Patch 23 gate and r9 html/body rule), iPad popup blank on ajronline.org, light leaks on
+slow pages, textbox/ADM legibility, 6×7 matrix comparator, mutants for r8..r11 guards, CLAUDE.md 2026.2.4 cleanup.
 
 ## 2026.3-r10 (2026-12-17) — One Image Model for OLED Black, Engine Ownership Map
 Field report on r9 (persol.com PO3019S on iPhone): product photos and swatches were boxed in white plates or left as

@@ -55,6 +55,7 @@ var document = {
   nodeType: 9, readyState: "complete", visibilityState: "visible", hidden: false,
   documentElement: htmlEl, head: headEl, body: bodyEl,
   createElement: function (t) { return mkEl(t); },
+  createElementNS: function (ns, t) { var e = mkEl(t); e.localName = t; return e; },
   createTextNode: function (t) { return { nodeType: 3, nodeValue: t, textContent: t }; },
   querySelector: function (sel) { if (sel.indexOf("data-noir-enhance") !== -1) { for (var i = 0; i < headEl.children.length; i++) if (headEl.children[i].attrs["data-noir-enhance"] !== undefined) return headEl.children[i]; } return null; },
   querySelectorAll: function (sel) {
@@ -576,27 +577,55 @@ pass("2026.3-r9: grey native-dark pages get OLED black, true-black pages stand d
   var ko = E.classifyImage(orange, false, R16), kl = E.classifyImage(orange, false, LOGO);
   assert(ko === "stage" || ko === "none-light", "readable flat colour art is never plated when large, got " + ko);
   assert(kl === "plate" || kl === "none-light", "wordmark-sized flat colour art keeps the old path, got " + kl);
-  // Unreadable (cross-origin) pixels: the URL decides, never a re-fetch.
-  var K = E.kindByFormat;
-  assert(K("https://cdn.example.com/p/PO3019S__21_31.png?impolicy=x", R16) === "stage", "cross-origin PNG product -> stage");
-  assert(K("https://cdn.example.com/p/a.png", LOGO) === "unknown", "cross-origin wordmark-sized PNG -> old plate path");
-  assert(K("https://cdn.example.com/p/a.jpg?w=600", R16) === "none-light", "cross-origin JPEG -> untouched (no alpha, nothing behind it shows)");
-  assert(K("https://img.example.com/i/abc?fmt=jpeg&wid=600", R16) === "none-light", "fmt=jpeg query -> untouched");
-  assert(K("https://img.example.com/i/abc?fmt=png-alpha&wid=600", R16) === "stage", "fmt=png-alpha query -> stage");
-  assert(K("https://cdn.example.com/logo.svg", R16) === "unknown" && K("https://cdn.example.com/x.gif", R16) === "unknown", "SVG/GIF -> old path");
-  assert(K("https://cdn.example.com/image", R16) === "unknown", "no format in the URL -> old path");
-  // Policy: stage / merge pass through every group escalation; Original leaves them alone.
-  ["stage", "merge"].forEach(function (k) {
-    assert(E.resolveTimg(k, null, false, "smart") === k, k + " solo");
-    assert(E.resolveTimg(k, { level: 2, readable: true, size: 5 }, false, "smart") === k, k + " is never plated by its group");
-    assert(E.resolveTimg(k, null, false, "original") === null, k + ": original = untouched");
+  // r11 — unreadable (cross-origin) pixels: never decided by the file extension (.webp/.avif/extension-less CDN routes
+  // and white-backed JPEGs all reach the pixel-gated object filter); flat vector/GIF art, marks and icons keep the old path.
+  var K = E.kindByFormat, ICON = { width: 40, height: 40 };
+  ["https://cdn.example.com/p/PO3019S__21_31.png?impolicy=x", "https://cdn.example.com/p/a.jpg?w=600", "https://img.example.com/i/abc?fmt=jpeg&wid=600",
+   "https://cdn.example.com/p/a.webp", "https://cdn.example.com/p/a.avif", "https://cdn.example.com/image", "https://img.example.com/is/image/Brand/8056262?wid=600"].forEach(function (u) {
+    assert(K(u, R16) === "stage", "cross-origin picture -> object filter: " + u);
   });
-  // The key's alpha row: the backdrop (and anything within 1.5 % of it) is fully transparent; ink ~30 % darker is opaque.
-  var mv = E.mergeFilterValues(1).split(" ").map(Number);
-  function alphaAt(v) { return mv[15] * v + mv[16] * v + mv[17] * v + mv[19]; }
-  assert(alphaAt(1) <= 0 && alphaAt(0.985) <= 0.001, "backdrop keyed to transparent");
-  assert(alphaAt(0.69) >= 1, "ink 31 % below the backdrop stays opaque");
-  assert(mv[4] === 1 && mv[9] === 1 && mv[14] === 1, "the key image is white (alpha carries the matte)");
+  assert(K("https://cdn.example.com/p/a.png", LOGO) === "unknown", "cross-origin wordmark-sized raster -> old plate path");
+  assert(K("https://cdn.example.com/p/a.jpg", ICON) === "unknown", "cross-origin icon-sized raster -> old plate/group path");
+  assert(K("https://cdn.example.com/logo.svg", R16) === "unknown" && K("https://cdn.example.com/x.gif", R16) === "unknown", "SVG/GIF -> old path");
+  // Which pictures are product objects comes from the markup (schema.org Product / og:type product / a swatch control);
+  // charts, size guides and documents, and photos on other pages, are shown as published.
+  function fakeImg(attrs, closestHit, metaProduct) {
+    var d = { querySelector: function (q) { return metaProduct && q.indexOf("og:type") !== -1 ? { getAttribute: function () { return "product"; } } : null; },
+              querySelectorAll: function () { return []; } };
+    return { ownerDocument: d, getAttribute: function (k) { return attrs[k] || null; },
+             closest: function (q) { return closestHit && q.indexOf(closestHit) !== -1 ? {} : null; } };
+  }
+  var SW = { width: 64, height: 64 };
+  assert(K("https://cdn.example.com/p/a.jpg", R16, fakeImg({ alt: "front" }, null, true)) === "stage", "product page picture -> object filter");
+  assert(K("https://cdn.example.com/p/a.jpg", R16, fakeImg({ alt: "size guide" }, null, true)) === "none-light", "size guide on a product page -> as published");
+  assert(K("https://cdn.example.com/p/spec-sheet.png", R16, fakeImg({ alt: "" }, null, true)) === "none-light", "spec-sheet file name -> as published");
+  assert(K("https://cdn.example.com/p/a.jpg", R16, fakeImg({ alt: "a beach" }, null, false)) === "none-light", "photo on a non-product page -> untouched");
+  assert(K("https://cdn.example.com/p/a.jpg", SW, fakeImg({}, "button", false)) === "stage", "swatch in a control -> object filter");
+  assert(K("https://cdn.example.com/p/a.jpg", R16, fakeImg({}, 'itemprop="image"', false)) === "stage", "microdata product image -> object filter");
+  // Policy: an object takes the object filter in smart / neutral-pad / halo, its mat in the light-mat modes, nothing in Original.
+  ["stage", "merge"].forEach(function (k) {
+    assert(E.resolveTimg(k, null, false, "smart") === "stage", k + " solo -> stage");
+    assert(E.resolveTimg(k, { level: 2, readable: true, size: 5 }, false, "smart") === "stage", k + " is never plated by its group");
+    assert(E.resolveTimg(k, null, false, "neutral-pad") === "stage" && E.resolveTimg(k, null, false, "halo") === "stage", k + ": pad/halo keep the object filter");
+    assert(E.resolveTimg(k, null, false, "white-mat") === "white-mat" && E.resolveTimg(k, null, false, "studio-gray") === "studio-gray", k + ": light mats keep their mat");
+    assert(E.resolveTimg(k, null, false, "original") === null, k + ": original = untouched");
+    assert(E.resolveTimg(k, null, true, "smart") === null, k + ": moving -> untouched");
+  });
+  // The object filter graph: wiring and gates (a renderer checks the pixels: tools/linux/noir_runner.py xo).
+  var g = E.objectFilterGraph(1, "#1c1c1c"), kids = [].slice.call(g.children), res = {};
+  kids.forEach(function (n) { var r = n.getAttribute("result"); if (r) res[r] = n; });
+  assert(g.getAttribute("x") === "0" && g.getAttribute("width") === "1" && g.getAttribute("filterUnits") === "objectBoundingBox", "filter region is exactly the box: no rim outside an opaque rectangle");
+  ["W", "Wo", "Kh", "Ks", "K", "U", "rim", "T"].forEach(function (r) { assert(res[r], "filter stage " + r + " present"); });
+  assert(res.Wo.getAttribute("operator") === "dilate" && res.We.getAttribute("operator") === "erode", "whiteness is OPENED (highlights survive)");
+  assert(!res.Bm && !res.G && !kids.some(function (n) { return n.localName === "feGaussianBlur"; }), "no blurred global gates (8-bit banding, r11a)");
+  assert(res.U.getAttribute("k2") === "1" && res.U.getAttribute("k3") === "-1", "un-matte = source - key");
+  var last = kids[kids.length - 1], order = [].slice.call(last.children).map(function (n) { return n.getAttribute("in"); }).join(",");
+  assert(last.localName === "feMerge" && order === "T,rim,U", "tile under rim under object, got " + order);
+  var noTile = E.objectFilterGraph(0, null), lastN = noTile.children[noTile.children.length - 1];
+  assert([].slice.call(lastN.children).map(function (n) { return n.getAttribute("in"); }).join(",") === "rim,U", "halo: no tile");
+  var ramp = E.objectLumRamp(0.9, 0.965).split(" ").map(Number);
+  function wAt(v) { return ramp[15] * v + ramp[16] * v + ramp[17] * v + ramp[19]; }
+  assert(wAt(1) >= 1 && wAt(0.97) >= 1 && wAt(0.89) <= 0 && wAt(0.75) <= 0, "whiteness ramp: studio white keyed, light-grey product parts kept");
   // r11 — a dark product cutout (one connected body, transparent around it) lost on black is staged, never plated;
   // a wordmark (separate letters) with the same lost ink keeps its plate.
   function cutout(rgb) {

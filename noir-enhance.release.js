@@ -578,6 +578,7 @@
       pre + "[data-noir-ink~=\"b\"]::before { background-color: var(--noir-enh-ink-b) !important; }\n" +
       pre + "[data-noir-ink~=\"a\"]::after { background-color: var(--noir-enh-ink-a) !important; }\n" +
       pre + "[data-noir-surface=\"flat\"] { background-color: transparent !important; box-shadow: none !important; }\n" +
+      pre + "[data-noir-surface=\"edge\"] { box-shadow: inset 0 0 0 1px var(--noir-enh-bg) !important; }\n" +
       "html body img[data-noir-timg=\"invert\"], " + pre + "[data-noir-timg=\"invert\"] { filter: invert(1) hue-rotate(180deg) !important; }\n" +
       "html body img[data-noir-timg=\"plate\"], " + pre + "[data-noir-timg=\"plate\"] { background-color: var(--noir-enh-bg, #ffffff) !important; filter: none !important; }\n" +
       pre + "[data-noir-timg][data-noir-inline-background-image] { background-image: var(--noir-enh-bi, var(--noir-inline-background-image)) !important; }\n" +
@@ -1483,7 +1484,13 @@
           // r11 — OLED: a large non-interactive surface the AUTHOR painted (near-)black (a black brand header, footer,
           // promo band) is already what dark mode wants. It stays true black; lifting it to grey to mimic its light-page
           // separation is what turned a luxury site's black header grey. Buttons and small controls keep their lift.
-          if (!smallCtl && L.authOwn.a >= 0.9 && relativeLuminance(L.authOwn) < 0.012 && !el.matches(INTERACTIVE_FILL_SELECTOR)) tgt = 0;
+          // r11 — the same holds for a large author-BLACK button (a luxury PDP's "Add to bag"): r10 lifted it to a grey
+          // slab because buttons were excluded. It stays black and gets its shape from a hairline edge instead, the way
+          // a black control is drawn on a black dark-mode page.
+          if (!smallCtl && L.authOwn.a >= 0.9 && relativeLuminance(L.authOwn) < 0.012) {
+            tgt = 0;
+            if (el.matches(INTERACTIVE_FILL_SELECTOR) && curD < 1.15) { want = "edge"; val = themeVars && themeVars.text ? "color-mix(in srgb, " + themeVars.text + " 34%, transparent)" : "rgba(255, 255, 255, 0.34)"; }
+          }
         } else if ((authD >= 1.02 && L.authOwn.a > 0.5 && el.matches(INTERACTIVE_FILL_SELECTOR)) || hasElevation(L.cs)) {
           tgt = 1.2;
         }
@@ -1517,7 +1524,7 @@
     record.set(el, r2);
     if (want === "flat") L.cur = P ? P.cur : L.cur;
     else if (want === "fill") { L.cur = blend(fill.c, layerOf(p).cur); L.stops = null; }
-    else if (want) L.cur = blend(parseColor(val), layerOf(p).cur);
+    else if (want && want !== "edge") L.cur = blend(parseColor(val), layerOf(p).cur);
     else L.cur = L.curBase;
     if (prev && prev !== want) writes.push({ el: el, attr: prev === "swatch" ? "data-noir-swatch" : "data-noir-surface", val: null, prop: prev === "fill" ? "--noir-enh-fill" : "--noir-enh-bg", pval: null });
     if (want === "swatch" && val === "g") writes.push({ el: el, attr: "data-noir-swatch", val: "g" });
@@ -1925,8 +1932,7 @@
       var big = pixelStats(img, bsrc, { cur: L.curBase, auth: L.auth });
       if (big === "defer") { decide(img, "pending", L, rect); return; }
       if (big && !big.tainted && isWash(big)) { decide(img, "wash", L, rect); return; }
-      var bk = copyOver(img, rect).length ? "none-light" : (big && !big.tainted) ? classify(big, L.motion, rect) : structuralKind(img, bsrc, rect, L.motion);
-      if (bk === "merge" && big && !big.tainted) noteKey(img, big);
+      var bk = copyOver(img, rect).length ? "none-light" : (big && !big.tainted) ? classify(big, L.motion, rect) : (rect.width >= 0.96 * (window.innerWidth || 1) ? "none-light" : structuralKind(img, bsrc, rect, L.motion, L));
       decide(img, bk === "stage" || bk === "merge" ? bk : "none-light", L, rect);
       return;
     }
@@ -1939,8 +1945,7 @@
     var stats = pixelStats(img, src, { cur: L.curBase, auth: L.auth });
     if (stats === "defer") { decide(img, "pending", L, rect); return; }
     if (stats && !stats.tainted) { var orc = record.get(img) || {}; orc.opaqueShare = stats.opaqueShare; record.set(img, orc); }
-    var kind = (stats && !stats.tainted) ? classify(stats, L.motion, rect) : structuralKind(img, src, rect, L.motion);
-    if (kind === "merge" && stats && !stats.tainted) noteKey(img, stats);
+    var kind = (stats && !stats.tainted) ? classify(stats, L.motion, rect) : structuralKind(img, src, rect, L.motion, L);
     decide(img, kind, L, rect);
   }
   // Direct-text elements of the media's own container whose text box mostly lies on M and that paint after it
@@ -2404,31 +2409,73 @@
     if (isObjectCutout(st) && !logoSized(rect)) return "stage";
     return (logoSized(rect) || st.vanish >= 0.1) ? "plate" : "stage";
   }
-  // r10 — unreadable (cross-origin) pixels: the markup and the URL still say what the image is. No re-fetch.
-  var FMT_JPEG = /\.jpe?g(?:[?#;]|$)|[?&](?:fmt|format|fm|f)=(?:jpe?g|pjpg)(?:&|$)/i;
-  var FMT_ALPHA = /\.png(?:[?#;]|$)|[?&](?:fmt|format|fm|f)=png(?:-alpha|8|24|32)?(?:&|$)/i;
+  // r11 — unreadable (cross-origin) pixels. r10 decided by the URL's file extension, which misses .webp / .avif and
+  // extension-less CDN routes (the persol gallery and its swatches) and sent white-backed JPEGs to "untouched" (bright
+  // white squares on black). r11 never asks the URL whether the file has alpha: the OBJECT filter (below) is gated on
+  // the pixels themselves, in the GPU, so it is identity on a photo or a text screenshot and keys only a uniform light
+  // studio backdrop. The markup only has to say "this raster is a picture, not a mark": not flat vector / GIF art, not
+  // wordmark- or icon-sized, not moving. Flat art and icons keep the old plate / group path.
   var FMT_FLAT = /\.(?:svgz?|gif)(?:[?#;]|$)|^data:image\/(?:svg|gif)/i;
-  function authorMultiplied(el) {
-    for (var e = el, d = 0; e && d < 3; e = e.parentElement, d++) {
-      try {
-        var cs = getComputedStyle(e);
-        if ((cs.getPropertyValue("--noir-o-mbm") || "").trim()) return true;
-        if (e === el && /^(multiply|darken|color-burn)$/.test(cs.mixBlendMode)) return true;   // a rule Core could not read
-      } catch (_) { return false; }
-    }
-    return false;
+  function iconSized(rect) { return !!rect && rect.width * rect.height < 48 * 48; }
+  // The author blended the image into its page with multiply (its white WAS the page): one read of the image's own
+  // computed style and its parent's, both already in the layer cache for this generation (r10 walked three ancestors
+  // with fresh getComputedStyle calls on every plan).
+  function authorMultiplied(el, L) {
+    var MB = /^(multiply|darken|color-burn)$/;
+    var cs = L && L.cs;
+    if (cs && ((cs.getPropertyValue("--noir-o-mbm") || "").trim() || MB.test(cs.mixBlendMode))) return true;
+    var p = parentOf(el), pl = p ? layerCache.get(p) : null;
+    return !!(pl && pl.g === gen && pl.cs && (pl.cs.getPropertyValue("--noir-o-mbm") || "").trim());
   }
-  function structuralKind(img, src, rect, motion) {
+  function structuralKind(img, src, rect, motion, L) {
     if (motion) return "none";
-    if (authorMultiplied(img)) return "merge";        // the author blended its white into the page: that white is backdrop
-    return kindByFormat(src, rect);
+    if (authorMultiplied(img, L)) return "merge";
+    return kindByFormat(src, rect, img);
   }
-  function kindByFormat(src, rect) {
+  // Which unreadable pictures are product objects is a question about the MARKUP, not the pixels: no SVG filter can
+  // tell a size chart's paper or a photo's blown sky from a studio backdrop without a global statistic, and every
+  // global statistic tried in a filter banded in 8-bit (r11a, STATE.md). Product pages say what they are: schema.org
+  // Product (JSON-LD or microdata) or og:type product, which shops ship for search engines; swatches sit in controls.
+  var DOC_WORDS = /(^|[^a-z])(size[ -]?(guide|chart)|chart|diagram|table|spec(s|ification)?|infographic|measure|dimension|instruction|manual|nutrition|label|graph|map|text|screenshot|document|receipt|guide)([^a-z]|$)/i;
+  var productPage = { doc: null, val: false, at: -1e9 };
+  function pageIsProduct(doc) {
+    var now = Date.now();
+    if (productPage.doc === doc && (productPage.val || now - productPage.at < 1500)) return productPage.val;
+    var v = false;
+    try {
+      var og = doc.querySelector('meta[property="og:type"]');
+      v = !!(og && /product/i.test(og.getAttribute("content") || ""));
+      if (!v) v = !!doc.querySelector('[itemtype*="schema.org/Product" i],[itemtype*="schema.org/IndividualProduct" i]');
+      if (!v) {
+        var ld = doc.querySelectorAll('script[type="application/ld+json"]');
+        for (var i = 0; i < ld.length && i < 12 && !v; i++) v = /"@type"\s*:\s*(\[[^\]]*)?"(Individual)?Product(Group)?"/.test(String(ld[i].textContent).slice(0, 20000));
+      }
+    } catch (_) {}
+    productPage.doc = doc; productPage.val = v; productPage.at = now;
+    return v;
+  }
+  function docLike(img, src) {
+    var t = "";
+    try { t = (img.getAttribute("alt") || "") + " " + (img.getAttribute("title") || "") + " " + (img.getAttribute("aria-label") || ""); } catch (_) {}
+    var file = String(src || "").split(/[?#]/)[0].split("/").pop().replace(/[-_.]+/g, " ");
+    return DOC_WORDS.test(t) || DOC_WORDS.test(file);
+  }
+  function productContext(img, rect) {
+    if (!img || !img.closest) return false;
+    try {
+      if (img.closest('[itemtype*="schema.org/Product" i],[itemprop="image"]')) return true;
+      if (rect && rect.width <= 200 && rect.height <= 200 &&
+          img.closest('button,label,[role="radio"],[role="option"],[aria-pressed],[aria-checked]')) return true;   // a swatch
+      return pageIsProduct(img.ownerDocument || document);
+    } catch (_) { return false; }
+  }
+  function kindByFormat(src, rect, img) {
     var u = String(src || "").slice(0, 800);
-    if (FMT_FLAT.test(u)) return "unknown";           // flat vector / GIF art: the plate path, as before
-    if (FMT_JPEG.test(u)) return "none-light";        // no alpha channel: nothing behind it ever shows
-    if (FMT_ALPHA.test(u)) return logoSized(rect) ? "unknown" : "stage";
-    return "unknown";
+    if (FMT_FLAT.test(u)) return "unknown";             // flat vector / GIF art: the plate / group path, as before
+    if (logoSized(rect) || iconSized(rect)) return "unknown";   // marks and icons: the plate / group path
+    if (img === undefined) return "stage";               // (unit probes of the format rule alone)
+    if (docLike(img, src)) return "none-light";         // a chart, a size guide, a document: shown as published
+    return productContext(img, rect) ? "stage" : "none-light";   // a photo elsewhere: untouched, never keyed or plated
   }
 
   // Visual group: the repeated slot an image sits in (logo strips, product grids, avatar lists).
@@ -2457,11 +2504,6 @@
       a = p;
     }
     return null;
-  }
-  function noteKey(el, st) {
-    var rec = record.get(el) || {};
-    rec.key = st && st.ringMean ? st.ringMean : 1;
-    record.set(el, rec);
   }
   function effective(own, g) {
     var gl = g ? g.level : 0;
@@ -2511,6 +2553,12 @@
     var eff = effective(kind, g);
     if (motion && eff === "plate") eff = "none";
     if (eff === "none" || mode === "original") return null;
+    // r11 — an OBJECT (stage: a cutout; merge: a white-backed product photo) takes the object filter in every mode
+    // that does not put a light mat behind it: smart (theme stage tile), neutral-pad (the pad colour as the tile) and
+    // halo (no tile, a stronger rim). r10 sent a merge to a "halo" drop-shadow or a dark pad behind an opaque white
+    // photo (no visible change: the white box stayed). The light mats keep their mat: an opaque photo on its mat.
+    if (eff === "merge") eff = "stage";
+    if (eff === "stage" && (mode === "smart" || mode === "neutral-pad" || mode === "halo")) return motion ? null : "stage";
     if (mode === "smart") return eff;
     if (mode === "halo") return "halo";
     if (mode === "neutral-pad") return eff === "invert" ? "invert" : "neutral-pad";
@@ -2519,54 +2567,123 @@
   function applyVerdict(el) {
     var rec = record.get(el);
     if (!rec) return;
-    var val = resolveTimg(rec.kind, rec.group, rec.motion, getActiveTransparentMode());
-    setTimg(el, val, val === "plate" ? rgbStr(rec.authBg || WHITE) : val === "merge" ? ensureImageFilter(el, rec.key || 1) : val === "stage" ? ensureImageFilter(el, null) : null);
+    var mode = getActiveTransparentMode();
+    var val = resolveTimg(rec.kind, rec.group, rec.motion, mode);
+    setTimg(el, val, val === "plate" ? rgbStr(rec.authBg || WHITE) : val === "stage" ? objectFilter(el, mode) : null);
   }
-  // r10 — MERGE keys a light studio backdrop out of an opaque photo, in the GPU, with nothing read back: out =
-  // ramp of (K - luminance) squared, then un-matted so the backdrop goes to nothing and contact shadows go dark.
-  // One <filter> per backdrop level K (quantized to 1%), per tree: a shadow root cannot see the document's ids.
-  var mergeDefs = new WeakMap();   // root (document / shadow root) -> { filter id: its <svg> }
+  // ---------------------------------------------------------------------------------------------------
+  // r11 — the OBJECT filter: one SVG filter graph for every product picture (white-backed photo or alpha cutout),
+  // readable or cross-origin. Nothing is read back to JS (no taint, no re-fetch, no crossOrigin): every decision is
+  // made per pixel in the filter, so a photo or a text screenshot that reaches it passes through unchanged.
+  //   W   whiteness: luminance ramp .90 -> .965 (premultiplied storage zeroes fully transparent pixels)
+  //   Wo  morphological OPENING of W (erode, then dilate): specular highlights, clear-lens glints and thin white
+  //       strokes smaller than the radius survive as image (r10's linear ramp keyed every highlight and clear glass)
+  //   Kh  = Wo: the hard key, the uniform light backdrop. WHICH pictures reach this filter is decided from the markup
+  //       (productContext / docLike): r11a's blurred global gates banded in 8-bit, r11b's thin-ink veto cut boxes
+  //       around a frame's own temples and bridge.
+  //   Ks  = soft key for the CONTACT SHADOW and soft edges: a low-chroma light ramp (.5 -> .92) only inside a zone
+  //       around Kh. Un-matted against white, a grey shadow becomes a faint DARK shadow (a shadow on a dark tile),
+  //       never a light-grey smudge
+  //   U   = Source - (K,K,K,K): the premultiplied un-matte against the white backdrop (K = screen(Kh, Ks))
+  //   rim = a hairline from U's own alpha (the object, never its keyed backdrop); TILE = a dark neutral stage under
+  //       the object (theme canvas + 11 % white), so a black acetate frame keeps its silhouette on OLED black.
+  // A bounded, deduplicated set: 3 size buckets (radii in CSS px) x the tile in use, created once per tree.
+  // ---------------------------------------------------------------------------------------------------
+  var objDefs = new WeakMap();   // root (document / shadow root) -> { filter id: its <svg> }
   var SVGNS = "http://www.w3.org/2000/svg";
-  function mergeMatrix(K) {
-    var lo = 0.015, hi = 0.3, sc = 1 / (hi - lo), c = sc / 3, off = sc * (K - lo);
-    return "0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 " + (-c).toFixed(4) + " " + (-c).toFixed(4) + " " + (-c).toFixed(4) + " 0 " + off.toFixed(4);
+  var OBJ_BUCKETS = [
+    { max: 140, ro: 2, rz: 12, rim: 1 },
+    { max: 480, ro: 4, rz: 24, rim: 1 },
+    { max: 1e9, ro: 7, rz: 40, rim: 1.5 }
+  ];
+  function lumRamp(t0, t1) {   // feColorMatrix values: RGB = 0, A = (luminance - t0) / (t1 - t0)
+    var k = 1 / (t1 - t0);
+    return "0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 " + (0.2126 * k).toFixed(4) + " " + (0.7152 * k).toFixed(4) + " " + (0.0722 * k).toFixed(4) + " 0 " + (-t0 * k).toFixed(4);
   }
-  function fe(doc, tag, attrs) {
+  function chanDiff(a, b) {    // A = 6 * (channel a - channel b), clamped by the filter to [0, 1]
+    var row = [0, 0, 0, 0, 0]; row[a] += 6; row[b] -= 6;
+    return "0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 " + row.join(" ");
+  }
+  function fe(doc, tag, attrs, parent) {
     var n = doc.createElementNS(SVGNS, tag);
     for (var k in attrs) n.setAttribute(k, attrs[k]);
+    if (parent) parent.appendChild(n);
     return n;
   }
-  // The rim light is built from the OBJECT's own alpha (soft shadows and keyed-out backdrop excluded): a CSS
-  // drop-shadow would outline the product's contact shadow too and paint a pale glow under it.
-  function appendRim(doc, f, src) {
-    f.appendChild(fe(doc, "feComponentTransfer", { "in": src, result: "obj" })).appendChild(fe(doc, "feFuncA", { type: "linear", slope: "3", intercept: "-1.5" }));
-    f.appendChild(fe(doc, "feGaussianBlur", { "in": "obj", stdDeviation: "3", result: "b2" }));
-    f.appendChild(fe(doc, "feGaussianBlur", { "in": "obj", stdDeviation: "0.5", result: "b1" }));
-    f.appendChild(fe(doc, "feFlood", { "flood-color": "#ffffff", "flood-opacity": "0.11", result: "w2" }));
-    f.appendChild(fe(doc, "feComposite", { "in": "w2", in2: "b2", operator: "in", result: "r2" }));
-    f.appendChild(fe(doc, "feFlood", { "flood-color": "#ffffff", "flood-opacity": "0.42", result: "w1" }));
-    f.appendChild(fe(doc, "feComposite", { "in": "w1", in2: "b1", operator: "in", result: "r1" }));
-    var mg = f.appendChild(fe(doc, "feMerge", {}));
-    mg.appendChild(fe(doc, "feMergeNode", { "in": "r2" }));
-    mg.appendChild(fe(doc, "feMergeNode", { "in": "r1" }));
-    mg.appendChild(fe(doc, "feMergeNode", { "in": src }));
+  function objectTile(mode) {
+    if (mode === "halo") return null;
+    if (mode === "neutral-pad") return "#2c2f36";
+    var c = (themeVars && parseColor(themeVars.bg)) || BLACK;
+    return rgbHex(liftToward(c, clamp01(relativeLuminance(c) + 0.011)));
   }
-  // K == null: STAGE (rim only). Otherwise MERGE with backdrop level K.
-  function ensureImageFilter(el, K) {
-    var q = K == null ? 0 : Math.max(50, Math.min(100, Math.round(K * 100)));
-    var id = q ? "noir-merge-" + q : "noir-stage";
+  function rgbHex(c) {
+    function h(v) { v = Math.max(0, Math.min(255, Math.round(v))); return (v < 16 ? "0" : "") + v.toString(16); }
+    return "#" + h(c.r) + h(c.g) + h(c.b);
+  }
+  // The filter graph, exposed (dev API) so the unit suite can check its wiring without a renderer.
+  function buildObjectFilter(doc, id, B, tile, rimA) {
+    var f = fe(doc, "filter", { id: id, x: "0", y: "0", width: "1", height: "1", filterUnits: "objectBoundingBox", primitiveUnits: "userSpaceOnUse", "color-interpolation-filters": "sRGB" });
+    var SG = "SourceGraphic";
+    fe(doc, "feColorMatrix", { type: "matrix", "in": SG, values: lumRamp(0.90, 0.965), result: "W" }, f);
+    fe(doc, "feMorphology", { "in": "W", operator: "erode", radius: B.ro, result: "We" }, f);
+    fe(doc, "feMorphology", { "in": "We", operator: "dilate", radius: B.ro, result: "Wo" }, f);
+    // Kh = Wo. No pixel statistic decides WHICH pictures are keyed (productContext does, from the markup): every
+    // global gate tried in a filter banded in 8-bit or vetoed a frame's own thin temples (r11a-c, STATE.md).
+    fe(doc, "feOffset", { "in": "Wo", dx: "0", dy: "0", result: "Kh" }, f);
+    fe(doc, "feFlood", { "flood-color": "#ffffff", "flood-opacity": "1", result: "F" }, f);
+    // Ks: low-chroma light ramp inside the zone around Kh
+    fe(doc, "feMorphology", { "in": "Kh", operator: "dilate", radius: B.rz, result: "Z" }, f);
+    fe(doc, "feColorMatrix", { type: "matrix", "in": SG, values: lumRamp(0.5, 0.92), result: "S0" }, f);
+    fe(doc, "feColorMatrix", { type: "matrix", "in": SG, values: chanDiff(0, 1), result: "c1" }, f);
+    fe(doc, "feColorMatrix", { type: "matrix", "in": SG, values: chanDiff(1, 0), result: "c2" }, f);
+    fe(doc, "feColorMatrix", { type: "matrix", "in": SG, values: chanDiff(2, 1), result: "c3" }, f);
+    fe(doc, "feColorMatrix", { type: "matrix", "in": SG, values: chanDiff(1, 2), result: "c4" }, f);
+    fe(doc, "feComposite", { "in": "c1", in2: "c2", operator: "arithmetic", k1: "0", k2: "1", k3: "1", k4: "0", result: "c12" }, f);
+    fe(doc, "feComposite", { "in": "c3", in2: "c4", operator: "arithmetic", k1: "0", k2: "1", k3: "1", k4: "0", result: "c34" }, f);
+    fe(doc, "feComposite", { "in": "c12", in2: "c34", operator: "arithmetic", k1: "0", k2: "1", k3: "1", k4: "0", result: "C" }, f);
+    fe(doc, "feComposite", { "in": "S0", in2: "C", operator: "out", result: "Sa" }, f);
+    // The zone grows THROUGH light low-chroma area only (three geodesic steps): a studio floor or sweep that reaches
+    // the backdrop is followed under the object, while a specular highlight ringed by dark frame never joins it.
+    fe(doc, "feFuncA", { type: "linear", slope: "4", intercept: "-0.4" }, fe(doc, "feComponentTransfer", { "in": "Sa", result: "Sb" }, f));
+    fe(doc, "feComposite", { "in": "Z", in2: "Sb", operator: "in", result: "Z1" }, f);
+    fe(doc, "feMorphology", { "in": "Z1", operator: "dilate", radius: B.rz, result: "Z1d" }, f);
+    fe(doc, "feComposite", { "in": "Z1d", in2: "Sb", operator: "in", result: "Z2" }, f);
+    fe(doc, "feMorphology", { "in": "Z2", operator: "dilate", radius: B.rz, result: "Z2d" }, f);
+    fe(doc, "feComposite", { "in": "Z2d", in2: "Sb", operator: "in", result: "Z3" }, f);
+    fe(doc, "feMorphology", { "in": "Z3", operator: "dilate", radius: B.rz, result: "Z3d" }, f);
+    fe(doc, "feComposite", { "in": "Z", in2: "Z3d", operator: "arithmetic", k1: "-1", k2: "1", k3: "1", k4: "0", result: "Zg" }, f);
+    fe(doc, "feComposite", { "in": "Sa", in2: "Zg", operator: "in", result: "Ks" }, f);
+    fe(doc, "feComposite", { "in": "Kh", in2: "Ks", operator: "arithmetic", k1: "-1", k2: "1", k3: "1", k4: "0", result: "K" }, f);
+    // U: un-matte against white
+    fe(doc, "feComposite", { "in": "F", in2: "K", operator: "in", result: "KW" }, f);
+    fe(doc, "feComposite", { "in": SG, in2: "KW", operator: "arithmetic", k1: "0", k2: "1", k3: "-1", k4: "0", result: "U" }, f);
+    // rim from the object's own alpha
+    fe(doc, "feMorphology", { "in": "U", operator: "dilate", radius: B.rim, result: "Ud" }, f);
+    fe(doc, "feComposite", { "in": "Ud", in2: "U", operator: "out", result: "rA" }, f);
+    fe(doc, "feFlood", { "flood-color": "#ffffff", "flood-opacity": String(rimA), result: "Wf" }, f);
+    fe(doc, "feComposite", { "in": "Wf", in2: "rA", operator: "in", result: "rim" }, f);
+    var mg = fe(doc, "feMerge", {}, null);
+    if (tile) { fe(doc, "feFlood", { "flood-color": tile, "flood-opacity": "1", result: "T" }, f); fe(doc, "feMergeNode", { "in": "T" }, mg); }
+    fe(doc, "feMergeNode", { "in": "rim" }, mg);
+    fe(doc, "feMergeNode", { "in": "U" }, mg);
+    f.appendChild(mg);
+    return f;
+  }
+  function objectFilter(el, mode) {
+    var r = el.getBoundingClientRect(), side = Math.max(r.width, r.height), bi = 0;
+    while (bi < OBJ_BUCKETS.length - 1 && side > OBJ_BUCKETS[bi].max) bi++;
+    var tile = objectTile(mode), rimA = mode === "halo" ? 0.7 : 0.34;
+    var id = "noir-obj-" + bi + "-" + (tile ? tile.slice(1) : "none") + (mode === "halo" ? "-h" : "");
     var root = null;
     try { root = el.getRootNode(); } catch (_) {}
     var isShadow = !!(root && root.host);
     var doc = el.ownerDocument || document;
     if (!isShadow) root = doc;
-    var ent = mergeDefs.get(root);
-    if (!ent) { ent = {}; mergeDefs.set(root, ent); }
-    // One <svg> per filter, appended whole: WebKit does not re-resolve url(#id) for a <filter> appended later into an
-    // <svg> that has already been laid out (the reference stays unresolved and the image paints unfiltered).
+    var ent = objDefs.get(root);
+    if (!ent) { ent = {}; objDefs.set(root, ent); }
     if (ent[id] && ent[id].isConnected) return "url(#" + id + ")";
-    // A RENDERED tree: WebKit leaves url(#id) unresolved for a <filter> under display:none (<head>). <html>, after
-    // <body>: rendered, yet outside body:last-child selectors, grid/flex gaps and SPA root replacement.
+    // One <svg> per filter, appended whole (WebKit does not re-resolve url(#id) for a <filter> appended later into a
+    // laid-out <svg>), in a RENDERED tree (a <filter> under display:none <head> stays unresolved): <html>, after <body>.
     var host = isShadow ? root : (doc.documentElement || doc.body);
     if (!host) return null;
     var svg = doc.createElementNS(SVGNS, "svg");
@@ -2574,22 +2691,9 @@
     svg.setAttribute("aria-hidden", "true");
     svg.setAttribute("width", "0"); svg.setAttribute("height", "0");
     try { svg.style.position = "absolute"; svg.style.width = "0"; svg.style.height = "0"; svg.style.overflow = "hidden"; svg.style.pointerEvents = "none"; } catch (_) {}
-    {
-      var f = fe(doc, "filter", { id: id, x: "-0.04", y: "-0.04", width: "1.08", height: "1.08", "color-interpolation-filters": "sRGB" });
-      f.setAttribute(STYLE_ATTR, "1");
-      if (q) {
-        var Kq = (q / 100).toFixed(2);
-        // k = white with alpha A (the ramp); k2 = A^2. Un-matte: premultiplied out = src - K*(1 - A^2), alpha =
-        // 1 - K*(1 - A^2): the backdrop goes to nothing, a contact shadow goes DARK (a shadow on black), ink keeps its value.
-        f.appendChild(fe(doc, "feColorMatrix", { type: "matrix", "in": "SourceGraphic", values: mergeMatrix(q / 100), result: "k" }));
-        f.appendChild(fe(doc, "feComposite", { "in": "k", in2: "k", operator: "in", result: "k2" }));
-        f.appendChild(fe(doc, "feComposite", { "in": "SourceGraphic", in2: "k2", operator: "arithmetic", k1: "0", k2: "1", k3: Kq, k4: "-" + Kq, result: "u" }));
-        appendRim(doc, f, "u");
-      } else {
-        appendRim(doc, f, "SourceGraphic");
-      }
-      svg.appendChild(f);
-    }
+    var f = buildObjectFilter(doc, id, OBJ_BUCKETS[bi], tile, rimA);
+    f.setAttribute(STYLE_ATTR, "1");
+    svg.appendChild(f);
     host.appendChild(svg);
     ent[id] = svg;
     return "url(#" + id + ")";
@@ -2601,13 +2705,14 @@
     if (keyVal) bgVal = null;
     if ((rec.timg || null) === val && (rec.timgBg || null) === bgVal && (rec.timgKey || null) === keyVal) return;
     rec.timgKey = keyVal;
-    writes.push({ el: el, attr: "data-noir-timg", val: val, prop: "--noir-enh-key", pval: keyVal });
     if (val && BG_TIMG[val] && !rec.ovBg) { var Lb = layerCache.get(el); rec.baseBg = Lb ? Lb.curOwn : TRANSPARENT; }
     var plateMoved = (rec.timg === "plate") !== (val === "plate");
     rec.timg = val; rec.timgBg = (val && BG_TIMG[val]) ? (bgVal || (val === "neutral-pad" ? "#2c2f36" : "#e6e8ec")) : null;
     rec.ovBg = !!rec.timgBg || !!rec.bg;
     record.set(el, rec);
-    writes.push({ el: el, attr: "data-noir-timg", val: val, prop: "--noir-enh-bg", pval: val === "plate" ? bgVal : null });
+    // r11 — ONE write: the attribute and both custom properties land together in the same flush (r10 queued two
+    // writes for the same attribute; a slice boundary between them painted the cutout with a stale key for a frame).
+    writes.push({ el: el, attr: "data-noir-timg", val: val, props: [["--noir-enh-key", keyVal], ["--noir-enh-bg", val === "plate" ? bgVal : null]] });
     // A plate puts the author's backdrop back under the image: copy laid over it is re-judged in the next slice, so the
     // card and its words never disagree for a frame (full-bleed card art with unreadable pixels).
     if (plateMoved && mediaIO && el.isConnected) {
@@ -3030,6 +3135,13 @@
           if (op.pval == null) { if (op.val == null && el.style.getPropertyValue(op.prop)) el.style.removeProperty(op.prop); }
           else if (el.style.getPropertyValue(op.prop) !== op.pval) el.style.setProperty(op.prop, op.pval);
         }
+        if (op.props && el.style) {
+          for (var pi = 0; pi < op.props.length; pi++) {
+            var pn = op.props[pi][0], pv = op.props[pi][1];
+            if (pv == null) { if (el.style.getPropertyValue(pn)) el.style.removeProperty(pn); }
+            else if (el.style.getPropertyValue(pn) !== pv) el.style.setProperty(pn, pv);
+          }
+        }
       } catch (_) {}
     }
     
@@ -3227,7 +3339,7 @@
     if (mediaIO) { try { mediaIO.disconnect(); } catch (_) {} mediaIO = null; }
     if (verifyIO) { try { verifyIO.disconnect(); } catch (_) {} verifyIO = null; }
     regions.clear(); regionOf = new WeakMap();
-    mergeDefs = new WeakMap();
+    objDefs = new WeakMap();
     layerCache = new WeakMap(); record = new WeakMap(); overMedia = new WeakMap(); mediaTexts = new WeakMap(); mediaScanned = new WeakMap(); groups = new WeakMap();
     imageUrlCache.clear(); colorCache.clear(); glyphImgs.clear();
     freeSampler();
@@ -3390,7 +3502,8 @@
     classifyImagePixels: classifyImagePixels,
     classifyImage: classify,
     kindByFormat: kindByFormat,
-    mergeFilterValues: mergeMatrix,
+    objectFilterGraph: function (bucket, tile) { return buildObjectFilter(document, "noir-obj-test", OBJ_BUCKETS[bucket || 0], tile === undefined ? "#1c1c1c" : tile, 0.34); },
+    objectLumRamp: lumRamp,
     resolveTimg: function (kind, group, motion, mode) {
       return resolveTimg(kind, group ? { level: group.level || 0, readable: !!group.readable, members: { size: group.size || 0 } } : null, !!motion, mode || getActiveTransparentMode());
     },

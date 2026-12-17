@@ -11,6 +11,32 @@ All notable changes to the patched Noir Safari extension (macOS WebExtension, ma
 
 ---
 
+## [2026.3-r11] — 2026-12-17 (in progress: one object filter for product pictures, Linux WebKitGTK runner)
+
+Field report on r10 (persol PO3019S, iPhone): the black frame vanished into OLED black, the four swatches sat in white
+square plates, ADD TO BAG turned grey. Evidence tiers: [WK] WebKitGTK, [UNIT] static/unit, [DEVICE] needs his devices.
+
+### Fixed
+- **Cross-origin product pictures** (`noir-enhance.js`): any format (.webp, .avif, extension-less CDN routes) reaches
+  one bounded SVG object filter: luminance opening keys the white backdrop (highlights and thin white strokes survive),
+  a soft low-chroma key follows contact shadows and studio floors through three geodesic steps, the un-matte keeps
+  shadows dark, a dark neutral tile (theme canvas + 1.1 % luminance) keeps a black frame's silhouette, a hairline rim
+  from the object's own alpha. Three size buckets × tile, one `<svg>` per root, deduplicated. No pixel readback, no
+  CORS, no crossOrigin. [WK] pdp-xo iPhone/iPad/Mac; [UNIT] graph wiring.
+- **Which pictures**: decided from markup (schema.org Product JSON-LD or microdata, og:type product, swatch inside a
+  control). Size guides, charts and documents (alt/title/file name) and photos on other pages are left as published. [UNIT][WK]
+- **setTimg** is one atomic write (attribute plus custom properties). **authorMultiplied** reads cached layers only (no
+  `getComputedStyle` walk). [UNIT]
+- **ADD TO BAG**: a large author-black control keeps true black with a theme-text hairline (`data-noir-surface=edge`). [WK]
+- Removed `fixtures/proto-*.html`; fixtures no longer use brand look-alikes.
+
+### Added
+- `tools/linux/noir_runner.py`, `xo_server.py`, `assemble_dist.py`, `stage_linux.py`, `run_jsc_node.js`,
+  `gen_eyewear.py`, `lab/filter-lab.html`; fixtures pdp-xo, iframes-xo, slow-hydrate, search-box, native-dark-palettes.
+
+### Dead ends (do not retry)
+- Blurred global gates inside the filter (8-bit banding); thin-ink morphology veto (cuts boxes around temples).
+
 ## [2026.3-r10] — 2026-12-17 (One Image Model for OLED Black, Engine Ownership Map)
 
 Field report on r9 (persol.com product page on iPhone): product photos boxed in white plates or left as white rectangles, swatch buttons white, and the black brand header rendered grey. Root causes, from reading the engines together:
