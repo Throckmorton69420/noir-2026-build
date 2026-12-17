@@ -11,6 +11,25 @@ All notable changes to the patched Noir Safari extension (macOS WebExtension, ma
 
 ---
 
+## [2026.3-r8] — 2026-12-17 (Fallback Chain Isolation, iPadOS Popup Platform, Navy-Ring Plates, Partial-Dark Stand-Down, Mid-Grey Text)
+
+### Fixed
+- **White pages until refresh (`patch_noir_all.py` `build_background` → `background.js`)**: the `webNavigation.onDOMContentLoaded` fallback chain ended in a single `.catch`, so one rejected `executeScript` step (e.g. `allFrames` prepaint on an unscriptable subframe) silently skipped `shared.js`, `main.js`, `frame.js` and `noir-enhance.js`. Each step now settles on its own (`FALLBACK_INJECT_JS`), keeping the r6 order prepaint → shared → (main ∥ frame) → enhance.
+- **Blank / broken iPadOS popup (`patch_noir_all.py` `build_popup_js` → `popup.js`)**: upstream popup module `8816` hardcodes `CURRENT_PLATFORM:"macOS"`, and the `.ipa` ships that popup, so iPad rendered `#container.Mac` and took Mac-only branches (the r6 timeouts only masked this). The popup now detects iOS/iPadOS at runtime (`iPhone|iPad|iPod`, or `MacIntel` with `maxTouchPoints > 1`). Core's own `8816` copy is left alone on purpose: its only platform branch is the iPad `disablePopupIfNeeded` path.
+- **White plates on thin dark-navy rings (`noir-enhance.js` `classifyImagePixels`)**: near-black anti-aliased rims around a chromatic ring counted as dark achromatic ink (`achromDarkShare` 0.61), so the ring was plated with `#ffffff`. Dark achromatic pixels that touch a chromatic pixel (8-neighbour) are now treated as fringe and left out of `achromDarkShare`. Separate dark ink still plates; red rings are unchanged.
+- **Partial dark sites falling back to light (`tools/patch_core_engine.py` Patch 23)**: `__noirMeasureDark` treated viewports with up to 25% light samples as natively dark and stood Noir down. Threshold tightened to `l/k<=.08`.
+- **Mid-grey text darkened on dark backgrounds (`tools/patch_core_engine.py` Patch 7)**: the text-lightness guard only protected `Lr >= .6`, so the mapper's tent curve pulled greys such as `#8c8c8c` on `#000000` from L 0.64 to 0.58. Guard is now `Lr >= Math.min(.6, bgLr + .35)`, so text that already reads light on the dark pole is never darkened.
+- **Docs**: `CLAUDE.md` generated-artifact names now `Noir-2026.3-Fixed-macOS.zip` / `Noir-2026.3-Fixed-iOS.ipa`.
+
+### Tests & Verification
+- `run_jsc_v4_tests.js`: Suite 9/10 assertions updated; new Suite 12 (fringed navy ring inverts, fringed red ring never plates, dark ink inside a ring still plates, popup platform detection for iPad/iPadOS-desktop/iPhone/Mac, Patch 7 and Patch 23 contracts in `shared.js` and `standalone.core.patched.js`) and Suite 13 (fallback chain settles under every single-step failure and keeps order). New assertions fail on r7 and pass on r8.
+- `verify_all.py`: pins the per-step fallback in `background.js` and the runtime platform check in the macOS and iOS `popup.js`.
+- Linux cloud VM (headless): `run_jsc_v4_tests.js` under a Node shim → 13/13 suites pass; `tools/patch_core_engine.py` dry-run on copies of `base_core/` (24 patches, idempotent); `node --check` on all 10 shipped JS files; `py_compile` on the three build scripts; `verify_all.py` static, Core-patch, background-handler and fault-injection sections → pass.
+- **Not run (macOS-only)**: full `python3 patch_noir_all.py && python3 verify_all.py` (native JSC, `/Applications` app, `codesign`, `otool`, zip/ipa packaging, 3-way SHA-256 parity), `test_webkit.swift`, and live Safari 27.3 on iOS/iPadOS/macOS.
+- **Open hypotheses (need on-device repro)**: darkened text on google.com under Safari 27.3 Adaptive Dark Mode; textbox illegibility; tainted cross-origin images defaulting to plates.
+
+---
+
 ## [2026.3-r7] — 2026-12-16 (Multi-Engine & Adaptive Dark Mode Race Elimination, Textbox Legibility & BODY Surface Fix)
 
 ### Fixed

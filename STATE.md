@@ -1,8 +1,16 @@
-# STATE — Noir 2026.3 patched build   (updated 2026-12-16, 2026.3-r7)
+# STATE — Noir 2026.3 patched build   (updated 2026-12-17, 2026.3-r8)
 
 ## Goal
 Zero-lag, zero-pop-in OLED dark mode across macOS Extension.appex, Mac Extension.appex and the unsigned iOS .ipa,
 never less legible than without Noir. Invariants: CLAUDE.md. History: CHANGELOG.md.
+
+## 2026.3-r8 (2026-12-17) — Fallback Chain Isolation, iPadOS Popup Platform, Navy-Ring Plates, Partial-Dark Stand-Down
+- `background.js` fallback injection: every step settles on its own, so one failed frame no longer leaves the page white until refresh.
+- `popup.js` module `8816`: platform detected at runtime, so the `.ipa` popup renders as iOS/iPadOS instead of `#container.Mac`.
+- `noir-enhance.js`: dark anti-aliased rims next to chromatic pixels no longer count as dark ink, so thin navy rings invert instead of getting `#ffffff` plates.
+- Core Patch 23 light-sample tolerance 25% → 8%; Core Patch 7 never darkens text already light on the dark pole.
+- Verified headless on Linux (13/13 JSC v4 suites under Node, core patch dry-run, syntax, static/fault-injection checks). **Pending on macOS**: `python3 patch_noir_all.py && python3 verify_all.py`, `test_webkit`, live Safari 27.3 on iPhone/iPad/Mac.
+- Open: google.com darkened text, textbox legibility, tainted cross-origin images (no headless repro).
 
 ## 2026.3-r7 (2026-12-16) — Multi-Engine & Adaptive Dark Mode Race Elimination, Textbox Legibility & BODY Surface Fix
 - **Fixed Core `WNRootStyleManager` & `noir-enhance.js` textbox illegibility (`tools/patch_core_engine.py` Patch 4, `noir-enhance.js`)**:

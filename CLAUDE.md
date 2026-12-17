@@ -19,7 +19,7 @@ Patched **Noir 2026.3** (build 377) Safari dark-mode extension unifying Core Noi
   - `noir-diag-bar.js`, `SafariExtensionViewUserScript.js`, `patch_noir_all.py`, `verify_all.py`, `run_jsc_v4_tests.js` (JSC: colour maths, pixel classifier, verdict policy, modes, lifecycle), `test_webkit.swift`, `fixtures/general-classes.html` + `tools/bench/general_probe.js` (spinner / logo / sibling-group / text-over-media gate).
 - **Continuity tracker:** `STATE.md` (verified state, next steps, debug aids) + local git history. Read it before starting work.
 - **Read-only baselines (keep untouched):** `base_core/shared.core.js`, `base_core/standalone.core.js`, `Noir-iOS-base.ipa`.
-- **Generated artifacts (do not hand-edit; rebuilt by `patch_noir_all.py`):** `shared.js`, `standalone.core.patched.js`, `standalone.js`, `noir-prepaint.built.js`, `noir-enhance.release.js`, `Noir-2026.2.4-Fixed-macOS.zip`, `Noir-2026.2.4-Fixed-iOS.ipa`.
+- **Generated artifacts (do not hand-edit; rebuilt by `patch_noir_all.py`):** `shared.js`, `standalone.core.patched.js`, `standalone.js`, `noir-prepaint.built.js`, `noir-enhance.release.js`, `Noir-2026.3-Fixed-macOS.zip`, `Noir-2026.3-Fixed-iOS.ipa`.
 
 ## Exact Build & Verification Commands
 Run sequentially from `"/Volumes/Samsung PSSD T9 Media/Noir/noir-2026-build"` (always quote paths containing spaces):
