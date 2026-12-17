@@ -2171,6 +2171,9 @@
   function classifyImagePixels(data, w, h, cur, auth) {
     var total = w * h, drift = 0, opaque = 0, vanish = 0, visible = 0, colour = 0, edge = 0, edgeLight = 0, ls = 0, ls2 = 0, dsum = 0, dn = 0, achromBins = 0, lumBins = 0, achromDark = 0, hueBins = 0;
     var lrow = new Float32Array(w * h);
+    // Per-pixel ink class (1 = chromatic, 2 = dark achromatic): a dark achromatic pixel touching chromatic ink is that
+    // stroke's own anti-aliased / shadow fringe (a dark-navy ring's near-black rim), not a second, achromatic ink.
+    var ink = new Uint8Array(w * h);
     var curL = relativeLuminance(cur), authL = relativeLuminance(auth);
     for (var y = 0; y < h; y++) {
       for (var x = 0; x < w; x++) {
@@ -2196,8 +2199,9 @@
         var chromatic = diff / 255 > 0.25 || (mx > 16 && diff > 10 && diff / mx > 0.22);
         var bin = 1 << Math.min(31, (Math.sqrt(lum) * 32) | 0);
         lumBins |= bin;
-        if (!chromatic) { achromBins |= bin; if (lum < 0.25) achromDark++; }
+        if (!chromatic) { achromBins |= bin; if (lum < 0.25) { achromDark++; ink[y * w + x] = 2; } }
         else if (diff > 0) {
+          ink[y * w + x] = 1;
           var hue = mx === r ? ((g - b) / diff + (g < b ? 6 : 0)) : mx === g ? ((b - r) / diff + 2) : ((r - g) / diff + 4);
           hueBins |= 1 << Math.min(11, (hue * 2) | 0);
         }
@@ -2211,6 +2215,24 @@
         else if (cC >= 3) visible++;
         if (chromatic) colour++;
         if (isEdge) { edge++; if (lum > 0.75) edgeLight++; }
+      }
+    }
+    var fringe = 0;
+    if (achromDark && colour) {
+      for (var fy = 0; fy < h; fy++) {
+        for (var fx = 0; fx < w; fx++) {
+          if (ink[fy * w + fx] !== 2) continue;
+          var touch = false;
+          for (var oy = -1; oy <= 1 && !touch; oy++) {
+            var ny = fy + oy;
+            if (ny < 0 || ny >= h) continue;
+            for (var ox = -1; ox <= 1; ox++) {
+              var nx = fx + ox;
+              if (nx >= 0 && nx < w && ink[ny * w + nx] === 1) { touch = true; break; }
+            }
+          }
+          if (touch) fringe++;
+        }
       }
     }
     var achromLevels = 0, lumLevels = 0, hueCount = 0;
@@ -2232,7 +2254,7 @@
       achromLevels: achromLevels,
       lumLevels: lumLevels,
       singleHue: singleHue,
-      achromDarkShare: opaque ? achromDark / opaque : 0,
+      achromDarkShare: opaque ? (achromDark - fringe) / opaque : 0,
       sparseStroke: opaqueShare < 0.28,
       tainted: false
     };
