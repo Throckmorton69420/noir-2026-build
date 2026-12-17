@@ -28,6 +28,11 @@ square plates, ADD TO BAG turned grey. Evidence tiers: [WK] WebKitGTK, [UNIT] st
 - **setTimg** is one atomic write (attribute plus custom properties). **authorMultiplied** reads cached layers only (no
   `getComputedStyle` walk). [UNIT]
 - **ADD TO BAG**: a large author-black control keeps true black with a theme-text hairline (`data-noir-surface=edge`). [WK]
+- **iPad popup blank (only the "Noir" title)**: an iPad popover can report zero touch points, so the r8 platform
+  check fell back to macOS and the Mac popover sizing clipped it. Platform now also comes from
+  `-webkit-touch-callout` support (iOS WebKit only) and `any-pointer:coarse`; the Mac html/body sizing is off on
+  touch hardware. [WK] with emulated iPad navigator; the popover clip itself [DEVICE].
+- **iPad compact width**: the popup no longer overflows a 320 px split-view sheet; long labels and values ellipsize. [WK]
 - Removed `fixtures/proto-*.html`; fixtures no longer use brand look-alikes.
 
 ### Added

@@ -35,6 +35,9 @@ if pna.FALLBACK_INJECT_JS not in bg:
 node_check(bg, "background.js"); wr("background.js", bg)
 pj = rd("popup.js")
 if pna.POPUP_PLATFORM_NEW not in pj:
-    assert pj.count(pna.POPUP_PLATFORM_OLD) == 1, "popup 8816 not found"
-    pj = pj.replace(pna.POPUP_PLATFORM_OLD, pna.POPUP_PLATFORM_NEW, 1)
+    prev = pna.POPUP_PLATFORM_R8 if pna.POPUP_PLATFORM_R8 in pj else pna.POPUP_PLATFORM_OLD
+    assert pj.count(prev) == 1, "popup 8816 not found"
+    pj = pj.replace(prev, pna.POPUP_PLATFORM_NEW, 1)
 node_check(pj, "popup.js"); wr("popup.js", pj)
+pc = rd("popup.css"); i = pc.find("#noir-cutout-bar{")
+wr("popup.css", (pc[:i].rstrip() if i != -1 else pc) + "\n" + pna.POPUP_CUTOUT_CSS.strip() + "\n")

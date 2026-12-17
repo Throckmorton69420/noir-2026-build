@@ -30,8 +30,19 @@ Interpreter: `/usr/bin/python3.12` (gi bindings). AVIF does not decode in this W
 Known limits: a clear crystal frame is un-matted to a translucent grey outline (physically what clear acetate shows
 on black) [WK]; product pages whose lifestyle photos have large blown-out whites get those keyed [WK, by design].
 
+### Popup (iPad blank on ajronline.org)
+| # | Hypothesis | Evidence | Result |
+|---|---|---|---|
+| H8 | The iPad popover reports `navigator.maxTouchPoints` 0, so the r8 check (`MacIntel && t>1`) says macOS and the Mac popover sizing (html 370×540 overflow:hidden, body absolute) clips the iPad popover to its "Noir" title | harness iPad with 0 touch points: `#container.Mac`, html 370×540 hidden, body absolute [WK]; the clip itself is iPad Safari popover sizing [DEVICE] | fixed in r11: platform also from `CSS.supports(-webkit-touch-callout)` (iOS WebKit only) or `any-pointer:coarse`; Mac sizing rules switched off under `any-pointer:coarse` |
+| H9 | `#container.iPad{width:420px}` overflows a compact (split view / slide over) sheet | 320 px: rows cut on the right; at 320 labels ran into values [WK] | fixed: iPad width auto under 420 px, labels and values ellipsize under 380 px [WK] |
+Harness: the popup now gets a real `parseURL` (main.js export), `{url}` replies like background.js, a `statusChanged`
+reply to `requestStatus`, and navigator.platform/maxTouchPoints/touch-callout per device. All 20 popup jobs
+(iPhone 390, iPad popover 375, iPad split 320, iPad 0-touch 420, Mac 320 × ok/slow 2.5 s/fail/never) render the
+main view with the tab host [WK]. Background `fail` leaves one unhandled rejection (fire-and-forget
+`sendMessageToActiveTab`), harmless.
+
 ### Open (r11)
-native-dark classification (Patch 23 gate and r9 html/body rule), iPad popup blank on ajronline.org, light leaks on
+native-dark classification (Patch 23 gate and r9 html/body rule), light leaks on
 slow pages, textbox/ADM legibility, 6×7 matrix comparator, mutants for r8..r11 guards, CLAUDE.md 2026.2.4 cleanup.
 
 ## 2026.3-r10 (2026-12-17) — One Image Model for OLED Black, Engine Ownership Map

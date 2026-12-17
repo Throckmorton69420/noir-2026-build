@@ -19,7 +19,7 @@ PA, PB = free_port(), free_port()
 srv = subprocess.Popen([sys.executable, os.path.join(HERE, "xo_server.py"), REPO, DIST, str(PA), str(PB)], stdout=subprocess.PIPE)
 srv.stdout.readline()
 A = "http://127.0.0.1:%d" % PA
-FIX = sorted(os.path.basename(p)[:-5] for p in glob.glob(os.path.join(REPO, "fixtures", "*.html")))
+FIX = sorted(os.path.relpath(p, os.path.join(REPO, "fixtures"))[:-5] for p in glob.glob(os.path.join(REPO, "fixtures", "*.html")) + glob.glob(os.path.join(REPO, "fixtures", "gates", "*.html")))
 THEMES = ["defaultTheme", "black", "gray", "sepia", "custom-navy", "custom-paper"]
 MODES = ["smart", "studio-gray", "light-pill", "white-mat", "neutral-pad", "halo", "original"]
 BUILTIN = [{"textColor": "E8E6E3", "id": "defaultTheme", "backgroundColor": "111517", "name": "Dark", "imageStyle": {"brightness": 1, "grayscale": 0}, "invertIcons": True},
@@ -31,7 +31,7 @@ BUILTIN = [{"textColor": "E8E6E3", "id": "defaultTheme", "backgroundColor": "111
 def combo_settings(mode, i): return {"themes": BUILTIN, "noirEnhancePrefs": {"defaultMode": mode, "perSite": {}, "antiSmear": i % 2 == 0, "hdrLimit": i % 3 != 0}}
 VPS = {"mac": ("1280x900", "mac"), "iphone": ("390x844", "iphone"), "ipad": ("820x1180", "ipad"), "ipadsplit": ("507x1180", "ipad")}
 jobs = []
-def J(id, url, **k): k.update(id=id, url=url, out=os.path.join(a.out, id)); jobs.append(k)
+def J(id, url, **k): id = id.replace("/", "-"); k.update(id=id, url=url, out=os.path.join(a.out, id)); jobs.append(k)
 def fx(n, xo=False): return "%s/fixtures/%s.html%s" % (A, n, "?xo=1" if xo else "")
 S = a.suite
 if S in ("smoke",):
@@ -52,7 +52,7 @@ if S in ("races", "all"):
                         "dup": {"dup": True}, "standalone": {"inject": "standalone"}, "page": {"world": "page"}}.items():
             J("race-%s-%s" % (n, tag), fx(n, True), vp="390x844", wait=5, **kw)
 if S in ("popup", "all"):
-    for v, vp, ua in (("iphone", "390x700", "iphone"), ("ipad-pop", "375x620", "ipad"), ("ipad-split", "320x620", "ipad"), ("mac", "320x560", "mac")):
+    for v, vp, ua in (("iphone", "390x700", "iphone"), ("ipad-pop", "375x620", "ipad"), ("ipad-split", "320x620", "ipad"), ("ipad0-pop", "420x620", "ipad0"), ("mac", "320x560", "mac")):
         for tag, bg in (("ok", {"delay": 30, "mode": "ok"}), ("slow", {"delay": 2500, "mode": "ok"}), ("fail", {"delay": 0, "mode": "fail"}), ("never", {"mode": "never"})):
             J("popup-%s-%s" % (v, tag), A + "/dist/popup/popup.html", kind="popup", vp=vp, ua=ua, bg=bg, wait=3, topUrl="https://www.ajronline.org/doi/full/10.2214/AJR.24.1")
 if S in ("matrix", "legibility", "all"):

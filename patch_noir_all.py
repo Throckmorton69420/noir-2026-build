@@ -128,6 +128,9 @@ POPUP_CUTOUT_CSS = """
 .noir-cutout-row{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .noir-cutout-row select{-webkit-appearance:none;appearance:none;height:34px;min-height:34px;max-width:190px;padding:4px 12px;border-radius:8px;border:1px solid var(--system-row-separator);background:var(--system-secondary-background);color:var(--system-text-color);font-size:12px;cursor:pointer}
 .noir-cutout-toggle input[type="checkbox"]{width:18px;height:18px;accent-color:var(--system-purple);cursor:pointer}
+@media (min-width:200px) and (max-width:419px){#container.iPad{width:auto}}
+@media (min-width:200px) and (max-width:379px){#container:not(.xlFonts) section .row.option .label>span{display:inline-block;max-width:calc(54vw - 64px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:middle}#container:not(.xlFonts) section .row .detail .cover{max-width:40vw}#container:not(.xlFonts) section .row .detail .cover>span{min-width:0;overflow:hidden;text-overflow:ellipsis}}
+@media (any-pointer:coarse){html:has(#container.Mac.webExtension){width:auto;height:auto;overflow:visible}body:has(#container.Mac.webExtension){position:static;height:auto;overflow:visible}}
 """
 
 def read_text(path):
@@ -177,9 +180,18 @@ FALLBACK_INJECT_JS = (
 # (iPadOS desktop-class Safari reports MacIntel with touch points). Core keeps its constant: its only platform use is
 # the iPad popup-disable workaround, which must stay off in this build.
 POPUP_PLATFORM_OLD = '8816:e=>{e.exports={CURRENT_PLATFORM:"macOS"}}'
-POPUP_PLATFORM_NEW = (
+# r8 shipped the first runtime check below. r11: an iPad popover can report navigator.maxTouchPoints 0 (the extension
+# web view is created before a touch arrives), which fell back to "macOS" and applied the Mac popover sizing
+# (html 370x540 overflow:hidden, body position:absolute): on iPad that clips the popover to the "Noir" title.
+# iOS-family WebKit alone parses -webkit-touch-callout, and only touch hardware reports any-pointer:coarse.
+POPUP_PLATFORM_R8 = (
     '8816:e=>{e.exports={CURRENT_PLATFORM:(()=>{try{const p=String(navigator.platform||""),t=+navigator.maxTouchPoints||0;'
     'return/iPhone|iPad|iPod/.test(p)||(p==="MacIntel"&&t>1)?"iOS":"macOS"}catch(_){return"macOS"}})()}}'
+)
+POPUP_PLATFORM_NEW = (
+    '8816:e=>{e.exports={CURRENT_PLATFORM:(()=>{try{const p=String(navigator.platform||""),u=String(navigator.userAgent||""),t=+navigator.maxTouchPoints||0;'
+    'let c=!1;try{c=CSS.supports("-webkit-touch-callout","none")||matchMedia("(any-pointer: coarse)").matches}catch(_){}'
+    'return/iPhone|iPad|iPod/.test(p)||/iPhone|iPad|iPod/.test(u)||(p==="MacIntel"&&t>1)||(p==="MacIntel"&&c)?"iOS":"macOS"}catch(_){return"macOS"}})()}}'
 )
 
 def build_background(existing_bg_path):

@@ -26,7 +26,12 @@ LEG = rd(os.path.join(REPO, "legibility-probe.js"))
 AUD = rd(os.path.join(REPO, "oled-audit-suite/injected-auditor.js")).replace("export async function", "async function").replace("export function", "function")
 UA = {"mac": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.3 Safari/605.1.15",
       "iphone": "Mozilla/5.0 (iPhone; CPU iPhone OS 27_3 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.3 Mobile/15E148 Safari/604.1",
+      "ipad0": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.3 Safari/605.1.15",
       "ipad": "Mozilla/5.0 (iPad; CPU OS 27_3 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.3 Mobile/15E148 Safari/604.1"}
+NAV = {k: "(function(){try{var d=function(n,v){Object.defineProperty(Navigator.prototype,n,{get:function(){return v},configurable:true})};d('platform',%r);d('maxTouchPoints',%d)}catch(e){}})();" % v
+       for k, v in {"ipad": ("MacIntel", 5), "ipad0": ("MacIntel", 0), "iphone": ("iPhone", 5), "mac": ("MacIntel", 0)}.items()}
+for _k in ("ipad", "ipad0", "iphone"):  # iOS WebKit alone parses -webkit-touch-callout
+    NAV[_k] += "(function(){var o=CSS.supports.bind(CSS);CSS.supports=function(a,b){return /touch-callout/.test(String(a))||o.apply(null,arguments)}})();"
 # main.js with its final IIFE turned into an export: the frame starter pack uses the same parseURL + Site Assist lookup.
 MAIN_TAIL = "n&&i&&function(){const a=r(window.location.href),o=a,{key:e,info:t}=s.lookup(a),c=new i(e,t);new n(o,a,c)}()"
 assert SRC["main"].count(MAIN_TAIL) == 1, "main.js tail changed"
@@ -47,10 +52,13 @@ function parsed(u){try{return window.__noirStubMods?window.__noirStubMods.parse(
 function answer(t,p){switch(t){
  case"getNativeConfig":return {config:JSON.stringify(CFG||{})};
  case"getStyleAssist":return null;
- case"getActiveTabURL":return parsed(TOP);
+ case"getActiveTabURL":return {url:parsed(TOP)};
  case"getBrowserPrivateModeActive":return false;
  case"getNumberOfTabsInWindow":return 3;
  case"getConfig":return CFG;
+ case"sendMessageToActiveTab":if(p&&p.type==="requestStatus"&&BG.status!=="never")setTimeout(function(){var st={type:"statusChanged",tabURL:parsed(TOP),
+   status:{enabled:BG.status!=="off",pageContainsDarkMode:false,disabledReason:BG.status==="off"?"activeDarkMode":null,pageContainsBackgroundImages:false,invertedImageCount:0,hasPDFEmbed:false}};
+   (window.__rtL||[]).forEach(function(f){try{f(st,{},function(){})}catch(e){__harnessErrs.push("rt "+e)}})},(BG.delay|0)+60);return undefined;
  case"injectContentScriptIntoFrame":
    if(window.__noirInjectShared)window.__noirInjectShared();
    var tu=parsed(TOP),fu=parsed(p&&p.rawFrameURL||location.href);if(!tu||!fu)return {starterPack:null};
@@ -65,7 +73,7 @@ function Port(name){var L=[],D=[],self=this;this.name=name;this.onMessage={addLi
 window.chrome={runtime:{id:"noir-test",getURL:function(p){return "data:text/javascript,"},lastError:null,
  connect:function(o){return new Port(o&&o.name)},
  sendMessage:function(m,cb){return new Promise(function(res){reply(m&&m.type,m&&m.payload,function(r){var v=r&&r.response;if(cb)cb(v);res(v)})})},
- onMessage:{addListener:function(){},removeListener:function(){}}},
+ onMessage:{addListener:function(f){(window.__rtL=window.__rtL||[]).push(f)},removeListener:function(){}}},
  storage:{local:{get:function(k,cb){var o={};if(CFG&&(k==="config"||(Array.isArray(k)&&k.indexOf("config")>=0)||k==null))o.config=CFG;
    return new Promise(function(res){setTimeout(function(){if(cb)cb(o);res(o)},CFGD)})},
   set:function(o,cb){return new Promise(function(res){setTimeout(function(){if(cb)cb();res()},0)})}},onChanged:{addListener:function(){}}},
@@ -122,8 +130,13 @@ def make_view(job):
     ucm = WebKit2.UserContentManager()
     world = None if job.get("world", "noir") == "page" else "noir"
     when = WebKit2.UserScriptInjectionTime.END if job.get("late") else WebKit2.UserScriptInjectionTime.START
+    ua = job.get("ua", "iphone" if int(job.get("vp", "1280x900").split("x")[0]) < 500 else "mac")
+    if ua in NAV:  # iPadOS Safari reports MacIntel + touch points; WebKitGTK reports Linux, so mirror the device.
+        ucm.add_script(WebKit2.UserScript.new(NAV[ua], WebKit2.UserContentInjectedFrames.ALL_FRAMES, WebKit2.UserScriptInjectionTime.START, None, None))
     if job.get("kind") == "popup":
+        # the real background answers getActiveTabURL with parseURL(tab.url); give the popup the same parser
         ucm.add_script(WebKit2.UserScript.new(mock_js(job), WebKit2.UserContentInjectedFrames.TOP_FRAME, WebKit2.UserScriptInjectionTime.START, None, None))
+        ucm.add_script(WebKit2.UserScript.new("try{" + MAIN_EXPORT + "\n}catch(e){(window.__harnessErrs=window.__harnessErrs||[]).push('mainexport '+e)}", WebKit2.UserContentInjectedFrames.TOP_FRAME, WebKit2.UserScriptInjectionTime.START, None, None))
     else:
         if "audit" in job.get("probes", []):
             ucm.add_script(WebKit2.UserScript.new(AUD + ";installPreNavigationProbes();", WebKit2.UserContentInjectedFrames.TOP_FRAME, WebKit2.UserScriptInjectionTime.START, None, None))
@@ -204,7 +217,9 @@ def probe():
 POPUP_PROBE = r"""(function(){var app=document.getElementById("app"),c=document.getElementById("container");
 var vis=[].filter.call(document.querySelectorAll("body *"),function(e){var r=e.getBoundingClientRect(),s=getComputedStyle(e);return r.width>2&&r.height>2&&s.visibility!=="hidden"&&+s.opacity>0.05&&e.childElementCount===0&&(e.textContent||"").trim()});
 return JSON.stringify({cls:c?c.className:null,ready:document.readyState,textEls:vis.length,texts:vis.slice(0,30).map(function(e){return (e.textContent||"").trim().slice(0,30)}),
- rows:document.querySelectorAll(".row").length,bodyH:document.body.scrollHeight,bodyBg:getComputedStyle(document.body).backgroundColor,errs:window.__harnessErrs||[],bg:(window.__bgLog||[]).slice(0,40)})})()"""
+ rows:document.querySelectorAll(".row").length,html:(function(){var h=getComputedStyle(document.documentElement),b=getComputedStyle(document.body),w=document.querySelector("main h2");
+  return {w:h.width,h:h.height,ov:h.overflow,bodyPos:b.position,scrollW:document.documentElement.scrollWidth,innerW:innerWidth,h2Top:w?Math.round(w.getBoundingClientRect().top):null,platformCls:(document.getElementById("container")||{}).className,
+  over:[].filter.call(document.querySelectorAll("body *"),function(e){var r=e.getBoundingClientRect();return r.width>0&&r.right>innerWidth+1&&!(e.parentElement&&e.parentElement.getBoundingClientRect().right>innerWidth+1)}).slice(0,6).map(function(e){var r=e.getBoundingClientRect();return e.tagName+"#"+e.id+"."+String(e.className).slice(0,30)+" w"+Math.round(r.width)+" r"+Math.round(r.right)})}})(),bodyH:document.body.scrollHeight,bodyBg:getComputedStyle(document.body).backgroundColor,errs:window.__harnessErrs||[],bg:(window.__bgLog||[]).slice(0,40)})})()"""
 
 def snap():
     job = state["job"]

@@ -32,6 +32,8 @@ class A(SimpleHTTPRequestHandler):
             if q.get("xo") == ["1"]:
                 s = s.replace('"assets/', '"' + xo + '/assets/').replace("'assets/", "'" + xo + "/assets/").replace("(assets/", "(" + xo + "/assets/").replace(", assets/", ", " + xo + "/assets/")
             s = s.replace("{{XO}}", xo).replace("{{SELF}}", "http://127.0.0.1:%d" % PA)
+            # test_webkit.swift's noir-ext://fixtures/<p> = a CROSS-ORIGIN fixtures/assets/<p>: origin B, no CORS
+            s = s.replace("noir-ext://fixtures/", xo + "/assets/")
             b = s.encode()
         send(self, 200, b, mimetypes.guess_type(f)[0] or "application/octet-stream")
 class B(SimpleHTTPRequestHandler):
