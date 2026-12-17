@@ -41,9 +41,21 @@ reply to `requestStatus`, and navigator.platform/maxTouchPoints/touch-callout pe
 main view with the tab host [WK]. Background `fail` leaves one unhandled rejection (fire-and-forget
 `sendMessageToActiveTab`), harmless.
 
+### Native-dark sites (Defect 1)
+| # | Hypothesis | Evidence | Result |
+|---|---|---|---|
+| H10 | r9's gate (stand down only below L .0035) sends dark-grey designs through Core's light→dark mapper, which re-tones colours that are already dark | palettes without meta: GitHub-green "Code" dulled, the selected white "All" chip turned grey with white text, Reddit teal desaturated [WK] | confirmed; gate back to r8's L < .05 (plus light text, ≤ 8 % light viewport) |
+| H11 | OLED black on such pages needs exactly one colour replaced: the page's own canvas colour → theme black, on html/body and on large non-interactive surfaces painted in it; every other colour kept, so text on the canvas only gains contrast and the card hierarchy stays | enhance deepen pass: palettes (meta and no meta), grey #121212, #0b0c10, wrapper canvas #202124 (search-results-like), hydrating page: canvas rgb(0,0,0), Code green, selected chip white, teal card kept, panels keep tone, 0 low-contrast text [WK] | adopted |
+| H12 | A page that switches to light after load must hand back to Core with no deepen leftovers | native-dark-dynamic?toLight: Core active, 0 `[data-noir-deep]`, canvas black via Core [WK] | confirmed |
+Design rules: Core publishes the theme only on an `activeDarkMode` stand-down (`__noirCoreState.nd`); neutral dark
+themes (Dark, Black) deepen to black (#010101 with anti-smear), tinted themes to their own colour; interactive and
+pointer elements and `role=button/tab/...` keep their colour so author :hover/:active states hold; rAF slices ≤ 2.8 ms;
+CSP fallback through the background `insertCSS` channel [UNIT]; teardown on Core enable/destroy. The r9
+`html, body {…!important}` pin stays: it is emitted only while Core is active, i.e. on pages Core themes anyway. The
+real GitHub/Google/YouTube/Reddit/Docs pages are [DEVICE] (blocked from the VM); fixtures reproduce their palettes.
+
 ### Open (r11)
-native-dark classification (Patch 23 gate and r9 html/body rule), light leaks on
-slow pages, textbox/ADM legibility, 6×7 matrix comparator, mutants for r8..r11 guards, CLAUDE.md 2026.2.4 cleanup.
+light leaks on slow pages, textbox/ADM legibility, 6×7 matrix comparator, mutants for r8..r11 guards, CLAUDE.md 2026.2.4 cleanup.
 
 ## 2026.3-r10 (2026-12-17) — One Image Model for OLED Black, Engine Ownership Map
 Field report on r9 (persol.com PO3019S on iPhone): product photos and swatches were boxed in white plates or left as
@@ -82,7 +94,7 @@ Still needs his devices: real Safari 27.3 with ADM, live sites (blocked from the
 
 ## 2026.3-r9 (2026-12-17) — Native-Dark Sites Back to OLED Black, r8 Media Scheme Revert
 - Field report: r8 worse than r7. r7's dark-site measurement always crashed, so r7 themed every dark-grey site to true black; r8 fixed the crash and Noir began standing down there, leaving those sites grey.
-- Patch 23 now stands down only when the page canvas is already OLED black (L < .0035). Grey native-dark sites get Noir; true-black sites keep their own rendering. Meta `color-scheme: dark` and Site Assist rules still stand down as in r7.
+- (superseded in r11: gate back to L < .05 plus enhance deepen) Patch 23 now stands down only when the page canvas is already OLED black (L < .0035). Grey native-dark sites get Noir; true-black sites keep their own rendering. Meta `color-scheme: dark` and Site Assist rules still stand down as in r7.
 - `noir-enhance.js`: `video, canvas, picture` back to `color-scheme: normal` (r7).
 - Every other r8 fix re-checked and kept. Suite 14 added; 15/15 suites pass; WebKitGTK sweep over 17 fixtures.
 - Still needs his Mac: real Safari 27.3 with ADM on, live sites (google.com etc. cannot be reached from the cloud VM), `codesign --verify`, `patch_noir_all.py` + `verify_all.py` against /Applications/Noir.app, `test_webkit.swift`.

@@ -672,7 +672,7 @@
   }
   try {
     document.addEventListener("securitypolicyviolation", function (ev) {
-      if (ev && ev.violatedDirective && ev.violatedDirective.indexOf("style-src") !== -1) cspBlockedInlineStyle = true;
+      if (ev && ev.violatedDirective && ev.violatedDirective.indexOf("style-src") !== -1) { cspBlockedInlineStyle = true; if (deep) deepCspFallback(); }
     }, { passive: true });
   } catch (_) {}
 
@@ -691,7 +691,8 @@
     activateHandle = nextFrame(function () { activateHandle = null; activate(); });
   }
   function activate() {
-    if (!isNoirActiveInDoc(document)) { if (active) teardownAll(); return; }
+    if (!isNoirActiveInDoc(document)) { if (active) teardownAll(); deepSync(); return; }
+    deepStop();
     var tv = readThemeVarsFresh(document);
     if (!tv) {
       startObservers();
@@ -3452,12 +3453,198 @@
   }
 
   // =====================================================================================================
+  // Native-dark deepen (r11). Core stands down on pages that already ship a dark design (meta color-scheme dark or a
+  // measured dark canvas, Patch 23) because its light->dark mapper re-tones what is already dark: brand buttons dull,
+  // selected chips lose their state, tinted canvases desaturate. What such a page still lacks on an OLED screen is
+  // black: its canvas is #0d1117 / #121212 / #202124. This pass replaces exactly one colour, the page's own canvas
+  // colour, with the theme's black, on the canvas and on large non-interactive surfaces painted in that same colour.
+  // Every other colour (cards, controls, borders, text, brand and state colours) is left as authored, so every
+  // text/background pair on the canvas only gains contrast (light text on a darker ground) and the surface hierarchy
+  // is kept (cards were lighter than the canvas and still are). Interactive or pointer elements keep their colour so
+  // author :hover/:active states are never overridden. Bounded: rAF slices <= 2.8ms, display:none subtrees skipped.
+  // =====================================================================================================
+  var deep = null;
+  var DEEP_ATTR = "data-noir-deep";
+  var DEEP_TAGS = /^(A|BUTTON|INPUT|TEXTAREA|SELECT|OPTION|LABEL|SUMMARY|DETAILS|IMG|VIDEO|CANVAS|PICTURE|IFRAME|SVG|EMBED|OBJECT)$/i;
+  var DEEP_ROLES = /^(button|link|tab|menuitem|menuitemcheckbox|menuitemradio|option|switch|checkbox|radio|slider|textbox|searchbox|combobox|treeitem|gridcell)$/;
+  function deepTarget() {
+    try {
+      var cs = window.__noirCoreState, nd = cs && cs.active === false && cs.nd;
+      var h = document.documentElement;
+      if (!nd || !h || h.getAttribute("data-noir-native-dark") !== "1") return null;
+      var t = parseColor("#" + String(nd.backgroundColor || "").replace(/^#/, ""));
+      if (!t) return null;
+      // A neutral dark theme (Dark #111517, Black #000000) is an OLED theme: Core maps canvases to black under it, so
+      // the deepen target is black too. A tinted theme (custom navy) deepens to its own colour.
+      if (Math.max(t.r, t.g, t.b) - Math.min(t.r, t.g, t.b) <= 12 && relativeLuminance(t) <= 0.012) {
+        var k = prefs.antiSmear ? 1 : 0; t = { r: k, g: k, b: k, a: 1 };
+      }
+      return { r: t.r, g: t.g, b: t.b, a: 1 };
+    } catch (_) { return null; }
+  }
+  function deepOpaque(c) {
+    var bg = parseColor(c.backgroundColor);
+    if (!bg || bg.a < 0.98) return null;
+    if (c.backgroundImage && c.backgroundImage !== "none") return null;
+    return bg;
+  }
+  function deepSame(a, b) { return Math.abs(a.r - b.r) <= 4 && Math.abs(a.g - b.g) <= 4 && Math.abs(a.b - b.b) <= 4; }
+  function deepCss() { var t = deep.t; return "[" + DEEP_ATTR + "]{background-color:rgb(" + t.r + "," + t.g + "," + t.b + ")!important}"; }
+  function deepStyleIn(root) {
+    if (deep.roots.has(root)) return;
+    try {
+      var st = (root.ownerDocument || root).createElement("style");
+      st.setAttribute("data-noir-deep-css", "");
+      st.textContent = deepCss();
+      if (root === document) (document.head || document.documentElement).appendChild(st); else root.appendChild(st);
+      deep.roots.set(root, st);
+      if (root === document && cspBlockedInlineStyle) deepCspFallback();
+    } catch (_) {}
+  }
+  // A page CSP without 'unsafe-inline' styles drops the <style>: the background page injects the same rule instead
+  // (the channel enhance itself uses; enhance's own sheet is never present while the page is being deepened).
+  function deepCspFallback() {
+    if (!deep || deep.csp || typeof chrome === "undefined" || !chrome.runtime || !chrome.runtime.sendMessage) return;
+    deep.csp = true;
+    try { chrome.runtime.sendMessage({ destination: "noirCsp", type: "insertCSS", css: deepCss() }, function () { void chrome.runtime.lastError; }); } catch (_) {}
+  }
+  function deepMark(e) {
+    e.setAttribute(DEEP_ATTR, "");
+    deep.marked.add(e);
+    var r = e.getRootNode ? e.getRootNode() : document;
+    deepStyleIn(r && r.nodeType === 11 ? r : document);
+  }
+  // Read the page's own canvas: html/body marks off for the read (two elements, a local restyle).
+  function deepMeasureCanvas() {
+    var h = document.documentElement, b = document.body;
+    h.removeAttribute(DEEP_ATTR); if (b) b.removeAttribute(DEEP_ATTR);
+    var hb = deepOpaque(getComputedStyle(h)), bb = b ? deepOpaque(getComputedStyle(b)) : null;
+    deep.cv = bb || hb || deepWrapperCanvas();
+    deep.cvHtml = hb;
+    var tl = relativeLuminance(deep.t);
+    deep.on = !!deep.cv && relativeLuminance(deep.cv) > tl && relativeLuminance(deep.cv) < 0.05;
+    // html paints the canvas. Deepen it when the page's dark canvas is lighter than the target, or when the page paints
+    // no canvas at all and relies on the UA's color-scheme dark canvas (#121212-ish in WebKit).
+    if (deep.on || (!deep.cv && !hb)) deepMark(h); else { h.removeAttribute(DEEP_ATTR); deep.marked.delete(h); }
+    if (b && deep.on && bb && deepSame(bb, deep.cv)) deepMark(b); else if (b) deep.marked.delete(b);
+  }
+  // Apps that paint their canvas on a full-viewport wrapper (#app { background: #121212; min-height: 100vh }) with a
+  // transparent html/body: the canvas is the first opaque surface under the viewport's middle that spans its width.
+  function deepWrapperCanvas() {
+    try {
+      var vw = window.innerWidth, vh = window.innerHeight;
+      if (!vw || !vh) return null;
+      var ys = [0.5, 0.25, 0.75];
+      for (var k = 0; k < ys.length; k++) {
+        var st = document.elementsFromPoint(vw / 2, vh * ys[k]);
+        for (var i = 0; i < st.length; i++) {
+          var e = st[i]; if (e === document.documentElement || e === document.body) break;
+          var bg = deepOpaque(getComputedStyle(e));
+          if (!bg) continue;
+          var r = e.getBoundingClientRect();
+          if (r.width >= 0.9 * vw && r.height >= 0.5 * vh) { if (relativeLuminance(bg) < 0.05) return bg; break; }
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+  function deepCheck(e, c) {
+    if (!deep.on || !deep.cv) return false;
+    var bg = deepOpaque(c);
+    if (!bg || !deepSame(bg, deep.cv)) return false;
+    if (DEEP_TAGS.test(e.tagName) || e.isContentEditable || c.cursor === "pointer") return false;
+    var role = e.getAttribute("role");
+    if (role && DEEP_ROLES.test(role)) return false;
+    var r = e.getBoundingClientRect(), vw = window.innerWidth || 1, vh = window.innerHeight || 1;
+    return r.width * r.height >= 0.015 * vw * vh || r.width >= 0.5 * vw || r.height >= 0.5 * vh;
+  }
+  function deepPush(n) {
+    if (!deep || !n) return;
+    if (n.nodeType === 1) deep.stack.push(n);
+    else if (n.nodeType === 11 || n.nodeType === 9) { var ch = n.children || (n.documentElement ? [n.documentElement] : []); for (var i = 0; i < ch.length; i++) deep.stack.push(ch[i]); }
+    if (!deep.h) deep.h = nextFrame(deepPump);
+  }
+  function deepPump() {
+    var d = deep; if (!d) return;
+    d.h = null;
+    var t0 = now(), h = document.documentElement, b = document.body;
+    while (d.stack.length && now() - t0 < 2.8) {
+      var e = d.stack.pop();
+      if (!e || !e.isConnected) continue;
+      var c; try { c = getComputedStyle(e); } catch (_) { continue; }
+      if (c.display === "none") continue;
+      if (e !== h && e !== b) {
+        var was = d.marked.has(e);
+        if (!was && deepCheck(e, c)) deepMark(e);
+      }
+      if (e.shadowRoot) { var sc = e.shadowRoot.children; for (var j = sc.length - 1; j >= 0; j--) d.stack.push(sc[j]); }
+      var ch = e.children; for (var i = ch.length - 1; i >= 0; i--) d.stack.push(ch[i]);
+    }
+    if (d.stack.length && deep === d) d.h = nextFrame(deepPump);
+  }
+  function deepRecheck(e) {
+    if (!deep || !e.isConnected) { if (deep) deep.marked.delete(e); return; }
+    e.removeAttribute(DEEP_ATTR);
+    var ok = false; try { ok = deepCheck(e, getComputedStyle(e)); } catch (_) {}
+    if (ok) e.setAttribute(DEEP_ATTR, ""); else deep.marked.delete(e);
+  }
+  function deepOnMutations(ms) {
+    var d = deep; if (!d) return;
+    var h = document.documentElement, b = document.body, root = false;
+    for (var i = 0; i < ms.length; i++) {
+      var m = ms[i];
+      if (m.type === "childList") { for (var j = 0; j < m.addedNodes.length; j++) if (m.addedNodes[j].nodeType === 1) d.stack.push(m.addedNodes[j]); }
+      else if (m.target === h || m.target === b) root = true;
+      else if (d.marked.has(m.target)) deepRecheck(m.target);
+      else d.stack.push(m.target);
+    }
+    if (root) {
+      // A theme toggle on html/body: re-read the canvas, drop marks that no longer match, rescan.
+      deepMeasureCanvas();
+      d.marked.forEach(function (e) { if (e !== h && e !== b) deepRecheck(e); });
+      d.stack.length = 0; d.stack.push(h);
+    }
+    if (d.stack.length && !d.h) d.h = nextFrame(deepPump);
+  }
+  function deepRescan() { if (deep) { deepMeasureCanvas(); deepPush(document.documentElement); } }
+  function deepStart(t, key) {
+    deep = { t: t, key: key, roots: new Map(), marked: new Set(), stack: [], h: null, mo: null, cv: null, on: false };
+    deepStyleIn(document);
+    deepMeasureCanvas();
+    deepPush(document.documentElement);
+    try {
+      deep.mo = new MutationObserver(deepOnMutations);
+      deep.mo.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "style"] });
+    } catch (_) {}
+    if (document.readyState !== "complete") window.addEventListener("load", deepRescan, { once: true, passive: true });
+  }
+  function deepStop() {
+    var d = deep; if (!d) return;
+    deep = null;
+    cancelFrame(d.h);
+    if (d.mo) { try { d.mo.disconnect(); } catch (_) {} }
+    window.removeEventListener("load", deepRescan);
+    d.marked.forEach(function (e) { try { e.removeAttribute(DEEP_ATTR); } catch (_) {} });
+    d.roots.forEach(function (st) { try { st.remove(); } catch (_) {} });
+    if (d.csp) removeCspFallbackCss();
+  }
+  function deepSync() {
+    var t = deepTarget();
+    if (!t) { deepStop(); return; }
+    var key = t.r + "," + t.g + "," + t.b;
+    if (deep && deep.key === key) return;
+    deepStop();
+    deepStart(t, key);
+  }
+
+  // =====================================================================================================
   // Core lifecycle bridge (called by WNHost.enable/disable/reload/destroy, WNContainer and the style manager)
   // =====================================================================================================
   window.__noirCoreLifecycle = {
     onState: function (event) {
       try {
-        if (event === "disable" || event === "destroy") teardownAll();
+        if (event === "disable") { teardownAll(); scheduleActivate(); }
+        else if (event === "destroy") { teardownAll(); deepStop(); }
         else if (event === "reload") { themeKey = ""; scheduleActivate(); }
         else if (event === "enable") scheduleActivate();
       } catch (_) {}
@@ -3494,6 +3681,7 @@
     repairNow: planAllNow,
     teardown: teardownAll,
     isActive: function () { return active; },
+    deepState: function () { return deep ? { on: deep.on, target: deep.key, canvas: deep.cv, marked: deep.marked.size, pending: deep.stack.length } : null; },
     parseColor: parseColor,
     contrastRatio: contrastRatio,
     rgbToOklch: rgbToOklch,

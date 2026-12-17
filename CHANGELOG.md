@@ -33,11 +33,18 @@ square plates, ADD TO BAG turned grey. Evidence tiers: [WK] WebKitGTK, [UNIT] st
   `-webkit-touch-callout` support (iOS WebKit only) and `any-pointer:coarse`; the Mac html/body sizing is off on
   touch hardware. [WK] with emulated iPad navigator; the popover clip itself [DEVICE].
 - **iPad compact width**: the popup no longer overflows a 320 px split-view sheet; long labels and values ellipsize. [WK]
+- **Native dark-grey sites clobbered (r9 regression)** (`tools/patch_core_engine.py` Patch 23, `noir-enhance.js`):
+  measured native dark is back to r8's principled gate (canvas L < .05, light text, ≤ 8 % light viewport); r9's
+  L < .0035 had Core re-tone already-dark designs (brand buttons dulled, selected chips lost their state, tinted
+  canvases desaturated). OLED black on those pages now comes from a deepen pass that replaces only the page's canvas
+  colour with the theme black (html/body and large non-interactive surfaces in that colour); cards, controls, brand and
+  state colours are kept. Stand-down publishes the theme (`__noirCoreState.nd`). [WK] six native-dark fixtures incl.
+  hydration and a dark→light switch; [UNIT] suite 14; live sites [DEVICE].
 - Removed `fixtures/proto-*.html`; fixtures no longer use brand look-alikes.
 
 ### Added
 - `tools/linux/noir_runner.py`, `xo_server.py`, `assemble_dist.py`, `stage_linux.py`, `run_jsc_node.js`,
-  `gen_eyewear.py`, `lab/filter-lab.html`; fixtures pdp-xo, iframes-xo, slow-hydrate, search-box, native-dark-palettes.
+  `gen_eyewear.py`, `lab/filter-lab.html`; fixtures pdp-xo, iframes-xo, slow-hydrate, search-box, native-dark-palettes(-nometa), native-dark-wrapper, native-dark-dynamic.
 
 ### Dead ends (do not retry)
 - Blurred global gates inside the filter (8-bit banding); thin-ink morphology veto (cuts boxes around temples).

@@ -1,0 +1,20 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="color-scheme" content="dark"><title>Native dark on a wrapper (r11 fixture)</title>
+<style>html,body{margin:0;color:#e8eaed;font:16px/1.5 system-ui,sans-serif}
+#app{background:#202124;min-height:100vh}
+.top{background:#202124;display:flex;gap:8px;padding:12px 20px;border-bottom:1px solid #3c4043}
+.top a{color:#e8eaed;background:#202124;padding:6px 10px;border-radius:6px;text-decoration:none;cursor:pointer}
+.top a:hover{background:#3c4043}
+.search{margin:24px 20px;display:flex;gap:8px}
+.search input{flex:1;background:#303134;color:#e8eaed;border:1px solid #5f6368;border-radius:24px;padding:10px 16px;font:inherit}
+.search input::placeholder{color:#9aa0a6}
+.res{margin:0 20px 16px;padding:12px 16px;background:#202124}
+.res h3{margin:0;color:#8ab4f8;font-weight:400}.res p{margin:4px 0 0;color:#bdc1c6}.muted{color:#9aa0a6}
+.chip{display:inline-block;background:#202124;border:1px solid #5f6368;border-radius:16px;padding:4px 12px;margin:0 4px}
+.panel{margin:16px 20px;background:#303134;border-radius:8px;padding:16px}</style></head><body>
+<div id="app"><nav class="top"><a href="#">All</a><a href="#">Images</a><a href="#">News</a></nav>
+<div class="search"><input placeholder="Search" value="noir oled"></div>
+<div class="res"><h3>A result title</h3><p>A snippet in #bdc1c6 on the canvas, like a dark search results page.</p><span class="muted">example.org · 2 days ago</span></div>
+<div class="res"><h3>Another result</h3><p>Second snippet. <span class="chip">chip</span><span class="chip">chip 2</span></p></div>
+<div class="panel"><b>Knowledge panel</b><p class="muted">A #303134 panel keeps its tone above the black canvas.</p></div>
+<div class="res"><h3>Third result</h3><p>More text so the viewport is mostly dark surfaces.</p></div>
+</div></body></html>

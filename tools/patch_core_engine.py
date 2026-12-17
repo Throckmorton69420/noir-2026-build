@@ -39,7 +39,7 @@ Patches:
      the parent's sub-container parsed the frame body's style as EMPTY and cleared the frame Core's inline tags)
  22. Append-only CSSOM sheets (CSS-in-JS insertRule at the end) are themed incrementally: only the new rules are
      translated and appended to the managed sheet instead of re-resolving and re-inserting the whole sheet per burst
- 23. Measured native-dark detection (WNHost.__noirMeasureDark): OLED-black canvas (r9: L < .0035) + light default text + mostly dark viewport (r8: <= 8% light viewport samples)
+ 23. Measured native-dark detection (WNHost.__noirMeasureDark): dark canvas (L < .05, r11 restores r8; r9's .0035 clobbered dark-grey designs) + light default text + mostly dark viewport (<= 8% light viewport samples). Stand-down publishes the theme so enhance deepens the page's own canvas to OLED (noir-enhance.js deepen pass)
      surfaces, read once with Noir's sheets off; re-checked after mount (DOMContentLoaded, load, OS appearance,
      theme-like html/body class/attribute changes), so a page that is dark without Noir is left alone (and regained
      when it turns light)
@@ -249,11 +249,12 @@ NATIVE_DARK_METHODS = (
     'const hasCanv=!!(hb&&hb[3]>.5||bb&&bb[3]>.5);'
     'const cv=hb&&hb[3]>.5?hb:bb&&bb[3]>.5?bb:sd?[18,18,18,1]:[255,255,255,1],fg=col(bs.color);lcv=L(cv);'
     'let ft=(fg&&L(fg)>.35)?2:0;'
-    # r9: a measured native-dark page stands Noir down only when its canvas is already OLED black (L<.0035, about #0b0b0b).
-    # r7 never stood down on a measured page (the finally ReferenceError swallowed every verdict), so it themed dark-grey
-    # sites (#121212, #0d1117, #1f1f1f) to true black. r8 made the measurement work and so left those sites grey: that
-    # was the visible r7 -> r8 regression. Grey native-dark pages are Noir's job again; true-black ones gain nothing.
-    'if(lcv<.0035&&innerWidth>0&&innerHeight>0){const W=innerWidth,H=innerHeight;let k=0,l=0;'
+    # r11: back to r8's principled gate (canvas L<.05 ~ #3f3f3f, light text, <=8% light viewport). r9's L<.0035 sent
+    # dark-grey designs (#0d1117, #202124, #1f1f1f) through Core's light->dark mapper, which re-tones what is already
+    # dark: brand buttons dulled, a selected white chip went grey, tinted canvases desaturated (WebKitGTK,
+    # fixtures/native-dark-palettes-nometa.html). OLED black on those pages now comes from enhance's deepen pass,
+    # which only replaces the page's own canvas colour and keeps every card, control and brand colour.
+    'if(lcv<.05&&innerWidth>0&&innerHeight>0){const W=innerWidth,H=innerHeight;let k=0,l=0;'
     'for(let i=0;i<5;i++)for(let j=0;j<5;j++){let y=null;'
     'for(const e of d.elementsFromPoint(W*(i+.5)/5,H*(j+.5)/5)){'
     'if(/^(img|video|canvas|picture|iframe|svg|embed|object)$/i.test(e.tagName)){y=-1;break}'
@@ -859,7 +860,9 @@ def patch_core_js(src, label):
     _dis_old = 'disable(){this.enabled=!1,this.rootContainer?.disable(),window.__noirCoreState={active:!1,theme:null},'
     if patched.count(_dis_old) != 1:
         raise RuntimeError(f"[{label}] Patch 26 failed: WNHost.disable anchor not found")
-    patched = patched.replace(_dis_old, 'disable(){this.__noirGen=(this.__noirGen|0)+1,this.enabled=!1,this.rootContainer?.disable(),window.__noirCoreState={active:!1,theme:null},', 1)
+    # r11: a native-dark stand-down (disabledReason activeDarkMode, dark theme) publishes the theme as `nd`, so enhance can
+    # deepen the page's own canvas to the theme's black without Core re-toning anything else.
+    patched = patched.replace(_dis_old, 'disable(){this.__noirGen=(this.__noirGen|0)+1,this.enabled=!1,this.rootContainer?.disable(),window.__noirCoreState={active:!1,theme:null,nd:"activeDarkMode"===this.status?.disabledReason&&this.pageConfig?.theme?.isDarkTheme&&this.pageConfig.theme._primitive||null},', 1)
 
     # Prepend the WeakMap-cached multi-color brand SVG helper
     patched = MULTI_COLOR_SVG_HELPER + "\n" + BG_LONGHAND_HELPER + "\n" + OUT_OF_BODY_HELPER + "\n" + ORIG_PROPS_HELPER + "\n" + ALIAS_VAR_HELPER + "\n" + patched

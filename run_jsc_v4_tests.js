@@ -499,14 +499,14 @@ pass("2026.3-r8: fringed navy ring -> invert, resilient fallback injection, runt
 }
 pass("2026.3-r8: measureDark re-enables Noir sheets, enable() re-entrancy guard, 23b pageConfig guards, ADM opt-out");
 
-// ---- Suite 15 (2026.3-r9): native-dark stand-down only on OLED-black canvases; media keep the UA scheme ----
+// ---- Suite 15 (2026.3-r9, r11 gate): native-dark stand-down on dark canvases; media keep the UA scheme ----
 {
   [["shared.js", read(BUILD + "/shared.js")], ["standalone.core.patched.js", read(BUILD + "/standalone.core.patched.js")]].forEach(function (pair) {
     var name = pair[0], src = pair[1];
     var at = src.indexOf("__noirMeasureDark(mc){"), i = src.indexOf("{", at), depth = 0;
     for (; i < src.length; i++) { var c = src[i]; if (c === "{") depth++; else if (c === "}" && --depth === 0) break; }
     var md = src.slice(at, i + 1);
-    assert(md.indexOf("if(lcv<.0035&&") !== -1, name + ": only an OLED-black canvas can be native dark");
+    assert(md.indexOf("if(lcv<.05&&") !== -1, name + ": a dark canvas (L<.05) can be native dark");
     var fn = (new Function("document", "getComputedStyle", "matchMedia", "performance", "innerWidth", "innerHeight",
       "return function" + md.slice("__noirMeasureDark".length)));
     function measure(canvas, sample) {
@@ -527,9 +527,10 @@ pass("2026.3-r8: measureDark re-enables Noir sheets, enable() re-entrancy guard,
     }
     assert(measure("rgb(0, 0, 0)", "rgb(0, 0, 0)") === true, name + ": a true-black native dark page keeps its own rendering");
     assert(measure("rgb(10, 10, 10)", "rgb(20, 20, 20)") === true, name + ": #0a0a0a canvas counts as OLED black");
-    ["rgb(18, 18, 18)", "rgb(13, 17, 23)", "rgb(31, 31, 31)", "rgb(32, 33, 36)"].forEach(function (g) {
-      assert(measure(g, g) === false, name + ": dark-grey native page " + g + " is themed to OLED black by Noir");
+    ["rgb(18, 18, 18)", "rgb(13, 17, 23)", "rgb(31, 31, 31)", "rgb(32, 33, 36)", "rgb(48, 48, 48)"].forEach(function (g) {
+      assert(measure(g, g) === true, name + ": dark-grey native page " + g + " keeps its design (enhance deepens the canvas)");
     });
+    assert(measure("rgb(80, 80, 80)", "rgb(80, 80, 80)") === false, name + ": mid-grey canvas (L>.05) is themed by Noir");
     assert(measure("rgb(0, 0, 0)", "rgb(255, 255, 255)") === false, name + ": black canvas with a light viewport is themed");
   });
   var en15 = read(BUILD + "/noir-enhance.js");
@@ -537,7 +538,7 @@ pass("2026.3-r8: measureDark re-enables Noir sheets, enable() re-entrancy guard,
   assert(en15.indexOf("video, canvas, picture { color-scheme: light only") === -1, "enhance: r8 light-only media rule is gone");
   assert(en15.indexOf('((!isShadow && tv.isTrueBlack) ? "html, body { background-color: " + (antiSmear ? "#010101" : tv.bg) + " !important; }') !== -1, "enhance: true-black themes pin the page canvas to the pole");
 }
-pass("2026.3-r9: grey native-dark pages get OLED black, true-black pages stand down, media scheme restored");
+pass("2026.3-r11: dark-grey native pages stand down (deepened by enhance), mid-grey pages themed, media scheme restored");
 
 // ---- Suite 16 (2026.3-r10): product imagery on OLED black — stage / merge / white-object guard / format rules ----
 {

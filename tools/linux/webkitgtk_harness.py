@@ -101,7 +101,7 @@ function cr(a,b){var x=Math.max(a,b),y=Math.min(a,b);return (x+.05)/(y+.05)}
 function bgOf(e){for(;e;e=e.parentElement){var s=getComputedStyle(e),m=rgb(s.backgroundColor);if(m[3]>0.5)return s.backgroundColor}return getComputedStyle(document.documentElement).colorScheme.indexOf("dark")>=0?"rgb(18,18,18)":"rgb(255,255,255)"}
 function overMedia(e){for(var d=0;e&&d<12;e=e.parentElement,d++){var s=getComputedStyle(e);if(/url\(|gradient/.test(s.backgroundImage))return true}return false}
 var h=document.documentElement,b=document.body,out={url:location.href,title:document.title,
- core:window.__noirCoreState||null,enh:!!(window.__noirEnhance&&window.__noirEnhance.isActive&&window.__noirEnhance.isActive()),
+ core:window.__noirCoreState||null,enh:!!(window.__noirEnhance&&window.__noirEnhance.isActive&&window.__noirEnhance.isActive()),deep:(window.__noirEnhance&&window.__noirEnhance.deepState)?window.__noirEnhance.deepState():null,nd:h.getAttribute("data-noir-native-dark"),deepEls:document.querySelectorAll("[data-noir-deep]").length,
  shield:!!document.getElementById("noir-prepaint-shield"),meta:[].map.call(document.querySelectorAll('meta[name="color-scheme"]'),function(m){return m.content}),
  htmlBg:getComputedStyle(h).backgroundColor,bodyBg:b?getComputedStyle(b).backgroundColor:null,htmlScheme:getComputedStyle(h).colorScheme,controls:[],lowText:[],textNodes:0,textOverMedia:0};
 [].slice.call(document.querySelectorAll("input:not([type=hidden]),textarea,select,button,[contenteditable=true],[role=textbox]")).forEach(function(e){var r=e.getBoundingClientRect();if(r.width<2||r.height<2)return;var s=getComputedStyle(e),fg=s.webkitTextFillColor&&!/rgba\(0, 0, 0, 0\)/.test(s.webkitTextFillColor)?s.webkitTextFillColor:s.color,bg=bgOf(e);

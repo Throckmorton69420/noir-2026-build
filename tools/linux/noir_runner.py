@@ -31,7 +31,10 @@ BUILTIN = [{"textColor": "E8E6E3", "id": "defaultTheme", "backgroundColor": "111
 def combo_settings(mode, i): return {"themes": BUILTIN, "noirEnhancePrefs": {"defaultMode": mode, "perSite": {}, "antiSmear": i % 2 == 0, "hdrLimit": i % 3 != 0}}
 VPS = {"mac": ("1280x900", "mac"), "iphone": ("390x844", "iphone"), "ipad": ("820x1180", "ipad"), "ipadsplit": ("507x1180", "ipad")}
 jobs = []
-def J(id, url, **k): id = id.replace("/", "-"); k.update(id=id, url=url, out=os.path.join(a.out, id)); jobs.append(k)
+def J(id, url, **k):
+    id = id.replace("/", "-"); k.update(id=id, url=url, out=os.path.join(a.out, id))
+    if os.environ.get("NOIR_EXTRA") and "extra" not in k: k["extra"] = os.environ["NOIR_EXTRA"]  # debug: an expression evaluated in the probe
+    jobs.append(k)
 def fx(n, xo=False): return "%s/fixtures/%s.html%s" % (A, n, "?xo=1" if xo else "")
 S = a.suite
 if S in ("smoke",):
@@ -39,7 +42,8 @@ if S in ("smoke",):
 if S in ("fixtures", "all"):
     for n in FIX:
         for v in ("mac", "iphone"):
-            vp, ua = VPS[v]; J("fx-%s-%s" % (n, v), fx(n), vp=vp, ua=ua, lazy=True, probes=["legibility"])
+            vp, ua = VPS[v]; J("fx-%s-%s" % (n, v), fx(n), vp=vp, ua=ua, lazy=True, probes=["legibility"], **({"wait": 3.5} if n == "native-dark-dynamic" else {}))
+            if n == "native-dark-dynamic": J("fx-%s-tolight-%s" % (n, v), fx(n) + "?toLight=1", vp=vp, ua=ua, probes=["legibility"], wait=4)
             J("off-%s-%s" % (n, v), fx(n), vp=vp, ua=ua, inject="off", probes=["legibility"])
 if S in ("xo", "all"):
     for n in FIX:

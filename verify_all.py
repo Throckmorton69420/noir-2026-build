@@ -122,7 +122,7 @@ for _name, _src in (("shared.js", shared_rel), ("standalone.js", standalone_rel)
     assert 'isDarkTheme?"dark;color-scheme: dark only":"light only"' in _src and 'isDarkTheme?"dark only":"light only"' in _src, f"{_name}: Core ADM opt-out (Patch 2/25) missing!"
     assert 'embed[type="application/pdf"] { color-scheme: light only;' in _src, f"{_name}: inverted PDF ADM opt-out missing!"
     assert "e.persisted&&this.pageConfig&&" in _src, f"{_name}: Patch 23b pageshow pageConfig guard missing!"
-    assert "if(lcv<.0035&&" in _src, f"{_name}: r9 native-dark stand-down limited to OLED-black canvases missing!"
+    assert "if(lcv<.05&&" in _src, f"{_name}: r11 native-dark stand-down gate (dark canvas, light text, mostly dark viewport) missing!"
 assert "(!isShadow && tv.isTrueBlack) ? \"html, body { background-color: \"" in enh_rel, "noir-enhance.js: true-black canvas pin (r9) missing"
 assert "video, canvas, picture { color-scheme: normal; }" in enh_rel, "noir-enhance.js: media must keep the UA color-scheme (r9 revert of r8 light only)"
 assert prep_rel.count("color-scheme:dark!important;color-scheme:dark only!important") == 2, "noir-prepaint.js shields must declare dark only (ADM opt-out)"
