@@ -13,7 +13,7 @@ never less legible than without Noir. Invariants: CLAUDE.md. History: CHANGELOG.
 - `popup.js` module `8816`: platform detected at runtime, so the `.ipa` popup renders as iOS/iPadOS instead of `#container.Mac`.
 - `noir-enhance.js`: dark anti-aliased rims next to chromatic pixels no longer count as dark ink, so thin navy rings invert instead of getting `#ffffff` plates.
 - Core Patch 23 light-sample tolerance 25% → 8%; Core Patch 7 never darkens text already light on the dark pole.
-- Verified on Linux: 14/14 JSC v4 suites under Node, core patch dry-run, syntax, static and fault-injection checks, and a real WebKit engine (WebKitGTK 2.52) on all 14 fixtures. **Pending on macOS**: `python3 patch_noir_all.py && python3 verify_all.py`, `test_webkit`, live Safari 27.3 on iPhone/iPad/Mac.
+- Verified on Linux: 14/14 JSC v4 suites under Node, core patch dry-run, syntax, static and fault-injection checks, and a real WebKit engine (WebKitGTK 2.52) on all 14 fixtures. Built on Linux with `tools/linux/repack_r8.py` and hash-verified with `tools/linux/verify_sig.py`. **Pending on macOS**: `codesign --verify --deep --strict`, `python3 patch_noir_all.py && python3 verify_all.py`, `test_webkit`, live Safari 27.3 on iPhone/iPad/Mac.
 - Still needs a device: google.com itself, Safari 27.3 Adaptive Dark Mode (Apple-only), tainted cross-origin images.
 
 ## 2026.3-r7 (2026-12-16) — Multi-Engine & Adaptive Dark Mode Race Elimination, Textbox Legibility & BODY Surface Fix
