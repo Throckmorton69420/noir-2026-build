@@ -610,7 +610,10 @@
     return props +
       "@media screen {\n" + varPrefix +
       rootSel + " { color-scheme: dark !important; color-scheme: dark only !important;" + (antiSmear ? " --noir-base-bg: #010101 !important; --noir-base-background: #010101 !important;" : "") + " }\n" +
-      (antiSmear ? "html, body { background-color: #010101 !important; }\n" : "") +
+      // r9: under a true-black theme the page canvas is the theme pole itself. The mapper keeps the tiers of colours that
+      // are already dark, so a #121212 / #0d1117 canvas only drops to about #0d0d0d; pin html/body to the pole so the
+      // largest surface on every page is OLED black. Cards and panels keep their mapped tiers (hierarchy stays legible).
+      ((!isShadow && tv.isTrueBlack) ? "html, body { background-color: " + (antiSmear ? "#010101" : tv.bg) + " !important; }\n" : "") +
       "::selection { background-color: rgba(59, 130, 246, 0.48) !important; color: #ffffff !important; -webkit-text-fill-color: #ffffff !important; text-shadow: none !important; }\n" +
       "::view-transition-old(root), ::view-transition-new(root), ::view-transition-group(root) { background-color: " + tv.bg + " !important; }\n" +
       (tv.isTrueBlack ? "body { -webkit-font-smoothing: antialiased; }\n" : "") +
@@ -626,7 +629,7 @@
       "dialog, [popover] { background-color: " + tv.bg + "; color: " + tv.text + "; }\n" +
       "dialog::backdrop, [popover]::backdrop { background-color: rgba(0, 0, 0, 0.82) !important; }\n" +
       ":fullscreen:not(video) { background-color: " + tv.bg + "; color: " + tv.text + "; }\n" +
-      "video, canvas, picture { color-scheme: light only; }\n" +
+      "video, canvas, picture { color-scheme: normal; }\n" +
       "iframe { color-scheme: dark !important; color-scheme: dark only !important; }\n" +
       ".katex *, mjx-container *, math, math * { border-color: currentColor !important; }\n" +
       ".shiki, .shiki span { color: var(--shiki-dark, inherit) !important; background-color: var(--shiki-dark-bg, transparent) !important; }\n" +

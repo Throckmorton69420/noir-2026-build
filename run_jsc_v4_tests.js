@@ -498,6 +498,46 @@ pass("2026.3-r8: fringed navy ring -> invert, resilient fallback injection, runt
 }
 pass("2026.3-r8: measureDark re-enables Noir sheets, enable() re-entrancy guard, 23b pageConfig guards, ADM opt-out");
 
+// ---- Suite 15 (2026.3-r9): native-dark stand-down only on OLED-black canvases; media keep the UA scheme ----
+{
+  [["shared.js", read(BUILD + "/shared.js")], ["standalone.core.patched.js", read(BUILD + "/standalone.core.patched.js")]].forEach(function (pair) {
+    var name = pair[0], src = pair[1];
+    var at = src.indexOf("__noirMeasureDark(mc){"), i = src.indexOf("{", at), depth = 0;
+    for (; i < src.length; i++) { var c = src[i]; if (c === "{") depth++; else if (c === "}" && --depth === 0) break; }
+    var md = src.slice(at, i + 1);
+    assert(md.indexOf("if(lcv<.0035&&") !== -1, name + ": only an OLED-black canvas can be native dark");
+    var fn = (new Function("document", "getComputedStyle", "matchMedia", "performance", "innerWidth", "innerHeight",
+      "return function" + md.slice("__noirMeasureDark".length)));
+    function measure(canvas, sample) {
+      var sheets = [{ disabled: false }], el = { tagName: "DIV" }, html = { tagName: "HTML" }, body = { tagName: "BODY" };
+      var doc = {
+        documentElement: html, body: body, readyState: "complete", head: { appendChild: function () {} },
+        querySelectorAll: function (sel) { return sel.indexOf("style.noir") === 0 ? sheets : []; },
+        createElement: function (t) { return { tagName: t, textContent: "", remove: function () {} }; },
+        elementsFromPoint: function () { return [el]; }
+      };
+      var gcs = function (e) {
+        var bg = e === html ? canvas : e === el ? sample : "rgba(0, 0, 0, 0)";
+        return { backgroundColor: bg, colorScheme: "normal", color: "rgb(232, 232, 232)", backgroundImage: "none" };
+      };
+      var v = fn(doc, gcs, function () { return { matches: true }; }, { now: function () { return 5000; } }, 1280, 900).call({}, "");
+      assert(sheets[0].disabled === false, name + ": sheets handed back");
+      return v;
+    }
+    assert(measure("rgb(0, 0, 0)", "rgb(0, 0, 0)") === true, name + ": a true-black native dark page keeps its own rendering");
+    assert(measure("rgb(10, 10, 10)", "rgb(20, 20, 20)") === true, name + ": #0a0a0a canvas counts as OLED black");
+    ["rgb(18, 18, 18)", "rgb(13, 17, 23)", "rgb(31, 31, 31)", "rgb(32, 33, 36)"].forEach(function (g) {
+      assert(measure(g, g) === false, name + ": dark-grey native page " + g + " is themed to OLED black by Noir");
+    });
+    assert(measure("rgb(0, 0, 0)", "rgb(255, 255, 255)") === false, name + ": black canvas with a light viewport is themed");
+  });
+  var en15 = read(BUILD + "/noir-enhance.js");
+  assert(en15.indexOf('"video, canvas, picture { color-scheme: normal; }') !== -1, "enhance: media keep the UA scheme (r7), no light-only island");
+  assert(en15.indexOf("video, canvas, picture { color-scheme: light only") === -1, "enhance: r8 light-only media rule is gone");
+  assert(en15.indexOf('((!isShadow && tv.isTrueBlack) ? "html, body { background-color: " + (antiSmear ? "#010101" : tv.bg) + " !important; }') !== -1, "enhance: true-black themes pin the page canvas to the pole");
+}
+pass("2026.3-r9: grey native-dark pages get OLED black, true-black pages stand down, media scheme restored");
+
 function checkFallback(results) {
   assert(results && results.length === 5, "all fallback chains settle");
   results.forEach(function (r) {

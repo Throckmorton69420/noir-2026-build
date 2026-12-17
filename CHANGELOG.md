@@ -11,6 +11,28 @@ All notable changes to the patched Noir Safari extension (macOS WebExtension, ma
 
 ---
 
+## [2026.3-r9] — 2026-12-17 (Native-Dark Sites Back to OLED Black, r8 Media Scheme Revert)
+
+Field report on r8: worse than r7. Root cause, from reading the three engines together (Noir Core, the enhance/transparent-image engine with the prepaint shield, Safari 27.3 Adaptive Dark Mode):
+
+- r7's `__noirMeasureDark` always threw in `finally{}` (the `adm` scope bug fixed in r8), and `pageHasActiveDarkMode` swallowed the throw. So in the field r7 never stood down on a measured native-dark page: every dark-grey site (`#121212`, `#0d1117`, `#1f1f1f`, `#202124`) went through Noir and came out true black.
+- r8 fixed the throw, so the measurement started working, and Noir began standing down on those sites. They stayed dark grey instead of OLED black, and a page could flip from Noir black to its own grey once the measurement ran after DOMContentLoaded. r8's tighter `l/k<=.08` did not change this, because it only looks at light samples.
+- Adaptive Dark Mode is not involved on Noir-themed pages: every Noir path declares `dark only` before first paint, ADM leaves dark and `only` schemes alone, and script cannot read ADM's output, so Noir's measurement cannot be skewed by it.
+
+### Fixed
+- **Dark-grey native-dark sites left grey, not OLED black — r8 regression (`tools/patch_core_engine.py` Patch 23)**: a measured page now counts as native dark only when its canvas is already OLED black (relative luminance `< .0035`, about `#0b0b0b`), on top of the light-text and `l/k<=.08` viewport checks. Grey dark sites are themed by Noir again (r7 behaviour, now on purpose); true-black sites keep their own rendering, which saves Core's full restyle there. Pages that declare `<meta name="color-scheme" content="dark">` and Site Assist's built-in dark-mode rules still stand Noir down, as in r7.
+- **`video, canvas, picture { color-scheme: light only }` reverted to r7's `normal` (`noir-enhance.js`)**: under a `dark only` root it made light islands for media UA colours (controls, letterboxing) and bought nothing, since ADM never runs on a Noir-themed page.
+
+### Kept from r8 (each re-checked)
+- Patch 23 `adm` scope fix, Patch 23b `pageConfig` guards, Patch 26 enable()/disable() generation guard, `dark only` declarations (prepaint, enhance, Core Patch 2/25), the per-step background fallback chain, the runtime iPadOS popup platform, the navy-ring fringe rule and the Patch 7 mid-grey text guard.
+
+### Tests & Verification
+- `run_jsc_v4_tests.js` Suite 14 (new): runs `__noirMeasureDark` from both bundles on `#000`/`#0a0a0a` (native, stand down) and `#121212`/`#0d1117`/`#1f1f1f`/`#202124` (themed), plus a black canvas with a light viewport (themed); pins the media `normal` rule. 15/15 suites pass under Node.
+- `verify_all.py`: pins the OLED-black canvas gate in both Core bundles and the media `normal` rule.
+- New fixtures: `fixtures/search-results.html` (search results page: logo, pill search box, chips, ad label, visited links), `fixtures/native-dark-grey.html`, `fixtures/native-dark-black.html`.
+
+---
+
 ## [2026.3-r8] — 2026-12-17 (Dark-Check Sheet Restore, Start-Up Race, Adaptive Dark Mode Opt-Out, Fallback Chain Isolation, iPadOS Popup Platform, Navy-Ring Plates, Partial-Dark Stand-Down, Mid-Grey Text)
 
 ### Fixed

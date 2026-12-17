@@ -1,8 +1,15 @@
-# STATE — Noir 2026.3 patched build   (updated 2026-12-17, 2026.3-r8)
+# STATE — Noir 2026.3 patched build   (updated 2026-12-17, 2026.3-r9)
 
 ## Goal
 Zero-lag, zero-pop-in OLED dark mode across macOS Extension.appex, Mac Extension.appex and the unsigned iOS .ipa,
 never less legible than without Noir. Invariants: CLAUDE.md. History: CHANGELOG.md.
+
+## 2026.3-r9 (2026-12-17) — Native-Dark Sites Back to OLED Black, r8 Media Scheme Revert
+- Field report: r8 worse than r7. r7's dark-site measurement always crashed, so r7 themed every dark-grey site to true black; r8 fixed the crash and Noir began standing down there, leaving those sites grey.
+- Patch 23 now stands down only when the page canvas is already OLED black (L < .0035). Grey native-dark sites get Noir; true-black sites keep their own rendering. Meta `color-scheme: dark` and Site Assist rules still stand down as in r7.
+- `noir-enhance.js`: `video, canvas, picture` back to `color-scheme: normal` (r7).
+- Every other r8 fix re-checked and kept. Suite 14 added; 15/15 suites pass; WebKitGTK sweep over 17 fixtures.
+- Still needs his Mac: real Safari 27.3 with ADM on, live sites (google.com etc. cannot be reached from the cloud VM), `codesign --verify`, `patch_noir_all.py` + `verify_all.py` against /Applications/Noir.app, `test_webkit.swift`.
 
 ## 2026.3-r8 (2026-12-17) — Fallback Chain Isolation, iPadOS Popup Platform, Navy-Ring Plates, Partial-Dark Stand-Down
 - Core Patch 23: `__noirMeasureDark` no longer throws in `finally{}` (r7 `adm` scope bug), so Noir's sheets and the prepaint shield come back on after every dark check. This was the main cause of white pages until refresh.
