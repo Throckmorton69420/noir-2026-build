@@ -91,8 +91,8 @@ scheme lacks `only` none [WK static of the ADM opt-out; ADM itself DEVICE]; JSC 
 ### Checkpoint batch 5 (evidence, 2026-12-17)
 Full runner (`all`, 1,892 WebKitGTK jobs, 10 procs, 21 min): fixtures 146 jobs 0 failing elements vs Noir-off [WK];
 cross-origin 108 jobs [WK]; races 70 jobs dark with no light sample > .05 [WK]; popup 20 jobs main view rendered [WK];
-6×7 matrix 36 fixtures: 249 of 252 theme×mode cells clean. Remaining flags: Gray × 7 modes on gates-audit-r8 (H24,
-Core palette, legible ≈ 6:1) and one sepia×studio-gray iframes-xo run (H25, re-run clean 6 times). Mutants 15 of 16
+6×7 matrix, 36 fixtures × 42 cells: 1,504 of 1,512 results clean, 34 of 42 cells fully clean. Remaining flags: Gray × 7 modes on gates-audit-r8 (H24,
+Core palette, legible ≈ 6:1) and one sepia×studio-gray iframes-xo run (8 flags in all) (H25, re-run clean 6 times). Mutants 15 of 16
 killed; the survivor `r11-p25-runtime-scheme` is expected (the enhance root pin is a second layer) and its pair mutant is
 killed [WK][UNIT]. JSC 16/16 [UNIT]. Bundles rebuilt (Noir-2026.3-r11-Fixed-macOS.zip, -iOS.ipa), rcodesign ad-hoc,
 3-way SHA-256 parity incl. popup.js, popup.css, background.js [UNIT].

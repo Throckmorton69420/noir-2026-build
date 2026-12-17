@@ -65,7 +65,7 @@ square plates, ADD TO BAG turned grey. Evidence tiers: [WK] WebKitGTK, [UNIT] st
   over media judged as media, xo_server serialises image re-encoding (AVIF stalls). Repack ships popup.css and checks
   popup.js/popup.css/background.js parity. [WK][UNIT]
 - Mutants for the batch 5 guards (`r11-offscreen-image-jobs`, `r11-light-theme-shape-copy`): both killed. [WK]
-- Full run, batch 5: 1,892 WebKitGTK jobs; fixtures, cross-origin, races and popup clean; matrix 249/252 cells (Gray
+- Full run, batch 5: 1,892 WebKitGTK jobs; fixtures, cross-origin, races and popup clean; matrix 1,504/1,512 results, 34/42 cells fully clean (Gray
   masthead is Core's palette, legible; one intermittent iframe timing flag). [WK]
 
 ### Added
