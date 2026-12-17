@@ -62,8 +62,12 @@ def pred_scheme_not_only(s):
     return out
 
 
-def pred_legibility_fail(out_dir):
-    r = subprocess.run([sys.executable, os.path.join(REPO, "tools/linux/compare_legibility.py"), out_dir],
+def pred_not_settled(s):
+    return [k for k, v in s.items() if isinstance(v, dict) and v.get("settled") is False]
+
+
+def pred_legibility_fail(out_dir, matrix=False):
+    r = subprocess.run([sys.executable, os.path.join(REPO, "tools/linux/compare_legibility.py"), out_dir] + (["--matrix"] if matrix else []),
                        capture_output=True, text=True)
     m = re.search(r"TOTAL failing elements: (\d+)", r.stdout)
     if not m:
@@ -115,6 +119,12 @@ MUTANTS = [
     dict(name="r11-svgfill-textbox", tier="r11 svgFill hit test", file="noir-enhance.js",
          old="function svgFill(svg, under, inv, tr) {", new="function svgFill(svg, under, inv, tr) { tr = null;",
          check=("runner", "fixtures", "audit-r8", "legibility")),
+    dict(name="r11-offscreen-image-jobs", tier="r11 batch 5 runSlice drain", file="noir-enhance.js",
+         old="        if (first && imageJobs.length) { runImageJob(imageJobs.shift()); continue; }\n", new="",
+         check=("runner", "matrix", "pdp-eyewear-black-", pred_not_settled)),
+    dict(name="r11-light-theme-shape-copy", tier="r11 batch 5 planSvg", file="noir-enhance.js",
+         old="    var copy = copyOver(svg, rect);", new="    var copy = themeVars.isLightTheme ? [] : copyOver(svg, rect);",
+         check=("runner", "matrix", "media-copy", "legibility-matrix")),
     dict(name="r11-deepen", tier="r11 native-dark deepen", file="noir-enhance.js",
          old="    nativeDarkFlag(true);\n    var key = t.r", new="    nativeDarkFlag(true); deepStop(); return;\n    var key = t.r",
          check=("runner", "fixtures", "native-dark-grey", pred_not_deepened)),
@@ -164,8 +174,8 @@ def run_check(check, repeat=1):
     for i in range(repeat):
         out = tempfile.mkdtemp(prefix="mut-", dir="/tmp")
         r = sh([PY_WK, "tools/linux/noir_runner.py", suite, "--filter", filt, "--out", out], timeout=900)
-        if pred == "legibility":
-            bad = pred_legibility_fail(out)
+        if pred in ("legibility", "legibility-matrix"):
+            bad = pred_legibility_fail(out, pred == "legibility-matrix")
         else:
             try:
                 s = json.load(open(os.path.join(out, "summary.json")))

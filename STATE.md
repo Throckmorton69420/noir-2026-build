@@ -86,8 +86,20 @@ scheme lacks `only` none [WK static of the ADM opt-out; ADM itself DEVICE]; JSC 
 | H23 | gates-r9 "light surface 7 %" is a translucent author scrim over a light photo, i.e. part of the picture | elementsFromPoint stack: scrim (α .56) then IMG [WK] | light grid treats translucent layers over media as media; gates dark themes 0 failing [WK] |
 | H24 | gates-audit-r8 under Gray: the purple masthead becomes oklch(.68) with rgb(33,33,33) link text | Core's gray palette inverts lightness between the theme bg (#494D4A) and text (#E1E0E1); link contrast ≈ 6:1, unchanged since r7 [WK] | accepted as Core palette behaviour (legible); the only remaining comparator flag (7 cells, 1 element each) |
 
+| H25 | A same-origin iframe can be probed while Core is active there but its author sheet is not yet rewritten | 2 frames in ~400 matrix jobs showed author text colours (rgb(99,99,99)) with Core active [WK]; stress 252 jobs under 3× parallel load at 2.5 s and 8 s waits: 0 [WK] | settle now also waits for every same-origin frame to be complete with Core published; not reproducible on demand, kept open as a watch item |
+
+### Checkpoint batch 5 (evidence, 2026-12-17)
+Full runner (`all`, 1,892 WebKitGTK jobs, 10 procs, 21 min): fixtures 146 jobs 0 failing elements vs Noir-off [WK];
+cross-origin 108 jobs [WK]; races 70 jobs dark with no light sample > .05 [WK]; popup 20 jobs main view rendered [WK];
+6×7 matrix 36 fixtures: 249 of 252 theme×mode cells clean. Remaining flags: Gray × 7 modes on gates-audit-r8 (H24,
+Core palette, legible ≈ 6:1) and one sepia×studio-gray iframes-xo run (H25, re-run clean 6 times). Mutants 15 of 16
+killed; the survivor `r11-p25-runtime-scheme` is expected (the enhance root pin is a second layer) and its pair mutant is
+killed [WK][UNIT]. JSC 16/16 [UNIT]. Bundles rebuilt (Noir-2026.3-r11-Fixed-macOS.zip, -iOS.ipa), rcodesign ad-hoc,
+3-way SHA-256 parity incl. popup.js, popup.css, background.js [UNIT].
+
 ### Open (r11)
-Full rerun of every suite after batch 5, mutants, bundle rebuild.
+[DEVICE] only: Safari 27.3 ADM, live sites (blocked from the VM), real GPU timing, codesign/test_webkit on his Mac.
+Watch: H25 iframe timing flake. Decision recorded: H24 Gray masthead left to Core.
 
 ## 2026.3-r10 (2026-12-17) — One Image Model for OLED Black, Engine Ownership Map
 Field report on r9 (persol.com PO3019S on iPhone): product photos and swatches were boxed in white plates or left as

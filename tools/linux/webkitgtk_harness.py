@@ -206,7 +206,7 @@ def on_fail(view, ev, uri, err):
     return False
 
 SETTLE_JS = ("(function(){function p(w,d){var e;try{e=w.__noirEnhance}catch(_){return false}"
-             "if(e&&e.pending&&e.pending())return true;if(d>2)return false;var f;try{f=w.frames}catch(_){return false}"
+             "if(e&&e.pending&&e.pending())return true;try{if(d>0&&(w.document.readyState!==\"complete\"||!w.__noirCoreState))return true}catch(_){}if(d>2)return false;var f;try{f=w.frames}catch(_){return false}"
              "for(var i=0;i<f.length&&i<20;i++){try{void f[i].document;if(p(f[i],d+1))return true}catch(_){}}return false}"
              "return JSON.stringify(p(window,0))})()")
 def settle():
