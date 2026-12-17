@@ -100,10 +100,11 @@ function L(c){var m=rgb(c);var f=function(x){x/=255;return x<=.04045?x/12.92:Mat
 function cr(a,b){var x=Math.max(a,b),y=Math.min(a,b);return (x+.05)/(y+.05)}
 function bgOf(e){for(;e;e=e.parentElement){var s=getComputedStyle(e),m=rgb(s.backgroundColor);if(m[3]>0.5)return s.backgroundColor}return getComputedStyle(document.documentElement).colorScheme.indexOf("dark")>=0?"rgb(18,18,18)":"rgb(255,255,255)"}
 function overMedia(e){for(var d=0;e&&d<12;e=e.parentElement,d++){var s=getComputedStyle(e);if(/url\(|gradient/.test(s.backgroundImage))return true}return false}
+function lightGrid(){var W=innerWidth,H=innerHeight,n=0,l=0,ex=[];for(var i=0;i<8;i++)for(var j=0;j<12;j++){var e=document.elementFromPoint((i+.5)*W/8,(j+.5)*H/12);if(!e||/^(IMG|VIDEO|CANVAS|PICTURE|SVG|IFRAME|EMBED|OBJECT)$/i.test(e.tagName)||overMedia(e))continue;n++;var bg=bgOf(e);if(L(bg)>.2){l++;if(ex.length<6)ex.push(e.tagName+(e.id?"#"+e.id:"")+(typeof e.className=="string"&&e.className?"."+e.className.split(" ")[0]:"")+" "+bg)}}return {frac:n?+(l/n).toFixed(3):0,n:n,ex:ex}}
 var h=document.documentElement,b=document.body,out={url:location.href,title:document.title,
  core:window.__noirCoreState||null,enh:!!(window.__noirEnhance&&window.__noirEnhance.isActive&&window.__noirEnhance.isActive()),deep:(window.__noirEnhance&&window.__noirEnhance.deepState)?window.__noirEnhance.deepState():null,nd:h.getAttribute("data-noir-native-dark"),deepEls:document.querySelectorAll("[data-noir-deep]").length,
  shield:!!document.getElementById("noir-prepaint-shield"),meta:[].map.call(document.querySelectorAll('meta[name="color-scheme"]'),function(m){return m.content}),
- htmlBg:getComputedStyle(h).backgroundColor,bodyBg:b?getComputedStyle(b).backgroundColor:null,htmlScheme:getComputedStyle(h).colorScheme,controls:[],lowText:[],textNodes:0,textOverMedia:0};
+ htmlBg:getComputedStyle(h).backgroundColor,bodyBg:b?getComputedStyle(b).backgroundColor:null,htmlScheme:getComputedStyle(h).colorScheme,light:lightGrid(),flash:window.__noirFlash||null,controls:[],lowText:[],textNodes:0,textOverMedia:0};
 [].slice.call(document.querySelectorAll("input:not([type=hidden]),textarea,select,button,[contenteditable=true],[role=textbox]")).forEach(function(e){var r=e.getBoundingClientRect();if(r.width<2||r.height<2)return;var s=getComputedStyle(e),fg=s.webkitTextFillColor&&!/rgba\(0, 0, 0, 0\)/.test(s.webkitTextFillColor)?s.webkitTextFillColor:s.color,bg=bgOf(e);
  out.controls.push({tag:e.tagName,type:e.type||"",id:e.id||e.name||"",txt:(e.value||e.textContent||"").trim().slice(0,24),fg:fg,bg:bg,ownBg:s.backgroundColor,scheme:s.colorScheme,cr:+cr(L(fg),L(bg)).toFixed(2),ph:e.placeholder||"",phc:e.placeholder?getComputedStyle(e,"::placeholder").color:""})});
 var w=document.createTreeWalker(b||h,NodeFilter.SHOW_TEXT),n;
@@ -116,6 +117,8 @@ out.imgs=[].slice.call(document.querySelectorAll("img")).slice(0,80).map(functio
 out.dbg={dark:matchMedia("(prefers-color-scheme: dark)").matches,ready:document.readyState,errs:window.__harnessErrs||[],bg:(window.__bgLog||[]).slice(0,40),
  filters:document.querySelectorAll("svg[data-noir-enhance] filter").length,styles:document.querySelectorAll("style").length};
 try{out.extra=window.__noirExtra?eval(window.__noirExtra):null}catch(e){out.extra=String(e)};return JSON.stringify(out)})()"""
+
+FLASH = "(function(){if(window!==window.top||window.__noirFlash)return;var F=window.__noirFlash={t0:performance.now(),max:0,maxAt:-1,firstDark:-1,s:[]};" + PROBE.split("var h=document.documentElement,b=document.body,out={")[0].replace("(function(){","",1) + "var last=-1e9;function tick(){var t=performance.now()-F.t0;if(t>6500)return;if(t-last>=120&&document.body){last=t;var g=lightGrid();F.s.push([Math.round(t),g.frac]);if(g.frac>F.max){F.max=g.frac;F.maxAt=Math.round(t)}if(F.firstDark<0&&g.n&&g.frac<.1)F.firstDark=Math.round(t)}var cs=window.__noirCoreState,k=(cs?String(cs.active):'none')+'/'+(document.getElementById('noir-prepaint-shield')?'S':'-')+(document.getElementById('noir-prepaint-veil')?'V':'-')+'/'+document.querySelectorAll('style.noir').length;if(k!==F.lk){F.lk=k;(F.ev=F.ev||[]).push(Math.round(t)+':'+k)}requestAnimationFrame(tick)}requestAnimationFrame(tick)})();"
 
 Gtk.Settings.get_default().set_property("gtk-application-prefer-dark-theme", True)
 ctx = WebKit2.WebContext.get_default()
@@ -138,6 +141,8 @@ def make_view(job):
         ucm.add_script(WebKit2.UserScript.new(mock_js(job), WebKit2.UserContentInjectedFrames.TOP_FRAME, WebKit2.UserScriptInjectionTime.START, None, None))
         ucm.add_script(WebKit2.UserScript.new("try{" + MAIN_EXPORT + "\n}catch(e){(window.__harnessErrs=window.__harnessErrs||[]).push('mainexport '+e)}", WebKit2.UserContentInjectedFrames.TOP_FRAME, WebKit2.UserScriptInjectionTime.START, None, None))
     else:
+        if "flash" in job.get("probes", []):
+            ucm.add_script(WebKit2.UserScript.new_for_world(FLASH, WebKit2.UserContentInjectedFrames.TOP_FRAME, WebKit2.UserScriptInjectionTime.START, world, None, None) if world else WebKit2.UserScript.new(FLASH, WebKit2.UserContentInjectedFrames.TOP_FRAME, WebKit2.UserScriptInjectionTime.START, None, None))
         if "audit" in job.get("probes", []):
             ucm.add_script(WebKit2.UserScript.new(AUD + ";installPreNavigationProbes();", WebKit2.UserContentInjectedFrames.TOP_FRAME, WebKit2.UserScriptInjectionTime.START, None, None))
         for src, allf in scripts_for(job):

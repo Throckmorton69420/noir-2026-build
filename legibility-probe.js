@@ -146,7 +146,30 @@ function consider(el, doc, prefix, textOverride) {
   fg = [fg[0], fg[1], fg[2], fg[3] * op];
   const B = backgroundsFor(el, rect, doc);
   if (B && B.hidden) return;
-  if (!B) { rec.skip = "over-media"; records.push(rec); return; }
+  if (!B) {
+    // r11: keep the first line box and the text colour so the comparator can judge over-media text from the
+    // screenshot pixels (top document only: a frame's rects are relative to the frame).
+    rec.skip = "over-media";
+    if (!prefix) {
+      // the glyph box (union of the element's own text-node line boxes), not the element box: a flex label filling a
+      // 170 px badge would otherwise sample the page around the badge
+      let gb = null;
+      try {
+        const rg = doc.createRange();
+        for (let c = el.firstChild, i = 0; c && i < 30; c = c.nextSibling, i++) {
+          if (c.nodeType !== 3 || !/\S/.test(c.nodeValue)) continue;
+          rg.selectNodeContents(c); const q = rg.getBoundingClientRect();
+          if (q.width < 1 || q.height < 1) continue;
+          gb = gb ? { l: Math.min(gb.l, q.left), t: Math.min(gb.t, q.top), r: Math.max(gb.r, q.right), b: Math.max(gb.b, q.bottom) } : { l: q.left, t: q.top, r: q.right, b: q.bottom };
+        }
+      } catch (_) {}
+      if (!gb) gb = { l: rect.left, t: rect.top, r: rect.right, b: rect.bottom };
+      rec.x = Math.round(gb.l); rec.y = Math.round(gb.t); rec.w = Math.round(gb.r - gb.l); rec.h = Math.round(gb.b - gb.t); rec.fg = cs.color;
+    }
+    const fs0 = parseFloat(cs.fontSize) || 16, fw0 = parseInt(cs.fontWeight, 10) || 400;
+    rec.L = (fs0 >= 24 || (fs0 >= 18.66 && fw0 >= 700)) ? 1 : 0;
+    records.push(rec); return;
+  }
   let worst = 99;
   for (const b of B.cands) worst = Math.min(worst, ratio(blend(fg, b), b));
   const fs = parseFloat(cs.fontSize) || 16, fw = parseInt(cs.fontWeight, 10) || 400;

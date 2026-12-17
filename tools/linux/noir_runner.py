@@ -10,13 +10,16 @@ R7 = os.environ.get("NOIR_R7_DIST", "/home/claude/inputs/x/ipa/Payload/Noir.app/
 ap = argparse.ArgumentParser(); ap.add_argument("suite"); ap.add_argument("--out", default="/home/claude/wk/run")
 ap.add_argument("--procs", type=int, default=4); ap.add_argument("--filter", default=""); ap.add_argument("--dist", default="")
 ap.add_argument("--jobs", default=""); a = ap.parse_args()
+# the fixture server converts .webp/.avif routes with Pillow, which lives in the system python3, not the
+# python3.12 that WebKitGTK's gi bindings need (r11: before this, every /fmt/ route 500'd silently).
+SRV_PY = next((p for p in ("/usr/bin/python3", sys.executable) if subprocess.run([p, "-c", "import PIL"], capture_output=True).returncode == 0), sys.executable)
 def free_port():
     s = socket.socket(); s.bind(("127.0.0.1", 0)); p = s.getsockname()[1]; s.close(); return p
 DIST = a.dist or os.path.join(a.out, "dist")
 if not a.dist:
     subprocess.run([sys.executable, os.path.join(HERE, "assemble_dist.py"), REPO, R7, DIST], check=True, stdout=subprocess.DEVNULL)
 PA, PB = free_port(), free_port()
-srv = subprocess.Popen([sys.executable, os.path.join(HERE, "xo_server.py"), REPO, DIST, str(PA), str(PB)], stdout=subprocess.PIPE)
+srv = subprocess.Popen([SRV_PY, os.path.join(HERE, "xo_server.py"), REPO, DIST, str(PA), str(PB)], stdout=subprocess.PIPE)
 srv.stdout.readline()
 A = "http://127.0.0.1:%d" % PA
 FIX = sorted(os.path.relpath(p, os.path.join(REPO, "fixtures"))[:-5] for p in glob.glob(os.path.join(REPO, "fixtures", "*.html")) + glob.glob(os.path.join(REPO, "fixtures", "gates", "*.html")))
@@ -53,8 +56,8 @@ if S in ("races", "all"):
     for n in [f for f in FIX if f in ("ecommerce", "news-article", "native-dark-grey", "app-dynamic", "slow-hydrate", "pdp-xo", "iframes-xo")]:
         for tag, kw in {"bgslow": {"bg": {"delay": 3000, "mode": "ok"}}, "bgfail": {"bg": {"delay": 0, "mode": "fail"}},
                         "bgnever": {"bg": {"mode": "never"}}, "cfgslow": {"cfgDelay": 2500}, "late": {"late": True},
-                        "dup": {"dup": True}, "standalone": {"inject": "standalone"}, "page": {"world": "page"}}.items():
-            J("race-%s-%s" % (n, tag), fx(n, True), vp="390x844", wait=5, **kw)
+                        "dup": {"dup": True}, "standalone": {"inject": "standalone"}, "page": {"world": "page"}, "base": {}, "off": {"inject": "off"}}.items():
+            J("race-%s-%s" % (n, tag), fx(n, True), vp="390x844", wait=5, probes=["flash"], **kw)
 if S in ("popup", "all"):
     for v, vp, ua in (("iphone", "390x700", "iphone"), ("ipad-pop", "375x620", "ipad"), ("ipad-split", "320x620", "ipad"), ("ipad0-pop", "420x620", "ipad0"), ("mac", "320x560", "mac")):
         for tag, bg in (("ok", {"delay": 30, "mode": "ok"}), ("slow", {"delay": 2500, "mode": "ok"}), ("fail", {"delay": 0, "mode": "fail"}), ("never", {"mode": "never"})):

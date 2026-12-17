@@ -1,0 +1,218 @@
+#!/usr/bin/env python3
+"""Mutation check for the r8..r11 guards (Linux, cloud VM).
+
+Each mutant undoes one guard in its source file, regenerates the release files (stage_linux.py) where the guard lives
+in a source, runs the one check that should catch it, and restores every touched file byte-for-byte. A mutant is
+KILLED when its check reports the defect the guard prevents; SURVIVED otherwise.
+
+    python3 tools/linux/mutants.py [--only NAME[,NAME]] [--keep]
+
+Checks:
+  jsc            the 16 JSC suites (tools/linux/run_jsc_node.js) must fail
+  static:<re>    a release file must still contain the guard (pure static guard, no runtime scenario in WebKitGTK)
+  runner:...     a WebKitGTK runner job set; a predicate over its summary.json must find the defect
+Evidence tier of a kill: [UNIT] for jsc/static, [WK] for runner.
+"""
+import json, os, re, shutil, subprocess, sys, tempfile, time
+
+REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+PY_WK = "/usr/bin/python3.12"
+GEN = ["shared.js", "standalone.js", "standalone.core.patched.js", "noir-prepaint.built.js", "noir-enhance.release.js",
+       "background.js", "popup.js", "popup.css"]
+
+
+def leak_jobs(summary, flash_max=0.05):
+    bad = []
+    for k, v in summary.items():
+        c = v.get("core") if isinstance(v, dict) else None
+        if not isinstance(c, dict) or k.endswith("-off"):
+            continue
+        f = c.get("flash") or {}
+        lg = c.get("light") or {}
+        if (f.get("max") or 0) > flash_max or (lg.get("frac") or 0) > 0.05:
+            bad.append(k)
+    return bad
+
+
+def pred_leak(s):
+    return leak_jobs(s)
+
+
+def pred_ipad_as_mac(s):
+    return [k for k, v in s.items() if isinstance(v, dict) and "Mac" in ((v.get("popup") or {}).get("cls") or "")]
+
+
+def pred_not_deepened(s):
+    out = []
+    for k, v in s.items():
+        c = (v or {}).get("core") if isinstance(v, dict) else None
+        if not isinstance(c, dict) or k.endswith("-off"):
+            continue
+        if c.get("htmlBg") not in ("rgb(0, 0, 0)", "rgb(1, 1, 1)") and not str(c.get("htmlBg", "")).startswith("oklch(0 "):
+            out.append(f"{k} htmlBg={c.get('htmlBg')}")
+    return out
+
+
+def pred_scheme_not_only(s):
+    out = []
+    for k, v in s.items():
+        c = (v or {}).get("core") if isinstance(v, dict) else None
+        if isinstance(c, dict) and (c.get("core") or {}).get("active") and "only" not in str(c.get("htmlScheme")):
+            out.append(f"{k} scheme={c.get('htmlScheme')}")
+    return out
+
+
+def pred_legibility_fail(out_dir):
+    r = subprocess.run([sys.executable, os.path.join(REPO, "tools/linux/compare_legibility.py"), out_dir],
+                       capture_output=True, text=True)
+    m = re.search(r"TOTAL failing elements: (\d+)", r.stdout)
+    if not m:
+        return ["comparator output not understood: " + r.stdout[-200:]]
+    return [ln.strip() for ln in r.stdout.splitlines() if re.search(r"fail\s+[1-9]", ln)] if m.group(1) != "0" else []
+
+
+MUTANTS = [
+    # ---- r8 ----
+    dict(name="r8-p23-adm-scope", tier="r8 Patch 23", file="tools/patch_core_engine.py",
+         old="'const off=[],mOff=[];let v=!1,lcv=1,adm=null;'", new="'const off=[],mOff=[];let v=!1,lcv=1;'",
+         also=[("'if(!(hb0&&hb0[3]>.5)&&!(bb0&&bb0[3]>.5)&&!/dark/.test(cs0)&&!/dark/.test(mc||\"\")){adm=",
+                "'let adm=null;if(!(hb0&&hb0[3]>.5)&&!(bb0&&bb0[3]>.5)&&!/dark/.test(cs0)&&!/dark/.test(mc||\"\")){adm=")],
+         check="jsc"),
+    dict(name="r8-p23b-pageconfig-guard", tier="r8 Patch 23b", file="tools/patch_core_engine.py",
+         old="this.__noirNDLightAt=0,this.pageConfig&&this.updateState()?.catch?.(()=>{{}}),this.rootContainer?.enforce?.())}}\", patched, 1)",
+         new="this.__noirNDLightAt=0,this.updateState()?.catch?.(()=>{{}}),this.rootContainer?.enforce?.())}}\", patched, 1)",
+         check="jsc"),
+    dict(name="r8-p25-dark-only", tier="r8 Patch 25", file="tools/patch_core_engine.py",
+         old="'color-scheme: ${this.theme.isDarkTheme?\"dark;color-scheme: dark only\":\"light only\"};'",
+         new="'color-scheme: ${this.theme.isDarkTheme?\"dark\":\"light only\"};'",
+         check="jsc"),
+    dict(name="r8-p26-generation", tier="r8 Patch 26", file="tools/patch_core_engine.py",
+         old="'__ng===this.__noirGen&&this.enabled&&this.rootContainer?.enabled&&('",
+         new="'(1)&&('",
+         check="jsc"),
+    dict(name="r8-bg-independent-steps", tier="r8 background fallback", file="background.js", restage=False,
+         old='const s=(a,f)=>Promise.resolve().then(()=>l({tabId:e,allFrames:a},{file:"dist/content/"+f})).catch(()=>{});',
+         new='const s=(a,f)=>l({tabId:e,allFrames:a},{file:"dist/content/"+f});',
+         check="jsc"),
+    dict(name="r8-popup-runtime-platform", tier="r8/r11 popup 8816", file="popup.js", restage=False,
+         old='||(p==="MacIntel"&&c)?"iOS"', new='?"iOS"',
+         check=("runner", "popup", "ipad0", pred_ipad_as_mac)),
+    dict(name="r8-popup-initializing-opacity", tier="r8 popup.css", file="popup.css", restage=False,
+         old="[v-cloak]{opacity:0}", new="[v-cloak]{opacity:0}#container.Mac.webExtension.initializing{opacity:0}",
+         check=r"static:!#container\.Mac\.webExtension\.initializing\{opacity:0\}@popup.css"),
+    # ---- r11 ----
+    dict(name="r11-nd-gate-L05", tier="r11 Patch 23 gate", file="tools/patch_core_engine.py",
+         old="lcv<.05&&innerWidth>0", new="lcv<.0035&&innerWidth>0",
+         check="jsc"),
+    dict(name="r11-veil", tier="r11 load veil", file="noir-prepaint.js",
+         old="var veilAllowed = !cachedIsLightTheme && !isPlainText && !cachedNativeDark;",
+         new="var veilAllowed = false;",
+         check=("runner", "races", "cfgslow", pred_leak)),
+    dict(name="r11-p27-handoff", tier="r11 Patch 27", file="tools/patch_core_engine.py",
+         old="patched = patched.replace(_ho_old, '(this.destroy(!0),this.broadcastEvent(\"noir-destroyed\")', 1)",
+         new="patched = patched.replace(_ho_old, '(this.destroy(),this.broadcastEvent(\"noir-destroyed\")', 1)",
+         check=("runner", "races", "dup", pred_leak), repeat=2),
+    dict(name="r11-svgfill-textbox", tier="r11 svgFill hit test", file="noir-enhance.js",
+         old="function svgFill(svg, under, inv, tr) {", new="function svgFill(svg, under, inv, tr) { tr = null;",
+         check=("runner", "fixtures", "audit-r8", "legibility")),
+    dict(name="r11-deepen", tier="r11 native-dark deepen", file="noir-enhance.js",
+         old="    nativeDarkFlag(true);\n    var key = t.r", new="    nativeDarkFlag(true); deepStop(); return;\n    var key = t.r",
+         check=("runner", "fixtures", "native-dark-grey", pred_not_deepened)),
+    dict(name="r11-p25-runtime-scheme", tier="r8 Patch 25 (runtime)", file="tools/patch_core_engine.py",
+         old="'color-scheme: ${this.theme.isDarkTheme?\"dark;color-scheme: dark only\":\"light only\"};'",
+         new="'color-scheme: ${this.theme.isDarkTheme?\"dark\":\"light only\"};'",
+         also=[("if(\"color-scheme\"==={prop_v}){out_v}=this.theme.isDarkTheme?\"dark only\":\"light only\";",
+                "if(\"color-scheme\"==={prop_v}){out_v}=this.theme.isDarkTheme?\"dark\":\"light only\";")],
+         check=("runner", "fixtures", "news-article", pred_scheme_not_only)),
+]
+
+
+def sh(cmd, **kw):
+    return subprocess.run(cmd, cwd=REPO, capture_output=True, text=True, **kw)
+
+
+def stage():
+    r = sh([sys.executable, "tools/linux/stage_linux.py", REPO])
+    return r.returncode == 0, (r.stdout + r.stderr)[-600:]
+
+
+def run_check(check, repeat=1):
+    if check == "jsc":
+        r = sh(["node", "tools/linux/run_jsc_node.js", "run_jsc_v4_tests.js", REPO])
+        ok = "ALL 16 JSC v4 SUITES PASSED" in r.stdout
+        tail = [ln for ln in (r.stdout + r.stderr).splitlines() if "FAIL" in ln or "Error" in ln][:3]
+        return (not ok), "; ".join(tail) or "suites passed"
+    if isinstance(check, str) and check.startswith("static:"):
+        spec = check[len("static:"):]
+        neg = spec.startswith("!")
+        pat, fn = spec.lstrip("!").rsplit("@", 1)
+        found = re.search(pat, open(os.path.join(REPO, fn), encoding="utf-8").read()) is not None
+        killed = found if neg else not found
+        return killed, f"pattern {'present' if found else 'absent'} in {fn}"
+    _, suite, filt, pred = check
+    detail = ""
+    for i in range(repeat):
+        out = tempfile.mkdtemp(prefix="mut-", dir="/tmp")
+        r = sh([PY_WK, "tools/linux/noir_runner.py", suite, "--filter", filt, "--out", out], timeout=900)
+        if pred == "legibility":
+            bad = pred_legibility_fail(out)
+        else:
+            try:
+                s = json.load(open(os.path.join(out, "summary.json")))
+            except Exception as ex:
+                shutil.rmtree(out, ignore_errors=True)
+                return False, f"runner failed: {ex} {r.stderr[-300:]}"
+            bad = pred(s)
+        shutil.rmtree(out, ignore_errors=True)
+        if bad:
+            return True, f"run {i + 1}: " + ", ".join(map(str, bad[:4]))
+        detail = f"{repeat} run(s) clean"
+    return False, detail
+
+
+def main():
+    only = None
+    if "--only" in sys.argv:
+        only = set(sys.argv[sys.argv.index("--only") + 1].split(","))
+    results = []
+    for m in MUTANTS:
+        if only and m["name"] not in only:
+            continue
+        path = os.path.join(REPO, m["file"])
+        snap = {p: open(os.path.join(REPO, p), "rb").read() for p in set(GEN + [m["file"]])}
+        src = open(path, encoding="utf-8").read()
+        if src.count(m["old"]) != 1:
+            results.append((m["name"], m["tier"], "SKIP", f"anchor count {src.count(m['old'])}"))
+            print(results[-1], flush=True)
+            continue
+        src = src.replace(m["old"], m["new"], 1)
+        for o, n in m.get("also", []):
+            if src.count(o) == 1:
+                src = src.replace(o, n, 1)
+        t0 = time.time()
+        try:
+            open(path, "w", encoding="utf-8").write(src)
+            if m.get("restage", True):
+                ok, log = stage()
+                if not ok:
+                    results.append((m["name"], m["tier"], "KILLED", "build refused: " + log.strip().splitlines()[-1]))
+                    print(results[-1], flush=True)
+                    continue
+            killed, detail = run_check(m["check"], m.get("repeat", 1))
+            results.append((m["name"], m["tier"], "KILLED" if killed else "SURVIVED", detail))
+        finally:
+            for p, b in snap.items():
+                open(os.path.join(REPO, p), "wb").write(b)
+        print(results[-1], f"{time.time() - t0:.0f}s", flush=True)
+    ok, _ = stage()
+    clean = sh(["git", "diff", "--quiet", "--"] + GEN).returncode == 0
+    print(f"\nrestored, restage ok={ok}")
+    k = sum(r[2] == "KILLED" for r in results)
+    print(f"{k}/{len(results)} killed")
+    for r in results:
+        print(f"  {r[2]:8} {r[0]:32} {r[1]:26} {r[3]}")
+    json.dump(results, open(os.path.join(REPO, ".build", "mutants.json"), "w"), indent=1)
+
+
+if __name__ == "__main__":
+    main()

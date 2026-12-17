@@ -17,6 +17,16 @@ Field report on r10 (persol PO3019S, iPhone): the black frame vanished into OLED
 square plates, ADD TO BAG turned grey. Evidence tiers: [WK] WebKitGTK, [UNIT] static/unit, [DEVICE] needs his devices.
 
 ### Fixed
+- **Light flash while a page loads** (`noir-prepaint.js`): a load veil (canvas background and theme text colour on
+  every element, in the noir-floor layer) covers the page until Core is active and its sheet has painted two frames.
+  Not used under light themes, plain text, or on an origin last seen in its own dark mode. Races: 13 of 70 jobs
+  flashed light before, 0 after; first dark frame ~100 ms. [WK]
+- **Light flash when the scripts run twice** (Core Patch 27, `noir-prepaint.js` `holdForHandoff`): the old WNHost's
+  hand-off destroy keeps the shield and veil until the new instance decides; a real destroy is unchanged. Dup races:
+  3-6 light jobs per run before, 0 in 3 runs after. [WK]
+- **Masthead link darkened over an inline SVG** (`noir-enhance.js` svgFill): only shapes under the text box count. [WK]
+- **Harness**: light-grid and 6.5 s flash timeline probes, pixel contrast for text over pictures (glyph box), 6×7
+  matrix comparator, origin B served with image re-encoding working (webp/avif routes had returned 500). [WK]
 - **Cross-origin product pictures** (`noir-enhance.js`): any format (.webp, .avif, extension-less CDN routes) reaches
   one bounded SVG object filter: luminance opening keys the white backdrop (highlights and thin white strokes survive),
   a soft low-chroma key follows contact shadows and studio floors through three geodesic steps, the un-matte keeps

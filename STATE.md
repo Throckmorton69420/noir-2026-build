@@ -54,8 +54,29 @@ CSP fallback through the background `insertCSS` channel [UNIT]; teardown on Core
 `html, body {…!important}` pin stays: it is emitted only while Core is active, i.e. on pages Core themes anyway. The
 real GitHub/Google/YouTube/Reddit/Docs pages are [DEVICE] (blocked from the VM); fixtures reproduce their palettes.
 
+### Light flash on slow and re-injected pages (Radiopaedia report)
+| # | Hypothesis | Evidence | Result |
+|---|---|---|---|
+| H13 | The prepaint shield darkens only the root canvas, so a page's own white surfaces (body, cards, headers) paint white until Core has its config and sheet | races, before: 13 of 70 jobs light at 0.4-1.0 of the viewport for 150-2600 ms (cfgslow, bgnever, bgslow, late, page) [WK] | confirmed; fixed by the prepaint load veil (canvas background + theme text on every element in the noir-floor layer, lifted two frames after Core publishes active, kept off under light themes, plain text and origins last seen native-dark): first dark sample ~100 ms, 0 leaks [WK] |
+| H14 | With the scripts injected twice (background fallback, bfcache, update) the old WNHost destroys itself on the new one's `noir-initialized` and released the shield and veil, so the page is light for 250-450 ms until the new instance enables | dup race event log: `false/--/0` at ~250 ms, `true` at 500-700 ms, light frac 0.98-1.0 in 3-6 of 7 dup jobs per run [WK] | confirmed; Core Patch 27: a hand-off destroy publishes `{handoff:true}` and prepaint re-holds shield + veil until the new instance enables or disables (3 s safety release); 0 leaks in 3 dup runs [WK] |
+| H15 | The pixel-free contrast probe cannot judge text over pictures | fx13: 60 over-media elements unjudged before [WK] | new pixel path: 4th/96th luminance percentile spread inside the glyph box (Range union) in the screenshot, rule on ≥ 0.9·min(off, 3) [WK, pixel estimate] |
+| H16 | An inline-SVG masthead link was darkened because svgFill sampled shapes that are not under the text | gates audit-r8: rgb(54,54,54) at 1.28:1 [WK] | fixed: svgFill hit-tests 6 points of the text box against each shape (getScreenCTM + isPointInFill); link now Core white [WK] |
+| H17 | Earlier r11 runs never exercised the .webp/.avif/extension-less cross-origin routes | origin B server ran under python3.12 without PIL and answered 500 silently | fixed: runner starts the server with a PIL-capable python [WK] |
+
+### Mac hand-off (not replaced by the Linux runner)
+The Linux repack (`python3 tools/linux/repack_r8.py "$PWD" R7_MAC_ZIP R7_IPA OUT_DIR`, rcodesign ad-hoc) only swaps
+the web files into the r7 bundles. These gates still need his Mac: `python3 patch_noir_all.py && python3 verify_all.py`,
+`codesign --verify --deep --strict /Applications/Patched-Noir.app`,
+`swiftc -O test_webkit.swift -o .build/test_webkit && ./.build/test_webkit "$PWD"` (and `--legibility full`).
+Safari 27.3 adaptive dark mode (ADM), live sites and device timing are [DEVICE].
+
+### Checkpoint batch 4 (evidence)
+races 70/70 dark with no light sample > .05 over 6.5 s [WK]; 3× dup races 0 leaks [WK]; fixtures 146 jobs: pixel-
+and probe-judged legibility vs the Noir-off run 0 failing elements [WK]; controls < 4.5:1 none, active pages whose root
+scheme lacks `only` none [WK static of the ADM opt-out; ADM itself DEVICE]; JSC 16/16 [UNIT].
+
 ### Open (r11)
-light leaks on slow pages, textbox/ADM legibility, 6×7 matrix comparator, mutants for r8..r11 guards, CLAUDE.md 2026.2.4 cleanup.
+6×7 matrix comparator run, mutants for r8..r11 guards (`tools/linux/mutants.py`), bundle rebuild.
 
 ## 2026.3-r10 (2026-12-17) — One Image Model for OLED Black, Engine Ownership Map
 Field report on r9 (persol.com PO3019S on iPhone): product photos and swatches were boxed in white plates or left as

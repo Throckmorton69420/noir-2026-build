@@ -541,7 +541,7 @@
   var lastCachedThemeMeta = { themeBg: "", isLightTheme: false };
   function persistPrefsCache(tv) {
     try {
-      if (tv) { lastCachedThemeMeta.themeBg = tv.bg || ""; lastCachedThemeMeta.isLightTheme = !!tv.isLightTheme; }
+      if (tv) { lastCachedThemeMeta.themeBg = tv.bg || ""; lastCachedThemeMeta.isLightTheme = !!tv.isLightTheme; lastCachedThemeMeta.themeText = /^#[0-9a-f]{6}$/i.test(tv.text || "") ? tv.text : ""; }
       if (window.localStorage) window.localStorage.setItem("__noirPrefsCacheV1", JSON.stringify(Object.assign({}, prefs, lastCachedThemeMeta)));
     } catch (_) {}
   }
@@ -692,7 +692,7 @@
   }
   function activate() {
     if (!isNoirActiveInDoc(document)) { if (active) teardownAll(); deepSync(); return; }
-    deepStop();
+    deepStop(); nativeDarkFlag(false);
     var tv = readThemeVarsFresh(document);
     if (!tv) {
       startObservers();
@@ -2090,18 +2090,43 @@
     return { r: k(-0.574 * r + 1.43 * g + 0.144 * b), g: k(0.426 * r + 0.43 * g + 0.144 * b), b: k(0.426 * r + 1.43 * g - 0.856 * b), a: c.a };
   }
   // Rendered luminance range of an SVG's painted fills over `under` (inverted when Noir flips it): {lo, hi} or null.
-  function svgFill(svg, under, inv) {
+  // Luminance range of an SVG's painted fills. With `tr` (a text box), only what lies under that box counts: up to six
+  // probe points in the box are hit-tested against each shape's real geometry (isPointInFill in the shape's user
+  // space); a point no shape covers shows the SVG's backdrop (`under`). r11: a decorative watermark whose stripes
+  // straddle a masthead link (bounding box over the text, stripes not) was read as the text's backdrop, and the link
+  // was darkened onto the dark masthead (1.28:1).
+  function svgFill(svg, under, inv, tr) {
     var shapes = svg.querySelectorAll("path, circle, rect, polygon, ellipse"), lo = 1, hi = 0;
+    var pts = null, hit = null;
+    if (tr && tr.width > 0 && tr.height > 0 && typeof DOMPoint === "function") {
+      pts = [];
+      for (var py = 0; py < 2; py++) for (var px0 = 0; px0 < 3; px0++) pts.push([tr.left + tr.width * (px0 + 0.5) / 3, tr.top + tr.height * (py + 0.5) / 2]);
+      hit = pts.map(function () { return false; });
+    }
     for (var i = 0; i < shapes.length && i < 12; i++) {
-      if (shapes[i].closest("defs, symbol, mask, clipPath, pattern, marker")) continue;
-      var scs = getComputedStyle(shapes[i]);
+      var sh = shapes[i];
+      if (sh.closest("defs, symbol, mask, clipPath, pattern, marker")) continue;
+      var scs = getComputedStyle(sh);
       if (scs.display === "none" || scs.visibility === "hidden") continue;
       var c = parseColor(scs.fill);
       if (!c || c.a < 0.2) continue;
+      if (pts) {
+        var any = false;
+        try {
+          var m = sh.getScreenCTM && sh.getScreenCTM(), mi = m && m.inverse();
+          if (!mi || typeof sh.isPointInFill !== "function") { pts = null; }
+          else for (var q = 0; q < pts.length; q++) {
+            var u = new DOMPoint(pts[q][0], pts[q][1]).matrixTransform(mi);
+            if (sh.isPointInFill(u)) { any = true; hit[q] = true; }
+          }
+        } catch (_) { pts = null; }
+        if (pts && !any) continue;                     // this shape paints nowhere under the text
+      }
       var fo = parseFloat(scs.fillOpacity), op = parseFloat(scs.opacity);
-      var px = blendOver(inv ? flipRGB(c) : c, c.a * (isNaN(fo) ? 1 : fo) * (isNaN(op) ? 1 : op), under);
-      var l = relativeLuminance(px); lo = Math.min(lo, l); hi = Math.max(hi, l);
+      var pxc = blendOver(inv ? flipRGB(c) : c, c.a * (isNaN(fo) ? 1 : fo) * (isNaN(op) ? 1 : op), under);
+      var l = relativeLuminance(pxc); lo = Math.min(lo, l); hi = Math.max(hi, l);
     }
+    if (pts && hit.indexOf(false) !== -1 && under) { var lu = relativeLuminance(under); lo = Math.min(lo, lu); hi = Math.max(hi, lu); }
     return hi >= lo ? { lo: lo, hi: hi } : null;
   }
   function selfPlate(svg, shapes, rect) {
@@ -2875,7 +2900,7 @@
     }
     if (tag === "svg" || tag === "SVG") {
       // Core recolours SVG fills: the rendered fill is known, the author's is not.
-      var sr = record.get(M), sf = svgFill(M, layerOf(M).cur, !!(sr && sr.timg === "invert"));
+      var sr = record.get(M), sf = svgFill(M, layerOf(M).cur, !!(sr && sr.timg === "invert"), tr);
       if (!sf) return null;
       var sk = Math.pow(mediaDim(M, T, false), 2.2);
       return { lo: clamp01(sf.lo * sk), hi: clamp01(sf.hi * sk), alo: null, ahi: null, alt: true };
@@ -3628,9 +3653,16 @@
     d.roots.forEach(function (st) { try { st.remove(); } catch (_) {} });
     if (d.csp) removeCspFallbackCss();
   }
+  // r11: remember (per origin, top frame) that Core stood down for the page's own dark mode, so the prepaint load
+  // veil skips this origin next time and the site's brand colours never flash neutral; cleared when Core themes it.
+  function nativeDarkFlag(on) {
+    if (IS_SUBFRAME) return;
+    try { if (on) window.localStorage.setItem("__noirNativeDarkV1", "1"); else window.localStorage.removeItem("__noirNativeDarkV1"); } catch (_) {}
+  }
   function deepSync() {
     var t = deepTarget();
     if (!t) { deepStop(); return; }
+    nativeDarkFlag(true);
     var key = t.r + "," + t.g + "," + t.b;
     if (deep && deep.key === key) return;
     deepStop();

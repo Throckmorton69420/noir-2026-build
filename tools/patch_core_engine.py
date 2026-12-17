@@ -864,6 +864,28 @@ def patch_core_js(src, label):
     # deepen the page's own canvas to the theme's black without Core re-toning anything else.
     patched = patched.replace(_dis_old, 'disable(){this.__noirGen=(this.__noirGen|0)+1,this.enabled=!1,this.rootContainer?.disable(),window.__noirCoreState={active:!1,theme:null,nd:"activeDarkMode"===this.status?.disabledReason&&this.pageConfig?.theme?.isDarkTheme&&this.pageConfig.theme._primitive||null},', 1)
 
+    # --- PATCH 27 (r11): hand-off destroy keeps the page dark ---
+    # When a second copy of the content scripts runs (background.js's fallback injection, a bfcache restore, an
+    # extension update), the new WNHost broadcasts "noir-initialized" and the old one destroy()s itself. The old
+    # destroy published active:false and released the prepaint shield and veil, so the page painted its own light
+    # surfaces for the 250-450 ms until the new instance had its config (measured: 1.0 of the viewport light in
+    # WebKitGTK dup-injection races). A hand-off destroy instead publishes {handoff:true} and asks prepaint to hold
+    # the shield and veil; the new instance's enable() lifts them, its disable() releases them, and prepaint's own
+    # timer releases them if neither happens. A real destroy is unchanged.
+    _ho_old = '(this.destroy(),this.broadcastEvent("noir-destroyed")'
+    if patched.count(_ho_old) != 1:
+        raise RuntimeError(f"[{label}] Patch 27 failed: handleNoirInitializedEvent destroy anchor not found")
+    patched = patched.replace(_ho_old, '(this.destroy(!0),this.broadcastEvent("noir-destroyed")', 1)
+    _de_old = ('destroy(){this.destroyed=!0,this.colorCache.clear(),this.rootContainer&&(this.rootContainer.destroy(),this.rootContainer=null),this.keyboardShortcutsManager&&this.keyboardShortcutsManager.disable(),'
+               'window.__noirCoreState={active:!1,theme:null},window.__noirPrepaintRelease?.(),window.__noirCoreLifecycle?.onState?.("destroy",null)}')
+    if patched.count(_de_old) != 1:
+        raise RuntimeError(f"[{label}] Patch 27 failed: WNHost.destroy anchor not found")
+    patched = patched.replace(_de_old,
+        'destroy(_h){this.destroyed=!0,this.colorCache.clear(),this.rootContainer&&(this.rootContainer.destroy(),this.rootContainer=null),this.keyboardShortcutsManager&&this.keyboardShortcutsManager.disable(),'
+        '_h&&window.__noirPrepaint?.holdForHandoff?'
+        '(window.__noirCoreState={active:!1,theme:null,handoff:!0},window.__noirPrepaint.holdForHandoff())'
+        ':(window.__noirCoreState={active:!1,theme:null},window.__noirPrepaintRelease?.(),window.__noirCoreLifecycle?.onState?.("destroy",null))}', 1)
+
     # Prepend the WeakMap-cached multi-color brand SVG helper
     patched = MULTI_COLOR_SVG_HELPER + "\n" + BG_LONGHAND_HELPER + "\n" + OUT_OF_BODY_HELPER + "\n" + ORIG_PROPS_HELPER + "\n" + ALIAS_VAR_HELPER + "\n" + patched
     return patched
