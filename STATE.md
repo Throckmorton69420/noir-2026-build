@@ -1,10 +1,29 @@
-# STATE — Noir 2026.3 patched build   (updated 2026-12-17, 2026.3-r11 in progress)
+# STATE — Noir 2026.3 patched build   (updated 2026-12-18, 2026.3-r12)
 
 ## Goal
 Zero-lag, zero-pop-in OLED dark mode across macOS Extension.appex, Mac Extension.appex and the unsigned iOS .ipa,
 never less legible than without Noir. Invariants: CLAUDE.md. History: CHANGELOG.md.
 
-## 2026.3-r11 (in progress) — live hypothesis and evidence log
+## 2026.3-r12 (2026-12-18) — hypothesis and evidence log
+Tiers: **[WK]** WebKitGTK 2.52, **[UNIT]** static/unit, **[DEVICE]** needs native Safari/macOS/device. Details: CHANGELOG.
+
+| # | Hypothesis | Evidence | Result |
+|---|---|---|---|
+| G1 | Gray's purple header is Core lifting an author-dark band above the theme text's 4.5:1 ceiling, not the gray palette | gray matrix row 7/7 failing in r11; tone the lifted band back (darkBandTone) -> 0/7 [WK]; mutant killed [WK] | confirmed, fixed |
+| I1 | Sepia iframe flake: a stale re-injected Core instance disables the live one | mutants removing the owner or the disable guard are killed by the stress suites [WK]; owner behaviour [UNIT] | confirmed, fixed |
+| I2 | A theme switch in a frame keeps per-element verdicts and the `queued` flag, so waiting regions never re-run | drop state + re-queue -> themeswitch 60/60 [WK]; mutants removing either reset killed [WK] | confirmed, fixed |
+| I3 | The media observer keeps old entries, so copy over pictures is never judged again after a switch | tswm 30/30 mismatched with the reset removed [WK]; re-created -> 30/30 matched [WK] | confirmed, fixed |
+| I4 | Making the runner wait would hide the flake | no waits added; ifstress 1,000 runs, randomized injection/reply delays and CPU contention: 0 stuck [WK] | stress clean |
+| P1 | pdp-xo multi-second frames are the object filter re-run on repaint (feMorphology O(radius)/pixel) | ablation: graph without blurs/morphology ~0.5 s frames; blur+threshold steps -> ~1 s worst frame from ~4 s [WK] | confirmed, reduced |
+| P2 | r12 code raised after-load cost on ordinary pages (+12 % pooled vs r7) | ablation r7 / r12 / r12+r7 enhance / r12+r7 prepaint, 7 fixtures x 4 runs: all within 3 %, no extension callbacks in those frames [WK] | rejected (noise) |
+| M1 | `will-change` on keyed pictures avoids filter re-runs | idle blocked rose to 4.5-5.9 s [WK] | rejected (dead end) |
+
+Full run: 1,942 jobs, matrix 0/42 failing cells, 0 failing fixture elements [WK]. Mutants killed: enhance root pin
+alone, Patch 28 owner and disable guard, theme-switch reset, queued reset, media IO reset, gray dark band [WK];
+object filter step count, step cap, soft floor [UNIT]. Open: pdp-xo filter cost in software rendering [WK]; every
+Safari/ADM/device behaviour [DEVICE].
+
+## 2026.3-r11 (2026-12-17) — hypothesis and evidence log
 Evidence tiers used everywhere below: **[WK]** verified in WebKitGTK 2.52 (Linux, xvfb), **[UNIT]** verified by
 static/unit check (JSC suites under node, verify_linux), **[DEVICE]** unverified, requires native Safari/macOS/device.
 

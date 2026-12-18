@@ -11,7 +11,71 @@ All notable changes to the patched Noir Safari extension (macOS WebExtension, ma
 
 ---
 
-## [2026.3-r11] — 2026-12-17 (in progress: one object filter for product pictures, Linux WebKitGTK runner)
+## [2026.3-r12] — 2026-12-18 (gray header, atomic frame theme switch, product-page repaint cost)
+
+Review of r11 found three open items: the gray theme lifted an author-dark header band to a purple tint behind the theme's
+text, a same-origin iframe under sepia sometimes stayed on its first theme, and pdp-xo idled with multi-second frames.
+Evidence tiers: [WK] WebKitGTK 2.52, [UNIT] static/unit, [DEVICE] needs native Safari, macOS or a device.
+
+### Fixed
+- **Gray theme purple header** (`noir-enhance.js` darkBandTone/darkenToward): a large author band that was darker
+  than the luminance at which the theme text keeps 4.5:1, and that Core lifted above it (the tinted header), is
+  toned back in its own hue to about 1.35x luminance separation from its parent, never above that ceiling. The gray
+  palette is unchanged elsewhere. Gray matrix row 0/7 failing cells (r11: 7/7); probe clean on all fixtures. [WK]
+  Mutant `r12-gray-dark-band` killed. [WK]
+- **Same-origin iframe stuck on its first theme** (three causes, each instrumented):
+  1. A re-injected Core instance in the same window could disable or destroy the live one. Core Patch 28 adds one
+     lifecycle owner per window (`__noirCoreOwner`); a stale instance's disable, reload and destroy are no-ops. [WK][UNIT]
+  2. A theme switch in a frame kept per-element bases and verdicts and the regions' `queued` flag, so regions that
+     were waiting were never re-queued. The switch now drops all theme state and re-queues (idempotent). [WK]
+  3. The media IntersectionObserver kept its old entries, so on-screen media copy was never judged again. It is
+     re-created on a switch. [WK]
+  - Load veil guard: the veil is removed after 30 activation retries. [WK]
+  - Stress (no runner waits added): `ifstress` 1,000 runs with randomized injection delays and CPU contention, 0 stuck;
+    `themeswitch` 60/60, `tswm` (media copy) 30/30 matched. [WK] Mutants `r12-enhance-root-pin`, `r12-p28-owner`,
+    `r12-p28-disable-guard`, `r12-theme-switch-reset`, `r12-switch-queued-reset`, `r12-media-io-reset` killed. [WK]
+- **Product page repaint cost** (`noir-enhance.js` buildObjectFilter/growMask): WebKitGTK re-runs an image's SVG
+  filter on every repaint, and feMorphology costs O(radius) per pixel, so pdp-xo idled with ~4 s frames. The luminance
+  opening and all zone dilations now use feGaussianBlur plus an alpha threshold (constant cost per pixel, at most 3
+  steps of sigma <= 8); only the 1-1.5 px rim keeps feMorphology. pdp-xo idle: worst frame ~4 s -> ~1 s, blocked
+  ~9.2 s -> ~0.9 s (r7: 0). Lab A/B against the r11 graph, 60 picture x size cells: mean difference 0.14/255, worst
+  2.1 % of pixels off by > 32 (it removes an r11 light bar under a crystal bridge). [WK] Mutants `r12-obj-morph-steps`,
+  `r12-obj-step-cap`, `r12-obj-soft-floor` killed. [UNIT] Safari's GPU filter path [DEVICE].
+
+- **Matrix coverage: slow-hydrate had no judged text** (`tools/linux/noir_runner.py`): the Noir-off reference was
+  probed at 1.5 s, before the fixture's content lands (1.8 s), so no element matched and 42 cells were empty. The
+  reference now waits 3.5 s: 32 texts judged per cell, 0 failing. [WK]
+
+### Performance (WebKitGTK, r7 vs r12, 13 fixtures x 3 runs, both core assignments swapped and pooled)
+| | r7 | r12 |
+|---|---|---|
+| Load-phase blocked, 12 fixtures without pdp-xo | 5,689 ms | 5,389 ms |
+| pdp-xo load-phase blocked | 252 ms | 1,392 ms |
+| pdp-xo after load: blocked / worst frame | 26 ms / 92 ms | 1,102 ms / 1,040 ms (r11: ~9.2 s / ~4 s) |
+| After load, 12 fixtures without pdp-xo | 6,417 ms | 7,209 ms |
+The after-load difference on ordinary pages is not attributable to r12 code: an ablation (r12 with r7's enhance, r12
+with r7's prepaint, 7 fixtures x 4 runs) put all four builds within 3 % of each other, r12-with-r7-enhance highest;
+those frames run no extension callbacks. [WK] pdp-xo's cost is the product-picture filter that r7 does not have;
+peak memory there is +90 MB over r7 in software rendering, the same as r11's graph (+78 MB). [WK]; Safari [DEVICE].
+
+### Added
+- Runner suites `ifstress`, `themeswitch`, `tswl`, `tswm`, `perf`; perf probe (frame gaps, long-frame timeline);
+  filter A/B lab (`tools/linux/lab/filter-ab.html`, `filter_ab.py`, `filter_ab_diff.py`); fixture `scheme-xo`.
+
+### Full run (r12, 1,942 WebKitGTK jobs)
+- Matrix 6x7: 0 failing cells of 42 (37 fixtures per cell; r11: 8 failing cells). Fixtures, cross-origin, races,
+  popup: 0 failing elements. Audit: no new findings except light canvases under the light themes on the new
+  scheme-xo fixture, as on every other fixture. [WK]
+
+### Open
+- pdp-xo still blocks ~1.1 s after load and ~1.4 s during load in WebKitGTK software rendering (r7 ~0 / ~0.25 s; r7
+  does not key product pictures). Remaining cost is the ~45-primitive graph re-run on repaint. [WK]; Safari [DEVICE].
+
+### Dead ends (do not retry)
+- `will-change: transform/filter` on keyed pictures (idle blocked time rose to 4.5-5.9 s). Rim via blur steps
+  (lab mean difference rose to 1.64/255).
+
+## [2026.3-r11] — 2026-12-17 (one object filter for product pictures, Linux WebKitGTK runner)
 
 Field report on r10 (persol PO3019S, iPhone): the black frame vanished into OLED black, the four swatches sat in white
 square plates, ADD TO BAG turned grey. Evidence tiers: [WK] WebKitGTK, [UNIT] static/unit, [DEVICE] needs his devices.

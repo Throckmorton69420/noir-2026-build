@@ -64,7 +64,7 @@ if S in ("popup", "all"):
             J("popup-%s-%s" % (v, tag), A + "/dist/popup/popup.html", kind="popup", vp=vp, ua=ua, bg=bg, wait=3, topUrl="https://www.ajronline.org/doi/full/10.2214/AJR.24.1")
 if S in ("matrix", "legibility", "all"):
     for n in FIX:
-        J("mx-off-%s" % n, fx(n), inject="off", vp="1280x2400", probes=["legibility"], wait=1.5)
+        J("mx-off-%s" % n, fx(n), inject="off", vp="1280x2400", probes=["legibility"], wait=3.5 if n == "slow-hydrate" else 1.5)  # r12: probe after its content lands (1.8 s)
         i = 0
         for t in THEMES:
             for m in (MODES if S != "legibility" else MODES[:1]):
