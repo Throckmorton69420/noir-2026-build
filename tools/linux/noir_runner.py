@@ -114,7 +114,7 @@ if S == "themeswitch":  # r12: copy over pictures (media model) after a late swi
                   probes=["core"], wait=12, extra=EXM)
 if S in ("keyview", "all"):  # r13: keyed pictures out of view are not painted; keyed and shown once in view
     for v in ("mac", "iphone", "ipad"):
-        vp, ua = VPS[v]; J("kv-%s" % v, fx("keyview-xo", True), vp=vp, ua=ua, probes=["core"], wait=11, extra='document.body.getAttribute("data-kv")')
+        vp, ua = VPS[v]; J("kv-%s" % v, fx("keyview-xo", True), vp=vp, ua=ua, probes=["core"], wait=13, extra='document.body.getAttribute("data-kv")')
 if S in ("r14", "all"):  # r14: copy over art and product grids, judged on the rendered pixels (tools/linux/copy_contrast.py)
     CC = open(os.path.join(HERE, "copy_contrast_probe.js")).read()
     for n in os.environ.get("R14FX", "tiles-xo,plp-xo").split(","):

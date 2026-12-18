@@ -33,8 +33,9 @@ Evidence tiers: [WK] WebKitGTK 2.52, [UNIT] static/unit, [DEVICE] needs native S
   vertically, one viewport sideways), released on theme switch and teardown. Inside a carousel the slides within one
   clip width are shown only once the carousel is touched, scrolled, focused or animates (armed 2 s, judged in that same
   event), so no swipe shows an empty slide and the hidden neighbour no longer re-runs the object filter on every
-  repaint. An earlier r14 step (always-on clip reach) raised pdp-xo after-load blocking from 1896 to 2486 ms; armed
-  reach brings it to 1684 ms against r13's 1896 (6-run medians) [WK].
+  repaint. An earlier r14 step (always-on clip reach) raised pdp-xo after-load blocking to 2486 ms; armed reach brings
+  it back to r13's cost (18-run medians 1671 ms for both). It is not lower than r13: the rest is software paint in the
+  test renderer; the Safari GPU cost is [DEVICE].
 - **Colour tokens registered only with `@property`** (Patch 32): Core skipped `CSSPropertyRule`, so a token whose
   value lives in `initial-value` had no mapped variant and a brand button kept its fill under theme-coloured text
   (2.8:1 in sepia/paper). The initial value now maps like a `:root` declaration (4.48 / 6.04) [WK].
@@ -63,6 +64,13 @@ Evidence tiers: [WK] WebKitGTK 2.52, [UNIT] static/unit, [DEVICE] needs native S
   survives (equivalent: no observable state differs in the current fixtures).
 - legibility-probe.js skips zero-size frames (they paint nothing); the 4 frames-hidden-xo "failures" were text inside
   0x0 frames (r13 identical). The reveal job now also shows a news-article frame and judges it with the probe (16.29:1).
+- Mutant harness: copy_contrast.py runs under the system python3 (it needs PIL); a check that cannot run is ERROR, not
+  SURVIVED. The 5 copy-over-photo mutants had "survived" the final run only because their check never ran; all killed on
+  rerun [WK]. keyview-xo scrolls the page three screens down and back (page state): the slide must hide out of reach and
+  show again on return, which only the IntersectionObserver can do; r13-key-reveal killed again [WK]. r14-key-neighbour
+  retargeted (its scrollMargin anchor went with armed koff) to the same-task re-judge on arming; killed [WK].
+  Final: 46/50 killed. Survivors: r11-p25-runtime-scheme (expected), r14-key-release (equivalent), r11-svgfill-textbox and
+  r11-light-theme-shape-copy (survive on r13 0633e1d too: check drift since r11, not an r14 regression; open).
 - keyview-xo records a rest state 6.5 s after the swipe: with no interaction the carousel disarms and only the slide in
   view stays painted. Mutants added and killed: r14-key-armed-reach, r14-key-scroll-arm, r14-p32-property-rule,
   r14-p33-text-gamut (JSC), r14-p33-text-floor [WK].

@@ -17,6 +17,9 @@ import json, os, re, shutil, subprocess, sys, tempfile, time
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 PY_WK = "/usr/bin/python3.12"
+# copy_contrast.py needs PIL, which only the system python3 has (r14 final run: every copy-contrast mutant "survived"
+# because the check could not run). A check that cannot run is an ERROR, never a survivor.
+PY_PIL = "/usr/bin/python3" if os.path.exists("/usr/bin/python3") else sys.executable
 GEN = ["shared.js", "standalone.js", "standalone.core.patched.js", "noir-prepaint.built.js", "noir-enhance.release.js",
        "background.js", "popup.js", "popup.css"]
 
@@ -169,6 +172,14 @@ def pred_keyview(s):
         else:
             if R["black-green.webp"][2:5] != SHOWN: out.append(f"{k} slide in view at rest {R['black-green.webp'][2:]}")
             if R["havana-w"][1:6] != HIDDEN: out.append(f"{k} neighbour at rest {R['havana-w'][1:]}")
+        # r14 final: the page scrolls far down and back. A document scroll arms no clip, so only the observer can hide
+        # the carousel slide while it is out of reach and show it again when the page returns (r13-key-reveal).
+        P = d.get("page") or {}
+        if not P.get("back"): out.append(f"{k} no page-scroll state")
+        else:
+            if P["deep"][2:5] != SHOWN: out.append(f"{k} deep picture after page scroll {P['deep'][2:]}")
+            if P["away"][1:6] != HIDDEN: out.append(f"{k} slide out of page reach {P['away'][1:]}")
+            if P["back"][2:5] != SHOWN: out.append(f"{k} slide after page returns {P['back'][2:]}")
     if n < 3:
         return [f"keyview: only {n} jobs"]
     return out
@@ -305,7 +316,7 @@ MUTANTS = [
          old="{ filter: none !important; opacity: 0 !important; }", new="{ filter: none !important; visibility: hidden !important; }",
          check=("runner", "keyview", "kv-", pred_keyview)),
     dict(name="r14-key-neighbour", tier="r14 the slide next to the one in view stays shown (no empty frame on a swipe)", file="noir-enhance.js",
-         old='      if (KEY_SM) ko.scrollMargin = "100%";\n', new="",
+         old="    if (fresh.length) keyRejudge(fresh);\n", new="",
          check=("runner", "keyview", "kv-", pred_keyview)),
     dict(name="r14-key-release", tier="r14 a theme switch leaves no picture hidden by a dropped watcher", file="noir-enhance.js",
          old='    keyedEls.forEach(function (el) { try { if (el.hasAttribute("data-noir-koff")) el.removeAttribute("data-noir-koff"); } catch (_) {} });\n', new="",
@@ -466,11 +477,11 @@ def run_check(check, repeat=1):
         out = tempfile.mkdtemp(prefix="mut-", dir="/tmp")
         r = sh([PY_WK, "tools/linux/noir_runner.py", suite, "--filter", filt, "--out", out], timeout=900, env=env)
         if pred == "copy-contrast":   # r14: copy judged on the rendered pixels against the page without Noir
-            cc = sh([sys.executable, "tools/linux/copy_contrast.py", out])
+            cc = sh([PY_PIL, "tools/linux/copy_contrast.py", out])
             bad = [ln for ln in cc.stdout.splitlines() if ln.startswith("FAIL ")]   # not the "FAILS n" total line
             if "FAILS" not in cc.stdout:
                 shutil.rmtree(out, ignore_errors=True)
-                return False, "copy_contrast produced no verdict: " + (cc.stderr or "")[-300:]
+                return None, "copy_contrast produced no verdict: " + (cc.stderr or "")[-300:]
         elif pred == "grid-consistent":
             okg, msg = pred_grid_consistent(out)
             bad = [] if okg else [msg]
@@ -534,7 +545,7 @@ def main():
                     print(results[-1], flush=True)
                     continue
             killed, detail = run_check(m["check"], m.get("repeat", 1))
-            results.append((m["name"], m["tier"], "KILLED" if killed else "SURVIVED", detail))
+            results.append((m["name"], m["tier"], "ERROR" if killed is None else "KILLED" if killed else "SURVIVED", detail))
         finally:
             for p, b in snap.items():
                 open(os.path.join(REPO, p), "wb").write(b)
