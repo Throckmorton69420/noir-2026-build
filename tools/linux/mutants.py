@@ -370,6 +370,24 @@ MUTANTS = [
     dict(name="r15-deep-light-white", tier="r15 a white object's light area inside its box keeps it from being keyed (white sneaker)", file="noir-enhance.js",
          old="st.deepLight <= 0.15 && !isWash(st)", new="!isWash(st)",
          check="jsc"),
+    dict(name="r15-shadow-edge", tier="r15 a surface separated only by its shadow keeps an edge on a black page (torture #9/#11)", file="noir-enhance.js",
+         old='want = "edge"; val = themeVars && themeVars.text ? "color-mix(in srgb, " + themeVars.text + " " + (ia ? 34 : 20)', new='want = null; val = themeVars && themeVars.text ? "color-mix(in srgb, " + themeVars.text + " " + (ia ? 34 : 20)',
+         check=("runner", "oled42", "o42-oled-torture", "oled42", {"O42FX": "oled-torture"})),
+    dict(name="r15-elevation-oklch", tier="r15 hasElevation reads Core's oklch() shadow colours", file="noir-enhance.js",
+         old="var c = parseColor((sh.match(/(?:rgba?|hsla?|oklch|oklab|lch|lab|color)\\([^)]*\\)|#[0-9a-f]{3,8}/i)", new="var c = parseColor((sh.match(/rgba?\\([^)]*\\)|#[0-9a-f]{3,8}/i)",
+         check=("runner", "oled42", "o42-oled-torture", "oled42", {"O42FX": "oled-torture"})),
+    dict(name="r15-dark-swatch-ring", tier="r15 a near-black colour swatch keeps its ring (torture #27)", file="noir-enhance.js",
+         old="(!(themeVars && themeVars.isLightTheme) && relativeLuminance(blend(L.authOwn, WHITE)) < 0.04))", new="false)",
+         check=("runner", "oled42", "o42-oled-torture", "oled42", {"O42FX": "oled-torture"})),
+    dict(name="r15-brightness-ink", tier="r15 an author brightness(0) silhouette is drawn as light ink (torture #24)", file="noir-enhance.js",
+         old='/brightness\\(\\s*0*(\\.0*)?%?\\s*\\)/.test(L.cs.filter || "") && !INVERT_RE', new='/brightnessX/.test(L.cs.filter || "") && !INVERT_RE',
+         check=("runner", "oled42", "o42-oled-torture", "oled42", {"O42FX": "oled-torture"})),
+    dict(name="r15-control-floor", tier="r15 an interactive fill keeps the 1.2:1 surface tier on a dark page (dashboard pill)", file="noir-enhance.js",
+         old="? Math.max(Math.min(authD, 3), 1.2) : Math.min(authD, 3)) * 0.97) {", new="? Math.min(authD, 3) : Math.min(authD, 3)) * 0.97) {",
+         check=("runner", "oled42", "o42-dashboard", "oled42", {"O42FX": "dashboard"})),
+    dict(name="r15-nd-text-floor", tier="r15 text the author left below AA on its own dark design is lifted (native-dark floor)", file="noir-enhance.js",
+         old="      ndTextFloor(e, c);\n", new="",
+         check=("runner", "oled42", "o42-modern-css-xo", "oled42", {"O42FX": "modern-css-xo"})),
     dict(name="r14-p34-border-wire", tier="r14 Patch 34 is wired into WNColorMapper3.mapBorder", file="tools/patch_core_engine.py",
          old="f'__noirBorderFloor({_bm.group(5)},{_be},{_bt}.bgColorPole?.oklch)'", new="_bm.group(5)",
          check="jsc"),
@@ -525,6 +543,12 @@ def run_check(check, repeat=1):
             if "FAILS" not in gc.stdout:
                 shutil.rmtree(out, ignore_errors=True)
                 return None, "swatch_check produced no verdict: " + (gc.stderr or "")[-300:]
+        elif pred == "oled42":   # r15: the 42-assertion OLED benchmark (oled42_check.py) on the jobs of the filter
+            gc = sh([PY_PIL, "tools/linux/oled42_check.py", out])
+            bad = [ln.strip() for ln in gc.stdout.splitlines() if ln.strip().startswith("FAIL")]
+            if "FAILS" not in gc.stdout:
+                shutil.rmtree(out, ignore_errors=True)
+                return None, "oled42_check produced no verdict: " + (gc.stderr or "")[-300:]
         elif pred == "grid-consistent":
             okg, msg = pred_grid_consistent(out)
             bad = [] if okg else [msg]

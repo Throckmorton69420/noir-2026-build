@@ -115,6 +115,13 @@ if S == "themeswitch":  # r12: copy over pictures (media model) after a late swi
 if S in ("keyview", "all"):  # r13: keyed pictures out of view are not painted; keyed and shown once in view
     for v in ("mac", "iphone", "ipad"):
         vp, ua = VPS[v]; J("kv-%s" % v, fx("keyview-xo", True), vp=vp, ua=ua, probes=["core"], wait=13, extra='document.body.getAttribute("data-kv")')
+if S in ("oled42", "all"):  # r15: the repo's 42-assertion OLED benchmark (injected-auditor.js) + screenshot assertions (oled42_check.py)
+    # oled-torture first (the hard gate), then every fixture. Black theme: the spec's #000 assertions are about True Black.
+    names = os.environ.get("O42FX", "oled-torture," + ",".join(n for n in FIX if n != "oled-torture" and "/" not in n)).split(",")
+    for n in names:
+        if not os.path.exists(os.path.join(REPO, "fixtures", n + ".html")): continue
+        for v, vp, ua in (("mac", os.environ.get("O42VPM", "1280x900"), "mac"), ("iphone", os.environ.get("O42VPI", "390x844"), "iphone")):
+            J("o42-%s-%s" % (n, v), fx(n, n.endswith("-xo")), vp=vp, ua=ua, theme="black", settings=combo_settings("smart", 1), lazy=True, probes=["core", "oled42"], wait=3, timeout=90, console=bool(os.environ.get("O42CON")))
 if S in ("r14", "all"):  # r14: copy over art and product grids, judged on the rendered pixels (tools/linux/copy_contrast.py)
     CC = open(os.path.join(HERE, "copy_contrast_probe.js")).read()
     for n in os.environ.get("R14FX", "tiles-xo,plp-xo,shape-copy").split(","):

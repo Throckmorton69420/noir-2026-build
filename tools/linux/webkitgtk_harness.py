@@ -24,6 +24,8 @@ SPEC = json.load(open(sys.argv[1]))
 DIST, REPO, JOBS = SPEC["dist"], SPEC["repo"], SPEC["jobs"]
 rd = lambda p: open(p, encoding="utf-8").read()
 SRC = {k: rd(os.path.join(DIST, "content", k + ".js")) for k in ("noir-prepaint", "shared", "main", "frame", "noir-enhance", "standalone")}
+# NOIR_DEVBUILD=1 (debug only, never in a sweep): run the unstripped noir-enhance.js so __noirDevHooks can be probed.
+if os.environ.get("NOIR_DEVBUILD") == "1": SRC["noir-enhance"] = rd(os.path.join(REPO, "noir-enhance.js"))
 LEG = rd(os.path.join(REPO, "legibility-probe.js"))
 AUD = rd(os.path.join(REPO, "oled-audit-suite/injected-auditor.js")).replace("export async function", "async function").replace("export function", "function")
 UA = {"mac": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.3 Safari/605.1.15",
@@ -203,7 +205,7 @@ def make_view(job):
     else:
         if "flash" in job.get("probes", []):
             ucm.add_script(WebKit2.UserScript.new_for_world(FLASH, WebKit2.UserContentInjectedFrames.TOP_FRAME, WebKit2.UserScriptInjectionTime.START, world, None, None) if world else WebKit2.UserScript.new(FLASH, WebKit2.UserContentInjectedFrames.TOP_FRAME, WebKit2.UserScriptInjectionTime.START, None, None))
-        if "audit" in job.get("probes", []):
+        if "audit" in job.get("probes", []) or "oled42" in job.get("probes", []):
             ucm.add_script(WebKit2.UserScript.new(AUD + ";installPreNavigationProbes();", WebKit2.UserContentInjectedFrames.TOP_FRAME, WebKit2.UserScriptInjectionTime.START, None, None))
         for src, allf in scripts_for(job):
             fr = WebKit2.UserContentInjectedFrames.ALL_FRAMES if allf else WebKit2.UserContentInjectedFrames.TOP_FRAME
@@ -314,15 +316,41 @@ def probe():
             steps.append(("perf", world, "(function(){var P=window.__noirPerf;if(!P)return JSON.stringify(null);var o=JSON.parse(JSON.stringify(P));o.end=performance.now()-P.t0;"
                           "var F=window.__noirFlash;o.firstDark=F?F.firstDark:null;return JSON.stringify(o)})()"))
             state["res"]["rssKB"] = web_rss()
+        if "oled42" in job.get("probes", []): steps.append(("oled42", None, OLED42_START))
         if "audit" in job.get("probes", []): steps.append(("audit", None, "(function(){try{return JSON.stringify(collectAudit?collectAudit():null)}catch(e){return JSON.stringify({err:String(e)})}})()"))
     i = state["i"]
     def go(k):
         if state["i"] != i: return
         if k >= len(steps): return snap()
         name, w, js = steps[k]
+        if name == "oled42":   # async: start the 42-assertion audit in the page world, then poll for its result
+            t1 = time.time()
+            def poll(_r=None):
+                if state["i"] != i: return
+                def got(r):
+                    if state["i"] != i: return
+                    if r in (None, "null") and time.time() - t1 < 30: GLib.timeout_add(300, lambda: (poll(), False)[1]); return
+                    state["res"]["oled42"] = r if r not in (None, "null") else {"err": "audit timed out"}; go(k + 1)
+                run_js("JSON.stringify(window.__oled42||null)", None, got)
+            run_js(js, None, lambda r: GLib.timeout_add(300, lambda: (poll(), False)[1]))
+            return
         run_js(js, w, lambda r: (state["res"].__setitem__(name, r), go(k + 1)))
     go(0)
     return False
+
+# The repo's 42-assertion OLED benchmark (oled-audit-suite/injected-auditor.js runInPageOledAudit) in the page world, after
+# the lazy-layer scroll (job lazy=True) and after opening up to 3 portal / overlay triggers ([aria-haspopup],
+# [aria-expanded="false"], <summary>; never a link that navigates or a submit button). Media rects ride along so the
+# screenshot assertions (#5 #6 #22) can mask them (tools/linux/oled42_check.py).
+OLED42_START = r"""(function(){window.__oled42=null;var n=0,q=document.querySelectorAll('[aria-haspopup]:not([aria-haspopup="false"]),[aria-expanded="false"],summary');
+for(var i=0;i<q.length&&n<3;i++){var e=q[i],h=e.getAttribute('href');if(e.tagName==='A'&&h&&h.charAt(0)!=='#')continue;if(e.closest('form')&&(e.type==='submit'||(e.tagName==='BUTTON'&&!e.getAttribute('type'))))continue;
+ var r=e.getBoundingClientRect();if(r.width<2||r.height<2)continue;try{e.dispatchEvent(new MouseEvent('mouseover',{bubbles:true}));if(e.focus)e.focus();e.click();n++}catch(_){}}
+setTimeout(function(){try{runInPageOledAudit().then(function(r){var m=[];[].forEach.call(document.querySelectorAll('img,video,canvas,picture,iframe,svg image'),function(e){var b=e.getBoundingClientRect();if(b.width>4&&b.height>4&&b.bottom>0&&b.top<innerHeight)m.push([b.left,b.top,b.width,b.height])});
+ [].forEach.call(document.querySelectorAll('body *'),function(e){if(m.length>400)return;var s=getComputedStyle(e).backgroundImage;if(!s||s.indexOf('url(')<0)return;var b=e.getBoundingClientRect();if(b.width>=24&&b.height>=24&&b.bottom>0&&b.top<innerHeight)m.push([b.left,b.top,b.width,b.height])});
+ [].forEach.call(document.querySelectorAll('svg'),function(e){var b=e.getBoundingClientRect();if(b.width>4&&b.height>4&&b.bottom>0&&b.top<innerHeight)m.push([b.left,b.top,b.width,b.height])});
+ function al(c){if(!c||c==='transparent')return 0;var q=c.match(/,\s*([\d.]+)\s*\)$/);if(/^rgba/.test(c)&&q)return +q[1];q=c.match(/\/\s*([\d.]+)(%?)\s*\)$/);return q?(+q[1])/(q[2]?100:1):1}
+ var cv=[];for(var y=16;y<innerHeight;y+=32)for(var x=16;x<innerWidth;x+=32){var c=document.elementFromPoint(x,y);while(c&&c.nodeType===1&&c!==document.documentElement&&c!==document.body){var cs=getComputedStyle(c);if(cs.backgroundImage!=='none'||al(cs.backgroundColor)>0.02){c=null;break}c=c.parentElement}if(c)cv.push([x,y])}r.canvasPts=cv;
+ r.media=m.slice(0,600);r.triggered=n;r.dpr=devicePixelRatio;r.vw=innerWidth;r.vh=innerHeight;var c=0;r.textEls=r.metrics.textElementsChecked;window.__oled42=r},function(e){window.__oled42={err:String(e)}})}catch(e){window.__oled42={err:String(e)}}},500);return 1})()"""
 
 POPUP_PROBE = r"""(function(){var app=document.getElementById("app"),c=document.getElementById("container");
 var vis=[].filter.call(document.querySelectorAll("body *"),function(e){var r=e.getBoundingClientRect(),s=getComputedStyle(e);return r.width>2&&r.height>2&&s.visibility!=="hidden"&&+s.opacity>0.05&&e.childElementCount===0&&(e.textContent||"").trim()});

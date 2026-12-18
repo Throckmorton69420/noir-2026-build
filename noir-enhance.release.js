@@ -1571,9 +1571,29 @@
       } else if (isSwatchLike(el)) {
         var obi = L.cs.getPropertyValue("--noir-o-bi") || "";
         if (obi.indexOf("gradient(") >= 0) { want = "swatch"; val = "g"; }   // two-tone / gradient swatch: the author's own image
-        else if (L.authOwn.a > 0.5 && contrastRatio(blend(L.authOwn, WHITE), blend(L.curOwn, BLACK)) > 1.05) { want = "swatch"; val = rgbStr(L.authOwn); }
-      } else if (!L.media && !(themeVars && themeVars.isLightTheme) && authD >= 1.02
-                 && (L.authOwn.a >= 0.9 || smallBox(el) || el.matches(INTERACTIVE_FILL_SELECTOR)) && curD < Math.min(authD, 3) * 0.97) {
+        // r15 (#27): a near-black swatch Core leaves as it is still needs the ring that [data-noir-swatch="1"] draws on
+        // a dark page, or "Obsidian Black" vanishes into the page.
+        else if (L.authOwn.a > 0.5 && (contrastRatio(blend(L.authOwn, WHITE), blend(L.curOwn, BLACK)) > 1.05 ||
+                 (!(themeVars && themeVars.isLightTheme) && relativeLuminance(blend(L.authOwn, WHITE)) < 0.04))) { want = "swatch"; val = rgbStr(L.authOwn); }
+      } else if (!L.media && !(themeVars && themeVars.isLightTheme) && authD < 1.02 && L.authOwn.a >= 0.9 && hasElevation(L.cs) && curD < 1.06 && !isTextControl(el)) {
+        // r15 (OLED benchmark #9 / #11): a surface the author separated ONLY by its shadow (a white card or pill on a
+        // white page) has no separation left on a dark page: a shadow does not show on black. On a true-black page it
+        // stays black and takes a hairline edge (how a control is drawn on an OLED page); on a lighter dark page it is
+        // set one surface tier up (1.2:1, at least 0.016 in luminance so the step survives 8-bit rounding).
+        var plE = relativeLuminance(P.cur);
+        if (plE < 0.004) {
+          var ia = el.matches(INTERACTIVE_FILL_SELECTOR);
+          want = "edge"; val = themeVars && themeVars.text ? "color-mix(in srgb, " + themeVars.text + " " + (ia ? 34 : 20) + "%, transparent)" : "rgba(255, 255, 255, " + (ia ? 0.34 : 0.2) + ")";
+        } else {
+          var lumE = clamp01(Math.max(1.2 * 1.06 * (plE + 0.05) - 0.05, plE + 0.016));
+          want = L.stops ? "mark" : "lift"; val = rgbStr(liftToward(blend(L.curOwn, P.cur), lumE));
+        }
+      } else if (!L.media && !(themeVars && themeVars.isLightTheme) && (authD >= 1.02 || (authD >= 1.01 && L.authOwn.a > 0.5 && el.matches(INTERACTIVE_FILL_SELECTOR)))
+                 && (L.authOwn.a >= 0.9 || smallBox(el) || el.matches(INTERACTIVE_FILL_SELECTOR))
+                 && curD < (L.authOwn.a > 0.5 && el.matches(INTERACTIVE_FILL_SELECTOR) ? Math.max(Math.min(authD, 3), 1.2) : Math.min(authD, 3)) * 0.97) {
+        // r15 (OLED benchmark #9): an interactive fill the author set only slightly off its page (#f0f0f0 pill on
+        // #f3f4f6, 1.04:1) keeps that ratio under Core, which near black is (6,6,6) on (0,0,0): the control vanishes.
+        // Controls get at least the 1.2:1 surface tier on a dark page.
         // Dark-mode surface separation (Core's own tiers sit at ~1.2-1.4:1), never the author's full light-page contrast.
         // Small controls (knobs, thumbs, dots, chips) keep up to 3:1 of the author's separation; an interactive fill or a
         // shadow-elevated card the author separated only subtly still reads as one (1.2:1).
@@ -1592,7 +1612,7 @@
             tgt = 0;
             if (el.matches(INTERACTIVE_FILL_SELECTOR) && curD < 1.15) { want = "edge"; val = themeVars && themeVars.text ? "color-mix(in srgb, " + themeVars.text + " 34%, transparent)" : "rgba(255, 255, 255, 0.34)"; }
           }
-        } else if ((authD >= 1.02 && L.authOwn.a > 0.5 && el.matches(INTERACTIVE_FILL_SELECTOR)) || hasElevation(L.cs)) {
+        } else if ((authD >= 1.01 && L.authOwn.a > 0.5 && el.matches(INTERACTIVE_FILL_SELECTOR)) || hasElevation(L.cs)) {
           tgt = 1.2;
         }
         if (tgt && curD < tgt * 0.97) {
@@ -1893,8 +1913,10 @@
     for (var i = 0; i < parts.length; i++) {
       var sh = parts[i];
       if (/\binset\b/.test(sh)) continue;
-      var c = parseColor((sh.match(/rgba?\([^)]*\)|#[0-9a-f]{3,8}/i) || [""])[0]);
-      var nums = (sh.replace(/rgba?\([^)]*\)/g, "").match(/-?[\d.]+px/g) || []).map(parseFloat);
+      // r15: Core writes shadow colours back as oklch(0 0 0 / a); r10 matched rgb()/hex only, so no shadow-elevated
+      // surface was ever seen once Core had run (OLED benchmark #9 / #11).
+      var c = parseColor((sh.match(/(?:rgba?|hsla?|oklch|oklab|lch|lab|color)\([^)]*\)|#[0-9a-f]{3,8}/i) || [""])[0]);
+      var nums = (sh.replace(/(?:rgba?|hsla?|oklch|oklab|lch|lab|color)\([^)]*\)/g, "").match(/-?[\d.]+px/g) || []).map(parseFloat);
       if (c && c.a > 0.03 && nums.length >= 2 && (Math.abs(nums[0]) + Math.abs(nums[1]) + (nums[2] || 0)) > 0) return true;
     }
     return false;
@@ -2017,6 +2039,13 @@
     if (rect.width >= 160 && rect.height >= 90) registerMedia(img);
     if (rect.width < 8 || rect.height < 8) return;
     if (!themeVars.isLightTheme && qrLike(img)) { setTimg(img, null, null); if (img.getAttribute("data-noir-qr") !== "1") writes.push({ el: img, attr: "data-noir-qr", val: "1" }); return; }
+    // r15 (#24): the author made a mark black with filter: brightness(0) (a white icon or logo turned into a black
+    // silhouette for a light page). On a dark page that silhouette is black on black: it is drawn as light ink.
+    // Once drawn as ink the computed filter is ours (brightness(0) invert(.85)): the verdict holds (no ping-pong).
+    if (!themeVars.isLightTheme && Math.max(rect.width, rect.height) <= 160 && (img.getAttribute("data-noir-timg") === "ink" && (record.get(img) || {}).kind === "ink" ||
+        /brightness\(\s*0*(\.0*)?%?\s*\)/.test(L.cs.filter || "") && !INVERT_RE.test(L.cs.filter || ""))) {
+      decide(img, "ink", L, rect); return;
+    }
     var V = paintedBackdrop(img, L, rect);
     if (V === "defer") return;
     L = V;
@@ -3336,6 +3365,14 @@
   // Pixels under the copy's glyph box `tr`: { lo, hi } as rendered now, { alo, ahi } as the author drew them (no Noir
   // treatment, the author's backdrop through transparent pixels, no Noir dimming; null when unknown) and alt = Noir
   // changed what the user sees there. null = no pixel evidence.
+  // A control the author drew as a box over media: a visible border or a pill / rounded radius on an interactive tag.
+  function el_isPill(T, cs) {
+    try {
+      if (!T.matches(INTERACTIVE_FILL_SELECTOR)) return false;
+      var bw = parseFloat(cs.borderTopWidth) || 0, bc = parseColor(cs.borderTopColor);
+      return (bw >= 0.75 && bc && bc.a > 0.3) || (parseFloat(cs.borderTopLeftRadius) || 0) >= 8;
+    } catch (_) { return false; }
+  }
   function mediaSample(M, tr, T) {
     var tag = M.tagName;
     if (tag === "CANVAS") {
@@ -3582,7 +3619,7 @@
     // floor is min(AA, that contrast). Core's colours stay when they meet it; else the author's pairing comes back
     // (exactly the no-Noir rendering when Noir left the media as drawn); only media Noir changed (dimmed, flipped,
     // plated) can need a third colour. Unknown pixels: the author's pairing, designed against this media.
-    var choice = "auth", pick = null;
+    var choice = "auth", pick = null, authAA = null;
     if (smp) {
       var bc = over([smp.lo, smp.hi], false), ba = over([smp.lo, smp.hi], true);
       var sc = minContrastOver(fgCur, fgCur.a, bc), sa = minContrastOver(fgAuth, fgAuth.a, ba);
@@ -3602,6 +3639,26 @@
         if (sd + 0.02 >= tgt || sd > Math.max(sc, sa) + 0.3) { choice = "adapt"; pick = ad; }
         else if (sc > sa) choice = "cur";
       }
+      // r15 (OLED benchmark #14): the floor above is relative (no worse than the page without Noir). Where the chosen
+      // pairing is still below AA and the same hue at another lightness reaches AA over the sampled media, the copy takes
+      // that colour: legible text, the author's hue kept (an outlined "Buy" at 3.6:1 over a product tile's art).
+      var chS = choice === "adapt" ? minContrastOver(pick, fgCur.a, bc) : choice === "cur" ? sc : sa;
+      if (chS + 0.02 < target) {
+        var baseFg = choice === "auth" ? fgAuth : (choice === "adapt" ? pick : fgCur), baseBg = choice === "auth" ? ba : bc;
+        var aa = adaptiveContrastColor(baseFg, fgCur.a, baseBg, target + 0.05, true);
+        // Over the author's own scrims the author's pairing is restored with its scrims (below), in the AA colour.
+        if (aa && minContrastOver(aa, fgCur.a, baseBg) + 0.02 >= target) { if (choice === "auth" && scr.length) authAA = aa; else { choice = "adapt"; pick = aa; } }
+        else if (!scr.length && TL.authOwn.a < 0.05 && TL.curOwn.a < 0.05 && el_isPill(T, TL.cs) && !(themeVars && themeVars.isLightTheme)) {
+          // No colour reads over BOTH ends of the media under it (a "Buy" pill outlined over a tan watch on black:
+          // 1.4:1 with or without Noir). A control the author drew as a box (border / pill) is filled with the theme
+          // ground at 85% so its copy has a ground of its own; Core's copy colour stays.
+          var sv0 = parseColor(themeVars.bg) || BLACK, sv = rgbStr({ r: sv0.r, g: sv0.g, b: sv0.b, a: 0.85 });
+          var srcP = record.get(T) || {};
+          if (srcP.scrim !== sv) { srcP.scrim = sv; record.set(T, srcP); writes.push({ el: T, attr: "data-noir-scrim", val: "1", prop: "--noir-enh-bg", pval: sv }); }
+          overMedia.set(T, gen); if (rec && rec.fg) queueFg(T, null);
+          return;
+        }
+      }
     } else if (M.tagName === "CANVAS") {
       // A canvas the bridge darkened (its luminance grid is pre-adaptation): Core's colours, made for the dark canvas.
       choice = "cur";
@@ -3613,8 +3670,8 @@
     if (mt.indexOf(T) === -1) { if (mt.length >= 64) mt.shift(); mt.push(T); }
     if (choice === "cur") { if (rec && rec.fg) queueFg(T, null); return; }
     if (choice === "adapt") { queueFg(T, rgbStr({ r: pick.r, g: pick.g, b: pick.b, a: fgCur.a }), fgCur, true); return; }
-    var authStr = rgbStr(fgAuth);
-    queueFg(T, contrastRatio(fgAuth, fgCur) > 1.15 ? authStr : null, fgCur, true);
+    var authStr = authAA ? rgbStr({ r: authAA.r, g: authAA.g, b: authAA.b, a: fgAuth.a }) : rgbStr(fgAuth);
+    queueFg(T, authAA || contrastRatio(fgAuth, fgCur) > 1.15 ? authStr : null, fgCur, true);
     for (var s2 = 0; s2 < scr.length; s2++) {
       var S = scr[s2];
       if (contrastRatio(blend(S.auth, BLACK), blend(S.cur, BLACK)) < 1.15 && Math.abs(S.auth.a - S.cur.a) < 0.1) continue;
@@ -4002,7 +4059,66 @@
     return bg;
   }
   function deepSame(a, b) { return Math.abs(a.r - b.r) <= 4 && Math.abs(a.g - b.g) <= 4 && Math.abs(a.b - b.b) <= 4; }
-  function deepCss() { var t = deep.t; return "[" + DEEP_ATTR + "]{background-color:rgb(" + t.r + "," + t.g + "," + t.b + ")!important}"; }
+  function deepCss() { var t = deep.t; return "[" + DEEP_ATTR + "]{background-color:rgb(" + t.r + "," + t.g + "," + t.b + ")!important}[" + ND_FG + "]{color:var(--noir-nd-fg)!important;-webkit-text-fill-color:var(--noir-nd-fg)!important}[" + ND_FG + "=\"g\"]{color:inherit!important;-webkit-text-fill-color:transparent!important;background-image:var(--noir-nd-fg)!important}[" + ND_FG + "=\"i\"]{color:inherit!important;-webkit-text-fill-color:inherit!important;background-color:var(--noir-nd-fg)!important}"; }
+  // r15 — the legibility floor on pages Core stands down for (OLED benchmark #14). The page's own dark design is kept,
+  // but text the AUTHOR left below WCAG on its own dark ground (a navy heading on a near-black card, dark-green
+  // -webkit-text-fill copy on black) is the one thing Noir still owns there: it gets the smallest lightness change, hue
+  // kept, that reaches 4.5:1 (3:1 large). Never darkens, never touches text over a picture or a gradient (its ground is
+  // unknown here), never touches text that already reads. Same rAF slices as the deepen pass.
+  var ND_FG = "data-noir-ndfg";
+  function ndTextFloor(e, c) {
+    var had = e.hasAttribute(ND_FG);
+    if (had) { e.removeAttribute(ND_FG); c = getComputedStyle(e); }
+    var want = null, kind = "";
+    try {
+      var direct = false;
+      for (var n = e.firstChild, k = 0; n && k < 40; n = n.nextSibling, k++) if (n.nodeType === 3 && n.nodeValue.trim()) { direct = true; break; }
+      var clip = /text/.test(c.webkitBackgroundClip || c.backgroundClip || ""), mask = (c.webkitMaskImage && c.webkitMaskImage !== "none") || (c.maskImage && c.maskImage !== "none");
+      if (c.visibility === "visible" && !(parseFloat(c.opacity) < 0.05) && ((direct && !clip) || (direct && clip) || (mask && !direct))) {
+        var fs = parseColor(c.webkitTextFillColor), fg = fs && fs.a > 0.05 ? fs : parseColor(c.color);
+        var bg = null, tl = [], img = false;
+        for (var a = (clip || mask) ? e.parentElement : e, d = 0; a && a.nodeType === 1 && d < 24; d++) {
+          var ac = a === e ? c : getComputedStyle(a);
+          if (ac.backgroundImage && ac.backgroundImage !== "none") { img = true; break; }
+          var ab = parseColor(ac.backgroundColor);
+          if (ab && ab.a >= 0.98) { bg = a.hasAttribute(DEEP_ATTR) ? deep.t : ab; break; }
+          if (ab && ab.a > 0.02) tl.push(ab);   // a translucent layer (a tinted card): composited over its ground
+          if (a === document.documentElement) { bg = deep.t; break; }
+          a = a.parentElement || (a.getRootNode && a.getRootNode().host) || null;
+          if (!a) bg = deep.t;
+        }
+        if (img) bg = null;
+        for (var li = tl.length - 1; bg && li >= 0; li--) bg = blendOver(tl[li], tl[li].a, bg);
+        if (bg && relativeLuminance(bg) < 0.2 && clip && direct) {
+          // a background-clip:text gradient whose stops are all lost on the dark ground: the gradient lifted in OKLCH
+          var stops = (c.backgroundImage.match(/rgba?\([^)]+\)|oklch\([^)]+\)|oklab\([^)]+\)|color\([^)]+\)|#[0-9a-fA-F]{3,8}\b/g) || []).map(parseColor).filter(Boolean);
+          if (stops.length && stops.every(function (q) { return contrastRatio(blendOver(q, q.a, bg), bg) < 3; })) {
+            var lg = liftTextGradientOklch(c.backgroundImage);
+            if (lg) { want = lg; kind = "g"; }
+          }
+          fg = null;
+        } else if (bg && relativeLuminance(bg) < 0.2 && mask && !direct) {
+          // a CSS mask-image icon painted by its background-color: non-text ink, 3:1 (WCAG 1.4.11)
+          var ink = parseColor(c.backgroundColor);
+          if (ink && ink.a > 0.5 && contrastRatio(blendOver(ink, ink.a, bg), bg) < 3) {
+            var ni = adaptiveContrastColor(ink, ink.a, [bg], 3.05, true);
+            if (ni && relativeLuminance(ni) > relativeLuminance(blendOver(ink, ink.a, bg))) { want = rgbStr(ni); kind = "i"; }
+          }
+          fg = null;
+        }
+        if (fg && bg && fg.a > 0.05) {
+          var sz = parseFloat(c.fontSize) || 16, wt = parseInt(c.fontWeight, 10) || 400;
+          var tgt = (sz >= 24 || (sz >= 18.66 && wt >= 700)) ? 3 : 4.5;
+          if (relativeLuminance(bg) < 0.2 && contrastRatio(blendOver(fg, fg.a, bg), bg) < tgt) {
+            var nc = adaptiveContrastColor(fg, fg.a, [bg], tgt + 0.05, true);
+            if (nc && relativeLuminance(nc) > relativeLuminance(blendOver(fg, fg.a, bg))) want = rgbStr(nc);
+          }
+        }
+      }
+    } catch (_) {}
+    if (want) { if (e.style.getPropertyValue("--noir-nd-fg") !== want) { deep.selfw.add(e); e.style.setProperty("--noir-nd-fg", want); } e.setAttribute(ND_FG, kind); deep.ndfg.add(e); }
+    else if (had) { deep.selfw.add(e); e.style.removeProperty("--noir-nd-fg"); deep.ndfg.delete(e); }
+  }
   function deepStyleIn(root) {
     if (deep.roots.has(root)) return;
     try {
@@ -4090,6 +4206,7 @@
         var was = d.marked.has(e);
         if (!was && deepCheck(e, c)) deepMark(e);
       }
+      ndTextFloor(e, c);
       if (e.shadowRoot) { var sc = e.shadowRoot.children; for (var j = sc.length - 1; j >= 0; j--) d.stack.push(sc[j]); }
       var ch = e.children; for (var i = ch.length - 1; i >= 0; i--) d.stack.push(ch[i]);
     }
@@ -4109,6 +4226,7 @@
       if (m.type === "childList") { for (var j = 0; j < m.addedNodes.length; j++) if (m.addedNodes[j].nodeType === 1) d.stack.push(m.addedNodes[j]); }
       else if (m.target === h || m.target === b) root = true;
       else if (d.marked.has(m.target)) deepRecheck(m.target);
+      else if (m.attributeName === "style" && d.selfw.has(m.target)) { d.selfw.delete(m.target); continue; }   // our own --noir-nd-fg write
       else d.stack.push(m.target);
     }
     if (root) {
@@ -4121,7 +4239,7 @@
   }
   function deepRescan() { if (deep) { deepMeasureCanvas(); deepPush(document.documentElement); } }
   function deepStart(t, key) {
-    deep = { t: t, key: key, roots: new Map(), marked: new Set(), stack: [], h: null, mo: null, cv: null, on: false };
+    deep = { t: t, key: key, roots: new Map(), marked: new Set(), ndfg: new Set(), selfw: new Set(), stack: [], h: null, mo: null, cv: null, on: false };
     deepStyleIn(document);
     deepMeasureCanvas();
     deepPush(document.documentElement);
@@ -4138,6 +4256,7 @@
     if (d.mo) { try { d.mo.disconnect(); } catch (_) {} }
     window.removeEventListener("load", deepRescan);
     d.marked.forEach(function (e) { try { e.removeAttribute(DEEP_ATTR); } catch (_) {} });
+    d.ndfg.forEach(function (e) { try { e.removeAttribute(ND_FG); e.style.removeProperty("--noir-nd-fg"); } catch (_) {} });
     d.roots.forEach(function (st) { try { st.remove(); } catch (_) {} });
     if (d.csp) removeCspFallbackCss();
   }
