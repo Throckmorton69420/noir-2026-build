@@ -37,6 +37,18 @@ Evidence tiers: [WK] WebKitGTK 2.52, [UNIT] static/unit, [DEVICE] needs native S
 - On-screen output is unchanged: pdp-xo and pdp-eyewear snapshots, r12 vs r13, 0 pixels differ when the page state
   matches (two runs of the same build differ by 690-738 px on a thumbnail that loads late; r12 vs r13 at the same
   state: 0). [WK]
+- **Embedded frames stay dark when the background fails or never answers** (found in the r13 full run; also in r12).
+  A subframe got Core (`shared.js`) only when `frame.js` asked the background (`injectContentScriptIntoFrame`), so a
+  background that replied with failure or not at all left every embedded frame light under a dark page (WebKitGTK
+  races `bgfail`, `bgnever` on iframes-xo). Now the manifest loads `shared.js` in all frames. In a subframe the bundle
+  only registers a boot function (Patch 29: no module runs, so a hidden or zero-size frame pays the parse alone);
+  `frame.js` (now a repo file, forked from r7) boots it, takes the background's starter pack when it answers within
+  3 s, and otherwise builds the pack itself (parsed tab and frame URLs, no site assist, as the top frame uses for a site
+  with none). The top frame boots at once, as before. The background's executeScript of `shared.js` and its fallback
+  injection steps are unchanged; a second copy only re-registers the boot function, and Core boots once per frame.
+  Races iframes-xo `bgfail` and `bgnever` now settle with every frame dark [WK]; mutants `r13-frame-local` (no local
+  pack) and `r13-frame-core` (shared.js top frame only, as before) killed [WK]. `repack_r8.py` writes the manifest
+  (Extension.appex on macOS, the .ipa) and ships `frame.js` under the parity check.
 
 ### Performance (WebKitGTK, 13 fixtures x 3 runs, three builds rotated over both core pairs, pooled, flash probe off)
 | | r7 | r12 | r13 |

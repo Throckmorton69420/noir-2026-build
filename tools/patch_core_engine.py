@@ -911,6 +911,25 @@ def patch_core_js(src, label):
             raise RuntimeError(f"[{label}] Patch 28 failed: {_k} anchor found {patched.count(_o)}x")
         patched = patched.replace(_o, _n, 1)
 
+    # --- PATCH 29 (r13): Core in every frame without the background ---
+    # A subframe used to get shared.js (Core) only when frame.js asked the background (injectContentScriptIntoFrame),
+    # so a background that failed or never answered left every embedded frame light under a dark page (WebKitGTK races
+    # bgfail/bgnever, iframes-xo). The manifest now loads shared.js in all frames. In a subframe the bundle only
+    # registers a boot function (no module runs, so a hidden or zero-size frame pays the parse alone); frame.js boots it
+    # when it wants Core, and builds the frame's starter pack locally with parseURL when the background does not answer.
+    # The top frame boots at once, exactly as before. A second copy (the background's executeScript) re-registers the
+    # boot function, and booting runs once per frame (NoirLoaded).
+    if label == "shared.core.js":
+        _t_old = (',window.NoirLoaded=!0;const{WNWebExtDelegate:s}=a(6617),{WNExtension:i}=a(4810);i.shared.load(new s);'
+                  'const{WNHost:n}=a(9105),{WNSiteAssist:o}=a(3707);window.WNHost=n,window.WNSiteAssist=o})();')
+        _t_new = (';const __noirBoot=()=>{window.NoirLoaded=!0;const{WNWebExtDelegate:s}=a(6617),{WNExtension:i}=a(4810);'
+                  'i.shared.load(new s);const{WNHost:n}=a(9105),{WNSiteAssist:o}=a(3707);window.WNHost=n,window.WNSiteAssist=o,'
+                  'window.__noirParseURL=a(3224).parseURL};window!==window.top?window.__noirBootCore=()=>{window.NoirLoaded||__noirBoot()}'
+                  ':__noirBoot()})();')
+        if patched.count(_t_old) != 1:
+            raise RuntimeError(f"[{label}] Patch 29 failed: shared tail found {patched.count(_t_old)}x")
+        patched = patched.replace(_t_old, _t_new, 1)
+
     # Prepend the WeakMap-cached multi-color brand SVG helper
     patched = OWNER_HELPER + "\n" + MULTI_COLOR_SVG_HELPER + "\n" + BG_LONGHAND_HELPER + "\n" + OUT_OF_BODY_HELPER + "\n" + ORIG_PROPS_HELPER + "\n" + ALIAS_VAR_HELPER + "\n" + patched
     return patched

@@ -3,7 +3,7 @@
 import os, sys, shutil
 REPO, R7, OUT = sys.argv[1:4]
 FILES = {"noir-prepaint.built.js": "content/noir-prepaint.js", "noir-main-bridge.js": "content/noir-main-bridge.js",
-         "noir-enhance.release.js": "content/noir-enhance.js", "shared.js": "content/shared.js",
+         "noir-enhance.release.js": "content/noir-enhance.js", "shared.js": "content/shared.js", "frame.js": "content/frame.js",
          "standalone.js": "content/standalone.js", "noir-diag-bar.js": "popup/js/noir-diag-bar.js",
          "popup.js": "popup/js/popup.js", "background.js": "background.js", "popup.css": "popup/style/popup.css"}
 if os.path.exists(OUT): shutil.rmtree(OUT)

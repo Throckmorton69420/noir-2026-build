@@ -156,7 +156,7 @@ def build_manifest(existing_manifest_path):
     m = json.loads(read_text(existing_manifest_path))
     m["content_scripts"] = [
         {"matches": ["<all_urls>"], "js": ["dist/content/noir-prepaint.js"], "all_frames": True, "match_about_blank": True, "run_at": "document_start"},
-        {"matches": ["<all_urls>"], "js": ["dist/content/shared.js"], "all_frames": False, "run_at": "document_start"},
+        {"matches": ["<all_urls>"], "js": ["dist/content/shared.js"], "all_frames": True, "match_about_blank": True, "run_at": "document_start"},  # r13: Core in every frame; frame.js boots it (Patch 29)
         {"matches": ["<all_urls>"], "js": ["dist/content/main.js"], "all_frames": False, "run_at": "document_start"},
         {"matches": ["<all_urls>"], "js": ["dist/content/frame.js"], "all_frames": True, "match_about_blank": True, "run_at": "document_start"},
         {"matches": ["<all_urls>"], "js": ["dist/content/noir-enhance.js"], "all_frames": True, "match_about_blank": True, "run_at": "document_start"},
@@ -434,6 +434,7 @@ def main():
     user_script_js = read_text(os.path.join(BUILD_DIR, "SafariExtensionViewUserScript.js"))
     patched_standalone_core = read_text(os.path.join(BUILD_DIR, "standalone.core.patched.js"))
     patched_shared_js = read_text(os.path.join(BUILD_DIR, "shared.js"))
+    frame_js = read_text(os.path.join(BUILD_DIR, "frame.js"))  # r13 fork of the r7 frame.js (local starter pack)
 
     # 1. Build derived files from clean upstream Noir.app resources (fallback to Patched-Noir.app)
     manifest_str = build_manifest(os.path.join(UPSTREAM_RES, "manifest.json"))
@@ -458,6 +459,7 @@ def main():
         write_text(os.path.join(target_res, "dist/content/noir-main-bridge.js"), main_bridge_js)
         write_text(os.path.join(target_res, "dist/content/noir-enhance.js"), enhance_js)
         write_text(os.path.join(target_res, "dist/content/shared.js"), patched_shared_js)
+        write_text(os.path.join(target_res, "dist/content/frame.js"), frame_js)
         write_text(os.path.join(target_res, "dist/content/standalone.js"), standalone_str)
         write_text(os.path.join(target_res, "dist/popup/js/noir-diag-bar.js"), diag_bar_js)
         write_text(os.path.join(target_res, "dist/popup/js/popup.js"), popup_js_str)
@@ -502,7 +504,7 @@ def main():
         zf.extractall(ios_work)
 
     ios_ext = os.path.join(ios_work, "Payload/Noir.app/PlugIns/Extension.appex")
-    for rel in ["dist/content/main.js", "dist/content/frame.js", "dist/popup/js/popup.js"]:
+    for rel in ["dist/content/main.js", "dist/popup/js/popup.js"]:
         shutil.copy2(os.path.join(EXT_RES, rel), os.path.join(ios_ext, rel))
     ios_mf = json.loads(build_manifest(os.path.join(ios_ext, "manifest.json")))
     ios_mf["version"] = "2026.3"
@@ -513,6 +515,7 @@ def main():
     write_text(os.path.join(ios_ext, "dist/content/noir-main-bridge.js"), main_bridge_js)
     write_text(os.path.join(ios_ext, "dist/content/noir-enhance.js"), enhance_js)
     write_text(os.path.join(ios_ext, "dist/content/shared.js"), patched_shared_js)
+    write_text(os.path.join(ios_ext, "dist/content/frame.js"), frame_js)
     write_text(os.path.join(ios_ext, "dist/content/standalone.js"), standalone_str)
     write_text(os.path.join(ios_ext, "dist/popup/js/noir-diag-bar.js"), diag_bar_js)
     write_text(os.path.join(ios_ext, "dist/popup/js/popup.js"), popup_js_str)

@@ -1,8 +1,26 @@
-# STATE — Noir 2026.3 patched build   (updated 2026-12-18, 2026.3-r12)
+# STATE — Noir 2026.3 patched build   (updated 2026-12-18, 2026.3-r13)
 
 ## Goal
 Zero-lag, zero-pop-in OLED dark mode across macOS Extension.appex, Mac Extension.appex and the unsigned iOS .ipa,
 never less legible than without Noir. Invariants: CLAUDE.md. History: CHANGELOG.md.
+
+## 2026.3-r13 (2026-12-18) — hypothesis and evidence log
+Tiers: **[WK]** WebKitGTK 2.52, **[UNIT]** static/unit, **[DEVICE]** needs native Safari/macOS/device. Details: CHANGELOG.
+
+| # | Hypothesis | Evidence | Result |
+|---|---|---|---|
+| K1 | WebKit re-runs the object filter on every frame | element toggling far from / over the picture every 150 ms: no extra filter runs; next to it: ~2 extra [WK] | rejected: re-runs follow engine repaints of the picture's area |
+| K2 | The repaints come from Noir writes | filter markup copied onto a static page, no extension: still 2-4 repaints of ~0.9-1.0 s [WK]; MUTDBG trace: one ~2 s after load with no DOM/style/font/load event [WK] | rejected: engine-driven |
+| K3 | pdp-xo pays for the clipped carousel slide too | main only ~0.51-0.64 s per repaint; main + clipped slide ~0.95-1.03 s; clipped slide not painted ~0.59-0.62 s [WK] | confirmed |
+| K4 | Out-of-view keyed pictures can skip the filter without changing what is seen | data-noir-koff (filter none, opacity 0) + IntersectionObserver: on-screen pixels r12 vs r13 0 differ at matching state [WK]; keyview 3/3 [WK]; mutants offscreen/reveal/a11y killed [WK] | confirmed, fixed |
+| K5 | Cache the keyed result in a canvas | no CanvasRenderingContext2D.filter in WebKitGTK; -webkit-canvas() on img shows nothing [WK] | rejected (not verifiable, WebKit-only API) |
+| K6 | visibility:hidden is a safe way to skip painting | it removes the picture from the accessibility tree (VoiceOver cannot reach it); opacity 0 keeps it [WK] | rejected, replaced |
+| P3 | r12 P2 "+12 % after load" was r12 code | the flash probe samples during the after-load window and inflated every build; probe off: r7 828 / r12 866 / r13 836 ms over 12 fixtures [WK] | corrected |
+| F1 | Embedded frames stay light when the background fails or never answers (full-run triage; also r12) | frames got Core only via the background's injectContentScriptIntoFrame; races iframes-xo bgfail/bgnever unsettled, screenshot: dark page, light frames [WK]. Fix: shared.js in all frames (manifest), deferred boot in subframes (Patch 29), frame.js local starter pack after 3 s -> both settle, frames dark [WK]; mutants r13-frame-local, r13-frame-core killed [WK] | confirmed, fixed |
+
+pdp-xo (median, 6 runs, three builds rotated over both core pairs): after load blocked 957 -> 500 ms, worst frame 942 ->
+571 ms, load phase 1,299 -> 834 ms (r7: 8 / 74 / 93 ms) [WK]. Open: the in-view picture's 2-3 engine repaints in
+software rendering [WK]; Safari GPU path, fast-swipe blank frame [DEVICE].
 
 ## 2026.3-r12 (2026-12-18) — hypothesis and evidence log
 Tiers: **[WK]** WebKitGTK 2.52, **[UNIT]** static/unit, **[DEVICE]** needs native Safari/macOS/device. Details: CHANGELOG.

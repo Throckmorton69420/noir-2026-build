@@ -126,9 +126,11 @@ def scripts_for(job):
     if mode == "off": return [(PERF, False)] if "perf" in job.get("probes", []) else []
     if mode == "standalone": return [(m + "\n" + SRC["standalone"], False)]
     sub_only = lambda s: "if(window!==window.top){" + s + "}"
-    out = [(m, True), (SRC["noir-prepaint"], True), (SRC["shared"], False), (SRC["main"], False),
-           # a frame gets shared.js only when frame.js asks the background (injectContentScriptIntoFrame)
-           (sub_only(MAIN_EXPORT + ";window.__noirInjectShared=function(){if(window.NoirLoaded)return;" + SRC["shared"] + "\n}"), True),
+    # r13 manifest: shared.js in all frames (a subframe's copy waits for frame.js to boot it); the background's
+    # injectContentScriptIntoFrame executes shared.js again in the frame, as background.js does (no guard there)
+    sh_all = os.environ.get("NOIR_SHARED_TOP_ONLY") is None
+    out = [(m, True), (SRC["noir-prepaint"], True), (SRC["shared"], sh_all), (SRC["main"], False),
+           (sub_only(MAIN_EXPORT + ";window.__noirInjectShared=function(){" + SRC["shared"] + "\n}"), True),
            (SRC["frame"], True), (SRC["noir-enhance"], True)]
     if job.get("dup"): out = out + out[1:]
     if job.get("idelay"):  # r12 stress: each all-frames script runs in a subframe after a random 0..idelay ms delay

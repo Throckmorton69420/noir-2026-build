@@ -75,6 +75,15 @@ def pred_legibility_fail(out_dir, matrix=False):
     return [ln.strip() for ln in r.stdout.splitlines() if re.search(r"fail\s+[1-9]", ln)] if m.group(1) != "0" else []
 
 
+def pred_frames_nobg(s):
+    """r13: with the background failing or never answering, every frame still gets Core (the race settles: SETTLE_JS
+    holds a frame without __noirCoreState as pending)."""
+    jobs = [k for k in s if k.startswith("race-iframes-xo-bg") and isinstance(s[k], dict)]
+    if len(jobs) < 3:
+        raise RuntimeError(f"only {len(jobs)} background race jobs")
+    return [k for k in jobs if s[k].get("settled") is not True]
+
+
 def pred_keyview(s):
     """r13: keyed pictures out of view are not painted (no re-filtering off screen), and a keyed picture is shown,
     still keyed, once it scrolls into view. Expects the carousel state written by fixtures/keyview-xo.html."""
@@ -210,6 +219,12 @@ MUTANTS = [
     dict(name="r12-gray-dark-band", tier="r12 dark author band kept dark", file="noir-enhance.js",
          old="  function darkBandTone(el, L, p) {\n", new="  function darkBandTone(el, L, p) {\n    return null;\n",
          check=("runner", "matrix", "audit-r8", "legibility-matrix")),
+    dict(name="r13-frame-local", tier="r13 a frame builds its own starter pack when the background is silent", file="frame.js",
+         old="if(!(e=l()))return", new="return",
+         check=("runner", "races", "iframes-xo-bg", pred_frames_nobg)),
+    dict(name="r13-frame-core", tier="r13 shared.js in every frame (manifest) waits for frame.js to boot it", file="tools/linux/webkitgtk_harness.py",
+         old='sh_all = os.environ.get("NOIR_SHARED_TOP_ONLY") is None', new="sh_all = False",
+         check=("runner", "races", "iframes-xo-bg", pred_frames_nobg)),
     dict(name="r13-key-offscreen", tier="r13 keyed pictures out of view are not painted", file="noir-enhance.js",
          old="    keyWatch(el, !!keyVal);\n", new="    keyWatch(el, false);\n",
          check=("runner", "keyview", "kv-", pred_keyview)),
@@ -323,7 +338,11 @@ def run_check(check, repeat=1):
             except Exception as ex:
                 shutil.rmtree(out, ignore_errors=True)
                 return False, f"runner failed: {ex} {r.stderr[-300:]}"
-            bad = pred(s)
+            try:
+                bad = pred(s)
+            except RuntimeError as ex:      # an invalid check never counts as a kill
+                shutil.rmtree(out, ignore_errors=True)
+                return False, str(ex)
         shutil.rmtree(out, ignore_errors=True)
         if bad:
             return True, f"run {i + 1}: " + ", ".join(map(str, bad[:4]))

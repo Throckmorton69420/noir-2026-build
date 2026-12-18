@@ -11,11 +11,11 @@ RC = shutil.which("rcodesign") or os.path.expanduser("~/.cargo/bin/rcodesign")
 rd = lambda p: open(os.path.join(REPO, p), "rb").read()
 FILES = {  # repo build output -> path inside an extension's resources
     "noir-prepaint.built.js": "dist/content/noir-prepaint.js", "noir-main-bridge.js": "dist/content/noir-main-bridge.js",
-    "noir-enhance.release.js": "dist/content/noir-enhance.js", "shared.js": "dist/content/shared.js",
+    "noir-enhance.release.js": "dist/content/noir-enhance.js", "shared.js": "dist/content/shared.js", "frame.js": "dist/content/frame.js",
     "standalone.js": "dist/content/standalone.js", "noir-diag-bar.js": "dist/popup/js/noir-diag-bar.js",
     "popup.js": "dist/popup/js/popup.js", "popup.css": "dist/popup/style/popup.css", "background.js": "dist/background.js"}
 PARITY = ["dist/content/noir-prepaint.js", "dist/content/noir-main-bridge.js", "dist/content/noir-enhance.js",
-          "dist/content/shared.js", "dist/content/standalone.js", "dist/popup/js/noir-diag-bar.js",
+          "dist/content/shared.js", "dist/content/frame.js", "dist/content/standalone.js", "dist/popup/js/noir-diag-bar.js",
           "dist/popup/js/popup.js", "dist/popup/style/popup.css", "dist/background.js"]
 os.makedirs(OUT, exist_ok=True)
 W = tempfile.mkdtemp(prefix="r8repack-")
@@ -42,6 +42,8 @@ for res in targets:
     for src, dst in FILES.items():
         d = os.path.join(res, dst); assert os.path.exists(d), f"missing in r7 app: {d}"
         open(d, "wb").write(rd(src))
+# r13: shared.js loads in every frame (pna.build_manifest); only Extension.appex is a web extension with a manifest
+mfp = os.path.join(targets[0], "manifest.json"); open(mfp, "w").write(pna.build_manifest(mfp))
 ent = os.path.join(W, "ent.plist"); open(ent, "w").write(pna.PATCHED_ENTITLEMENTS)
 def sign(path, ents=True):
     cmd = [RC, "sign", "--shallow"] + (["--entitlements-xml-file", ent] if ents else []) + [path]
@@ -61,6 +63,9 @@ iext = os.path.join(iw, "Payload/Noir.app/PlugIns/Extension.appex")
 for src, dst in FILES.items():
     d = os.path.join(iext, dst); assert os.path.exists(d), f"missing in r7 ipa: {d}"
     open(d, "wb").write(rd(src))
+import json as _json
+_imf = _json.loads(pna.build_manifest(os.path.join(iext, "manifest.json"))); _imf["version"] = "2026.3"
+open(os.path.join(iext, "manifest.json"), "w").write(_json.dumps(_imf, indent=4) + "\n")
 MACHO = {b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe", b"\xca\xfe\xba\xbe", b"\xbe\xba\xfe\xca"}
 for dp, _, fns in os.walk(os.path.join(iw, "Payload")):
     for fn in fns:
