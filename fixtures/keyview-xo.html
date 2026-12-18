@@ -54,7 +54,7 @@
    hidden) and must be keyed and shown once it is scrolled into view; the one in view the other way round. The page records
    the state 2.5 s after load, swipes to slide 2, and records it again 1.2 s later (body[data-kv], read by the probe). */
 (function(){function st(){return [].map.call(document.querySelectorAll(".slides img"),function(i){var cs=getComputedStyle(i);
- return [i.src.split("/").pop(),i.getAttribute("data-noir-timg"),i.getAttribute("data-noir-koff"),cs.visibility,/url\(/.test(cs.filter)?"key":cs.filter.slice(0,12)]})}
+ return [i.src.split("/").pop(),i.getAttribute("data-noir-timg"),i.getAttribute("data-noir-koff"),(cs.visibility=="hidden"||+cs.opacity===0)?"hidden":"visible",/url\(/.test(cs.filter)?"key":cs.filter.slice(0,12),cs.visibility]})}
 addEventListener("load",function(){setTimeout(function(){var b=st(),s=document.querySelector(".slides");s.scrollLeft=s.clientWidth;
  setTimeout(function(){document.body.setAttribute("data-kv",JSON.stringify({before:b,after:st()}))},1200)},2500)})})();
 </script></body></html>

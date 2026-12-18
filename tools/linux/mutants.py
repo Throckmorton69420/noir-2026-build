@@ -88,14 +88,15 @@ def pred_keyview(s):
             B = {r[0]: r for r in d["before"]}; A = {r[0]: r for r in d["after"]}
         except Exception as ex:
             out.append(f"{k} no carousel state ({ex})"); continue
-        if B["black-green"][2:] != [None, "visible", "key"]:
+        # row: [file, data-noir-timg, data-noir-koff, painted, filter, visibility (accessibility tree)]
+        if B["black-green"][2:5] != [None, "visible", "key"]:
             out.append(f"{k} main before {B['black-green'][2:]}")
-        if B["black-green.webp"][1:4] != ["stage", "1", "hidden"]:
+        if B["black-green.webp"][1:6] != ["stage", "1", "hidden", "none", "visible"]:
             out.append(f"{k} hidden slide before {B['black-green.webp'][1:]}")
-        if A["black-green.webp"][2:] != [None, "visible", "key"]:
+        if A["black-green.webp"][2:5] != [None, "visible", "key"]:
             out.append(f"{k} slide after swipe {A['black-green.webp'][2:]}")
-        if A["black-green"][2] != "1":
-            out.append(f"{k} main after swipe koff={A['black-green'][2]}")
+        if A["black-green"][2:6] != ["1", "hidden", "none", "visible"]:
+            out.append(f"{k} main after swipe {A['black-green'][2:]}")
     if n < 3:
         return [f"keyview: only {n} jobs"]
     return out
@@ -215,6 +216,9 @@ MUTANTS = [
     dict(name="r13-key-reveal", tier="r13 a keyed picture is shown once it scrolls into view", file="noir-enhance.js",
          old="        if (entries[i].isIntersecting) { if (el.hasAttribute(\"data-noir-koff\")) el.removeAttribute(\"data-noir-koff\"); }\n",
          new="        if (entries[i].isIntersecting) { }\n",
+         check=("runner", "keyview", "kv-", pred_keyview)),
+    dict(name="r13-key-a11y", tier="r13 a keyed picture out of view stays in the accessibility tree", file="noir-enhance.js",
+         old="{ filter: none !important; opacity: 0 !important; }", new="{ filter: none !important; visibility: hidden !important; }",
          check=("runner", "keyview", "kv-", pred_keyview)),
 ]
 

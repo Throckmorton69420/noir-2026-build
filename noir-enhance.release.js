@@ -587,9 +587,11 @@
       pre + "[data-noir-ink~=\"ib\"]::before, " + pre + "[data-noir-ink~=\"ia\"]::after { filter: invert(1) hue-rotate(180deg) !important; }\n" +
       "html body img[data-noir-timg=\"wash\"] { filter: brightness(0.1) !important; }\n" +
       pre + "[data-noir-timg=\"uninvert\"] { filter: none !important; }\n" +
-      // r13: a keyed picture out of view (scrolled away, or clipped by a carousel) is not painted, so its filter is
-      // not run on every repaint of the tiles or scroller around it; it is keyed again as it comes into view.
-      "html body img[data-noir-koff], " + pre + "[data-noir-koff] { visibility: hidden !important; }\n" +
+      // r13: a keyed picture out of view (scrolled away, or clipped by a carousel) runs no filter and is not shown,
+      // so the filter is not re-run on every repaint of the tiles or scroller around it; it is keyed again as it comes
+      // into view. opacity, not visibility: a hidden picture would leave the accessibility tree (VoiceOver could not
+      // reach or scroll to it); a transparent one stays in it.
+      "html body img[data-noir-timg][data-noir-koff], " + pre + "[data-noir-timg][data-noir-koff] { filter: none !important; opacity: 0 !important; }\n" +
       // r10 product imagery on OLED black (see "Model 2+3"): STAGE = a cutout left on the page's black with a soft
       // rim light so a black frame keeps its silhouette; MERGE = a white-backed photo whose backdrop pixels are keyed
       // out by an in-document SVG filter (the photo's white was the page; the page is now black), then the same rim.
