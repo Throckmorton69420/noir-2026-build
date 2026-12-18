@@ -108,6 +108,15 @@ def pred_frames_reveal(s):
     return bad
 
 
+def pred_appext_config(s):
+    """r14 Patch 31: in the macOS App Extension world a page whose first getConfig replies are lost still themes:
+    Core is active on every appext-cfgdrop job (native-dark-grey stands down by design and is left out)."""
+    jobs = [k for k in s if "-appext-cfgdrop" in k and "native-dark" not in k and isinstance(s[k], dict)]
+    if not jobs:
+        raise RuntimeError("no appext-cfgdrop job")
+    return [k for k in jobs if not (((s[k].get("core") or {}).get("core") or {}).get("active"))]
+
+
 def pred_kv_switch(s):
     """r14: after a theme switch no picture near view (on screen, or within one carousel width of the visible slide)
     is left at opacity 0 by a hidden-off-screen mark from the old theme's watcher, and no picture that the new theme
@@ -311,6 +320,9 @@ MUTANTS = [
     dict(name="r14-frame-reveal", tier="r14 defect 4 a zero-size frame boots Core when it is shown after load", file="frame.js",
          old='window.addEventListener("resize",a)', new='0',
          check=("runner", "r14", "r14-frames-reveal", pred_frames_reveal)),
+    dict(name="r14-p31-config-resend", tier="r14 Patch 31 a lost App Extension config reply no longer leaves the page unthemed", file="tools/patch_core_engine.py",
+         old="k++<4&&setTimeout(q,600*k)", new="0",
+         check=("runner", "races", "appext-cfgdrop", pred_appext_config)),
     dict(name="r14-letterbox", tier="r14 copy on a contained photo's empty bars is not copy over the photo", file="noir-enhance.js",
          old='b = imgContentRect(M, M.getBoundingClientRect());', new='b = M.getBoundingClientRect();',
          check=("runner", "r14", "r14-plp-xo", "copy-contrast")),

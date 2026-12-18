@@ -1,0 +1,9 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Multi-page navigation (r14 fixture)</title>
+<!-- r14 (USPS report: "white until refresh after a link click"). A light page that follows an ordinary link to a second
+     light page shortly after load, the way a user clicks through a multi-page site: the second document must come up
+     themed with no refresh. ?to= picks the target page (default news-article). -->
+<style>body{margin:0;font:16px/1.6 Georgia,serif;color:#1a1a1a;background:#fff}main{max-width:720px;margin:0 auto;padding:24px}</style>
+</head><body><main><h1>Start page</h1><p>Following a link to the next page.</p><p><a id="go" href="news-article.html?from=mpa">Next page</a></p></main>
+<script>var m=/[?&]to=([\w-]+)/.exec(location.search);if(m)document.getElementById("go").href=m[1]+".html?from=mpa";
+setTimeout(function(){document.getElementById("go").click()},900);</script></body></html>

@@ -56,7 +56,10 @@ if S in ("races", "all"):
     for n in [f for f in FIX if f in ("ecommerce", "news-article", "native-dark-grey", "app-dynamic", "slow-hydrate", "pdp-xo", "iframes-xo")]:
         for tag, kw in {"bgslow": {"bg": {"delay": 3000, "mode": "ok"}}, "bgfail": {"bg": {"delay": 0, "mode": "fail"}},
                         "bgnever": {"bg": {"mode": "never"}}, "bgempty": {"bg": {"delay": 0, "mode": "empty"}}, "cfgslow": {"cfgDelay": 2500}, "late": {"late": True},
-                        "dup": {"dup": True}, "standalone": {"inject": "standalone"}, "page": {"world": "page"}, "base": {}, "off": {"inject": "off"}}.items():
+                        "dup": {"dup": True}, "standalone": {"inject": "standalone"}, "page": {"world": "page"}, "base": {}, "off": {"inject": "off"},
+                        # r14: the macOS App Extension world (safari.extension messaging, no chrome.*); cfgdrop = the first
+                        # two getConfig replies never arrive (USPS: white until refresh after a link click)
+                        "appext": {"inject": "standalone", "appext": {"delay": 40}}, "appext-cfgdrop": {"inject": "standalone", "appext": {"delay": 40, "drop": 2}}}.items():
             J("race-%s-%s" % (n, tag), fx(n, True), vp="390x844", wait=5, probes=["flash"], **kw)
 if S in ("popup", "all"):
     for v, vp, ua in (("iphone", "390x700", "iphone"), ("ipad-pop", "375x620", "ipad"), ("ipad-split", "320x620", "ipad"), ("ipad0-pop", "420x620", "ipad0"), ("mac", "320x560", "mac")):
@@ -117,6 +120,22 @@ if S in ("r14", "all"):  # r14: copy over art and product grids, judged on the r
             for t in ("black", "defaultTheme"):
                 J("r14-%s-%s-%s" % (n, t, v), fx(n, n.endswith("-xo")), vp=vp, ua=ua, theme=t, settings=combo_settings("smart", 1), probes=["core"], wait=4, extra=CC)
             J("r14-%s-off-%s" % (n, v), fx(n, n.endswith("-xo")), vp=vp, ua=ua, inject="off", probes=["core"], wait=4, extra=CC)
+    # r14 defect 11 (USPS): thin navy rings and outline icons stay visible rings on a dark theme, never a white box;
+    # mail scans stay as scanned. Graded by tools/linux/ring_check.py from the screenshot and these rects.
+    RG = ('(function(){var o={};["r-xo","r-so","r-ck","p-xo","r-svg","r-css","m1"].forEach(function(id){var e=document.getElementById(id);'
+          'if(!e)return;var r=e.getBoundingClientRect();o[id]={x:r.left,y:r.top,w:r.width,h:r.height,t:e.getAttribute("data-noir-timg")||"",'
+          'f:getComputedStyle(e).filter,b:getComputedStyle(e).backgroundColor}});return o})()')
+    if os.environ.get("R14RG", "1") == "1":
+        for v in ("mac", "iphone"):
+            vp, ua = VPS[v]
+            for t in ("black", "defaultTheme"):
+                J("r14-rings-%s-%s" % (t, v), fx("rings-and-mail-xo", True), vp=vp, ua=ua, theme=t, settings=combo_settings("smart", 1), probes=["core"], wait=4, extra=RG)
+    # r14 defect 11 (USPS): the document a link click opens comes up themed without a refresh (web extension and the
+    # macOS App Extension world, also with lost first config replies).
+    if os.environ.get("R14MPA", "1") == "1":
+        for tag, kw in {"split": {}, "appext": {"inject": "standalone", "appext": {"delay": 40}},
+                        "appext-cfgdrop": {"inject": "standalone", "appext": {"delay": 40, "drop": 2}}, "bgslow": {"bg": {"delay": 3000, "mode": "ok"}}}.items():
+            J("r14-mpa-%s" % tag, fx("mpa-nav-xo", True), vp="390x844", probes=["core"], wait=6, **kw)
     # r14 defect 4: a zero-size frame boots Core when it is shown (frame.js waits for a viewport); SETTLE_JS skips a
     # zero-size frame (nothing to judge until it is shown) and holds a shown same-origin frame without Core as pending.
     FR = ('(function(){var o=[];for(var i=0;i<frames.length;i++){try{var w=frames[i],d=w.document;o.push({i:i,w:w.innerWidth,'

@@ -46,7 +46,7 @@ def mock_js(job):
                           "theme": job.get("theme", "black"), "secondaryTheme": None}, "sites": {}, "updatedAt": 1}
         if job.get("settings"): cfg["settings"] = job["settings"]
     bg = job.get("bg", {"delay": 30, "mode": "ok"})
-    return r"""(function(){if(window.__noirMock)return;window.__noirMock=1;var CFG=%s,BG=%s,CFGD=%d,TOP=%s,SW=%s;
+    return r"""(function(){if(window.__noirMock)return;window.__noirMock=1;var CFG=%s,BG=%s,CFGD=%d,TOP=%s,SW=%s,APX=%s;
 window.__harnessErrs=window.__harnessErrs||[];window.__bgLog=[];
 addEventListener("error",function(e){__harnessErrs.push(String(e.message)+" @"+(e.filename||"").slice(-30)+":"+e.lineno)});
 addEventListener("unhandledrejection",function(e){__harnessErrs.push("rej "+String(e.reason&&e.reason.stack||e.reason).slice(0,200))});
@@ -82,9 +82,19 @@ window.chrome={runtime:{id:"noir-test",getURL:function(p){return "data:text/java
  i18n:{getMessage:function(k){return k},getUILanguage:function(){return "en"}},
  tabs:{query:function(q,cb){var t=[{id:1,url:TOP,active:true}];if(cb)cb(t);return Promise.resolve(t)}}};
 window.browser=window.chrome;
+/* r14 "appext": the macOS App Extension world (SFSafariContentScript): no chrome.*, native messages through
+   safari.extension.dispatchMessage and replies on safari.self "message" ({callbackID, response}). APX.drop = how many
+   first getConfig replies are lost (a reply that never reaches a page committed by a link click); APX.mode "never". */
+if(APX){try{delete window.chrome;delete window.browser}catch(e){window.chrome=undefined;window.browser=undefined}var SL=[],drops=APX.drop|0;
+ window.safari={extension:{baseURI:"data:,",setContextMenuEventUserInfo:function(){},dispatchMessage:function(n,m){__bgLog.push("nat:"+n);
+  if(APX.mode==="never")return;if(n==="getConfig"&&drops>0){drops--;return}var r;
+  switch(n){case"getConfig":r={config:JSON.stringify(CFG||{})};break;case"getActiveTabURL":r={rawURL:TOP};break;case"getBrowserPrivateModeActive":r={result:false};break;
+   case"fetch":r={error:true,message:"offline"};break;default:r=undefined}
+  if(m&&m.callbackID)setTimeout(function(){SL.slice().forEach(function(f){try{f({name:"response",message:{callbackID:m.callbackID,response:r}})}catch(e){__harnessErrs.push("nat "+e)}})},APX.delay|0)}},
+  self:{isPopup:false,addEventListener:function(t,f){if(t==="message")SL.push(f)}}}}
 if(SW&&CFG&&CFG.global)setTimeout(function(){CFG=JSON.parse(JSON.stringify(CFG));CFG.global.theme=SW.theme;CFG.updatedAt=(CFG.updatedAt|0)+1;
  (window.__rtL||[]).forEach(function(f){try{f({destination:"configManager",type:"configUpdated"},{},function(){})}catch(e){__harnessErrs.push("sw "+e)}})},SW.at|0);
-})();""" % (json.dumps(cfg), json.dumps(bg), int(job.get("cfgDelay", 0)), json.dumps(job.get("topUrl", job["url"])), json.dumps(job.get("switch")))
+})();""" % (json.dumps(cfg), json.dumps(bg), int(job.get("cfgDelay", 0)), json.dumps(job.get("topUrl", job["url"])), json.dumps(job.get("switch")), json.dumps(job.get("appext")))
 
 
 # r12 frame tracker (job "ftrack"): every subframe records each change of its theming state, so a frame that ends

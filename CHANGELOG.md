@@ -33,14 +33,23 @@ Evidence tiers: [WK] WebKitGTK 2.52, [UNIT] static/unit, [DEVICE] needs native S
   vertically, one viewport sideways, one clip-size inside scrollers via scrollMargin), released on theme switch and
   teardown; no carousel flash sideways [WK].
 - **Letterboxed photos**: copy on contain/scale-down bars is judged on the box backdrop, not the picture [WK].
+- **Mac bundle pages no longer stay white until a refresh** (Patch 31, `standalone.js` getRemoteConfig): the App
+  Extension asked the app for its config once and waited forever; a lost reply left Core off for the whole page (the
+  informeddelivery.usps.com "white after a link click" report). It now asks again at 0.6/1.2/1.8/2.4 s and takes the
+  first answer [WK mechanism; DEVICE trigger].
+- **Navy line-art rings**: no white plate on image or SVG rings on either pixel path [WK]. A CSS-border ring stays at
+  Core's quiet border tone (known risk, documented in STATE.md R6).
 
 ### Tooling
 - `NOIR_PIXELS=extension` in the WebKitGTK harness (disable-web-security) grades the readable-pixel path Safari uses
   (archive C13 / 2026.2.4-r17 lesson). Default stays the tainted structural path; both are run.
 - SETTLE_JS skips zero-size frames (they boot when shown); new reveal job `r14-frames-reveal-*`.
-- Fixtures: plp-xo (priced grid, color-count labels, editorial tile, letterbox caption); frames-hidden-xo `?reveal=1`.
+- Fixtures: plp-xo (priced grid, color-count labels, editorial tile, letterbox caption); frames-hidden-xo `?reveal=1`;
+  rings-and-mail-xo (USPS-like dashboard) with `ring_check.py`; mpa-nav-xo (auto link click to a second page).
+- Harness `appext` mock: runs standalone.js as the Mac App Extension (no `chrome`, `safari.extension.dispatchMessage`),
+  with `drop` to lose the first N config replies. New runner jobs r14-rings-*, r14-mpa-*, races appext/appext-cfgdrop.
 - Mutants added and killed [WK]: r14-key-model (pixel path), r14-p30-standalone-tab, r14-frame-reveal, r14-grid-veto,
-  r14-key-label, r14-letterbox, r14-editorial, r14-slot-words, r14-key-neighbour, r14-frame-empty. r14-key-release
+  r14-key-label, r14-p31-config-resend, r14-letterbox, r14-editorial, r14-slot-words, r14-key-neighbour, r14-frame-empty. r14-key-release
   survives (equivalent: no observable state differs in the current fixtures).
 
 ## [2026.3-r13] — 2026-12-18 (product page: filter only the pictures that can be seen)

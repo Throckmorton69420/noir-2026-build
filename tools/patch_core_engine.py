@@ -64,6 +64,8 @@ Patches:
  30. Bounded subframe tab URL (r14, standalone.js only): a macOS frame waits at most 1.2 s for the native tab URL,
      then uses the top document / top-most http(s) ancestor origin / referrer, so a silent or empty native reply no
      longer leaves the frame without Core.
+ 31. Resent App Extension config (r14, standalone.js only): getConfig is re-sent at 0.6/1.8/3.6/6 s until a reply
+     arrives, so one lost native reply no longer leaves the page unthemed until a refresh.
 """
 import os
 import re
@@ -950,6 +952,21 @@ def patch_core_js(src, label):
         if patched.count(_s_old) != 1:
             raise RuntimeError(f"[{label}] Patch 30 failed: standalone boot found {patched.count(_s_old)}x")
         patched = patched.replace(_s_old, _s_new, 1)
+
+    # Patch 31 (r14): in the macOS App Extension the page's config comes only from the native handler (getConfig;
+    # no local config, no bound). One reply that never reaches the page (a page committed by a link click while the
+    # handler answered the old one) left the config "loading" for good: Core never enabled, the prepaint shield timed
+    # out and the page stayed white until a refresh (WebKitGTK appext-cfgdrop: Core inactive on every fixture). The
+    # request is now re-sent at 0.6, 1.8, 3.6 and 6 s until a reply arrives (first reply wins; a reply without config
+    # still rejects, as before). No defaults are assumed, so a site the user disabled is never themed by a fallback.
+    if label == "standalone.core.js":
+        _c_old = 'getRemoteConfig(){return new Promise((e,a)=>{this._sendNativeMessage("getConfig",null,o=>{if(o.config){const a=JSON.parse(o.config);e(a)}else a()})})}'
+        _c_new = ('getRemoteConfig(){return new Promise((e,a)=>{let d=!1,k=0;const f=o=>{if(d)return;d=!0;'
+                  'try{o&&o.config?e(JSON.parse(o.config)):a()}catch(_){a()}},q=()=>{if(d)return;'
+                  'this._sendNativeMessage("getConfig",null,f);k++<4&&setTimeout(q,600*k)};q()})}')
+        if patched.count(_c_old) != 1:
+            raise RuntimeError(f"[{label}] Patch 31 failed: getRemoteConfig found {patched.count(_c_old)}x")
+        patched = patched.replace(_c_old, _c_new, 1)
 
     # Prepend the WeakMap-cached multi-color brand SVG helper
     patched = OWNER_HELPER + "\n" + MULTI_COLOR_SVG_HELPER + "\n" + BG_LONGHAND_HELPER + "\n" + OUT_OF_BODY_HELPER + "\n" + ORIG_PROPS_HELPER + "\n" + ALIAS_VAR_HELPER + "\n" + patched
