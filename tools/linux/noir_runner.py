@@ -154,6 +154,15 @@ if S in ("r14", "all"):  # r14: copy over art and product grids, judged on the r
         for v, vp, ua in (("mac", "1280x1600", "mac"), ("iphone", "390x1400", "iphone")):
             for t in ("black", "defaultTheme"):
                 J("r15-sw-%s-%s" % (t, v), fx("pdp-swatch-xo", True), vp=vp, ua=ua, theme=t, settings=combo_settings("smart", 1), probes=["core"], wait=4, extra=SW)
+    # r15 Nightmare tier: the live URLs are refused by this VM's network policy, so fixtures/nightmare-xo.html rebuilds
+    # their structures (tier WK-REPRO). Graded by tools/linux/nightmare_check.py from the screenshot and these rects.
+    NM = ('(function(){var o={},H=window.__noirDevHooks;["sc-card","sl1","rd1","wt","mm-n1","mm-n2","m-inl","m-disp","kx","mm-l1","mm-t2","mm-e","mm-el","ab-heart","st-h","st-l","c2-h","c2-l","ab-t"].forEach(function(id){var e=document.getElementById(id);'
+          'if(!e)return;var r=e.getBoundingClientRect();o[id]={x:r.left,y:r.top,w:r.width,h:r.height,t:e.getAttribute("data-noir-timg")||"",f:getComputedStyle(e).filter,c:getComputedStyle(e).color,'
+          'a:[].map.call(e.attributes,function(x){return /^data-noir/.test(x.name)?x.name+"="+x.value:""}).join(" ").trim(),v:H&&e.tagName==="IMG"?H.verdict(e):null,st:H&&e.tagName==="IMG"?H.imgStats(e):null}});return o})()')
+    if os.environ.get("R15NM", "1") == "1":
+        for v, vp, ua in (("mac", "1280x2400", "mac"), ("iphone", "390x2700", "iphone")):
+            for t in ("black", "defaultTheme"):
+                J("r15-nm-%s-%s" % (t, v), fx("nightmare-xo", True), vp=vp, ua=ua, theme=t, settings=combo_settings("smart", 1), probes=["core"], wait=4, extra=os.environ.get("NOIR_EXTRA") or NM)
     # r14 defect 11 (USPS): thin navy rings and outline icons stay visible rings on a dark theme, never a white box;
     # mail scans stay as scanned. Graded by tools/linux/ring_check.py from the screenshot and these rects.
     RG = ('(function(){var o={};["r-xo","r-so","r-ck","p-xo","r-svg","r-css","m1"].forEach(function(id){var e=document.getElementById(id);'

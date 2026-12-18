@@ -440,6 +440,7 @@
   var layerCache = new WeakMap();   // el -> { g, cur, auth, media, motion }
   var record = new WeakMap();       // el -> what we wrote { fg, baseFg, bg, baseBg, timg, kind, group, over }
   var overMedia = new WeakMap();    // text el -> gen it was decided by the media model
+  var shapeAuth = new WeakMap();    // r15: svg shape -> its author fill, while it is flipped as a label's surface (never reset)
   var mediaScanned = new WeakMap(); // media el -> gen
   var mediaLoadHooked = new WeakSet();
   var groups = new WeakMap();       // container -> Map(key -> group)
@@ -584,6 +585,9 @@
       pre + "[data-noir-surface=\"fill\"] { background-image: var(--noir-enh-fill) !important; }\n" +
       pre + "[data-noir-ink~=\"b\"]::before { background-color: var(--noir-enh-ink-b) !important; }\n" +
       pre + "[data-noir-ink~=\"a\"]::after { background-color: var(--noir-enh-ink-a) !important; }\n" +
+      pre + "[data-noir-surface=\"shape\"] { fill: var(--noir-enh-bg) !important; }\n" +
+      pre + "[data-noir-surface=\"paint\"][data-noir-inline-fill] { fill: var(--noir-enh-bg) !important; }\n" +
+      pre + "[data-noir-surface=\"paint\"][data-noir-inline-stroke] { stroke: var(--noir-enh-bd) !important; }\n" +
       pre + "[data-noir-surface=\"flat\"] { background-color: transparent !important; box-shadow: none !important; }\n" +
       pre + "[data-noir-surface=\"edge\"] { box-shadow: inset 0 0 0 1px var(--noir-enh-bg) !important; }\n" +
       "html body img[data-noir-timg=\"invert\"], " + pre + "[data-noir-timg=\"invert\"] { filter: invert(1) hue-rotate(180deg) !important; }\n" +
@@ -2169,7 +2173,9 @@
       }
       if (lost > kept) { decide(svg, "uninvert", L, rect); return; }
     }
-    var flipped = flippedBackdrop(L) && !siblingMediaUnder(svg, 6), hasText = !!svg.querySelector("text");
+    var mediaUnder = siblingMediaUnder(svg, 6), flipped = flippedBackdrop(L) && !mediaUnder, hasText = !!svg.querySelector("text");
+    labelSurfaces(svg, flipped && !themeVars.isLightTheme);
+    authorPaints(svg, !!mediaUnder && !themeVars.isLightTheme);
     if (!flipped && !hasText) { decide(svg, "none-light", L, rect); return; }
     var shapes = svg.querySelectorAll("path, circle, rect, polygon, polyline, ellipse, line, text, use");
     // Self-backed SVG (chart, badge, illustration on its own opaque plate): its ink sits on that plate, not on the page,
@@ -2219,6 +2225,66 @@
     }
     if (!n) { decide(svg, "none", L, rect); return; }
     decide(svg, classify({ opaqueShare: 0, vanish: vanish / n, visible: visible / n, colour: colour / n, edgeLight: 0, tainted: false }, L.motion, rect), L, rect);
+  }
+  // r15 — a diagram's labels sit on their own shapes (Mermaid / draw.io flowchart nodes: a lavender box with its label
+  // in <text> or an HTML foreignObject). Core lightens the label as ink and keeps the light box as drawn: light on
+  // light, and the box is a light island on OLED. On a dark theme a light shape that a label sits on is that label's
+  // SURFACE and takes the polarity Core gives surfaces: its author fill with the lightness flipped (hue kept, the CSS
+  // filter matrix Noir uses for shapes copy is laid on); the label keeps Core's light ink. Shapes only: lines, arrows
+  // and unlabelled art keep their path. `on` false (light theme, media under the svg) gives every shape its paint back.
+  function labelSurfaces(svg, on) {
+    var now = null, had = svg.querySelectorAll('[data-noir-surface="shape"]');
+    if (on) {
+      var labs = svg.querySelectorAll("text, foreignObject");
+      if (labs.length) {
+        var shapes = svg.querySelectorAll("rect, path, circle, ellipse, polygon"), info = [];
+        for (var i = 0; i < shapes.length && i < 80; i++) {
+          var sh = shapes[i];
+          if (sh.closest("defs, symbol, mask, clipPath, pattern, marker, foreignObject")) continue;
+          var scs = getComputedStyle(sh), c = parseColor(scs.fill);
+          var fo = parseFloat(scs.fillOpacity), op = parseFloat(scs.opacity);
+          // A shape already flipped renders our colour: judge the author fill it had.
+          if (sh.getAttribute("data-noir-surface") === "shape") c = shapeAuth.get(sh) || null;
+          if (!c || c.a * (isNaN(fo) ? 1 : fo) * (isNaN(op) ? 1 : op) < 0.9 || relativeLuminance(c) < 0.4) continue;
+          info.push({ el: sh, c: c, r: sh.getBoundingClientRect() });
+        }
+        for (var j = 0; j < labs.length && j < 32 && info.length; j++) {
+          var lb = labs[j];
+          if (lb.closest("defs, symbol, mask, clipPath, pattern, marker")) continue;
+          if (!(lb.textContent || "").trim()) continue;
+          var lr = lb.getBoundingClientRect();
+          if (lr.width < 2 || lr.height < 2) continue;
+          var px = lr.left + lr.width / 2, py = lr.top + lr.height / 2;
+          for (var k = info.length - 1; k >= 0; k--) {   // topmost painted shape first
+            var I = info[k];
+            if (px < I.r.left || px > I.r.right || py < I.r.top || py > I.r.bottom) continue;
+            var inside = false;
+            try { var m = I.el.getScreenCTM(), mi = m && m.inverse(); inside = !!mi && I.el.isPointInFill(new DOMPoint(px, py).matrixTransform(mi)); } catch (_) {}
+            if (!inside) continue;
+            if (!now) now = new Map();
+            now.set(I.el, I.c);
+            break;
+          }
+        }
+      }
+    }
+    for (var h = 0; h < had.length; h++) if (!now || !now.has(had[h])) writes.push({ el: had[h], attr: "data-noir-surface", val: null, prop: "--noir-enh-bg", pval: null });
+    if (now) now.forEach(function (c, el) { shapeAuth.set(el, c); writes.push({ el: el, attr: "data-noir-surface", val: "shape", prop: "--noir-enh-bg", pval: rgbStr(flipRGB(c)) }); });
+  }
+  // r15 — an icon laid straight on a photo (a listing's wishlist heart: translucent black fill, white stroke) was drawn
+  // for that photo, which Noir leaves as is; Core recoloured its inline paints as ink (a 72% white heart that vanishes
+  // on a light photo). Over media on a dark theme the inline paints Core rewrote get the author's values back (they stay
+  // in the element's own style declaration). Paints from stylesheets are not recoverable here and keep Core's.
+  function authorPaints(svg, on) {
+    var els = [svg], kids = svg.querySelectorAll("[data-noir-inline-fill], [data-noir-inline-stroke], [data-noir-surface=\"paint\"]");
+    for (var i = 0; i < kids.length && i < 24; i++) els.push(kids[i]);
+    for (var j = 0; j < els.length; j++) {
+      var e = els[j], has = e.getAttribute("data-noir-surface") === "paint";
+      var f = on && e.hasAttribute("data-noir-inline-fill") ? e.style.getPropertyValue("fill").trim() : "";
+      var k = on && e.hasAttribute("data-noir-inline-stroke") ? e.style.getPropertyValue("stroke").trim() : "";
+      if (f || k) writes.push({ el: e, attr: "data-noir-surface", val: "paint", props: [["--noir-enh-bg", f || null], ["--noir-enh-bd", k || null]] });
+      else if (has) writes.push({ el: e, attr: "data-noir-surface", val: null, props: [["--noir-enh-bg", null], ["--noir-enh-bd", null]] });
+    }
   }
   // Paints of a <use>'s referenced shapes (same document): [fill, stroke] strings, or null when unknown (external).
   function usePaints(use, ucs) {
@@ -2369,8 +2435,35 @@
     devPerfStats.pixelReads++;
     /*__NOIR_DEV_FORENSICS_END__*/
     var st = classifyImagePixels(d.data, d.width, d.height, L.cur, L.auth);
+    // r15: thin ink smeared under the opaque cut by the downscale. A MediaWiki math fallback SVG (300 x 56 of ~1.5 px
+    // glyph strokes in currentColor, i.e. black) read 0.4% opaque at 64 x 12 and stayed black on black. When the sample
+    // holds faint ink and nothing opaque, look closer with the same sampler: tiles at up to 4x.
+    if (st.opaqueShare < 0.02 && (nw > d.width * 1.9 || nh > d.height * 1.9)) {
+      var amax = 0, dd = d.data;
+      for (var ai = 3; ai < dd.length; ai += 4) if (dd[ai] > amax) amax = dd[ai];
+      if (amax >= 10) {
+        var d2 = sampleTiled(img, nw, nh, d.width, d.height);
+        if (d2) st = classifyImagePixels(d2.data, d2.width, d2.height, L.cur, L.auth);
+      }
+    }
     cacheImgSet(key, st);
     return st;
+  }
+  // The whole image at up to 4x the first sample (<= 256 x 128), drawn tile by tile through the one 64 x 32 sampler.
+  function sampleTiled(img, nw, nh, w0, h0) {
+    var f = Math.min(4, nw / w0, nh / h0, 256 / w0, 128 / h0);
+    if (f < 1.5 || !sharedSampleCtx) return null;
+    var W = Math.round(w0 * f), H = Math.round(h0 * f), out = new Uint8ClampedArray(W * H * 4), ctx = sharedSampleCtx;
+    try {
+      for (var oy = 0; oy < H; oy += 32) for (var ox = 0; ox < W; ox += 64) {
+        var ow = Math.min(64, W - ox), oh = Math.min(32, H - oy);
+        ctx.clearRect(0, 0, 64, 32);
+        ctx.drawImage(img, ox * nw / W, oy * nh / H, ow * nw / W, oh * nh / H, 0, 0, ow, oh);
+        var t = ctx.getImageData(0, 0, ow, oh).data;
+        for (var ry = 0; ry < oh; ry++) out.set(t.subarray(ry * ow * 4, (ry + 1) * ow * 4), ((oy + ry) * W + ox) * 4);
+      }
+    } catch (_) { return null; }
+    return { data: out, width: W, height: H };
   }
   // Shares over opaque pixels: vanish = ink visible on the author backdrop that now disappears into the current one;
   // visible = ink readable on the current backdrop; colour = chromatic ink. edgeLight = opaque light frame (self-backed).
@@ -3683,8 +3776,11 @@
           return;
         }
       }
-    } else if (M.tagName === "CANVAS") {
+    } else if (M.tagName === "CANVAS" && M.hasAttribute("data-noir-canvas-adapt")) {
       // A canvas the bridge darkened (its luminance grid is pre-adaptation): Core's colours, made for the dark canvas.
+      // r15: only that one. A canvas nobody read (2D, or WebGL before its first frame) is drawn as the author drew it,
+      // so the author's pairing is the one made for it: a Stripe-style hero's navy headline over its light gradient was
+      // lightened by Core onto that light canvas (2.96:1 at best) [WK-REPRO nightmare-xo].
       choice = "cur";
     }
     overMedia.set(T, gen);

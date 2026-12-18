@@ -388,6 +388,18 @@ MUTANTS = [
     dict(name="r15-nd-text-floor", tier="r15 text the author left below AA on its own dark design is lifted (native-dark floor)", file="noir-enhance.js",
          old="      ndTextFloor(e, c);\n", new="",
          check=("runner", "oled42", "o42-modern-css-xo", "oled42", {"O42FX": "modern-css-xo"})),
+    dict(name="r15-thin-ink", tier="r15 thin glyph ink smeared by the sampler is looked at closer (MediaWiki math fallback SVG in Safari)", file="noir-enhance.js",
+         old="if (st.opaqueShare < 0.02 && (nw > d.width * 1.9", new="if (false && (nw > d.width * 1.9",
+         check=("runner", "r14", "r15-nm", "nightmare", {"NOIR_PIXELS": "extension"})),
+    dict(name="r15-canvas-auth", tier="r15 copy over a canvas nobody read keeps the author's pairing (Stripe-style hero)", file="noir-enhance.js",
+         old='} else if (M.tagName === "CANVAS" && M.hasAttribute("data-noir-canvas-adapt")) {', new='} else if (M.tagName === "CANVAS") {',
+         check=("runner", "r14", "r15-nm", "nightmare", {"NOIR_PIXELS": "extension"})),
+    dict(name="r15-label-surface", tier="r15 a light diagram node under its label is that label's surface on a dark theme (Mermaid)", file="noir-enhance.js",
+         old="labelSurfaces(svg, flipped && !themeVars.isLightTheme);", new="labelSurfaces(svg, false);",
+         check=("runner", "r14", "r15-nm", "nightmare", {"NOIR_PIXELS": "extension"})),
+    dict(name="r15-author-paints", tier="r15 an icon laid on a photo keeps its author paints (listing wishlist heart)", file="noir-enhance.js",
+         old="authorPaints(svg, !!mediaUnder && !themeVars.isLightTheme);", new="authorPaints(svg, false);",
+         check=("runner", "r14", "r15-nm", "nightmare", {"NOIR_PIXELS": "extension"})),
     dict(name="r14-p34-border-wire", tier="r14 Patch 34 is wired into WNColorMapper3.mapBorder", file="tools/patch_core_engine.py",
          old="f'__noirBorderFloor({_bm.group(5)},{_be},{_bt}.bgColorPole?.oklch)'", new="_bm.group(5)",
          check="jsc"),
@@ -543,6 +555,12 @@ def run_check(check, repeat=1):
             if "FAILS" not in gc.stdout:
                 shutil.rmtree(out, ignore_errors=True)
                 return None, "swatch_check produced no verdict: " + (gc.stderr or "")[-300:]
+        elif pred == "nightmare":   # r15: Nightmare-tier reproductions (nightmare_check.py)
+            gc = sh([PY_PIL, "tools/linux/nightmare_check.py", out])
+            bad = [ln for ln in gc.stdout.splitlines() if ln.startswith("FAIL")]
+            if "FAILS" not in gc.stdout:
+                shutil.rmtree(out, ignore_errors=True)
+                return None, "nightmare_check produced no verdict: " + (gc.stderr or "")[-300:]
         elif pred == "oled42":   # r15: the 42-assertion OLED benchmark (oled42_check.py) on the jobs of the filter
             gc = sh([PY_PIL, "tools/linux/oled42_check.py", out])
             bad = [ln.strip() for ln in gc.stdout.splitlines() if ln.strip().startswith("FAIL")]
