@@ -410,6 +410,25 @@ if (typeof read === "function") {
   [read(BUILD + "/shared.js"), read(BUILD + "/standalone.core.patched.js")].forEach(function (src) {
     assert(src.indexOf("l/k<=.08") !== -1 && src.indexOf("l/k<=.25") === -1, "Patch 23: a viewport with > 8% light surface is not native dark");
     assert(/Lr>=Math\.min\(\.6,\w+\+\.35\)/.test(src), "Patch 7: mid-grey text already light on the dark pole is never darkened");
+    // Patch 33 (r14): mapped text stays inside sRGB (hue and lightness kept) and, on dark themes, reaches 5:1.
+    var gAt = src.indexOf("function __noirTextGamut("), gEnd = src.indexOf("catch(_){return c}}", gAt) + "catch(_){return c}}".length;
+    assert(gAt !== -1 && gEnd > gAt && src.indexOf("const _out=__noirTextGamut(") !== -1, "Patch 33 helper present and wired into mapText");
+    var tg = (new Function(src.slice(gAt, gEnd) + ";return __noirTextGamut"))();
+    function okl(L, C, h) { var r = h * Math.PI / 180, A = C * Math.cos(r), B = C * Math.sin(r);
+      var l = Math.pow(L + .3963377774 * A + .2158037573 * B, 3), m = Math.pow(L - .1055613458 * A - .0638541728 * B, 3), s = Math.pow(L - .0894841775 * A - 1.291485548 * B, 3);
+      return [4.0767416621 * l - 3.3077115913 * m + .2309699292 * s, -1.2684380046 * l + 2.6097574011 * m - .3413193965 * s, -.0041960863 * l - .7034186147 * m + 1.707614701 * s]; }
+    function inG(v) { return v.every(function (c) { return c >= -.003 && c <= 1.003; }); }
+    function Yof(v) { return .2126 * v[0] + .7152 * v[1] + .0722 * v[2]; }
+    var g1 = tg({ LCha: { L: .814, C: .28, h: 263.8, a: 1 } }, { L: .0, C: 0, h: 0 }).LCha;
+    assert(g1.L === .814 && g1.h === 263.8 && g1.C < .28 && g1.C > .05 && inG(okl(g1.L, g1.C, g1.h)), "Patch 33: UA link blue on black keeps L and hue, chroma cut into sRGB (got C " + g1.C + ")");
+    var gb = { L: .43, C: .005, h: 150 }, g2 = tg({ LCha: { L: .814, C: .28, h: 263.8, a: 1 } }, gb).LCha, Ybg = Yof(okl(gb.L, gb.C, gb.h));
+    var cr2 = (Yof(okl(g2.L, g2.C, g2.h)) + .05) / (Ybg + .05);
+    assert(cr2 >= 4.99 && g2.L <= .98 && g2.h === 263.8 && inG(okl(g2.L, g2.C, g2.h)), "Patch 33: link on the Gray theme pole reaches 5:1, hue kept (got " + cr2.toFixed(2) + ")");
+    var g3 = tg({ LCha: { L: .3, C: .1, h: 30, a: 1 } }, { L: .95, C: .01, h: 90 }).LCha;
+    assert(g3.L === .3 && g3.C === .1, "Patch 33: light themes keep the mapper's text (in-gamut, no floor)");
+    var g4 = tg({ LCha: { L: .2, C: .02, h: 30, a: 1 } }, { L: .43, C: .005, h: 150 }).LCha;
+    assert(g4.L === .2, "Patch 33: text darker than the dark pole is not lifted");
+    assert(tg(null, gb) === null && tg({ LCha: { L: .9, C: 0, h: 0, a: 1 } }, null).LCha.L === .9, "Patch 33: no pole / no colour is a no-op");
   });
 }
 pass("2026.3-r8: fringed navy ring -> invert, resilient fallback injection, runtime popup platform, Patch 7/23 thresholds");

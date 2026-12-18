@@ -2935,7 +2935,14 @@
   // of its visible box. The observer gets the same reach through rootMargin and scrollMargin (WebKit supports
   // scrollMargin [WK]), so the next carousel slide is shown before it slides in, not one frame after (r13 flash). Where
   // scrollMargin is missing the observer cannot see past a clip, so a picture hidden only by a clip is never hidden.
+  // r14 (pdp-xo cost) — the clip reach is armed, not standing: a picture beside a clip's visible box (the next carousel
+  // slide) costs a full object-filter run on every engine repaint of the scroller's tiles (STATE K3: ~0.4 s per repaint
+  // in software rendering), so it is shown only while that clip is engaged. A clip is armed by the user starting a
+  // gesture on it (touchstart / pointerdown / wheel / keydown arrive before the content moves), by its own scroll event
+  // and by a transition or animation starting inside it (both dispatched before the frame that moves anything is
+  // painted), and disarms 2 s after its last such event. While armed the reach is one clip-width/height, as in r14.
   var KEY_MARGIN = 0.5, KEY_SM = typeof IntersectionObserver !== "undefined" && "scrollMargin" in IntersectionObserver.prototype;
+  var KEY_ARM_MS = 2000, keyArmed = new Map();
   function keyInView(el) {
     try {
       var r = el.getBoundingClientRect(), vh = window.innerHeight || 0, vw = window.innerWidth || 0, m = vh * KEY_MARGIN;
@@ -2944,13 +2951,55 @@
       for (var a = parentOf(el), d = 0; a && a.nodeType === 1 && d < 16; a = parentOf(a), d++) {
         var cs = getComputedStyle(a), ox = cs.overflowX !== "visible", oy = cs.overflowY !== "visible";
         if (!ox && !oy) continue;
-        var c = a.getBoundingClientRect(), cw = c.width, ch = c.height;
+        var c = a.getBoundingClientRect(), k = keyArmed.has(a) ? 1 : 0, cw = c.width * k, ch = c.height * k;
         if (ox && (r.right < c.left - cw || r.left > c.right + cw)) return false;
         if (oy && (r.bottom < c.top - ch || r.top > c.bottom + ch)) return false;
       }
     } catch (_) {}
     return true;
   }
+  // Re-judge the keyed pictures inside the given clips now (same task, so before the frame that would show them).
+  function keyRejudge(clips) {
+    if (!active || !keyedEls.size || !clips.length) return;
+    keyedEls.forEach(function (el) {
+      for (var i = 0; i < clips.length; i++) {
+        if (clips[i] === el || !clips[i].contains(el)) continue;
+        try {
+          if (keyInView(el)) { if (el.hasAttribute("data-noir-koff")) el.removeAttribute("data-noir-koff"); }
+          else if (!el.hasAttribute("data-noir-koff")) el.setAttribute("data-noir-koff", "1");
+        } catch (_) {}
+        return;
+      }
+    });
+  }
+  function keyDisarm(a) { keyArmed.delete(a); if (a.isConnected) keyRejudge([a]); }
+  function keyArm(t) {
+    if (!active || !KEY_SM || !keyedEls.size) return;
+    var fresh = [], now = Date.now();
+    for (var a = t && t.nodeType === 1 ? t : null, d = 0; a && a.nodeType === 1 && d < 16; a = parentOf(a), d++) {
+      if (a === document.documentElement || a === document.body) break;
+      var arm = keyArmed.get(a);
+      if (!arm) {
+        var cs = getComputedStyle(a);
+        if (cs.overflowX === "visible" && cs.overflowY === "visible") continue;
+        arm = { at: 0, t: 0 }; keyArmed.set(a, arm); fresh.push(a);
+      } else if (now - arm.at < 250) continue;   // re-armed within the last quarter second: the timer is fresh enough
+      arm.at = now;
+      if (arm.t) clearTimeout(arm.t);
+      arm.t = setTimeout(keyDisarm, KEY_ARM_MS, a);
+    }
+    if (fresh.length) keyRejudge(fresh);
+  }
+  function keyDisarmAll() { keyArmed.forEach(function (arm) { if (arm.t) clearTimeout(arm.t); }); keyArmed.clear(); }
+  // A scroll inside an armed clip brings the next pictures within reach: judge them in the scroll event itself.
+  function onKeyScroll(ev) {
+    var t = ev && ev.target;
+    if (!active || !keyedEls.size || !t || t.nodeType !== 1) return;
+    var had = keyArmed.has(t);
+    keyArm(t);
+    if (had) keyRejudge([t]);
+  }
+  function onKeyEngage(ev) { if (active && keyedEls.size) keyArm(ev && ev.target); }
   function onKeyIntersect(entries) {
     if (!active) return;
     for (var i = 0; i < entries.length; i++) {
@@ -2963,6 +3012,9 @@
         var R = entries[i].boundingClientRect, B = entries[i].rootBounds;
         if (B && R.bottom >= B.top && R.top <= B.bottom && R.right >= B.left && R.left <= B.right) show = true;
       }
+      // The observer has no clip reach (scrollMargin 0): a picture it reports outside an armed clip's box is judged by
+      // the armed reach instead, so the two never disagree.
+      if (!show && keyArmed.size && keyInView(el)) show = true;
       try {
         if (show) { if (el.hasAttribute("data-noir-koff")) el.removeAttribute("data-noir-koff"); }
         else if (!el.hasAttribute("data-noir-koff")) el.setAttribute("data-noir-koff", "1");
@@ -2972,6 +3024,7 @@
   // Theme switch, re-plan and teardown drop the observer: nothing may stay hidden by a watcher that no longer exists
   // (r13: a picture hidden off screen kept opacity 0 after a switch until its region was planned again).
   function keyReleaseAll() {
+    keyDisarmAll();
     keyedEls.forEach(function (el) { try { if (el.hasAttribute("data-noir-koff")) el.removeAttribute("data-noir-koff"); } catch (_) {} });
     if (keyIO) { try { keyIO.disconnect(); } catch (_) {} keyIO = null; }
     keyedEls.clear();
@@ -2986,7 +3039,8 @@
     if (keyedEls.has(el)) return;
     if (!keyIO) {
       var ko = { rootMargin: (KEY_MARGIN * 100) + "% 100% " + (KEY_MARGIN * 100) + "% 100%" };
-      if (KEY_SM) ko.scrollMargin = "100%";
+      // No standing clip reach for the observer: a clip's neighbours are shown by arming (keyArm), not by the observer.
+      if (KEY_SM) ko.scrollMargin = "0px";
       try { keyIO = new IntersectionObserver(onKeyIntersect, ko); } catch (_) { delete ko.scrollMargin; KEY_SM = false; keyIO = new IntersectionObserver(onKeyIntersect, ko); }
     }
     keyedEls.add(el);
@@ -4130,6 +4184,10 @@
     }
   };
   window.addEventListener("scroll", onScrollForMedia, { passive: true, capture: true });
+  document.addEventListener("scroll", onKeyScroll, { passive: true, capture: true });
+  ["touchstart", "pointerdown", "wheel", "keydown", "focusin", "transitionrun", "animationstart"].forEach(function (name) {
+    document.addEventListener(name, onKeyEngage, { passive: true, capture: true });
+  });
   document.addEventListener("__noir_cssom_mutated", function () { if (active) restyled(false); }, { passive: true });
   document.addEventListener("__noir_canvas_lum", function (ev) {
     var t = ev && ev.target;

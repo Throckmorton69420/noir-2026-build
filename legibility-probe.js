@@ -186,5 +186,7 @@ function scanRoot(root, doc, prefix) {
 }
 scanRoot(document, document, "");
 (window.__fixtureClosedRoots || (window.__noirTortureRefs ? [window.__noirTortureRefs.closedRoot] : [])).forEach((r, i) => scanRoot(r, document, "closed" + i + "/"));
-document.querySelectorAll("iframe").forEach((f, i) => { try { if (f.contentDocument && f.contentDocument.body) scanRoot(f.contentDocument.body, f.contentDocument, "frame" + i + "/"); } catch (_) {} });
+// A zero-size frame paints nothing (its text is invisible, and frame.js defers Core there until it is shown), so it
+// is not judged; a frame shown later is judged then (r14-frames-reveal).
+document.querySelectorAll("iframe").forEach((f, i) => { try { if (!(f.clientWidth > 0 && f.clientHeight > 0)) return; if (f.contentDocument && f.contentDocument.body) scanRoot(f.contentDocument.body, f.contentDocument, "frame" + i + "/"); } catch (_) {} });
 return JSON.stringify({ n: records.length, recs: records });

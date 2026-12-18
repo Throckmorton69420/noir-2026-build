@@ -51,15 +51,18 @@
 <div class="bar"><span class="pill"><span class="dot"></span>Frame: Black</span><button class="add">Add to bag</button></div>
 <script>
 /* r13/r14: a keyed picture well out of view (two or more slides away in the carousel) is not painted (data-noir-koff:
-   no filter, opacity 0) and is keyed and shown once it comes near. r14: the slide next to the one in view is kept shown,
-   so a swipe never reveals an empty frame: the page records the state 2.5 s after load, smooth-swipes to slide 2 while
+   no filter, opacity 0) and is keyed and shown once it comes near. r14: the slide next to the one in view is hidden until
+   the carousel is engaged (touch, wheel, its own scroll), then shown in the same task, so a swipe never reveals an
+   empty frame: the page records the state 2.5 s after load, smooth-swipes to slide 2 while
    counting every animation frame in which a slide inside the carousel's visible box is hidden (flash), and records the
-   state again 1.2 s later (body[data-kv], read by the probe). */
+   state again 1.2 s later, and once more 6.5 s later (rest; a wide carousel smooth-scrolls for over a second): with no interaction for KEY_ARM_MS the carousel is disarmed
+   and the neighbours are hidden again, only the slide in view stays painted (body[data-kv], read by the probe). */
 (function(){function st(){return [].map.call(document.querySelectorAll(".slides img"),function(i){var cs=getComputedStyle(i);
  return [i.src.split("/").pop(),i.getAttribute("data-noir-timg"),i.getAttribute("data-noir-koff"),(cs.visibility=="hidden"||+cs.opacity===0)?"hidden":"visible",/url\(/.test(cs.filter)?"key":cs.filter.slice(0,12),cs.visibility]})}
 addEventListener("load",function(){setTimeout(function(){var b=st(),s=document.querySelector(".slides"),c=s.getBoundingClientRect(),fl=0,fr=0,t0=performance.now();
  function tick(){fr++;[].forEach.call(s.querySelectorAll("img"),function(i){var r=i.getBoundingClientRect();if(r.right>c.left+1&&r.left<c.right-1&&+getComputedStyle(i).opacity===0)fl++});
   if(performance.now()-t0<1000)setTimeout(tick,16)}
  if(s.scrollTo)s.scrollTo({left:s.clientWidth,behavior:"smooth"});else s.scrollLeft=s.clientWidth;setTimeout(tick,0);
- setTimeout(function(){document.body.setAttribute("data-kv",JSON.stringify({before:b,after:st(),flash:fl,frames:fr}))},1200)},2500)})})();
+ var o={before:b};setTimeout(function(){o.after=st();o.flash=fl;o.frames=fr;document.body.setAttribute("data-kv",JSON.stringify(o))},1200);
+ setTimeout(function(){o.rest=st();document.body.setAttribute("data-kv",JSON.stringify(o))},6500)},2500)})})();
 </script></body></html>

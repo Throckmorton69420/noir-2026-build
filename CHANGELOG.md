@@ -30,8 +30,18 @@ Evidence tiers: [WK] WebKitGTK 2.52, [UNIT] static/unit, [DEVICE] needs native S
 - **frame.js never returns silently**: the background reply is bounded at 1.2 s (was 3 s) and the local starter pack
   uses the top-most http(s) ancestor origin and the document base URL for about:blank/srcdoc frames [WK].
 - **data-noir-koff** (out-of-view keyed pictures): one reach rule for writes and the observer (half a viewport
-  vertically, one viewport sideways, one clip-size inside scrollers via scrollMargin), released on theme switch and
-  teardown; no carousel flash sideways [WK].
+  vertically, one viewport sideways), released on theme switch and teardown. Inside a carousel the slides within one
+  clip width are shown only once the carousel is touched, scrolled, focused or animates (armed 2 s, judged in that same
+  event), so no swipe shows an empty slide and the hidden neighbour no longer re-runs the object filter on every
+  repaint. An earlier r14 step (always-on clip reach) raised pdp-xo after-load blocking from 1896 to 2486 ms; armed
+  reach brings it to 1684 ms against r13's 1896 (6-run medians) [WK].
+- **Colour tokens registered only with `@property`** (Patch 32): Core skipped `CSSPropertyRule`, so a token whose
+  value lives in `initial-value` had no mapped variant and a brand button kept its fill under theme-coloured text
+  (2.8:1 in sepia/paper). The initial value now maps like a `:root` declaration (4.48 / 6.04) [WK].
+- **Coloured text stays as light as Core chose** (Patch 33): a link or other saturated text lifted to a new
+  lightness kept its full chroma, fell outside sRGB, and was painted darker by the engine's clip (UA link on the Gray
+  theme 3.41:1). Chroma is now cut into sRGB with hue and lightness kept, and on dark themes text that already reads
+  light reaches 5:1 against the theme background (frame-reply-edge-xo: all 42 cells pass) [WK].
 - **Letterboxed photos**: copy on contain/scale-down bars is judged on the box backdrop, not the picture [WK].
 - **Mac bundle pages no longer stay white until a refresh** (Patch 31, `standalone.js` getRemoteConfig): the App
   Extension asked the app for its config once and waited forever; a lost reply left Core off for the whole page (the
@@ -51,6 +61,17 @@ Evidence tiers: [WK] WebKitGTK 2.52, [UNIT] static/unit, [DEVICE] needs native S
 - Mutants added and killed [WK]: r14-key-model (pixel path), r14-p30-standalone-tab, r14-frame-reveal, r14-grid-veto,
   r14-key-label, r14-p31-config-resend, r14-letterbox, r14-editorial, r14-slot-words, r14-key-neighbour, r14-frame-empty. r14-key-release
   survives (equivalent: no observable state differs in the current fixtures).
+- legibility-probe.js skips zero-size frames (they paint nothing); the 4 frames-hidden-xo "failures" were text inside
+  0x0 frames (r13 identical). The reveal job now also shows a news-article frame and judges it with the probe (16.29:1).
+- keyview-xo records a rest state 6.5 s after the swipe: with no interaction the carousel disarms and only the slide in
+  view stays painted. Mutants added and killed: r14-key-armed-reach, r14-key-scroll-arm, r14-p32-property-rule,
+  r14-p33-text-gamut (JSC), r14-p33-text-floor [WK].
+- Fixtures: frame-reply-edge-xo (about:blank + document.write, srcdoc, appended about:blank, a page rewritten by
+  document.write, sandboxed srcdoc, javascript: URL) with jobs r14-fedge-{split,dup,late,appext}-{mac,iphone};
+  modern-css-xo (light-dark(), oklch, color-mix, relative colour, @property, @layer, nesting, :has(), @container,
+  @scope, system colours, background-clip:text, -webkit-text-fill-color, accent-color, mask icon, dialog).
+- Themeswitch kvts check counts a slide as near view only inside the carousel's visible box.
+- Mutants added: r14-key-armed-reach, r14-key-scroll-arm, r14-p32-property-rule.
 
 ## [2026.3-r13] — 2026-12-18 (product page: filter only the pictures that can be seen)
 

@@ -118,7 +118,7 @@ def pred_appext_config(s):
 
 
 def pred_kv_switch(s):
-    """r14: after a theme switch no picture near view (on screen, or within one carousel width of the visible slide)
+    """r14: after a theme switch no picture near view (on screen, inside the carousel's visible box)
     is left at opacity 0 by a hidden-off-screen mark from the old theme's watcher, and no picture that the new theme
     does not key keeps that mark anywhere on the page."""
     out, n = [], 0
@@ -152,15 +152,23 @@ def pred_keyview(s):
         except Exception as ex:
             out.append(f"{k} no carousel state ({ex})"); continue
         # row: [file, data-noir-timg, data-noir-koff, painted, filter, visibility (accessibility tree)]
-        # r14: the slide next to the one in view stays shown (no empty frame on a swipe); slides two or more away hide.
+        # r14: before the carousel is touched only the slide in view is painted (the next slide's object filter costs a
+        # full run per scroller repaint); a swipe arms the carousel and shows the slides within one width of the visible
+        # box in the same task as the scroll, so no frame shows an empty slide; slides two or more away stay hidden.
         SHOWN, HIDDEN = [None, "visible", "key"], ["stage", "1", "hidden", "none", "visible"]
         if B["black-green"][2:5] != SHOWN: out.append(f"{k} main before {B['black-green'][2:]}")
-        if B["black-green.webp"][2:5] != SHOWN: out.append(f"{k} next slide before {B['black-green.webp'][2:]}")
+        if B["black-green.webp"][1:6] != HIDDEN: out.append(f"{k} next slide before touch {B['black-green.webp'][1:]}")
         if B["havana-w"][1:6] != HIDDEN: out.append(f"{k} far slide before {B['havana-w'][1:]}")
         if A["black-green.webp"][2:5] != SHOWN: out.append(f"{k} slide after swipe {A['black-green.webp'][2:]}")
         if A["havana-w"][2:5] != SHOWN: out.append(f"{k} new neighbour after swipe {A['havana-w'][2:]}")
         if A["black-green-w"][1:6] != HIDDEN: out.append(f"{k} far slide after swipe {A['black-green-w'][1:]}")
         if d.get("flash"): out.append(f"{k} {d['flash']} hidden-in-view slide frames during the swipe ({d.get('frames')} frames)")
+        # r14: KEY_ARM_MS after the last swipe the carousel is disarmed: the slide in view stays, its neighbours hide again.
+        R = {r[0]: r for r in d.get("rest") or []}
+        if not R: out.append(f"{k} no rest state")
+        else:
+            if R["black-green.webp"][2:5] != SHOWN: out.append(f"{k} slide in view at rest {R['black-green.webp'][2:]}")
+            if R["havana-w"][1:6] != HIDDEN: out.append(f"{k} neighbour at rest {R['havana-w'][1:]}")
     if n < 3:
         return [f"keyview: only {n} jobs"]
     return out
@@ -323,6 +331,21 @@ MUTANTS = [
     dict(name="r14-p31-config-resend", tier="r14 Patch 31 a lost App Extension config reply no longer leaves the page unthemed", file="tools/patch_core_engine.py",
          old="k++<4&&setTimeout(q,600*k)", new="0",
          check=("runner", "races", "appext-cfgdrop", pred_appext_config)),
+    dict(name="r14-key-armed-reach", tier="r14 a carousel's hidden neighbour slide is not painted until the carousel is touched", file="noir-enhance.js",
+         old="k = keyArmed.has(a) ? 1 : 0", new="k = 1",
+         check=("runner", "keyview", "kv-", pred_keyview)),
+    dict(name="r14-key-scroll-arm", tier="r14 a swipe shows the next slide in the scroll event itself (no empty frame)", file="noir-enhance.js",
+         old='  document.addEventListener("scroll", onKeyScroll, { passive: true, capture: true });\n', new="",
+         check=("runner", "keyview", "kv-", pred_keyview)),
+    dict(name="r14-p32-property-rule", tier="r14 Patch 32 a token registered only with @property is mapped like a declared token", file="tools/patch_core_engine.py",
+         old='case"CSSPropertyRule":', new='case"CSSPropertyRuleX":',
+         check=("runner", "legibility", "modern-css", "legibility-matrix")),
+    dict(name="r14-p33-text-gamut", tier="r14 Patch 33 mapped text is cut into sRGB (hue and lightness kept), not clipped per channel", file="tools/patch_core_engine.py",
+         old="'x.C=fit(x.L,x.C);'", new="''",
+         check="jsc"),
+    dict(name="r14-p33-text-floor", tier="r14 Patch 33 text on a dark theme reaches 5:1 against the theme background (UA link on Gray)", file="tools/patch_core_engine.py",
+         old='if(!b||!(b.L<.5)||!(x.L>b.L))return c;', new='if(!0)return c;',
+         check=("runner", "matrix", "frame-reply-edge", "legibility-matrix")),
     dict(name="r14-letterbox", tier="r14 copy on a contained photo's empty bars is not copy over the photo", file="noir-enhance.js",
          old='b = imgContentRect(M, M.getBoundingClientRect());', new='b = M.getBoundingClientRect();',
          check=("runner", "r14", "r14-plp-xo", "copy-contrast")),

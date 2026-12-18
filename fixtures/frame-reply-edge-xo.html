@@ -1,0 +1,33 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Fixture: frame edge cases (about:blank, document.write, srcdoc, sandbox)</title>
+<style>
+body{font:16px/1.4 -apple-system,Helvetica,sans-serif;background:#fff;color:#222;margin:16px}
+iframe{display:block;width:92%;height:150px;border:1px solid #ccc;margin:10px 0}
+h2{font-size:15px;margin:14px 0 4px}
+</style></head><body>
+<h1>Frames that are not loaded from a URL</h1>
+<p>Each frame below holds light author content (white ground, dark text). With a dark theme it must come up dark and
+readable, with no white box, whatever way the frame got its document.</p>
+<h2>A. about:blank, document.open/write/close after load</h2><iframe id="fa"></iframe>
+<h2>B. srcdoc</h2>
+<iframe id="fb" srcdoc="<!doctype html><html><head><style>body{background:#fff;color:#222;font:15px sans-serif}</style></head><body><p>srcdoc frame body text that must stay readable.</p><a href='#'>A link in srcdoc</a></body></html>"></iframe>
+<h2>C. about:blank, nodes appended (no write)</h2><iframe id="fc"></iframe>
+<h2>D. same-origin page, rewritten with document.write 1.5 s later</h2><iframe id="fd" src="news-article.html?from=fd"></iframe>
+<h2>E. sandboxed srcdoc (opaque origin)</h2>
+<iframe id="fe" sandbox="allow-scripts" srcdoc="<!doctype html><html><head><style>body{background:#fff;color:#222;font:15px sans-serif}</style></head><body><p>Sandboxed frame text.</p></body></html>"></iframe>
+<h2>F. javascript: URL frame</h2><iframe id="ff" src="javascript:'<html><body style=&quot;background:#fff;color:#222&quot;><p>javascript: URL frame text.</p></body></html>'"></iframe>
+<script>
+(function(){
+  var page='<!doctype html><html><head><style>body{background:#fff;color:#222;font:15px sans-serif}.box{background:#f4f4f4;padding:8px}</style></head>'+
+           '<body><div class="box"><p>WRITTEN frame text that must stay readable.</p><a href="#">A written link</a></div></body></html>';
+  function writeInto(f){try{var d=f.contentDocument;d.open();d.write(page.replace("WRITTEN",f.id.toUpperCase()));d.close();}catch(e){}}
+  window.addEventListener("load",function(){
+    writeInto(document.getElementById("fa"));
+    try{var d=document.getElementById("fc").contentDocument,st=d.createElement("style");
+      st.textContent="body{background:#fff;color:#222;font:15px sans-serif}";d.head.appendChild(st);
+      var p=d.createElement("p");p.textContent="Appended frame text that must stay readable.";d.body.appendChild(p);}catch(e){}
+    setTimeout(function(){writeInto(document.getElementById("fd"));document.body.setAttribute("data-fd","written")},1500);
+  });
+})();
+</script>
+</body></html>

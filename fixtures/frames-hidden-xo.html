@@ -17,5 +17,5 @@ h1{font-size:30px;line-height:1.2}iframe.v{width:100%;height:320px;border:1px so
 </main>
 <script>/* r14 (?reveal=1): one hidden same-origin frame and one cross-origin frame become visible after load, the way a
    modal or a lazily shown widget does; each must boot Core then (frame.js waits for a non-zero viewport). */
-if (/[?&]reveal=1/.test(location.search)) setTimeout(function(){ ["h1","h5"].forEach(function(t){ var f=document.querySelector('iframe[title="'+t+'"]'); f.className="v"; }); }, 1500);
+if (/[?&]reveal=1/.test(location.search)) setTimeout(function(){ ["h1","h2","h5"].forEach(function(t){ var f=document.querySelector('iframe[title="'+t+'"]'); f.className="v"; }); }, 1500);
 </script></body></html>

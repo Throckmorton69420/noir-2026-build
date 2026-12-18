@@ -214,6 +214,33 @@ ORIG_PROPS_HELPER = (
 
 
 # Patch 24: a variant that only aliases another variable keeps no var() fallback (see docstring item 24).
+# Patch 33 (r14): text colours that Core maps keep the author's chroma at the new lightness. A saturated blue or red lifted
+# to oklch L ~0.8 lies far outside sRGB, the engine clips it per channel, and the painted text is much darker than the
+# lightness the mapper chose (UA link blue on the Gray theme: oklch(0.814 0.28 264) painted at 3.4:1). Chroma is now
+# reduced, hue and lightness kept, until the colour is inside sRGB, so the painted contrast is the one Core computed.
+TEXT_GAMUT_HELPER = (
+    # lin(L,a,b) -> linear sRGB (OKLab inverse); inG: inside sRGB (+-0.002); fit(L,C): largest in-gamut chroma at L, same hue.
+    'function __noirTextGamut(c,bg){try{const x=c&&c.LCha;if(!x||!(x.L>=0))return c;'
+    'const r=(x.h||0)*Math.PI/180,ch=Math.cos(r),sh=Math.sin(r);'
+    'const lin=(L,A,B)=>{const l=(L+.3963377774*A+.2158037573*B)**3,m=(L-.1055613458*A-.0638541728*B)**3,'
+    's=(L-.0894841775*A-1.291485548*B)**3;return[4.0767416621*l-3.3077115913*m+.2309699292*s,'
+    '-1.2684380046*l+2.6097574011*m-.3413193965*s,-.0041960863*l-.7034186147*m+1.707614701*s]};'
+    'const inG=v=>v[0]>=-.002&&v[0]<=1.002&&v[1]>=-.002&&v[1]<=1.002&&v[2]>=-.002&&v[2]<=1.002;'
+    'const fit=(L,C)=>{if(!(C>1e-3)||inG(lin(L,C*ch,C*sh)))return C;let lo=0,hi=C;'
+    'for(let i=0;i<14;i++){const md=(lo+hi)/2;inG(lin(L,md*ch,md*sh))?lo=md:hi=md}return lo};'
+    'const Y=v=>.2126*Math.min(1,Math.max(0,v[0]))+.7152*Math.min(1,Math.max(0,v[1]))+.0722*Math.min(1,Math.max(0,v[2]));'
+    'x.C=fit(x.L,x.C);'
+    # Contrast floor (dark themes only): text that already reads lighter than the theme background is lifted, hue kept,
+    # until it reaches 5:1 against that background (WCAG 4.5:1 plus headroom for surfaces Core lifts above the pole,
+    # e.g. a frame body), alpha blended, never past L 0.98.
+    'const b=bg&&typeof bg.L==="number"?bg:null;if(!b||!(b.L<.5)||!(x.L>b.L))return c;'
+    'const br=(b.h||0)*Math.PI/180,Yb=Y(lin(b.L,(b.C||0)*Math.cos(br),(b.C||0)*Math.sin(br))),al=typeof x.a==="number"?Math.min(1,Math.max(0,x.a)):1;'
+    'const cr=(L,C)=>{const t=al*Y(lin(L,C*ch,C*sh))+(1-al)*Yb;return(t+.05)/(Yb+.05)};'
+    'if(cr(x.L,x.C)>=5)return c;let lo=x.L,hi=.98;if(cr(hi,fit(hi,x.C))<5){x.L=hi;x.C=fit(hi,x.C);return c}'
+    'for(let i=0;i<16;i++){const md=(lo+hi)/2;cr(md,fit(md,x.C))>=5?hi=md:lo=md}x.C=fit(hi,x.C);x.L=hi;return c}catch(_){return c}}'
+)
+
+
 ALIAS_VAR_HELPER = (
     "function __noirAliasVar(v,m,a){if(!v||v.indexOf('var(--noir-')<0)return v;"
     "var re=/var\\(\\s*--noir-([a-z]+)-([\\w-]+)\\s*,\\s*var\\(\\s*--([\\w-]+)\\s*\\)\\s*\\)/g,r,h=null,k=0;"
@@ -293,7 +320,7 @@ NATIVE_DARK_METHODS = (
 )
 
 def patch_core_js(src, label):
-    """Apply all surgical patches (1..30) to a core Noir JS bundle (standalone.js core or shared.js)."""
+    """Apply all surgical patches (1..33) to a core Noir JS bundle (standalone.js core or shared.js)."""
     if PATCH_MARKER in src:
         raise RuntimeError(f"{label} already contains {PATCH_MARKER}; patch from clean base_core instead")
 
@@ -469,7 +496,7 @@ def patch_core_js(src, label):
         f'static mapText({tc_arg},{tt_arg}){{'
         f'const {t_ok}={tt_arg}.textColorPole.oklch,{t_lr}={tt_arg}.bgColorPole.Lr,{t_mid}'
         f'const _isDark={t_lr}<=.5,_ea={tc_arg}.a,_e=(_isDark&&typeof _ea==="number"&&_ea>=.15&&_ea<.72)?{{oklch:{tc_arg}.oklch,Lr:{tc_arg}.Lr,a:.72}}:{tc_arg};'
-        f'const _out={t_fn}(_e,{t_ok},{t_args});'
+        f'const _out=__noirTextGamut({t_fn}(_e,{t_ok},{t_args}),{tt_arg}.bgColorPole?.oklch);'
         f'if(_isDark&&{tc_arg}.Lr>=Math.min(.6,{t_lr}+.35)&&_out?.LCha&&{tc_arg}.oklch&&_out.LCha.L<{tc_arg}.oklch.L){{'
         f'return new _out.constructor({{L:{tc_arg}.oklch.L,C:{tc_arg}.oklch.C,h:{tc_arg}.oklch.h,a:_e.a??1}})}}'
         f'return _out}}'
@@ -968,8 +995,30 @@ def patch_core_js(src, label):
             raise RuntimeError(f"[{label}] Patch 31 failed: getRemoteConfig found {patched.count(_c_old)}x")
         patched = patched.replace(_c_old, _c_new, 1)
 
+    # Patch 32 (r14): a custom property that is only registered with @property (its value lives in the rule's
+    # initial-value; no declaration sets it) was invisible to Core: parseStyleRule dropped CSSPropertyRule, so no
+    # --noir-bg-/--noir-text- variant existed and `background: var(--brand)` fell back to the raw author colour while the
+    # element's text was still mapped to the theme's text colour (fixtures/modern-css-xo.html: the brand button kept its
+    # blue fill under sepia/paper text, 2.8:1). The rule's initial value is now read as a `:root` declaration of that
+    # property, so it goes through the same variable path as any declared token. The page's own value stays untouched.
+    import re as _re
+    _pm = _re.search(r'case"CSSStyleRule":(\w)=new (\w)\(\{ruleGroup:e,theme:(\w),containerDelegate:(\w)\}\);break;', patched)
+    _cm = _re.search(r'(case"CSSContainerRule":\w=new \w\(\{ruleGroup:e,theme:\w,containerDelegate:\w\}\))\}if\(', patched)
+    if not _pm or not _cm or patched.count('case"CSSContainerRule":') != 1:
+        raise RuntimeError(f"[{label}] Patch 32 failed: parseStyleRule switch not found")
+    _u, _S, _T, _C = _pm.groups()
+    _ins = (';break;case"CSSPropertyRule":{const v=e.initialValue,p=e.name;if(v&&/^--/.test(p||"")){'
+            'const q=document.createElement("div").style;q.setProperty(p,v);'
+            f'q.length&&({_u}=new {_S}({{ruleGroup:{{selectorText:":root",style:q}},theme:{_T},containerDelegate:{_C}}}))}}}}')
+    patched = patched[:_cm.end(1)] + _ins + patched[_cm.end(1):]
+
+    # Patch 33 (r14): see TEXT_GAMUT_HELPER. Applied inside Patch 7's mapText (const _out=__noirTextGamut(...)); only text
+    # passes through it, backgrounds and borders are unchanged.
+    if patched.count('const _out=__noirTextGamut(') != 1:
+        raise RuntimeError(f"[{label}] Patch 33 failed: mapText gamut wrap missing")
+
     # Prepend the WeakMap-cached multi-color brand SVG helper
-    patched = OWNER_HELPER + "\n" + MULTI_COLOR_SVG_HELPER + "\n" + BG_LONGHAND_HELPER + "\n" + OUT_OF_BODY_HELPER + "\n" + ORIG_PROPS_HELPER + "\n" + ALIAS_VAR_HELPER + "\n" + patched
+    patched = OWNER_HELPER + "\n" + MULTI_COLOR_SVG_HELPER + "\n" + BG_LONGHAND_HELPER + "\n" + OUT_OF_BODY_HELPER + "\n" + ORIG_PROPS_HELPER + "\n" + ALIAS_VAR_HELPER + "\n" + TEXT_GAMUT_HELPER + "\n" + patched
     return patched
 
 

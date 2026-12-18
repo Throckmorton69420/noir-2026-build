@@ -23,6 +23,9 @@ srv = subprocess.Popen([SRV_PY, os.path.join(HERE, "xo_server.py"), REPO, DIST, 
 srv.stdout.readline()
 A = "http://127.0.0.1:%d" % PA
 FIX = sorted(os.path.relpath(p, os.path.join(REPO, "fixtures"))[:-5] for p in glob.glob(os.path.join(REPO, "fixtures", "*.html")) + glob.glob(os.path.join(REPO, "fixtures", "gates", "*.html")))
+# r14: mpa-nav-xo leaves for a second page by design (its own r14-mpa-* jobs judge page B); a generic job would probe
+# the wrong page and retry twice
+FIX = [n for n in FIX if n != "mpa-nav-xo"]
 THEMES = ["defaultTheme", "black", "gray", "sepia", "custom-navy", "custom-paper"]
 MODES = ["smart", "studio-gray", "light-pill", "white-mat", "neutral-pad", "halo", "original"]
 BUILTIN = [{"textColor": "E8E6E3", "id": "defaultTheme", "backgroundColor": "111517", "name": "Dark", "imageStyle": {"brightness": 1, "grayscale": 0}, "invertIcons": True},
@@ -93,7 +96,7 @@ if S == "themeswitch":  # r14: a switch after keyed carousel pictures were hidde
     EXK = ('(function(){var vh=innerHeight,o=[];[].forEach.call(document.querySelectorAll("img"),function(i){var r=i.getBoundingClientRect(),'
            's=i.closest(".slides"),c=s?s.getBoundingClientRect():{left:0,right:innerWidth};'
            'o.push([(i.getAttribute("src")||"").split("/").pop(),i.getAttribute("data-noir-timg"),i.getAttribute("data-noir-koff"),+getComputedStyle(i).opacity,'
-           'r.bottom>0&&r.top<vh&&r.right>c.left-(c.right-c.left)&&r.left<c.right+(c.right-c.left)?1:0])});return JSON.stringify(o)})()')
+           'r.bottom>0&&r.top<vh&&r.right>c.left+1&&r.left<c.right-1?1:0])});return JSON.stringify(o)})()')
     for u in [x for x in THEMES if x != "black"]:
         J("kvts-black-to-%s" % u, fx("keyview-xo", True), vp="390x844", ua="iphone", theme="black", settings=combo_settings("smart", 1), switch={"at": 5500, "theme": u},
           probes=["core"], wait=9, extra=EXK)
@@ -111,7 +114,7 @@ if S == "themeswitch":  # r12: copy over pictures (media model) after a late swi
                   probes=["core"], wait=12, extra=EXM)
 if S in ("keyview", "all"):  # r13: keyed pictures out of view are not painted; keyed and shown once in view
     for v in ("mac", "iphone", "ipad"):
-        vp, ua = VPS[v]; J("kv-%s" % v, fx("keyview-xo", True), vp=vp, ua=ua, probes=["core"], wait=5, extra='document.body.getAttribute("data-kv")')
+        vp, ua = VPS[v]; J("kv-%s" % v, fx("keyview-xo", True), vp=vp, ua=ua, probes=["core"], wait=11, extra='document.body.getAttribute("data-kv")')
 if S in ("r14", "all"):  # r14: copy over art and product grids, judged on the rendered pixels (tools/linux/copy_contrast.py)
     CC = open(os.path.join(HERE, "copy_contrast_probe.js")).read()
     for n in os.environ.get("R14FX", "tiles-xo,plp-xo").split(","):
@@ -135,7 +138,7 @@ if S in ("r14", "all"):  # r14: copy over art and product grids, judged on the r
     if os.environ.get("R14MPA", "1") == "1":
         for tag, kw in {"split": {}, "appext": {"inject": "standalone", "appext": {"delay": 40}},
                         "appext-cfgdrop": {"inject": "standalone", "appext": {"delay": 40, "drop": 2}}, "bgslow": {"bg": {"delay": 3000, "mode": "ok"}}}.items():
-            J("r14-mpa-%s" % tag, fx("mpa-nav-xo", True), vp="390x844", probes=["core"], wait=6, **kw)
+            J("r14-mpa-%s" % tag, fx("mpa-nav-xo", True), vp="390x844", probes=["core"], wait=6, navigates=True, **kw)
     # r14 defect 4: a zero-size frame boots Core when it is shown (frame.js waits for a viewport); SETTLE_JS skips a
     # zero-size frame (nothing to judge until it is shown) and holds a shown same-origin frame without Core as pending.
     FR = ('(function(){var o=[];for(var i=0;i<frames.length;i++){try{var w=frames[i],d=w.document;o.push({i:i,w:w.innerWidth,'
@@ -143,7 +146,19 @@ if S in ("r14", "all"):  # r14: copy over art and product grids, judged on the r
           'catch(e){o.push({i:i,xo:1})}}return o})()')
     if os.environ.get("R14FR", "1") == "1":
         for v in ("mac", "iphone"):
-            vp, ua = VPS[v]; J("r14-frames-reveal-%s" % v, fx("frames-hidden-xo", True) + "&reveal=1", vp=vp.split("x")[0] + "x1700", ua=ua, probes=["core"], wait=5, extra=FR)
+            vp, ua = VPS[v]; J("r14-frames-reveal-%s" % v, fx("frames-hidden-xo", True) + "&reveal=1", vp=vp.split("x")[0] + "x1700", ua=ua, probes=["core", "legibility"], wait=5, extra=FR)
+    # r14 defect 5: frames that get their document without a URL load (about:blank + document.write, appended nodes,
+    # srcdoc, a same-origin page rewritten later, sandboxed srcdoc, javascript: URL) come up dark and readable.
+    FE = ('(function(){var o={};["fa","fb","fc","fd","fe","ff"].forEach(function(id){var f=document.getElementById(id),r=f.getBoundingClientRect(),'
+          'q={x:r.left,y:r.top,w:r.width,h:r.height};try{var w=f.contentWindow,d=w.document,b=d.body||d.documentElement,t=b.querySelector("p")||b;'
+          'q.cs=!!(w.__noirCoreState&&w.__noirCoreState.active);q.bg=w.getComputedStyle(b).backgroundColor;q.fg=w.getComputedStyle(t).color;'
+          'q.n=d.querySelectorAll("style[id^=noir],style[class*=noir],[data-noir]").length;q.url=String(d.URL).slice(0,40)}catch(e){q.xo=1}o[id]=q});'
+          'o.fdw=document.body.getAttribute("data-fd");return o})()')
+    if os.environ.get("R14FE", "1") == "1":
+        for v in ("mac", "iphone"):
+            vp, ua = VPS[v]
+            for tag, kw in {"split": {}, "dup": {"dup": True}, "late": {"late": True}, "appext": {"inject": "standalone", "appext": {"delay": 40}}}.items():
+                J("r14-fedge-%s-%s" % (tag, v), fx("frame-reply-edge-xo", True), vp=vp.split("x")[0] + "x1300", ua=ua, probes=["core"], wait=5, extra=FE, **kw)
 if S == "perf":  # r12: cost against r7 (run once per dist); off = the same page with no extension, for the memory delta
     PF = ["news-article", "ecommerce", "pdp-xo", "iframes-xo", "app-dynamic", "dashboard", "docs-code", "search-results",
           "media-copy", "native-dark", "oled-torture", "cssom-heavy", "slow-hydrate"]
@@ -188,7 +203,7 @@ def run_batch(js, tag):
 def broken(j):   # harness failure, not a Noir verdict: no result, a load that never finished, or a probe of the wrong page
     try: d = json.load(open(j["out"] + ".json"))
     except Exception: return True
-    return bool(d.get("timeout") or d.get("urlMismatch") or d.get("loadFail"))
+    return bool(d.get("timeout") or (d.get("urlMismatch") and not j.get("navigates")) or d.get("loadFail"))
 run_batch(jobs, "")
 for rnd in range(2):
     redo = [j for j in jobs if broken(j)]
