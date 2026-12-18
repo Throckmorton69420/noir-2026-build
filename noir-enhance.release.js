@@ -3569,9 +3569,12 @@
       // The author's pairing wins when it is clearly the more legible one (r15: a light scrim kept over bright media —
       // the scrim model cannot see masks / gradients, so a "passing" Core flip can still be a grey slab or worse).
       if (sa > sc + 0.3 && sa + 0.02 >= tgt) choice = "auth";
-      else if (sc + 0.02 >= tgt) choice = "cur";
+      // r14: over media Noir changed (a flipped shape, a keyed ground) Core's colour must meet the floor itself: the
+      // 0.02 slack let 4.48:1 through, which 8-bit rendering of text and fill leaves below 4.5:1 [WK, shape-copy]. The
+      // adapted colour aims 0.05 above the floor for the same reason (8-bit steps move a 4.5:1 pair by up to ~0.04).
+      else if (smp.alt ? sc >= tgt : sc + 0.02 >= tgt) choice = "cur";
       else if (sa + 0.02 < tgt && smp.alt) {
-        var ad = adaptiveContrastColor(fgCur, fgCur.a, bc, tgt, true);
+        var ad = adaptiveContrastColor(fgCur, fgCur.a, bc, tgt + 0.05, true);
         var sd = minContrastOver(ad, fgCur.a, bc);
         // Take the adapted colour when it reaches the floor (a small, needed step: 4.27 -> 4.5) or clearly helps.
         if (sd + 0.02 >= tgt || sd > Math.max(sc, sa) + 0.3) { choice = "adapt"; pick = ad; }
