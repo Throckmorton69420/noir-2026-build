@@ -6,10 +6,10 @@ JOBS.json: {"dist": DIST_DIR, "repo": REPO, "jobs": [ {id, url, out, ...}, ... ]
 Job keys:
   inject   "split" (iOS/Safari Web Extension manifest order: prepaint[all frames] -> shared[top] -> main[top] ->
            frame[all] -> enhance[all], background injects shared into a frame on request) | "standalone" (Mac
-           Extension bundle, top frame) | "off"
+           Extension bundle, every frame like SFSafariContentScript) | "off"
   world    "noir" (isolated content world, as Safari runs content scripts; default) | "page"
   late     inject at document end (the background's fallback path)        dup  inject the whole set twice
-  bg       {"delay": ms, "mode": "ok"|"fail"|"never"}  simulated background replies over runtime.connect ports
+  bg       {"delay": ms, "mode": "ok"|"fail"|"never"|"empty"}  simulated background replies over runtime.connect ports
   cfgDelay ms before chrome.storage.local.get answers;  cfg: stored config (null -> DEFAULT_CONFIG)
   vp "WxH", ua "mac"|"iphone"|"ipad";  wait s;  lazy: scroll the page in 800px steps first;  scroll: px for a 2nd shot
   full     full-document snapshot;  probes: ["core","legibility","audit"];  extra: JS evaluated in the noir world
@@ -67,7 +67,7 @@ function answer(t,p){switch(t){
    return {starterPack:{tabURL:tu,frameURL:fu,rawSiteAssist:window.__noirStubMods.lookup(fu)}};
  default:return undefined}}
 function reply(t,p,cb){__bgLog.push(t);if(BG.mode==="never")return;var d=BG.delay|0;if(BG.jitter)d+=Math.random()*BG.jitter;
- setTimeout(function(){if(BG.mode==="fail"){cb({success:false});return}var r;try{r=answer(t,p)}catch(e){__harnessErrs.push("stub "+t+" "+e)}
+ setTimeout(function(){if(BG.mode==="fail"){cb({success:false});return}if(BG.mode==="empty"&&t==="injectContentScriptIntoFrame"){cb({success:true,response:{}});return}var r;try{r=answer(t,p)}catch(e){__harnessErrs.push("stub "+t+" "+e)}
  cb(r===undefined?{success:true}:{success:true,response:r})},d)}
 function Port(name){var L=[],D=[],self=this;this.name=name;this.onMessage={addListener:function(f){L.push(f)},removeListener:function(){}};
  this.onDisconnect={addListener:function(f){D.push(f)}};this.disconnect=function(){L=[]};
@@ -124,7 +124,8 @@ def scripts_for(job):
     """[(source, all_frames)] in manifest order."""
     mode = job.get("inject", "split"); m = mock_js(job)
     if mode == "off": return [(PERF, False)] if "perf" in job.get("probes", []) else []
-    if mode == "standalone": return [(m + "\n" + SRC["standalone"], False)]
+    # Safari App Extension content scripts (SFSafariContentScript) run in every frame, iframes included
+    if mode == "standalone": return [(m + "\n" + SRC["standalone"], True)]
     sub_only = lambda s: "if(window!==window.top){" + s + "}"
     # r13 manifest: shared.js in all frames (a subframe's copy waits for frame.js to boot it); the background's
     # injectContentScriptIntoFrame executes shared.js again in the frame, as background.js does (no guard there)
@@ -200,6 +201,9 @@ def make_view(job):
             ucm.add_script(us)
     wv = WebKit2.WebView.new_with_user_content_manager(ucm)
     s = wv.get_settings(); s.set_enable_developer_extras(True); s.set_enable_write_console_messages_to_stdout(bool(job.get("console")))
+    # NOIR_PIXELS=extension: Safari's extension world reads cross-origin <img> pixels (archive C13 / 2026.2.4-r17:
+    # test_webkit.swift uses webSecurityEnabled=false). Default stays "tainted" = the structural fallback path.
+    if (job.get("pixels") or os.environ.get("NOIR_PIXELS", "tainted")) == "extension": s.set_disable_web_security(True)
     W, H = [int(x) for x in job.get("vp", "1280x900").split("x")]
     s.set_user_agent(UA[job.get("ua", "iphone" if W < 500 else "mac")])
     win = Gtk.OffscreenWindow() if os.environ.get("NOIR_OFFSCREEN") else Gtk.Window(); win.set_default_size(W, H); win.add(wv); win.show_all()
@@ -254,7 +258,7 @@ def on_fail(view, ev, uri, err):
     return False
 
 SETTLE_JS = ("(function(){function p(w,d){var e;try{e=w.__noirEnhance}catch(_){return false}"
-             "if(e&&e.pending&&e.pending())return true;try{if(d>0&&(w.document.readyState!==\"complete\"||!w.__noirCoreState))return true}catch(_){}if(d>2)return false;var f;try{f=w.frames}catch(_){return false}"
+             "if(e&&e.pending&&e.pending())return true;try{if(d>0&&(!w.innerWidth||!w.innerHeight))return false}catch(_){}try{if(d>0&&(w.document.readyState!==\"complete\"||!w.__noirCoreState))return true}catch(_){}if(d>2)return false;var f;try{f=w.frames}catch(_){return false}"
              "for(var i=0;i<f.length&&i<20;i++){try{void f[i].document;if(p(f[i],d+1))return true}catch(_){}}return false}"
              "return JSON.stringify(p(window,0))})()")
 def settle():

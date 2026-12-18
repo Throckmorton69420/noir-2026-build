@@ -11,6 +11,38 @@ All notable changes to the patched Noir Safari extension (macOS WebExtension, ma
 
 ---
 
+## [2026.3-r14] — 2026-12-18 (in progress: legible copy over product photos, frames that boot everywhere)
+
+Evidence tiers: [WK] WebKitGTK 2.52, [UNIT] static/unit, [DEVICE] needs native Safari, macOS or a device.
+
+### Fixed
+- **Labels over keyed product photos stay readable on Safari's pixel path** (`noir-enhance.js` lumRange, objKeyAlpha,
+  keyOut): the copy judge modelled the object filter as "linear luminance >= 0.8 becomes the key colour", while the
+  filter keys a light low-chroma ramp too and un-mattes against white. A studio ground at file luminance 0.48–0.64 was
+  judged light and the author's #333 was restored on a ~73/255 painted ground (persol "5 colors"). Found only once the
+  harness read cross-origin pixels like Safari's extension world (see Tooling). plp-xo/tiles-xo FAILS 0 on both pixel
+  paths [WK]; Safari itself [DEVICE].
+- **Product grids keyed consistently** (`gridSlot`): a tile is a product when it sits among same-tag/class sibling cards
+  of which two or more carry a price (any currency) or schema Product markup; an unpriced campaign photo in the grid
+  keeps its colours; alt-text words no longer veto a priced tile [WK].
+- **Embedded frames in the Mac bundle no longer stay white** (Patch 30, `standalone.js`): a subframe awaited the native
+  tab URL with no bound; now 1.2 s, then the top page / top-most http(s) ancestor / referrer [WK].
+- **frame.js never returns silently**: the background reply is bounded at 1.2 s (was 3 s) and the local starter pack
+  uses the top-most http(s) ancestor origin and the document base URL for about:blank/srcdoc frames [WK].
+- **data-noir-koff** (out-of-view keyed pictures): one reach rule for writes and the observer (half a viewport
+  vertically, one viewport sideways, one clip-size inside scrollers via scrollMargin), released on theme switch and
+  teardown; no carousel flash sideways [WK].
+- **Letterboxed photos**: copy on contain/scale-down bars is judged on the box backdrop, not the picture [WK].
+
+### Tooling
+- `NOIR_PIXELS=extension` in the WebKitGTK harness (disable-web-security) grades the readable-pixel path Safari uses
+  (archive C13 / 2026.2.4-r17 lesson). Default stays the tainted structural path; both are run.
+- SETTLE_JS skips zero-size frames (they boot when shown); new reveal job `r14-frames-reveal-*`.
+- Fixtures: plp-xo (priced grid, color-count labels, editorial tile, letterbox caption); frames-hidden-xo `?reveal=1`.
+- Mutants added and killed [WK]: r14-key-model (pixel path), r14-p30-standalone-tab, r14-frame-reveal, r14-grid-veto,
+  r14-key-label, r14-letterbox, r14-editorial, r14-slot-words, r14-key-neighbour, r14-frame-empty. r14-key-release
+  survives (equivalent: no observable state differs in the current fixtures).
+
 ## [2026.3-r13] — 2026-12-18 (product page: filter only the pictures that can be seen)
 
 r12 left pdp-xo blocking ~1 s after load in WebKitGTK. This round finds the cause and removes the unchanged work.

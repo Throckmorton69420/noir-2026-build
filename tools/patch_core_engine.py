@@ -59,6 +59,11 @@ Patches:
      --noir-o-mbm (Patch 19's helper; registered non-inheriting by enhance). It is the author's own statement that
      the element's light pixels are BACKDROP: noir-enhance keys those pixels out of white-backed product photos,
      cross-origin ones included, without reading a pixel or re-fetching anything.
+ 28. Lifecycle ownership (r13): see PATCH 28 below.
+ 29. Deferred subframe boot (r13, shared.js only): a subframe registers window.__noirBootCore; frame.js boots it.
+ 30. Bounded subframe tab URL (r14, standalone.js only): a macOS frame waits at most 1.2 s for the native tab URL,
+     then uses the top document / top-most http(s) ancestor origin / referrer, so a silent or empty native reply no
+     longer leaves the frame without Core.
 """
 import os
 import re
@@ -286,7 +291,7 @@ NATIVE_DARK_METHODS = (
 )
 
 def patch_core_js(src, label):
-    """Apply all 5 surgical patches to a core Noir JS bundle (standalone.js core or shared.js)."""
+    """Apply all surgical patches (1..30) to a core Noir JS bundle (standalone.js core or shared.js)."""
     if PATCH_MARKER in src:
         raise RuntimeError(f"{label} already contains {PATCH_MARKER}; patch from clean base_core instead")
 
@@ -929,6 +934,22 @@ def patch_core_js(src, label):
         if patched.count(_t_old) != 1:
             raise RuntimeError(f"[{label}] Patch 29 failed: shared tail found {patched.count(_t_old)}x")
         patched = patched.replace(_t_old, _t_new, 1)
+
+    # Patch 30 (r14): the macOS App Extension (standalone.js) runs in every frame. A subframe asked the native handler
+    # for the tab URL and awaited it with no bound: a reply without rawURL rejected the promise (unhandled, so Core
+    # never booted in that frame) and a reply that never came left the frame light for good. The wait is now bounded
+    # (1.2 s) and a frame falls back to the same local tab URL frame.js builds: the top document when readable, else
+    # the top-most http(s) ancestor origin, else the referrer, else its own URL.
+    if label == "standalone.core.js":
+        _s_old = 'a=g?await n.shared.delegate.getActiveTabURL():e;'
+        _s_new = ('a=g?await(async()=>{let u;try{u=await Promise.race([n.shared.delegate.getActiveTabURL(),'
+                  'new Promise(r=>setTimeout(r,1200))])}catch(_){}if(u)return u;const h=/^https?:/i;'
+                  'try{const t=window.top.location.href;if(h.test(t))return m(t)}catch(_){}'
+                  'try{const p=window.location.ancestorOrigins;if(p)for(let i=p.length-1;i>=0;i--)if(h.test(p[i]))return m(p[i]+"/")}catch(_){}'
+                  'try{if(h.test(document.referrer))return m(document.referrer)}catch(_){}return e})():e;')
+        if patched.count(_s_old) != 1:
+            raise RuntimeError(f"[{label}] Patch 30 failed: standalone boot found {patched.count(_s_old)}x")
+        patched = patched.replace(_s_old, _s_new, 1)
 
     # Prepend the WeakMap-cached multi-color brand SVG helper
     patched = OWNER_HELPER + "\n" + MULTI_COLOR_SVG_HELPER + "\n" + BG_LONGHAND_HELPER + "\n" + OUT_OF_BODY_HELPER + "\n" + ORIG_PROPS_HELPER + "\n" + ALIAS_VAR_HELPER + "\n" + patched

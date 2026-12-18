@@ -765,8 +765,7 @@
     // clearing them without this left text over media unplanned).
     if (mediaIO) { try { mediaIO.disconnect(); } catch (_) {} mediaIO = newMediaIO(); }
     // The records went with the verdicts: re-planned keyed pictures are watched again from setTimg.
-    if (keyIO) { try { keyIO.disconnect(); } catch (_) {} keyIO = null; }
-    keyedEls.clear();
+    keyReleaseAll();
   }
   // Re-plan under the same theme (Core restyle, reload): drop every verdict (attributes stay until re-planned regions
   // rewrite or clear them).
@@ -2043,12 +2042,17 @@
     // An image with copy laid over it is that copy's BACKDROP (a badge shape, a card blob), not ink: the author paired
     // the copy with these pixels, so they stay as drawn and the media model judges the copy against them. Inverting or
     // plating it would leave the copy on a backdrop it was never designed for.
-    if (copyOver(img, rect).length) { decide(img, "none", L, rect); return; }
+    // r14: a PRODUCT OBJECT (stage / merge) with a label over its studio ground ("6 colors") is keyed like the rest of
+    // its grid, and the media model judges that copy against the keyed ground (r13 left such a photo light-grounded
+    // while its peers were keyed: a mixed grid, and copy kept dark over a ground some other layer had darkened).
+    var over = copyOver(img, rect).length > 0;
     var stats = pixelStats(img, src, { cur: L.curBase, auth: L.auth });
     if (stats === "defer") { decide(img, "pending", L, rect); return; }
     if (stats && !stats.tainted) { var orc = record.get(img) || {}; orc.opaqueShare = stats.opaqueShare; record.set(img, orc); }
     var kind = (stats && !stats.tainted) ? classify(stats, L.motion, rect) : structuralKind(img, src, rect, L.motion, L);
+    if (over && kind !== "stage" && kind !== "merge") kind = "none";
     decide(img, kind, L, rect);
+    if (over && mediaIO) { mediaScanned.delete(img); try { mediaIO.unobserve(img); mediaIO.observe(img); } catch (_) {} }
   }
   // Direct-text elements of the media's own container whose text box mostly lies on M and that paint after it
   // (document order; positioned copy in the same host). Layout reads only — usable off-screen, unlike hit-testing.
@@ -2598,13 +2602,42 @@
       return pageIsProduct(img.ownerDocument || document);
     } catch (_) { return false; }
   }
+  // r14: a grid of product tiles carries prices; a slot of that grid without one (a campaign / lifestyle photo) is
+  // editorial: its photo is shown as published, never keyed (r13 keyed its bright sky and skin into holes).
+  // Any currency, before or after the figure (ISO codes, symbols, kr/zł/Rs/円/元/원).
+  var PRICE_RE = /(?:[$€£¥₹₩₺₽₫₪฿]|\b(?:[A-Z]{3}|Rs\.?|kr|zł)\s?)\s?\d|\d[\d.,\s]*\s?(?:[$€£¥₹₩₺₽₫₪฿円元원]|\b(?:[A-Z]{3}|kr|zł|Kč|Ft|lei)\b)/;
+  // gridSlot: "product" when the image sits in a repeated sibling slot (>=2 same tag.class) of a priced grid and its
+  // own slot carries a price; "editorial" when its siblings carry prices and it carries none; null outside a grid.
+  function gridSlot(img) {
+    try {
+      if (img.closest('[itemtype*="schema.org/Product" i],[itemprop="image"]')) return "product";
+      for (var a = img, d = 0; a && d < 6; d++) {
+        var p = parentOf(a);
+        if (!p || p === document.body) return null;
+        if (p.childElementCount >= 3) {
+          var sig = a.tagName + "." + (typeof a.className === "string" ? a.className : ""), priced = 0, same = 0;
+          for (var c = p.firstElementChild, k = 0; c && k < 40; c = c.nextElementSibling, k++) {
+            if (c === a || c.tagName + "." + (typeof c.className === "string" ? c.className : "") !== sig) continue;
+            same++; if (PRICE_RE.test(String(c.textContent).slice(0, 600))) priced++;
+          }
+          if (same >= 2) return priced < 2 ? null : (PRICE_RE.test(String(a.textContent).slice(0, 600)) ? "product" : "editorial");
+        }
+        a = p;
+      }
+    } catch (_) {}
+    return null;
+  }
   function kindByFormat(src, rect, img) {
     var u = String(src || "").slice(0, 800);
     if (FMT_FLAT.test(u)) return "unknown";             // flat vector / GIF art: the plate / group path, as before
     if (logoSized(rect) || iconSized(rect)) return "unknown";   // marks and icons: the plate / group path
     if (img === undefined) return "stage";               // (unit probes of the format rule alone)
-    if (docLike(img, src)) return "none-light";         // a chart, a size guide, a document: shown as published
-    return productContext(img, rect) ? "stage" : "none-light";   // a photo elsewhere: untouched, never keyed or plated
+    var slot = gridSlot(img);
+    if (slot === "editorial") return "none-light";     // a campaign / lifestyle slot of a priced grid: as published
+    // A priced tile is a product whatever words its alt carries ("no label", "map print", "black label").
+    if (slot !== "product" && docLike(img, src)) return "none-light";   // a chart, a size guide, a document
+    if (!productContext(img, rect)) return "none-light";   // a photo elsewhere: untouched, never keyed or plated
+    return "stage";
   }
 
   // Visual group: the repeated slot an image sits in (logo strips, product grids, avatar lists).
@@ -2876,17 +2909,24 @@
   // never seen unkeyed (white); it stays in the accessibility tree (opacity, not visibility). It is shown keyed as it
   // comes into view. Without IntersectionObserver nothing is hidden (it could never be shown again). Writes stay
   // unchanged-value guarded (flushWrites).
-  var KEY_MARGIN = 0.5;
+  // r14 — one rule for "near enough to show", used both when a verdict is written and by the observer, so the two never
+  // disagree (r13: keyInView ignored horizontal margin while the observer used 0 px sideways): within half a viewport
+  // above/below and one viewport left/right of the screen, and, inside a scroller or clip, within one clip-width/height
+  // of its visible box. The observer gets the same reach through rootMargin and scrollMargin (WebKit supports
+  // scrollMargin [WK]), so the next carousel slide is shown before it slides in, not one frame after (r13 flash). Where
+  // scrollMargin is missing the observer cannot see past a clip, so a picture hidden only by a clip is never hidden.
+  var KEY_MARGIN = 0.5, KEY_SM = typeof IntersectionObserver !== "undefined" && "scrollMargin" in IntersectionObserver.prototype;
   function keyInView(el) {
     try {
       var r = el.getBoundingClientRect(), vh = window.innerHeight || 0, vw = window.innerWidth || 0, m = vh * KEY_MARGIN;
-      if (r.bottom < -m || r.top > vh + m || r.right <= 0 || r.left >= vw) return false;
+      if (r.bottom < -m || r.top > vh + m || r.right < -vw || r.left > 2 * vw) return false;
+      if (!KEY_SM) return true;
       for (var a = parentOf(el), d = 0; a && a.nodeType === 1 && d < 16; a = parentOf(a), d++) {
         var cs = getComputedStyle(a), ox = cs.overflowX !== "visible", oy = cs.overflowY !== "visible";
         if (!ox && !oy) continue;
-        var c = a.getBoundingClientRect();
-        if (ox && (r.right <= c.left || r.left >= c.right)) return false;
-        if (oy && (r.bottom <= c.top || r.top >= c.bottom)) return false;
+        var c = a.getBoundingClientRect(), cw = c.width, ch = c.height;
+        if (ox && (r.right < c.left - cw || r.left > c.right + cw)) return false;
+        if (oy && (r.bottom < c.top - ch || r.top > c.bottom + ch)) return false;
       }
     } catch (_) {}
     return true;
@@ -2895,12 +2935,26 @@
     if (!active) return;
     for (var i = 0; i < entries.length; i++) {
       var el = entries[i].target, rec = record.get(el);
-      if (!el.isConnected || !rec || !rec.timgKey) { keyUnwatch(el); continue; }
+      if (!el.isConnected || !rec || !rec.timgKey) { try { if (el.hasAttribute("data-noir-koff")) el.removeAttribute("data-noir-koff"); } catch (_) {} keyUnwatch(el); continue; }
+      var show = entries[i].isIntersecting;
+      // Without scrollMargin a clip hides the picture from the observer before it is really off screen: judge it by
+      // the expanded viewport alone then.
+      if (!show && !KEY_SM) {
+        var R = entries[i].boundingClientRect, B = entries[i].rootBounds;
+        if (B && R.bottom >= B.top && R.top <= B.bottom && R.right >= B.left && R.left <= B.right) show = true;
+      }
       try {
-        if (entries[i].isIntersecting) { if (el.hasAttribute("data-noir-koff")) el.removeAttribute("data-noir-koff"); }
+        if (show) { if (el.hasAttribute("data-noir-koff")) el.removeAttribute("data-noir-koff"); }
         else if (!el.hasAttribute("data-noir-koff")) el.setAttribute("data-noir-koff", "1");
       } catch (_) {}
     }
+  }
+  // Theme switch, re-plan and teardown drop the observer: nothing may stay hidden by a watcher that no longer exists
+  // (r13: a picture hidden off screen kept opacity 0 after a switch until its region was planned again).
+  function keyReleaseAll() {
+    keyedEls.forEach(function (el) { try { if (el.hasAttribute("data-noir-koff")) el.removeAttribute("data-noir-koff"); } catch (_) {} });
+    if (keyIO) { try { keyIO.disconnect(); } catch (_) {} keyIO = null; }
+    keyedEls.clear();
   }
   function keyUnwatch(el) {
     if (!keyedEls.delete(el)) return;
@@ -2910,7 +2964,11 @@
     if (!keyed || typeof IntersectionObserver === "undefined") { keyUnwatch(el); writes.push({ el: el, attr: "data-noir-koff", val: null }); return; }
     writes.push({ el: el, attr: "data-noir-koff", val: keyInView(el) ? null : "1" });
     if (keyedEls.has(el)) return;
-    if (!keyIO) keyIO = new IntersectionObserver(onKeyIntersect, { rootMargin: (KEY_MARGIN * 100) + "% 0px " + (KEY_MARGIN * 100) + "% 0px" });
+    if (!keyIO) {
+      var ko = { rootMargin: (KEY_MARGIN * 100) + "% 100% " + (KEY_MARGIN * 100) + "% 100%" };
+      if (KEY_SM) ko.scrollMargin = "100%";
+      try { keyIO = new IntersectionObserver(onKeyIntersect, ko); } catch (_) { delete ko.scrollMargin; KEY_SM = false; keyIO = new IntersectionObserver(onKeyIntersect, ko); }
+    }
     keyedEls.add(el);
     try { keyIO.observe(el); } catch (_) {}
   }
@@ -3157,13 +3215,42 @@
       }
     }
   }
+  // The object filter's key alpha for one pixel (sRGB 0-255), as buildObjectFilter computes it without the zone and
+  // opening steps: Kh = whiteness ramp, Ks = light low-chroma ramp, K = Kh + Ks - Kh*Ks.
+  function objKeyAlpha(r, g, b) {
+    var y = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+    var kh = clamp01((y - 0.90) / 0.065), s0 = clamp01((y - 0.5) / 0.42);
+    var c = clamp01(clamp01(6 * (r - g) / 255) + clamp01(6 * (g - r) / 255) + clamp01(6 * (b - g) / 255) + clamp01(6 * (g - b) / 255));
+    var ks = s0 * (1 - c);
+    return clamp01(kh + ks - kh * ks);
+  }
+  // One channel painted by the filter: U = src - K*white (premultiplied, clamped), then U over the key backdrop t.
+  function keyOut(v, a, K, t) {
+    var u = Math.max(0, v / 255 * a - K), ua = Math.max(0, a - K);
+    return clamp01(u + t / 255 * (1 - ua)) * 255;
+  }
   // Luminance range of sampled pixels as the user sees them: optionally inverted (Noir's flip), composited over
   // `under` through their transparency, scaled by the sRGB dimming factor k.
-  function lumRange(d, inv, under, k) {
+  function lumRange(d, inv, under, k, key) {
     var lo = 1, hi = 0;
     for (var i = 0; i < d.length; i += 4) {
       var a = d[i + 3] / 255, pr = d[i], pg = d[i + 1], pb = d[i + 2];
       if (inv) { var fp = flipRGB({ r: pr, g: pg, b: pb, a: 1 }); pr = fp.r; pg = fp.g; pb = fp.b; }
+      // r14: a keyed object (stage) is painted through the object filter, modelled here pixel for pixel so the copy
+      // judge sees what is painted, not the file: K = Kh + Ks - Kh*Ks with Kh the whiteness ramp (.90 -> .965) and Ks
+      // the low-chroma light ramp (.50 -> .92, chroma 6x channel differences), both on sRGB-space luma as the filter
+      // computes them (color-interpolation-filters sRGB); the filter un-mattes against white (U = src - K*white) and
+      // lays U over the key backdrop. r14 [WK, NOIR_PIXELS=extension]: the old model keyed only lum >= .8 (linear), so
+      // a studio ground at .48-.64 read light while the filter painted it ~73/255 grey: "5 colors" labels stayed #333.
+      // Ks is applied everywhere on the picture (the filter grows it only from the keyed zone); a keyed picture is one
+      // whose ground reaches the zone, so copy laid over it sits there.
+      if (key) {
+        if (a < 0.5) { pr = key.r; pg = key.g; pb = key.b; a = 1; }
+        else {
+          var kh = objKeyAlpha(pr, pg, pb), ka = a;
+          pr = keyOut(pr, ka, kh, key.r); pg = keyOut(pg, ka, kh, key.g); pb = keyOut(pb, ka, kh, key.b); a = 1;
+        }
+      }
       pr = (pr * a + under.r * (1 - a)) * k; pg = (pg * a + under.g * (1 - a)) * k; pb = (pb * a + under.b * (1 - a)) * k;
       var lum = 0.2126 * srgbToLinear(pr / 255) + 0.7152 * srgbToLinear(pg / 255) + 0.0722 * srgbToLinear(pb / 255);
       lo = Math.min(lo, lum); hi = Math.max(hi, lum);
@@ -3199,11 +3286,17 @@
     if (tag === "VIDEO") return null;
     var r = M.getBoundingClientRect();
     if (r.width < 1 || r.height < 1) return null;
-    var img, P;
+    var img, P, krec = record.get(M), key = krec && krec.timg === "stage" ? keyBackdrop(M) : null;
     if (tag === "IMG") {
       if (!M.complete || !M.naturalWidth) return null;
       var src = M.currentSrc || M.src || "";
-      if (urlTainted(src)) return null;
+      // r14: unreadable pixels of a keyed object: copy over it sits on its studio ground, which the key turned into
+      // the key backdrop (the label of a product tile). The author's pairing was made for the light ground: changed.
+      if (urlTainted(src)) {
+        if (!key) return null;
+        var kk = Math.pow(mediaDim(M, T, false), 2.2), kl = relativeLuminance(key) * kk;
+        return { lo: kl, hi: kl, alo: null, ahi: null, alt: true };
+      }
       // object-fit: fill / cover / contain placement of the file in the box (object-position centre).
       var nw = M.naturalWidth, nh = M.naturalHeight, fit = getComputedStyle(M).objectFit;
       P = { x: 0, y: 0, dw: r.width, dh: r.height };
@@ -3231,9 +3324,9 @@
     // the author's (Noir's Dim Images and wash are brightness filters).
     var k = mediaDim(M, T, false), kA = mediaDim(M, T, true);
     if (mrec && mrec.kind === "wash" && !/brightness/.test(getComputedStyle(M).filter || "")) k *= 0.1;   // verdict not flushed yet
-    var now = lumRange(d.data, inv, under, k), was = lumRange(d.data, false, aUnder, kA);
+    var now = lumRange(d.data, inv, under, k, key), was = lumRange(d.data, false, aUnder, kA);
     if (!now) return null;
-    var alt = inv || !!(mrec && mrec.timgBg) || k < kA * 0.97 || (was && Math.abs(was.lo - now.lo) + Math.abs(was.hi - now.hi) > 0.04);
+    var alt = inv || !!key || !!(mrec && mrec.timgBg) || k < kA * 0.97 || (was && Math.abs(was.lo - now.lo) + Math.abs(was.hi - now.hi) > 0.04);
     return { lo: now.lo, hi: now.hi, alo: was ? was.lo : null, ahi: was ? was.hi : null, alt: alt };
   }
   // Brightness filters and opacity on the media and its own wrappers (up to the copy's ancestor), sRGB factor.
@@ -3317,8 +3410,26 @@
     if (r <= l) return T.getBoundingClientRect();
     return { left: l, top: t, right: r, bottom: b, width: r - l, height: b - t };
   }
+  // What a keyed object's ground turns into: the object filter's tile, or (no tile) whatever paints under the picture.
+  function keyBackdrop(M) {
+    var t = objectTile(getActiveTransparentMode());
+    var c = t ? parseColor(t) : null;
+    return c || layerOf(M).cur || BLACK;
+  }
+  // r14: an <img> with object-fit contain / scale-down / none paints its file inside its box (letterbox): copy on the
+  // bars is on the box's own backdrop, not on the picture.
+  function imgContentRect(M, b) {
+    if (M.tagName !== "IMG" || !M.naturalWidth || !M.naturalHeight) return b;
+    var fit = "";
+    try { fit = getComputedStyle(M).objectFit; } catch (_) {}
+    if (fit !== "contain" && fit !== "scale-down" && fit !== "none") return b;
+    var nw = M.naturalWidth, nh = M.naturalHeight, sc = Math.min(b.width / nw, b.height / nh);
+    if (fit === "none") sc = 1; else if (fit === "scale-down") sc = Math.min(1, sc);
+    var w = nw * sc, h = nh * sc, l = b.left + (b.width - w) / 2, t = b.top + (b.height - h) / 2;
+    return { left: l, top: t, right: l + w, bottom: t + h, width: w, height: h };
+  }
   function mostlyOver(T, M) {
-    var a = textRect(T), b = M.getBoundingClientRect();
+    var a = textRect(T), b = imgContentRect(M, M.getBoundingClientRect());
     var ow = Math.min(a.right, b.right) - Math.max(a.left, b.left), oh = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
     return ow > 0 && oh > 0 && ow * oh >= 0.5 * a.width * a.height;
   }
@@ -3661,8 +3772,7 @@
     if (mediaIO) { try { mediaIO.disconnect(); } catch (_) {} mediaIO = null; }
     stopArtWatch();
     if (verifyIO) { try { verifyIO.disconnect(); } catch (_) {} verifyIO = null; }
-    if (keyIO) { try { keyIO.disconnect(); } catch (_) {} keyIO = null; }
-    keyedEls.clear();
+    keyReleaseAll();
     regions.clear(); regionOf = new WeakMap();
     objDefs = new WeakMap();
     layerCache = new WeakMap(); record = new WeakMap(); overMedia = new WeakMap(); mediaTexts = new WeakMap(); mediaScanned = new WeakMap(); groups = new WeakMap();

@@ -55,7 +55,7 @@ if S in ("xo", "all"):
 if S in ("races", "all"):
     for n in [f for f in FIX if f in ("ecommerce", "news-article", "native-dark-grey", "app-dynamic", "slow-hydrate", "pdp-xo", "iframes-xo")]:
         for tag, kw in {"bgslow": {"bg": {"delay": 3000, "mode": "ok"}}, "bgfail": {"bg": {"delay": 0, "mode": "fail"}},
-                        "bgnever": {"bg": {"mode": "never"}}, "cfgslow": {"cfgDelay": 2500}, "late": {"late": True},
+                        "bgnever": {"bg": {"mode": "never"}}, "bgempty": {"bg": {"delay": 0, "mode": "empty"}}, "cfgslow": {"cfgDelay": 2500}, "late": {"late": True},
                         "dup": {"dup": True}, "standalone": {"inject": "standalone"}, "page": {"world": "page"}, "base": {}, "off": {"inject": "off"}}.items():
             J("race-%s-%s" % (n, tag), fx(n, True), vp="390x844", wait=5, probes=["flash"], **kw)
 if S in ("popup", "all"):
@@ -86,6 +86,14 @@ if S == "themeswitch":  # r12: the user switches theme mid-page; every frame mus
                 # late: after the first theme's plan has settled (media scanned, image jobs done), so every verdict is stale
                 J("tswl-%s-to-%s" % (t, u), fx("iframes-xo", True), vp="1280x1400", theme=t, settings=combo_settings("smart", 1), switch={"at": 5500, "theme": u},
                   probes=["core", "legibility"], ftrack=True, wait=9, extra=EX)
+if S == "themeswitch":  # r14: a switch after keyed carousel pictures were hidden off screen leaves none hidden near view
+    EXK = ('(function(){var vh=innerHeight,o=[];[].forEach.call(document.querySelectorAll("img"),function(i){var r=i.getBoundingClientRect(),'
+           's=i.closest(".slides"),c=s?s.getBoundingClientRect():{left:0,right:innerWidth};'
+           'o.push([(i.getAttribute("src")||"").split("/").pop(),i.getAttribute("data-noir-timg"),i.getAttribute("data-noir-koff"),+getComputedStyle(i).opacity,'
+           'r.bottom>0&&r.top<vh&&r.right>c.left-(c.right-c.left)&&r.left<c.right+(c.right-c.left)?1:0])});return JSON.stringify(o)})()')
+    for u in [x for x in THEMES if x != "black"]:
+        J("kvts-black-to-%s" % u, fx("keyview-xo", True), vp="390x844", ua="iphone", theme="black", settings=combo_settings("smart", 1), switch={"at": 5500, "theme": u},
+          probes=["core"], wait=9, extra=EXK)
 if S == "themeswitch":  # r12: copy over pictures (media model) after a late switch must be judged exactly like a fresh load
     EXM = ('(function(){var A=["data-noir-fg","data-noir-timg","data-noir-scrim","data-noir-ink","data-noir-surface"],o=[];'
            '[].forEach.call(document.querySelectorAll("[data-noir-fg],[data-noir-timg],[data-noir-scrim],[data-noir-ink],[data-noir-surface]"),function(e){'
@@ -109,6 +117,14 @@ if S in ("r14", "all"):  # r14: copy over art and product grids, judged on the r
             for t in ("black", "defaultTheme"):
                 J("r14-%s-%s-%s" % (n, t, v), fx(n, n.endswith("-xo")), vp=vp, ua=ua, theme=t, settings=combo_settings("smart", 1), probes=["core"], wait=4, extra=CC)
             J("r14-%s-off-%s" % (n, v), fx(n, n.endswith("-xo")), vp=vp, ua=ua, inject="off", probes=["core"], wait=4, extra=CC)
+    # r14 defect 4: a zero-size frame boots Core when it is shown (frame.js waits for a viewport); SETTLE_JS skips a
+    # zero-size frame (nothing to judge until it is shown) and holds a shown same-origin frame without Core as pending.
+    FR = ('(function(){var o=[];for(var i=0;i<frames.length;i++){try{var w=frames[i],d=w.document;o.push({i:i,w:w.innerWidth,'
+          'cs:!!(w.__noirCoreState&&w.__noirCoreState.active),bg:w.getComputedStyle(d.body||d.documentElement).backgroundColor})}'
+          'catch(e){o.push({i:i,xo:1})}}return o})()')
+    if os.environ.get("R14FR", "1") == "1":
+        for v in ("mac", "iphone"):
+            vp, ua = VPS[v]; J("r14-frames-reveal-%s" % v, fx("frames-hidden-xo", True) + "&reveal=1", vp=vp.split("x")[0] + "x1700", ua=ua, probes=["core"], wait=5, extra=FR)
 if S == "perf":  # r12: cost against r7 (run once per dist); off = the same page with no extension, for the memory delta
     PF = ["news-article", "ecommerce", "pdp-xo", "iframes-xo", "app-dynamic", "dashboard", "docs-code", "search-results",
           "media-copy", "native-dark", "oled-torture", "cssom-heavy", "slow-hydrate"]

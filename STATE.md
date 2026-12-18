@@ -1,8 +1,39 @@
-# STATE — Noir 2026.3 patched build   (updated 2026-12-18, 2026.3-r13)
+# STATE — Noir 2026.3 patched build   (updated 2026-12-18, 2026.3-r14 in progress)
 
 ## Goal
 Zero-lag, zero-pop-in OLED dark mode across macOS Extension.appex, Mac Extension.appex and the unsigned iOS .ipa,
 never less legible than without Noir. Invariants: CLAUDE.md. History: CHANGELOG.md.
+
+## Historical Lessons Applied (from Archive; G01–G17 / C01–C13)
+**Spans covered.** Read in full from the user's Mac archive (noir-ordered-archive-2026-12-18): 00_master_timeline.txt,
+00_claude_sessions_ordered.txt, 00_gemini_threads_ordered.txt (Gemini threads G01–G17: titles and dates only). Sessions
+were matched to commits by timestamp: C09 -> c7a6534 (2026.2.4-r14), C10 -> cfcf762 (r15), C11 -> an uncommitted v4
+rewrite (Dec 6–7), C12 -> a3fbff4..a8d118d (r16), C13 -> 2c9ec47..a1de9ff (r17, r18); for those the committed STATE.md
+and CHANGELOG sections r14–r18 were read in full from git history. **Not covered:** the raw C10, C12 and C13 session
+logs (31.5, 42 and 45 MB: the Mac file tool reads ~1 MB and copies at most 30 MB: "The file is too large to be read",
+"Not attached: the file could not be searched whole for keys and passwords... It may be too large") and C11 (12.5 MB),
+which the tool withheld ("it may hold a key or password"; only the user can attach it). C01–C08 come from this repo's
+78 commits Nov 27–Dec 17, CHANGELOG, STATE and FORENSICS_REPORT.
+
+| # | Lesson (archive code) | What happened | Applied in r14 |
+|---|---|---|---|
+| H1 | Harness blind spot (C13, 2026.2.4-r17) | r16 was "verified" in a harness that could not read cross-origin `<img>` pixels; Safari's extension world can (test_webkit.swift runs with webSecurityEnabled=false), so the shipped pixel path was never graded | WebKitGTK harness gains `NOIR_PIXELS=extension` (set_disable_web_security). On r14d7 it found 20 copy failures the tainted path hid: every "N colors" label on plp-xo at contrast 1.33–1.48, the user's persol screenshot. Fixed (lumRange models the object filter); r14 suite, xo suite and mutants now run on both paths [WK] |
+| H2 | Stalls blamed on the engine (C13, r18) | harness stalls were keychain prompts, not Noir | a run that does not settle is diagnosed before it is called a defect: frames-hidden-xo "unsettled" was SETTLE_JS waiting on zero-size frames that by design boot only when shown; the check now skips them and a reveal job proves a shown frame boots [WK] |
+| H3 | Dead ends repeated (C13, r18 STATE) | per-slice predictive deadline, 2x headroom, chunk deferral after writes, Core JS throttling, grid fallback over hit-test stacks, MessageChannel alone for catch-up | none reused; r14 perf work is cost removal only (koff margins, no new schedulers) |
+| H4 | Per-symptom attribute creep (C10 r15 -> C11 v4 rewrite) | each symptom got its own data- attribute and branch until the engine was rewritten | r14 adds no new per-site or per-symptom attribute; data-noir-koff is fixed (margins, release on theme switch), not multiplied; grid rule is structural (repeated priced siblings) |
+| H5 | Core-vs-Enhance ownership war (2026.2.4-r12/r13 titles; r16 "8-ID enhance specificity") | competing selectors and escalating specificity | no selectors, !important or hardcoded greys added; keyed grounds come from objectTile only, copy is judged against what that owner paints |
+| H6 | Punting real pages (2026.2.4-r10 Persol/Yahoo "documented as blocked"; 92ca901 "noise-bound") | user-reported pages left open as pre-existing | the persol label and USPS white-frame reports each get a root cause and a fixture (plp-xo; Patch 30 + race-iframes-xo-standalone) |
+| H7 | Mock confidence / verification drift (C01–C13 "0 regressions" every release) | passes in toy captures while Safari failed | every claim carries [WK]/[UNIT]/[DEVICE]; Persol, Apple, USPS, Google remain [DEVICE]; final build re-runs everything after the last change with 3-way SHA parity |
+
+## 2026.3-r14 (2026-12-18) — hypothesis and evidence log
+Tiers: **[WK]** WebKitGTK 2.52, **[UNIT]** static/unit, **[DEVICE]** needs native Safari/macOS/device.
+
+| # | Hypothesis | Evidence | Result |
+|---|---|---|---|
+| R1 | "5 colors" labels vanish over product tiles (persol) because the copy judge misreads the keyed ground | tainted path: plp-xo labels ok; pixel path (Safari's): 20 FAIL, fg #333 on painted ground 29–75, contrast 1.33–1.48. Debug: sampled file pixels lum 0.48–0.64 (linear) were treated as unkeyed while the filter's light low-chroma ramp (.50–.92 sRGB luma) and white un-matte paint them ~73/255 [WK] | confirmed, fixed: lumRange applies the filter's K = Kh + Ks - KhKs and U = src - K over the key backdrop; both paths FAILS 0; mutant r14-key-model killed [WK] |
+| R2 | Mac-bundle subframes stay white (USPS) because standalone.js awaits the tab URL with no bound | race-iframes-xo-standalone: frame 0 Core off, bg white on r14d6; Patch 30 (1.2 s bound + local tab URL) -> Core on, bg black, settled in 8 ms [WK]; mutant r14-p30-standalone-tab killed [WK] | confirmed, fixed |
+| R3 | A hidden frame shown later stays light | frames-hidden-xo?reveal=1: the revealed same-origin frame boots Core (active, black) and the cross-origin one paints dark (no light rows in a 1700 px shot) [WK]; mutant r14-frame-reveal killed [WK] | rejected as a defect; harness settle check fixed to skip zero-size frames |
+| R4 | Pixel path regresses other pages | xo suite on r14d8, NOIR_PIXELS=extension: 0 failing elements (compare_legibility); low-contrast counts no higher than the tainted path on any job [WK] | rejected |
 
 ## 2026.3-r13 (2026-12-18) — hypothesis and evidence log
 Tiers: **[WK]** WebKitGTK 2.52, **[UNIT]** static/unit, **[DEVICE]** needs native Safari/macOS/device. Details: CHANGELOG.
@@ -151,7 +182,7 @@ layer exactly one owner.
 | # | Script (world, timing) | Owns | Writes |
 |---|---|---|---|
 | 0 | `noir-prepaint.js` (all frames, document_start) | first frame: `#noir-prepaint-shield`, `color-scheme: dark only`, Stage-0 copy of every `img[data-noir-timg=X]` rule | `<style id=noir-prepaint-shield>`, `<meta color-scheme>` |
-| 1 | Core `shared.js` / `standalone.js` (webpack, Patches 1–27) | page colours: author bg/fg/border tiers, `WNImageManager` for CSS background-images, Core image filter on `img:not([data-noir-timg]):not([data-noir-qr])`, mix-blend rewrite | Core sheets, `--noir-o-bg/fg/bd/bi/mbm` (author originals, Patch 19/27) |
+| 1 | Core `shared.js` / `standalone.js` (webpack, Patches 1–30) | page colours: author bg/fg/border tiers, `WNImageManager` for CSS background-images, Core image filter on `img:not([data-noir-timg]):not([data-noir-qr])`, mix-blend rewrite | Core sheets, `--noir-o-bg/fg/bd/bi/mbm` (author originals, Patch 19/27) |
 | 2 | `main.js` / `frame.js` | messaging, per-site config, frame propagation | — |
 | 3 | `noir-enhance.js` (content world, after Core) | what Core cannot see: per-image verdicts, surfaces Core missed, swatches, scrims, text over media | `data-noir-timg/surface/swatch/...`, `--noir-enh-*`, its own `<style>` + one `<svg>` per key filter |
 | 4 | `noir-main-bridge.js` (page world) | CSSOM/adoptedStyleSheets/WebGL hooks that only the page world can reach | — |

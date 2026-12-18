@@ -84,6 +84,51 @@ def pred_frames_nobg(s):
     return [k for k in jobs if s[k].get("settled") is not True]
 
 
+def pred_frames_standalone(s):
+    """r14 Patch 30: in the Mac bundle (standalone.js in every frame) a subframe whose tab-URL request fails or never
+    answers still boots Core from its ancestors' URL (SETTLE_JS holds a frame without __noirCoreState as pending)."""
+    jobs = [k for k in s if k.startswith("race-iframes-xo-standalone") and isinstance(s[k], dict)]
+    if not jobs:
+        raise RuntimeError("no standalone iframe race job")
+    return [k for k in jobs if s[k].get("settled") is not True]
+
+
+def pred_frames_reveal(s):
+    """r14 defect 4: a zero-size frame shown after load (a modal, a lazy widget) boots Core and is dark: the revealed
+    same-origin frame reports an active Core state and the run settles (SETTLE_JS holds a shown frame without Core)."""
+    jobs = [k for k in s if k.startswith("r14-frames-reveal") and isinstance(s[k], dict)]
+    if not jobs:
+        raise RuntimeError("no frames-reveal job")
+    bad = []
+    for k in jobs:
+        ex = (s[k].get("core") or {}).get("extra") or []
+        f1 = ex[1] if len(ex) > 1 and isinstance(ex[1], dict) else {}
+        if s[k].get("settled") is not True or not f1.get("cs"):
+            bad.append(k)
+    return bad
+
+
+def pred_kv_switch(s):
+    """r14: after a theme switch no picture near view (on screen, or within one carousel width of the visible slide)
+    is left at opacity 0 by a hidden-off-screen mark from the old theme's watcher, and no picture that the new theme
+    does not key keeps that mark anywhere on the page."""
+    out, n = [], 0
+    for k, v in s.items():
+        if not k.startswith("kvts-") or not isinstance(v, dict):
+            continue
+        n += 1
+        try: rows = json.loads((v.get("core") or {}).get("extra"))
+        except Exception as ex:
+            out.append(f"{k} no state ({ex})"); continue
+        for r in rows:
+            if r[4] and r[3] == 0: out.append(f"{k} {r[0]} hidden near view (timg={r[1]} koff={r[2]})")
+            # a picture the new theme does not key carries no hidden-off-screen mark at all (it is never re-watched)
+            elif r[2] is not None and r[1] != "stage": out.append(f"{k} {r[0]} left marked hidden (timg={r[1]} koff={r[2]})")
+    if n < 2:
+        return [f"kv-switch: only {n} jobs"]
+    return out
+
+
 def pred_keyview(s):
     """r13: keyed pictures out of view are not painted (no re-filtering off screen), and a keyed picture is shown,
     still keyed, once it scrolls into view. Expects the carousel state written by fixtures/keyview-xo.html."""
@@ -98,14 +143,15 @@ def pred_keyview(s):
         except Exception as ex:
             out.append(f"{k} no carousel state ({ex})"); continue
         # row: [file, data-noir-timg, data-noir-koff, painted, filter, visibility (accessibility tree)]
-        if B["black-green"][2:5] != [None, "visible", "key"]:
-            out.append(f"{k} main before {B['black-green'][2:]}")
-        if B["black-green.webp"][1:6] != ["stage", "1", "hidden", "none", "visible"]:
-            out.append(f"{k} hidden slide before {B['black-green.webp'][1:]}")
-        if A["black-green.webp"][2:5] != [None, "visible", "key"]:
-            out.append(f"{k} slide after swipe {A['black-green.webp'][2:]}")
-        if A["black-green"][2:6] != ["1", "hidden", "none", "visible"]:
-            out.append(f"{k} main after swipe {A['black-green'][2:]}")
+        # r14: the slide next to the one in view stays shown (no empty frame on a swipe); slides two or more away hide.
+        SHOWN, HIDDEN = [None, "visible", "key"], ["stage", "1", "hidden", "none", "visible"]
+        if B["black-green"][2:5] != SHOWN: out.append(f"{k} main before {B['black-green'][2:]}")
+        if B["black-green.webp"][2:5] != SHOWN: out.append(f"{k} next slide before {B['black-green.webp'][2:]}")
+        if B["havana-w"][1:6] != HIDDEN: out.append(f"{k} far slide before {B['havana-w'][1:]}")
+        if A["black-green.webp"][2:5] != SHOWN: out.append(f"{k} slide after swipe {A['black-green.webp'][2:]}")
+        if A["havana-w"][2:5] != SHOWN: out.append(f"{k} new neighbour after swipe {A['havana-w'][2:]}")
+        if A["black-green-w"][1:6] != HIDDEN: out.append(f"{k} far slide after swipe {A['black-green-w'][1:]}")
+        if d.get("flash"): out.append(f"{k} {d['flash']} hidden-in-view slide frames during the swipe ({d.get('frames')} frames)")
     if n < 3:
         return [f"keyview: only {n} jobs"]
     return out
@@ -220,8 +266,14 @@ MUTANTS = [
          old="  function darkBandTone(el, L, p) {\n", new="  function darkBandTone(el, L, p) {\n    return null;\n",
          check=("runner", "matrix", "audit-r8", "legibility-matrix")),
     dict(name="r13-frame-local", tier="r13 a frame builds its own starter pack when the background is silent", file="frame.js",
-         old="if(!(e=l()))return", new="return",
+         old="e=l();if(!e)return;", new="return;",
          check=("runner", "races", "iframes-xo-bg", pred_frames_nobg)),
+    dict(name="r14-frame-empty", tier="r14 a frame whose background answers without a starter pack still gets Core", file="frame.js",
+         old="e=t&&t.starterPack}catch(e){}", new="e=t&&t.starterPack;if(!e)return}catch(e){}",
+         check=("runner", "races", "iframes-xo-bg", pred_frames_nobg)),
+    dict(name="r14-p30-standalone-tab", tier="r14 Patch 30 a Mac-bundle subframe boots Core when the tab URL never comes", file="tools/patch_core_engine.py",
+         old="if(u)return u;const h=/^https?:/i;", new="if(u)return u;throw 0;const h=/^https?:/i;",
+         check=("runner", "races", "iframes-xo-standalone", pred_frames_standalone)),
     dict(name="r13-frame-core", tier="r13 shared.js in every frame (manifest) waits for frame.js to boot it", file="tools/linux/webkitgtk_harness.py",
          old='sh_all = os.environ.get("NOIR_SHARED_TOP_ONLY") is None', new="sh_all = False",
          check=("runner", "races", "iframes-xo-bg", pred_frames_nobg)),
@@ -229,19 +281,66 @@ MUTANTS = [
          old="    keyWatch(el, !!keyVal);\n", new="    keyWatch(el, false);\n",
          check=("runner", "keyview", "kv-", pred_keyview)),
     dict(name="r13-key-reveal", tier="r13 a keyed picture is shown once it scrolls into view", file="noir-enhance.js",
-         old="        if (entries[i].isIntersecting) { if (el.hasAttribute(\"data-noir-koff\")) el.removeAttribute(\"data-noir-koff\"); }\n",
-         new="        if (entries[i].isIntersecting) { }\n",
+         old="        if (show) { if (el.hasAttribute(\"data-noir-koff\")) el.removeAttribute(\"data-noir-koff\"); }\n",
+         new="        if (show) { }\n",
          check=("runner", "keyview", "kv-", pred_keyview)),
     dict(name="r13-key-a11y", tier="r13 a keyed picture out of view stays in the accessibility tree", file="noir-enhance.js",
          old="{ filter: none !important; opacity: 0 !important; }", new="{ filter: none !important; visibility: hidden !important; }",
          check=("runner", "keyview", "kv-", pred_keyview)),
+    dict(name="r14-key-neighbour", tier="r14 the slide next to the one in view stays shown (no empty frame on a swipe)", file="noir-enhance.js",
+         old='      if (KEY_SM) ko.scrollMargin = "100%";\n', new="",
+         check=("runner", "keyview", "kv-", pred_keyview)),
+    dict(name="r14-key-release", tier="r14 a theme switch leaves no picture hidden by a dropped watcher", file="noir-enhance.js",
+         old='    keyedEls.forEach(function (el) { try { if (el.hasAttribute("data-noir-koff")) el.removeAttribute("data-noir-koff"); } catch (_) {} });\n', new="",
+         check=("runner", "themeswitch", "kvts-", pred_kv_switch)),
     dict(name="r14-art-sibling", tier="r14 copy in a sibling block over an art layer is judged against the art", file="noir-enhance.js",
          old="      if (sh) hosts.push(sh);\n", new="\n",
          check=("runner", "r14", "r14-tiles-xo", "copy-contrast")),
     dict(name="r14-art-late", tier="r14 CSS art that arrives after the first pass re-judges its copy", file="noir-enhance.js",
          old="\n    startArtWatch();", new="",
          check=("runner", "r14", "r14-tiles-xo", "copy-contrast")),
+    dict(name="r14-grid-veto", tier="r14 product photos under a label are keyed like their grid neighbours", file="noir-enhance.js",
+         old='    if (over && kind !== "stage" && kind !== "merge") kind = "none";', new='    if (over) kind = "none";',
+         check=("runner", "r14", "r14-plp-xo", "grid-consistent")),
+    dict(name="r14-key-label", tier="r14 copy over a keyed tainted photo is judged against the keyed ground", file="noir-enhance.js",
+         old='krec && krec.timg === "stage" ? keyBackdrop(M) : null;', new='null;',
+         check=("runner", "r14", "r14-plp-xo", "copy-contrast")),
+    dict(name="r14-key-model", tier="r14 copy over a keyed photo read through Safari's pixel path is judged on the ground the object filter paints (light low-chroma ramp, un-matte), not on the file", file="noir-enhance.js",
+         old="var ks = s0 * (1 - c);", new="var ks = 0;",
+         check=("runner", "r14", "r14-plp-xo", "copy-contrast", {"NOIR_PIXELS": "extension"})),
+    dict(name="r14-frame-reveal", tier="r14 defect 4 a zero-size frame boots Core when it is shown after load", file="frame.js",
+         old='window.addEventListener("resize",a)', new='0',
+         check=("runner", "r14", "r14-frames-reveal", pred_frames_reveal)),
+    dict(name="r14-letterbox", tier="r14 copy on a contained photo's empty bars is not copy over the photo", file="noir-enhance.js",
+         old='b = imgContentRect(M, M.getBoundingClientRect());', new='b = M.getBoundingClientRect();',
+         check=("runner", "r14", "r14-plp-xo", "copy-contrast")),
+    dict(name="r14-editorial", tier="r14 an unpriced campaign photo in a priced product grid keeps its colours", file="noir-enhance.js",
+         old='    if (slot === "editorial") return "none-light";', new='',
+         check=("runner", "r14", "r14-plp-xo", "grid-consistent")),
+    dict(name="r14-slot-words", tier="r14 a priced product tile is keyed whatever words its alt text carries", file="noir-enhance.js",
+         old='if (slot !== "product" && docLike(img, src))', new='if (docLike(img, src))',
+         check=("runner", "r14", "r14-plp-xo", "grid-consistent")),
 ]
+
+
+def pred_grid_consistent(out_dir):
+    """plp-xo: every product photo (data-cc-grid=product) gets one verdict across the grid, and editorial photos
+    are never keyed. Reads the probe's img list from each r14-plp-xo job (not the off job)."""
+    import glob as _g, json as _j
+    bad = []
+    for f in sorted(_g.glob(os.path.join(out_dir, "r14-plp-xo-*.json"))):
+        if "-off-" in f: continue
+        try: d = _j.load(open(f))
+        except Exception: continue
+        pr = d.get("extra") or (d.get("core") or {}).get("extra") or {}
+        if isinstance(pr, str):
+            try: pr = _j.loads(pr)
+            except Exception: pr = {}
+        ims = pr.get("imgs") or []
+        prod = set(i[1] for i in ims if i[4] == "product")
+        ed = [i for i in ims if i[4] == "editorial" and i[1] == "stage"]
+        if len(prod) != 1 or ed: bad.append(os.path.basename(f) + " product=%s editorial-keyed=%d" % (sorted(map(str, prod)), len(ed)))
+    return (not bad), "; ".join(bad[:4]) or "ok"
 
 
 def pred_ifstress(out_dir):
@@ -325,17 +424,21 @@ def run_check(check, repeat=1):
         found = re.search(pat, open(os.path.join(REPO, fn), encoding="utf-8").read()) is not None
         killed = found if neg else not found
         return killed, f"pattern {'present' if found else 'absent'} in {fn}"
-    _, suite, filt, pred = check
+    _, suite, filt, pred = check[:4]
+    env = dict(os.environ, **(check[4] if len(check) > 4 else {}))   # e.g. NOIR_PIXELS=extension (Safari's pixel path)
     detail = ""
     for i in range(repeat):
         out = tempfile.mkdtemp(prefix="mut-", dir="/tmp")
-        r = sh([PY_WK, "tools/linux/noir_runner.py", suite, "--filter", filt, "--out", out], timeout=900)
+        r = sh([PY_WK, "tools/linux/noir_runner.py", suite, "--filter", filt, "--out", out], timeout=900, env=env)
         if pred == "copy-contrast":   # r14: copy judged on the rendered pixels against the page without Noir
             cc = sh([sys.executable, "tools/linux/copy_contrast.py", out])
-            bad = [ln for ln in cc.stdout.splitlines() if ln.startswith("FAIL")]
+            bad = [ln for ln in cc.stdout.splitlines() if ln.startswith("FAIL ")]   # not the "FAILS n" total line
             if "FAILS" not in cc.stdout:
                 shutil.rmtree(out, ignore_errors=True)
                 return False, "copy_contrast produced no verdict: " + (cc.stderr or "")[-300:]
+        elif pred == "grid-consistent":
+            okg, msg = pred_grid_consistent(out)
+            bad = [] if okg else [msg]
         elif pred in ("legibility", "legibility-matrix"):
             bad = pred_legibility_fail(out, pred == "legibility-matrix")
         elif pred in ("themeswitch", "ifstress"):
