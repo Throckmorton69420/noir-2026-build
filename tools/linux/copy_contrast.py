@@ -27,10 +27,11 @@ def rows(D):
     j = json.load(open(f)); ex = j.get("extra") or (j.get("core") or {}).get("extra")
     if not ex: continue
     ex = json.loads(ex) if isinstance(ex, str) else ex
+    if not isinstance(ex, dict) or not ex.get("els"): continue  # other probes (rings, gallery) have their own graders
     png = f[:-5] + ".png"
     if not os.path.exists(png): continue
     im = Image.open(png).convert("RGB"); s = ex.get("dpr", 1)
-    for e in ex["els"]:
+    for e in ex.get("els") or []:
         if e["w"] < 2 or e["h"] < 2: continue
         box = (int(e["x"] * s), int(e["y"] * s), int((e["x"] + e["w"]) * s), int((e["y"] + e["h"]) * s))
         crop = im.crop(box); px = list(crop.get_flattened_data()) if hasattr(crop, 'get_flattened_data') else list(crop.getdata())
