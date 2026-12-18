@@ -267,7 +267,9 @@ def on_fail(view, ev, uri, err):
     if uri == state["job"]["url"]: finish({"loadFail": err.message})
     return False
 
-SETTLE_JS = ("(function(){function p(w,d){var e;try{e=w.__noirEnhance}catch(_){return false}"
+# A fixture that scripts interaction (swipes, scrolls) marks <html data-fixture-run="busy"> until its last step: the
+# page is judged at rest, after the script, never mid-scroll (keyview-xo's matrix cells were probed during its scroll).
+SETTLE_JS = ("(function(){if(document.documentElement.getAttribute(\"data-fixture-run\")===\"busy\")return JSON.stringify(\"busy\");function p(w,d){var e;try{e=w.__noirEnhance}catch(_){return false}"
              "if(e&&e.pending&&e.pending())return true;try{if(d>0&&(!w.innerWidth||!w.innerHeight))return false}catch(_){}try{if(d>0&&(w.document.readyState!==\"complete\"||!w.__noirCoreState))return true}catch(_){}if(d>2)return false;var f;try{f=w.frames}catch(_){return false}"
              "for(var i=0;i<f.length&&i<20;i++){try{void f[i].document;if(p(f[i],d+1))return true}catch(_){}}return false}"
              "return JSON.stringify(p(window,0))})()")
@@ -277,10 +279,13 @@ def settle():
     job = state["job"]; i = state["i"]; t0 = time.time(); lim = float(job.get("settleMax", 8))
     world = None if job.get("world", "noir") == "page" else "noir"
     if job.get("kind") == "popup" or job.get("inject") == "off" or job.get("nosettle"): return probe()
+    rest = [t0]
     def chk(r):
         if state["i"] != i: return
-        if r is True and time.time() - t0 < lim: GLib.timeout_add(150, lambda: (state["i"] == i and run_js(SETTLE_JS, world, chk), False)[1]); return
-        state["res"]["settleMs"] = int((time.time() - t0) * 1000); state["res"]["settled"] = r is not True
+        if r == "busy": rest[0] = time.time()   # the settle budget counts from the end of the fixture's script
+        if (r is True and time.time() - rest[0] < lim) or (r == "busy" and time.time() - t0 < 16): GLib.timeout_add(150, lambda: (state["i"] == i and run_js(SETTLE_JS, world, chk), False)[1]); return
+        state["res"]["settleMs"] = int((time.time() - rest[0]) * 1000); state["res"]["settled"] = r is False
+        if rest[0] > t0: state["res"]["scriptMs"] = int((rest[0] - t0) * 1000)   # time spent waiting for the fixture's own script
         GLib.timeout_add(250, lambda: (state["i"] == i and probe(), False)[1])
     run_js(SETTLE_JS, world, chk)
 def web_rss():

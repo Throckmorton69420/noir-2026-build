@@ -62,7 +62,7 @@
    r14 final: 7 s after the swipe the page itself scrolls three screens down to another keyed picture (deep), so the
    carousel slide in view leaves the page's reach and is hidden (away), then back to the top: the slide must be shown
    again (back). A document scroll arms no clip, so only the IntersectionObserver can show it. */
-(function(){function row(i){var cs=getComputedStyle(i);
+(function(){document.documentElement.setAttribute("data-fixture-run","busy");function row(i){var cs=getComputedStyle(i);
  return [i.src.split("/").pop(),i.getAttribute("data-noir-timg"),i.getAttribute("data-noir-koff"),(cs.visibility=="hidden"||+cs.opacity===0)?"hidden":"visible",/url\(/.test(cs.filter)?"key":cs.filter.slice(0,12),cs.visibility]}
 function st(){return [].map.call(document.querySelectorAll(".slides img"),row)}
 addEventListener("load",function(){setTimeout(function(){var b=st(),s=document.querySelector(".slides"),c=s.getBoundingClientRect(),fl=0,fr=0,t0=performance.now();
@@ -73,5 +73,5 @@ addEventListener("load",function(){setTimeout(function(){var b=st(),s=document.q
  setTimeout(function(){o.rest=st();document.body.setAttribute("data-kv",JSON.stringify(o))},6500);
  setTimeout(function(){var sv=document.querySelectorAll(".slides img")[1];dp.scrollIntoView({block:"center"});
   setTimeout(function(){o.page={deep:row(dp),away:row(sv)};scrollTo(0,0);
-   setTimeout(function(){o.page.back=row(sv);document.body.setAttribute("data-kv",JSON.stringify(o))},800)},800)},7000)},2500)})})();
+   setTimeout(function(){o.page.back=row(sv);document.body.setAttribute("data-kv",JSON.stringify(o));document.documentElement.setAttribute("data-fixture-run","done")},800)},800)},7000)},2500)})})();
 </script></body></html>
