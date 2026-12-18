@@ -2150,7 +2150,7 @@
       if (lost > kept) { decide(svg, "uninvert", L, rect); return; }
     }
     var mediaUnder = siblingMediaUnder(svg, 6), flipped = flippedBackdrop(L) && !mediaUnder, hasText = !!svg.querySelector("text");
-    labelSurfaces(svg, flipped && !themeVars.isLightTheme);
+    labelSurfaces(svg, !mediaUnder);
     authorPaints(svg, !!mediaUnder && !themeVars.isLightTheme);
     if (!flipped && !hasText) { decide(svg, "none-light", L, rect); return; }
     var shapes = svg.querySelectorAll("path, circle, rect, polygon, polyline, ellipse, line, text, use");
@@ -2204,10 +2204,11 @@
   }
   // r15 — a diagram's labels sit on their own shapes (Mermaid / draw.io flowchart nodes: a lavender box with its label
   // in <text> or an HTML foreignObject). Core lightens the label as ink and keeps the light box as drawn: light on
-  // light, and the box is a light island on OLED. On a dark theme a light shape that a label sits on is that label's
-  // SURFACE and takes the polarity Core gives surfaces: its author fill with the lightness flipped (hue kept, the CSS
-  // filter matrix Noir uses for shapes copy is laid on); the label keeps Core's light ink. Shapes only: lines, arrows
-  // and unlabelled art keep their path. `on` false (light theme, media under the svg) gives every shape its paint back.
+  // light, and the box is a light island on OLED (on a light theme Core darkens both: dark on dark). A shape a label sits
+  // on is that label's SURFACE: where the label no longer reads on it, it takes the theme's surface polarity, its fill
+  // with the lightness flipped (hue kept, the CSS filter matrix Noir uses for shapes copy is laid on); the label keeps
+  // Core's ink. Shapes only: lines, arrows and unlabelled art keep their path. `on` false (media under the svg) gives
+  // every shape its paint back.
   function labelSurfaces(svg, on) {
     var now = null, had = svg.querySelectorAll('[data-noir-surface="shape"]');
     if (on) {
@@ -2221,7 +2222,7 @@
           var fo = parseFloat(scs.fillOpacity), op = parseFloat(scs.opacity);
           // A shape already flipped renders our colour: judge the author fill it had.
           if (sh.getAttribute("data-noir-surface") === "shape") c = shapeAuth.get(sh) || null;
-          if (!c || c.a * (isNaN(fo) ? 1 : fo) * (isNaN(op) ? 1 : op) < 0.9 || relativeLuminance(c) < 0.4) continue;
+          if (!c || c.a * (isNaN(fo) ? 1 : fo) * (isNaN(op) ? 1 : op) < 0.9) continue;
           info.push({ el: sh, c: c, r: sh.getBoundingClientRect() });
         }
         for (var j = 0; j < labs.length && j < 32 && info.length; j++) {
@@ -2230,15 +2231,22 @@
           if (!(lb.textContent || "").trim()) continue;
           var lr = lb.getBoundingClientRect();
           if (lr.width < 2 || lr.height < 2) continue;
-          var px = lr.left + lr.width / 2, py = lr.top + lr.height / 2;
+          var px = lr.left + lr.width / 2, py = lr.top + lr.height / 2, ink = labelInk(lb);
+          if (!ink) continue;
           for (var k = info.length - 1; k >= 0; k--) {   // topmost painted shape first
             var I = info[k];
             if (px < I.r.left || px > I.r.right || py < I.r.top || py > I.r.bottom) continue;
             var inside = false;
             try { var m = I.el.getScreenCTM(), mi = m && m.inverse(); inside = !!mi && I.el.isPointInFill(new DOMPoint(px, py).matrixTransform(mi)); } catch (_) {}
             if (!inside) continue;
-            if (!now) now = new Map();
-            now.set(I.el, I.c);
+            // The label's ink no longer reads on its shape (Core recoloured them together: both light on a dark theme,
+            // both dark on a light one) and the shape with its lightness flipped is the theme's surface polarity and
+            // clearly better: the shape takes the flip. A pairing that still reads keeps Core's colours.
+            var cNow = contrastRatio(ink, I.c), fl = flipRGB(I.c), dk = !(themeVars && themeVars.isLightTheme);
+            if (cNow < 3 && contrastRatio(ink, fl) >= cNow + 1 && (dk ? relativeLuminance(fl) < relativeLuminance(I.c) : relativeLuminance(fl) > relativeLuminance(I.c))) {
+              if (!now) now = new Map();
+              now.set(I.el, I.c);
+            }
             break;
           }
         }
@@ -2246,6 +2254,15 @@
     }
     for (var h = 0; h < had.length; h++) if (!now || !now.has(had[h])) writes.push({ el: had[h], attr: "data-noir-surface", val: null, prop: "--noir-enh-bg", pval: null });
     if (now) now.forEach(function (c, el) { shapeAuth.set(el, c); writes.push({ el: el, attr: "data-noir-surface", val: "shape", prop: "--noir-enh-bg", pval: rgbStr(flipRGB(c)) }); });
+  }
+  // The ink a diagram label paints: a <text>'s fill, or the colour of the first text in a foreignObject's HTML.
+  function labelInk(lb) {
+    try {
+      if (lb.localName === "text") return parseColor(getComputedStyle(lb).fill);
+      var all = lb.querySelectorAll("*");
+      for (var i = 0; i < all.length && i < 12; i++) if (hasDirectText(all[i])) return parseColor(getComputedStyle(all[i]).color);
+    } catch (_) {}
+    return null;
   }
   // r15 — an icon laid straight on a photo (a listing's wishlist heart: translucent black fill, white stroke) was drawn
   // for that photo, which Noir leaves as is; Core recoloured its inline paints as ink (a 72% white heart that vanishes

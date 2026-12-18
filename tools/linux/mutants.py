@@ -395,7 +395,7 @@ MUTANTS = [
          old='} else if (M.tagName === "CANVAS" && M.hasAttribute("data-noir-canvas-adapt")) {', new='} else if (M.tagName === "CANVAS") {',
          check=("runner", "r14", "r15-nm", "nightmare", {"NOIR_PIXELS": "extension"})),
     dict(name="r15-label-surface", tier="r15 a light diagram node under its label is that label's surface on a dark theme (Mermaid)", file="noir-enhance.js",
-         old="labelSurfaces(svg, flipped && !themeVars.isLightTheme);", new="labelSurfaces(svg, false);",
+         old="labelSurfaces(svg, !mediaUnder);", new="labelSurfaces(svg, false);",
          check=("runner", "r14", "r15-nm", "nightmare", {"NOIR_PIXELS": "extension"})),
     dict(name="r15-author-paints", tier="r15 an icon laid on a photo keeps its author paints (listing wishlist heart)", file="noir-enhance.js",
          old="authorPaints(svg, !!mediaUnder && !themeVars.isLightTheme);", new="authorPaints(svg, false);",
