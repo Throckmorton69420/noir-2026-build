@@ -4439,6 +4439,25 @@ function __noirTextGamut(c,bg,fl){try{const x=c&&c.LCha;if(!x||!(x.L>=0))return 
   // kept, that reaches 4.5:1 (3:1 large). Never darkens, never touches text over a picture or a gradient (its ground is
   // unknown here), never touches text that already reads. Same rAF slices as the deepen pass.
   var ND_FG = "data-noir-ndfg";
+  // The opaque ground under an element (translucent layers composited), null over a picture or gradient. Memoised per
+  // element for the life of one mutation batch, so a pass costs one style read per element, not one per ancestor.
+  function ndGround(a, cs) {
+    if (!a || a.nodeType !== 1) return deep.t;
+    if (deep.gnd.has(a)) return deep.gnd.get(a);
+    var ac = cs || getComputedStyle(a), g;
+    if (ac.backgroundImage && ac.backgroundImage !== "none") g = null;
+    else {
+      var ab = parseColor(ac.backgroundColor);
+      if (ab && ab.a >= 0.98) g = a.hasAttribute(DEEP_ATTR) ? deep.t : ab;
+      else if (a === document.documentElement) g = deep.t;
+      else {
+        var under = ndGround(a.parentElement || (a.getRootNode && a.getRootNode().host) || null, null);
+        g = under && ab && ab.a > 0.02 ? blendOver(ab, ab.a, under) : under;
+      }
+    }
+    deep.gnd.set(a, g);
+    return g;
+  }
   function ndTextFloor(e, c) {
     var had = e.hasAttribute(ND_FG);
     if (had) { e.removeAttribute(ND_FG); c = getComputedStyle(e); }
@@ -4449,19 +4468,7 @@ function __noirTextGamut(c,bg,fl){try{const x=c&&c.LCha;if(!x||!(x.L>=0))return 
       var clip = /text/.test(c.webkitBackgroundClip || c.backgroundClip || ""), mask = (c.webkitMaskImage && c.webkitMaskImage !== "none") || (c.maskImage && c.maskImage !== "none");
       if (c.visibility === "visible" && !(parseFloat(c.opacity) < 0.05) && ((direct && !clip) || (direct && clip) || (mask && !direct))) {
         var fs = parseColor(c.webkitTextFillColor), fg = fs && fs.a > 0.05 ? fs : parseColor(c.color);
-        var bg = null, tl = [], img = false;
-        for (var a = (clip || mask) ? e.parentElement : e, d = 0; a && a.nodeType === 1 && d < 24; d++) {
-          var ac = a === e ? c : getComputedStyle(a);
-          if (ac.backgroundImage && ac.backgroundImage !== "none") { img = true; break; }
-          var ab = parseColor(ac.backgroundColor);
-          if (ab && ab.a >= 0.98) { bg = a.hasAttribute(DEEP_ATTR) ? deep.t : ab; break; }
-          if (ab && ab.a > 0.02) tl.push(ab);   // a translucent layer (a tinted card): composited over its ground
-          if (a === document.documentElement) { bg = deep.t; break; }
-          a = a.parentElement || (a.getRootNode && a.getRootNode().host) || null;
-          if (!a) bg = deep.t;
-        }
-        if (img) bg = null;
-        for (var li = tl.length - 1; bg && li >= 0; li--) bg = blendOver(tl[li], tl[li].a, bg);
+        var bg = ndGround((clip || mask) ? e.parentElement : e, (clip || mask) ? null : c);
         if (bg && relativeLuminance(bg) < 0.2 && clip && direct) {
           // a background-clip:text gradient whose stops are all lost on the dark ground: the gradient lifted in OKLCH
           var stops = (c.backgroundImage.match(/rgba?\([^)]+\)|oklch\([^)]+\)|oklab\([^)]+\)|color\([^)]+\)|#[0-9a-fA-F]{3,8}\b/g) || []).map(parseColor).filter(Boolean);
@@ -4593,6 +4600,7 @@ function __noirTextGamut(c,bg,fl){try{const x=c&&c.LCha;if(!x||!(x.L>=0))return 
   }
   function deepOnMutations(ms) {
     var d = deep; if (!d) return;
+    d.gnd = new WeakMap();
     var h = document.documentElement, b = document.body, root = false;
     for (var i = 0; i < ms.length; i++) {
       var m = ms[i];
@@ -4612,7 +4620,7 @@ function __noirTextGamut(c,bg,fl){try{const x=c&&c.LCha;if(!x||!(x.L>=0))return 
   }
   function deepRescan() { if (deep) { deepMeasureCanvas(); deepPush(document.documentElement); } }
   function deepStart(t, key) {
-    deep = { t: t, key: key, roots: new Map(), marked: new Set(), ndfg: new Set(), selfw: new Set(), stack: [], h: null, mo: null, cv: null, on: false };
+    deep = { t: t, key: key, roots: new Map(), marked: new Set(), ndfg: new Set(), selfw: new Set(), gnd: new WeakMap(), stack: [], h: null, mo: null, cv: null, on: false };
     deepStyleIn(document);
     deepMeasureCanvas();
     deepPush(document.documentElement);
