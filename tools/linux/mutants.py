@@ -144,7 +144,105 @@ MUTANTS = [
          extra=[("noir-enhance.js", 'rootSel + " { color-scheme: dark !important; color-scheme: dark only !important;"',
                  'rootSel + " { color-scheme: dark !important;"')],
          check=("runner", "fixtures", "news-article", pred_scheme_not_only)),
+    # ---- r12 ----
+    # The enhance root pin on its own: a cross-origin sheet (Core cannot read or rewrite it) pins html:root light with more
+    # specificity than Core's :root rule, so only the pin's !important keeps the scheme dark.
+    dict(name="r12-enhance-root-pin", tier="r12 enhance root pin alone", file="noir-enhance.js",
+         old='rootSel + " { color-scheme: dark !important; color-scheme: dark only !important;"',
+         new='rootSel + " {"',
+         check=("runner", "fixtures", "fx-scheme-xo", pred_scheme_not_only)),
+    dict(name="r12-p28-owner", tier="r12 Patch 28 lifecycle owner", file="tools/patch_core_engine.py",
+         old='OWNER_HELPER = "function __noirOwns(h){var o=window.__noirCoreOwner;return!o||o===h||!!o.destroyed}"',
+         new='OWNER_HELPER = "function __noirOwns(h){return!0}"',
+         check="jsc"),
+    dict(name="r12-p28-disable-guard", tier="r12 Patch 28 disable() guard", file="tools/patch_core_engine.py",
+         old="this.rootContainer?.disable();if(this.destroyed||!__noirOwns(this))return;window.__noirCoreState=",
+         new="this.rootContainer?.disable();window.__noirCoreState=",
+         check="jsc"),
+    dict(name="r12-theme-switch-reset", tier="r12 enhance theme-switch reset", file="noir-enhance.js",
+         old="    if (switched) dropThemeState(); else if (changed && active) resetVerdicts();",
+         new="    if (changed && active) resetVerdicts();",
+         check=("runner", "themeswitch", "tsw", "themeswitch")),
+    dict(name="r12-media-io-reset", tier="r12 media re-judged after a theme switch", file="noir-enhance.js",
+         old="    if (mediaIO) { try { mediaIO.disconnect(); } catch (_) {} mediaIO = newMediaIO(); }\n", new="",
+         check=("runner", "themeswitch", "tsw", "themeswitch")),
+    dict(name="r12-switch-queued-reset", tier="r12 regions waiting at a theme switch are planned again", file="noir-enhance.js",
+         old="    regions.forEach(function (r) { r.gen = 0; r.queued = false; r.patch = null; });\n",
+         new="    regions.forEach(function (r) { r.gen = 0; });\n",
+         check=("runner", "ifstress", "ifs-01", "ifstress"), repeat=2),
+    dict(name="r12-obj-morph-steps", tier="r12 object filter dilations are blur steps, not feMorphology", file="noir-enhance.js",
+         old="    if (exact) return fe(doc, \"feMorphology\", { \"in\": inn, operator: \"dilate\", radius: r, result: out }, f);\n",
+         new="    return fe(doc, \"feMorphology\", { \"in\": inn, operator: \"dilate\", radius: r, result: out }, f);\n",
+         check="jsc"),
+    dict(name="r12-obj-step-cap", tier="r12 at most 3 blur steps per dilation", file="noir-enhance.js",
+         old="var k = Math.min(GROW_MAX_STEPS, Math.max(1, Math.ceil(r / GROW_STEP))),",
+         new="var k = Math.max(1, Math.ceil(r / GROW_STEP)),", check="jsc"),
+    dict(name="r12-obj-soft-floor", tier="r12 a soft studio floor is backdrop for the opening", file="noir-enhance.js",
+         old="fe(doc, \"feFuncA\", { type: \"linear\", slope: \"-10\", intercept: \"1.5\" }, fe(doc, \"feComponentTransfer\", { \"in\": \"W\", result: \"Wn\" }, f));",
+         new="fe(doc, \"feColorMatrix\", { type: \"matrix\", \"in\": \"W\", values: ALPHA_NOT, result: \"Wn\" }, f);", check="jsc"),
+    dict(name="r12-gray-dark-band", tier="r12 dark author band kept dark", file="noir-enhance.js",
+         old="  function darkBandTone(el, L, p) {\n", new="  function darkBandTone(el, L, p) {\n    return null;\n",
+         check=("runner", "matrix", "audit-r8", "legibility-matrix")),
 ]
+
+
+def pred_ifstress(out_dir):
+    """Same-origin frame theming under randomized timing: every frame must end like the majority of its theme's runs
+    (core theme, sheets, text colour, body, enhance marks, veil gone, enhance active)."""
+    import glob as _g, collections as _c
+    TH = ["defaultTheme", "black", "gray", "sepia", "custom-navy", "custom-paper"]
+    K = lambda L: (L[1], L[2], L[5], L[6], L[13], L[14], L[15])
+    rows, fin = [], _c.defaultdict(_c.Counter)
+    for f in sorted(_g.glob(os.path.join(out_dir, "ifs-*.json"))):
+        j = os.path.basename(f)[:-5]; th = [t for t in TH if "-" + t + "-" in j][0]
+        try:
+            L = json.loads(json.loads(json.load(open(f))["core"]["extra"])[-1][1]); k = K(L)
+        except Exception:
+            k = ("ERR",)
+        rows.append((j, th, k)); fin[th][k] += 1
+    if len(rows) < 50:
+        raise RuntimeError("ifstress: only %d results" % len(rows))
+    exp = {t: max([k for k in c if k[0] == "1:" + t] or [None], key=lambda k: c[k] if k else 0) for t, c in fin.items()}
+    return [j for j, t, k in rows if k != exp[t]]
+
+
+def pred_themeswitch(out_dir):
+    """Every mid-page switch A->B must end exactly like a fresh load of B (frame core theme, frame text colour, frame body,
+    enhance marks, enhance active; top html/body backgrounds)."""
+    import glob as _g
+    def last(d):
+        try:
+            ev = json.loads((d.get("core") or {}).get("extra")); L = json.loads(ev[-1][1]); return (L[1], L[5], L[6], L[13], L[15])
+        except Exception as ex:
+            return ("ERR", str(ex))
+    top = lambda d: ((d.get("core") or {}).get("htmlBg"), (d.get("core") or {}).get("bodyBg"))
+    R, bad = {}, []
+    files = _g.glob(os.path.join(out_dir, "tsw*-*.json"))
+    for f in files:
+        j = os.path.basename(f)[:-5]
+        if j.startswith("tsw-ref-"):
+            d = json.load(open(f)); R[j[8:]] = (last(d), top(d))
+    if len(R) < 6:
+        raise RuntimeError("themeswitch: reference loads missing (%d of 6); the job filter must include tsw-ref-*" % len(R))
+    # media-copy (tswm-*): the marks on the top page (copy over pictures, scrims, cutouts) must equal the fresh load's
+    RM = {}
+    for f in files:
+        j = os.path.basename(f)[:-5]
+        if j.startswith("tswm-ref-"):
+            RM[j[9:]] = (json.load(open(f)).get("core") or {}).get("extra")
+    for f in files:
+        j = os.path.basename(f)[:-5]
+        if j.startswith("tswm-") and not j.startswith("tswm-ref-"):
+            if (json.load(open(f)).get("core") or {}).get("extra") != RM.get(j.split("-to-", 1)[1]):
+                bad.append(j)
+    for f in files:
+        j = os.path.basename(f)[:-5]
+        if j.startswith("tsw-ref-") or j.startswith("tswm-"):
+            continue
+        b = j.split("-to-", 1)[1]; d = json.load(open(f))   # tsw-* (switch at 2.5 s) and tswl-* (5.5 s, plan settled)
+        if (last(d), top(d)) != R.get(b):
+            bad.append(j)
+    return bad
 
 
 def sh(cmd, **kw):
@@ -176,6 +274,12 @@ def run_check(check, repeat=1):
         r = sh([PY_WK, "tools/linux/noir_runner.py", suite, "--filter", filt, "--out", out], timeout=900)
         if pred in ("legibility", "legibility-matrix"):
             bad = pred_legibility_fail(out, pred == "legibility-matrix")
+        elif pred in ("themeswitch", "ifstress"):
+            try:
+                bad = (pred_themeswitch if pred == "themeswitch" else pred_ifstress)(out)
+            except RuntimeError as ex:      # an invalid check never counts as a kill
+                shutil.rmtree(out, ignore_errors=True)
+                return False, str(ex)
         else:
             try:
                 s = json.load(open(os.path.join(out, "summary.json")))

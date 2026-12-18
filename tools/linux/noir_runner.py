@@ -69,7 +69,64 @@ if S in ("matrix", "legibility", "all"):
         for t in THEMES:
             for m in (MODES if S != "legibility" else MODES[:1]):
                 J("mx-%s-%s-%s" % (n, t, m), fx(n), vp="1280x2400", theme=t, settings=combo_settings(m, i), probes=["legibility"], wait=float(os.environ.get("MXWAIT","2.5"))); i += 1
+if S == "ifswitch":  # r12: a frame first themed from Core's cached page config (the previous visit's theme), then the fresh config
+    for k in range(int(os.environ.get("IFN", "6"))):
+        for t, m in (("defaultTheme", "smart"), ("sepia", "studio-gray"), ("black", "halo"), ("custom-paper", "light-pill"), ("gray", "smart"), ("custom-navy", "white-mat")):
+            J("ifw-%02d-%s-%s" % (k, t, m), fx("iframes-xo", True), vp="1280x1400", theme=t, settings=combo_settings(m, k), probes=["core"], nosettle=True, nosnap=True,
+              ftrack=True, cfgDelay=900 + 150 * (k % 4), bg={"delay": 200 + 100 * k, "mode": "ok"}, wait=6.5,
+              extra='(function(){try{var w=frames[0];return JSON.stringify(w.__ftr?w.__ftr.ev:null)}catch(e){return "ERR "+e}})()')
+if S == "themeswitch":  # r12: the user switches theme mid-page; every frame must end exactly as a fresh load of the new theme
+    EX = '(function(){try{var w=frames[0];return JSON.stringify(w.__ftr?w.__ftr.ev:null)}catch(e){return "ERR "+e}})()'
+    for t in THEMES:
+        J("tsw-ref-%s" % t, fx("iframes-xo", True), vp="1280x1400", theme=t, settings=combo_settings("smart", 1), probes=["core", "legibility"], ftrack=True, wait=6, extra=EX)
+        for u in THEMES:
+            if u != t:
+                J("tsw-%s-to-%s" % (t, u), fx("iframes-xo", True), vp="1280x1400", theme=t, settings=combo_settings("smart", 1), switch={"at": 2500, "theme": u},
+                  probes=["core", "legibility"], ftrack=True, wait=6, extra=EX)
+                # late: after the first theme's plan has settled (media scanned, image jobs done), so every verdict is stale
+                J("tswl-%s-to-%s" % (t, u), fx("iframes-xo", True), vp="1280x1400", theme=t, settings=combo_settings("smart", 1), switch={"at": 5500, "theme": u},
+                  probes=["core", "legibility"], ftrack=True, wait=9, extra=EX)
+if S == "themeswitch":  # r12: copy over pictures (media model) after a late switch must be judged exactly like a fresh load
+    EXM = ('(function(){var A=["data-noir-fg","data-noir-timg","data-noir-scrim","data-noir-ink","data-noir-surface"],o=[];'
+           '[].forEach.call(document.querySelectorAll("[data-noir-fg],[data-noir-timg],[data-noir-scrim],[data-noir-ink],[data-noir-surface]"),function(e){'
+           'var k=e.tagName+"."+(typeof e.className=="string"?e.className.split(" ")[0]:"")+":"+(e.textContent||"").trim().slice(0,16);'
+           'A.forEach(function(a){if(e.hasAttribute(a))k+="|"+a.slice(10)+"="+e.getAttribute(a)});k+="|"+e.style.getPropertyValue("--noir-enh-fg");o.push(k)});'
+           'return JSON.stringify(o.sort())})()')
+    for t in THEMES:
+        J("tswm-ref-%s" % t, fx("media-copy"), vp="1280x900", theme=t, settings=combo_settings("smart", 1), probes=["core"], wait=9, extra=EXM)
+        for u in THEMES:
+            if u != t:
+                J("tswm-%s-to-%s" % (t, u), fx("media-copy"), vp="1280x900", theme=t, settings=combo_settings("smart", 1), switch={"at": 5500, "theme": u},
+                  probes=["core"], wait=12, extra=EXM)
+if S == "perf":  # r12: cost against r7 (run once per dist); off = the same page with no extension, for the memory delta
+    PF = ["news-article", "ecommerce", "pdp-xo", "iframes-xo", "app-dynamic", "dashboard", "docs-code", "search-results",
+          "media-copy", "native-dark", "oled-torture", "cssom-heavy", "slow-hydrate"]
+    for r in range(int(os.environ.get("PERFREPS", "3"))):
+        for n in PF:
+            J("pf-%s-%d" % (n, r), fx(n, n.endswith("-xo")), vp="1280x900", ua="mac", theme="black", settings=combo_settings(os.environ.get("PERFMODE", "smart"), 0), probes=["perf", "flash"], nosettle=True, nosnap=True, wait=8)
+            J("pfoff-%s-%d" % (n, r), fx(n, n.endswith("-xo")), vp="1280x900", ua="mac", inject="off", probes=["perf"], nosettle=True, nosnap=True, wait=8)
+if S == "ifstress":  # r12: same-origin frame theming under randomized injection / reply timing (no settle wait)
+    import random; R = random.Random(int(os.environ.get("IFSEED", "12")))
+    for k in range(int(os.environ.get("IFN", "1000"))):
+        t, m = R.choice(THEMES), R.choice(MODES); kw = {}
+        if R.random() < .2: kw["late"] = True
+        if R.random() < .1: kw["dup"] = True
+        if R.random() < .3: kw["cfgDelay"] = R.randint(0, 1500)
+        idl, bgd, cfd = R.choice([0, 300, 1500]), R.randint(0, 2000), kw.get("cfgDelay", 0)
+        # wait: a random 1.5-6 s, but never before every simulated reply can have landed (frame injection + config
+        # round trips + storage) plus 2.5 s: a frame still wrong at the probe is STUCK, not merely still loading.
+        floor = (idl + 3 * (bgd + 400) + cfd) / 1000.0 + 2.5
+        J("ifs-%04d-%s-%s" % (k, t, m), fx("iframes-xo", True), vp="1280x1400", theme=t,
+          settings=combo_settings(m, k), probes=["core"], nosettle=True, nosnap=True, ftrack=True, idelay=idl,
+          bg={"delay": bgd, "jitter": 400, "mode": "ok"}, wait=round(max(R.uniform(1.5, 6.0), floor), 2),
+          extra='(function(){try{var w=frames[0];return JSON.stringify(w.__ftr?w.__ftr.ev:null)}catch(e){return "ERR "+e}})()', **kw)
 if a.filter: jobs = [j for j in jobs if a.filter in j["id"]]
+if os.environ.get("EXTRA_JS"): [j.__setitem__("extra", open(os.environ["EXTRA_JS"]).read()) for j in jobs]
+if os.environ.get("ONLYIDS"):   # debugging: run exactly these ids, in this order (repeats allowed, suffixed ~N)
+    _byid = {j["id"]: j for j in jobs}; _seq = []
+    for _n, _i in enumerate(open(os.environ["ONLYIDS"]).read().split()):
+        if _i in _byid: _j = dict(_byid[_i]); _j["id"] = _i if _i not in [q["id"] for q in _seq] else "%s~%d" % (_i, _n); _j["out"] = os.path.join(a.out, _j["id"]); _seq.append(_j)
+    jobs = _seq
 os.makedirs(a.out, exist_ok=True)
 for f in glob.glob(os.path.join(a.out, "*.json")) + glob.glob(os.path.join(a.out, "*.png")): os.remove(f)
 N = max(1, min(a.procs, len(jobs))); t0 = time.time(); procs = []

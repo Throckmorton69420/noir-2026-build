@@ -13,6 +13,8 @@ Job keys:
   cfgDelay ms before chrome.storage.local.get answers;  cfg: stored config (null -> DEFAULT_CONFIG)
   vp "WxH", ua "mac"|"iphone"|"ipad";  wait s;  lazy: scroll the page in 800px steps first;  scroll: px for a 2nd shot
   full     full-document snapshot;  probes: ["core","legibility","audit"];  extra: JS evaluated in the noir world
+  switch   {"at": ms, "theme": id}: the user picks another theme mid-page (the background's configUpdated broadcast,
+           delivered in every frame; the stored config now names the new theme)
   kind     "page" | "popup" (loads popup.html with a simulated background)"""
 import sys, os, json, gi, time
 gi.require_version("Gtk", "3.0"); gi.require_version("WebKit2", "4.1"); gi.require_foreign("cairo")
@@ -44,7 +46,7 @@ def mock_js(job):
                           "theme": job.get("theme", "black"), "secondaryTheme": None}, "sites": {}, "updatedAt": 1}
         if job.get("settings"): cfg["settings"] = job["settings"]
     bg = job.get("bg", {"delay": 30, "mode": "ok"})
-    return r"""(function(){if(window.__noirMock)return;window.__noirMock=1;var CFG=%s,BG=%s,CFGD=%d,TOP=%s;
+    return r"""(function(){if(window.__noirMock)return;window.__noirMock=1;var CFG=%s,BG=%s,CFGD=%d,TOP=%s,SW=%s;
 window.__harnessErrs=window.__harnessErrs||[];window.__bgLog=[];
 addEventListener("error",function(e){__harnessErrs.push(String(e.message)+" @"+(e.filename||"").slice(-30)+":"+e.lineno)});
 addEventListener("unhandledrejection",function(e){__harnessErrs.push("rej "+String(e.reason&&e.reason.stack||e.reason).slice(0,200))});
@@ -79,12 +81,47 @@ window.chrome={runtime:{id:"noir-test",getURL:function(p){return "data:text/java
   set:function(o,cb){return new Promise(function(res){setTimeout(function(){if(cb)cb();res()},0)})}},onChanged:{addListener:function(){}}},
  i18n:{getMessage:function(k){return k},getUILanguage:function(){return "en"}},
  tabs:{query:function(q,cb){var t=[{id:1,url:TOP,active:true}];if(cb)cb(t);return Promise.resolve(t)}}};
-window.browser=window.chrome;})();""" % (json.dumps(cfg), json.dumps(bg), int(job.get("cfgDelay", 0)), json.dumps(job.get("topUrl", job["url"])))
+window.browser=window.chrome;
+if(SW&&CFG&&CFG.global)setTimeout(function(){CFG=JSON.parse(JSON.stringify(CFG));CFG.global.theme=SW.theme;CFG.updatedAt=(CFG.updatedAt|0)+1;
+ (window.__rtL||[]).forEach(function(f){try{f({destination:"configManager",type:"configUpdated"},{},function(){})}catch(e){__harnessErrs.push("sw "+e)}})},SW.at|0);
+})();""" % (json.dumps(cfg), json.dumps(bg), int(job.get("cfgDelay", 0)), json.dumps(job.get("topUrl", job["url"])), json.dumps(job.get("switch")))
+
+
+# r12 frame tracker (job "ftrack"): every subframe records each change of its theming state, so a frame that ends
+# half-themed shows how it got there. Read with NOIR_EXTRA / extra: frames[i].__ftr (same noir world).
+FTRACK = r"""(function(){if(window===window.top||window.__ftr)return;var T=window.__ftr={ev:[],t0:performance.now()},last="";
+function snap(){var d=document,cs=d.querySelectorAll("style.noir"),len=0;for(var i=0;i<cs.length;i++)len+=(cs[i].textContent||"").length;
+ var n=0;try{for(var j=0;j<d.styleSheets.length;j++){var o=d.styleSheets[j].ownerNode;if(o&&o.classList&&o.classList.contains("noir")){try{n+=d.styleSheets[j].cssRules.length}catch(e){}}}}catch(e){}
+ var p=d.querySelector(".dek")||d.querySelector("p"),c=p?getComputedStyle(p).color:"",bc=d.body?getComputedStyle(d.body).backgroundColor:"";
+ var st=window.__noirCoreState,rv="",es="";try{rv=getComputedStyle(d.documentElement).getPropertyValue("--noir-base-bg").trim()}catch(e){}
+ try{var q=d.querySelector("style[data-noir-enhance]");es=q?(q.textContent.match(/option, optgroup \{ background-color: ([^;]+)/)||[,"?"])[1]+"/"+q.textContent.length:""}catch(e){}
+ var fgs=d.querySelectorAll("[data-noir-fg]").length,veil=d.getElementById("noir-prepaint-veil")?"V":"";
+ return JSON.stringify([d.readyState,st?(st.active?1:0)+":"+(st.theme&&st.theme.id||st.theme||"")+(st.handoff?":H":""):"-",cs.length,len,n,c,bc,
+  !!window.NoirLoaded,(window.__bgLog||[]).length,(window.__harnessErrs||[]).length,(window.__noirEnhance&&window.__noirEnhance.pending)?(window.__noirEnhance.pending()?1:0):"-",rv,es,fgs,veil,(window.__noirEnhance&&window.__noirEnhance.isActive&&window.__noirEnhance.isActive())?1:0])}
+function tick(){try{var s=snap();if(s!==last){last=s;T.ev.push([Math.round(performance.now()-T.t0),s])}}catch(e){T.ev.push([-1,String(e)])}}
+tick();var iv=setInterval(tick,20);setTimeout(function(){clearInterval(iv);iv=setInterval(tick,150)},8000);
+try{new MutationObserver(function(){tick()}).observe(document,{subtree:true,childList:true,characterData:true})}catch(e){}})();"""
+
+# r12 perf probe (top frame, Noir's content world, before Noir's scripts). Main-thread load is sampled with a 10 ms timer:
+# its lateness is time the thread spent on other tasks (page + Noir + rendering), and lateness past 50 ms per sample is
+# blocked time (TBT-like). Noir's own scheduling is counted by wrapping this world's observer / timer / rAF entry points
+# (the page world is untouched). Phases: load = until window load + 2 s; idle = after that, normalised per second.
+PERF = r"""(function(){if(window!==window.top||window.__noirPerf)return;var ST=setTimeout,NOW=function(){return performance.now()};
+var P=window.__noirPerf={t0:NOW(),load:-1,ph:[{lat:0,blk:0,ms:0,mo:0,moRec:0,io:0,raf:0,to:0,iv:0,fr:0,fmax:0,f50:0},{lat:0,blk:0,ms:0,mo:0,moRec:0,io:0,raf:0,to:0,iv:0,fr:0,fmax:0,f50:0}],cut:-1};
+addEventListener("load",function(){P.load=NOW()-P.t0;P.cut=P.load+2000},true);
+function ph(){return P.cut>=0&&NOW()-P.t0>P.cut?P.ph[1]:P.ph[0]}
+var last=NOW();function tk(){var t=NOW(),late=t-last-10,q=ph();q.ms+=t-last;last=t;if(late>0){q.lat+=late;if(late>50)q.blk+=late-50}if(t-P.t0<30000)ST(tk,10)}ST(tk,10);
+try{var MO=window.MutationObserver;window.MutationObserver=function(cb){return new MO(function(r,o){var q=ph();q.mo++;q.moRec+=r.length;return cb.call(this,r,o)})};window.MutationObserver.prototype=MO.prototype}catch(e){}
+try{var IO=window.IntersectionObserver;window.IntersectionObserver=function(cb,o){return new IO(function(e,ob){ph().io++;return cb.call(this,e,ob)},o)};window.IntersectionObserver.prototype=IO.prototype}catch(e){}
+var RAF=window.requestAnimationFrame;window.__noirPerfRaw={raf:function(f){return RAF.call(window,f)}};var lf=-1;function fl(t){var q=ph();if(lf>=0){var g=t-lf;q.fr++;if(g>q.fmax)q.fmax=g;if(g>50){q.f50++;if(!P.longs)P.longs=[];if(P.longs.length<80)P.longs.push([Math.round(t-P.t0),Math.round(g)])}}lf=t;if(NOW()-P.t0<30000)RAF.call(window,fl)}RAF.call(window,fl);window.requestAnimationFrame=function(f){ph().raf++;return RAF.call(window,f)};
+window.setTimeout=function(f,d){ph().to++;return ST.apply(window,arguments)};
+var SI=window.setInterval;window.setInterval=function(f,d){ph().iv++;return SI.apply(window,arguments)};
+})();"""
 
 def scripts_for(job):
     """[(source, all_frames)] in manifest order."""
     mode = job.get("inject", "split"); m = mock_js(job)
-    if mode == "off": return []
+    if mode == "off": return [(PERF, False)] if "perf" in job.get("probes", []) else []
     if mode == "standalone": return [(m + "\n" + SRC["standalone"], False)]
     sub_only = lambda s: "if(window!==window.top){" + s + "}"
     out = [(m, True), (SRC["noir-prepaint"], True), (SRC["shared"], False), (SRC["main"], False),
@@ -92,6 +129,13 @@ def scripts_for(job):
            (sub_only(MAIN_EXPORT + ";window.__noirInjectShared=function(){if(window.NoirLoaded)return;" + SRC["shared"] + "\n}"), True),
            (SRC["frame"], True), (SRC["noir-enhance"], True)]
     if job.get("dup"): out = out + out[1:]
+    if job.get("idelay"):  # r12 stress: each all-frames script runs in a subframe after a random 0..idelay ms delay
+        D = int(job["idelay"])
+        wrap = lambda s: ("(function(){var f=function(){" + s + "\n};if(window!==window.top){if(window.__idl==null)window.__idl=Math.random()*%d;"
+                          "setTimeout(f,window.__idl)}else f()})();" % D)  # one delay per frame keeps manifest order
+        out = [out[0]] + [(wrap(s), a) if a else (s, a) for s, a in out[1:]]
+    if job.get("ftrack"): out = [(FTRACK, True)] + out
+    if "perf" in job.get("probes", []): out = [(PERF, False)] + out
     return out
 
 PROBE = r"""(function(){
@@ -119,7 +163,7 @@ out.dbg={dark:matchMedia("(prefers-color-scheme: dark)").matches,ready:document.
  filters:document.querySelectorAll("svg[data-noir-enhance] filter").length,styles:document.querySelectorAll("style").length};
 try{out.extra=window.__noirExtra?eval(window.__noirExtra):null}catch(e){out.extra=String(e)};return JSON.stringify(out)})()"""
 
-FLASH = ("window.__trackId=%s;" % json.dumps(os.environ.get("NOIR_TRACK_ID", ""))) + "(function(){if(window!==window.top||window.__noirFlash)return;var F=window.__noirFlash={t0:performance.now(),max:0,maxAt:-1,firstDark:-1,s:[]};" + PROBE.split("var h=document.documentElement,b=document.body,out={")[0].replace("(function(){","",1) + "var last=-1e9;function tick(){var t=performance.now()-F.t0;if(t>6500)return;if(t-last>=120&&document.body){last=t;var g=lightGrid();F.s.push([Math.round(t),g.frac]);if(g.frac>F.max){F.max=g.frac;F.maxAt=Math.round(t)}if(F.firstDark<0&&g.n&&g.frac<.1)F.firstDark=Math.round(t)}var cs=window.__noirCoreState,k=(cs?String(cs.active):'none')+'/'+(document.getElementById('noir-prepaint-shield')?'S':'-')+(document.getElementById('noir-prepaint-veil')?'V':'-')+'/'+document.querySelectorAll('style.noir').length+(window.__trackId&&document.getElementById(window.__trackId)?'/'+getComputedStyle(document.getElementById(window.__trackId)).color:'')+'/en'+(window.__noirEnhance&&window.__noirEnhance.isActive&&window.__noirEnhance.isActive()?1:0);if(k!==F.lk){F.lk=k;(F.ev=F.ev||[]).push(Math.round(t)+':'+k)}requestAnimationFrame(tick)}requestAnimationFrame(tick)})();"
+FLASH = ("window.__trackId=%s;" % json.dumps(os.environ.get("NOIR_TRACK_ID", ""))) + "(function(){if(window!==window.top||window.__noirFlash)return;var F=window.__noirFlash={t0:performance.now(),max:0,maxAt:-1,firstDark:-1,s:[]};" + PROBE.split("var h=document.documentElement,b=document.body,out={")[0].replace("(function(){","",1) + "var last=-1e9;function tick(){var t=performance.now()-F.t0;if(t>6500)return;if(t-last>=120&&document.body){last=t;var g=lightGrid();F.s.push([Math.round(t),g.frac]);if(g.frac>F.max){F.max=g.frac;F.maxAt=Math.round(t)}if(F.firstDark<0&&g.n&&g.frac<.1)F.firstDark=Math.round(t)}var cs=window.__noirCoreState,k=(cs?String(cs.active):'none')+'/'+(document.getElementById('noir-prepaint-shield')?'S':'-')+(document.getElementById('noir-prepaint-veil')?'V':'-')+'/'+document.querySelectorAll('style.noir').length+(window.__trackId&&document.getElementById(window.__trackId)?'/'+getComputedStyle(document.getElementById(window.__trackId)).color:'')+'/en'+(window.__noirEnhance&&window.__noirEnhance.isActive&&window.__noirEnhance.isActive()?1:0);if(k!==F.lk){F.lk=k;(F.ev=F.ev||[]).push(Math.round(t)+':'+k)}__rq(tick)}var __rq=window.__noirPerfRaw?window.__noirPerfRaw.raf:requestAnimationFrame.bind(window);__rq(tick)})();"
 
 Gtk.Settings.get_default().set_property("gtk-application-prefer-dark-theme", True)
 ctx = WebKit2.WebContext.get_default()
@@ -221,6 +265,19 @@ def settle():
         state["res"]["settleMs"] = int((time.time() - t0) * 1000); state["res"]["settled"] = r is not True
         GLib.timeout_add(250, lambda: (state["i"] == i and probe(), False)[1])
     run_js(SETTLE_JS, world, chk)
+def web_rss():
+    """RSS (kB) of this harness's newest WebKitWebProcess: the one serving the current view."""
+    best = None
+    for d in os.listdir("/proc"):
+        if not d.isdigit(): continue
+        try:
+            st = open("/proc/%s/stat" % d).read(); comm = st[st.index("(") + 1:st.rindex(")")]; f = st[st.rindex(")") + 2:].split()
+            if int(f[1]) != os.getpid() or not comm.startswith("WebKitWebProces"): continue
+            start = int(f[19]); rss = int([l for l in open("/proc/%s/status" % d) if l.startswith("VmRSS")][0].split()[1])
+            if best is None or start > best[0]: best = (start, rss)
+        except Exception: pass
+    return best[1] if best else None
+
 def probe():
     job = state["job"]; world = None if job.get("world", "noir") == "page" else "noir"
     extra = ("window.__noirExtra=" + json.dumps(job["extra"]) + ";") if job.get("extra") else ""
@@ -230,6 +287,10 @@ def probe():
     else:
         steps.append(("core", world, extra + PROBE))
         if "legibility" in job.get("probes", []): steps.append(("legibility", None, "(function(){" + LEG + "})()"))
+        if "perf" in job.get("probes", []):
+            steps.append(("perf", world, "(function(){var P=window.__noirPerf;if(!P)return JSON.stringify(null);var o=JSON.parse(JSON.stringify(P));o.end=performance.now()-P.t0;"
+                          "var F=window.__noirFlash;o.firstDark=F?F.firstDark:null;return JSON.stringify(o)})()"))
+            state["res"]["rssKB"] = web_rss()
         if "audit" in job.get("probes", []): steps.append(("audit", None, "(function(){try{return JSON.stringify(collectAudit?collectAudit():null)}catch(e){return JSON.stringify({err:String(e)})}})()"))
     i = state["i"]
     def go(k):
@@ -259,6 +320,7 @@ def snap():
             return
         finish({})
     i = state["i"]
+    if job.get("nosnap"): return finish({})
     state["wv"].get_snapshot(region, WebKit2.SnapshotOptions.NONE, None, lambda v, r: state["i"] == i and got(v, r, ""))
 
 def finish(extra):
