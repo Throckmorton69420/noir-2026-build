@@ -104,6 +104,11 @@ r14-key-release (equivalent: cleanRoot strips data-noir-koff on every switch and
 r11-svgfill-textbox and r11-light-theme-shape-copy, which also survive on r13 (worktree at 0633e1d, same harness), so
 they are not r14 regressions: their checks (audit-r8 fixture legibility, media-copy matrix) no longer reach the guarded
 code. The r11 CHANGELOG records them killed; the guards stay, and the check gap is open (UNVERIFIED RISK, tracked here).
+Packages (repack_r8.py from commit 354a4b4, generated files identical to 44a26c9's staging): every shipped script in the
+iOS .ipa and both macOS extensions is byte-identical to the r14d12 dist that ran the sweep, perf and mutants; 3-way SHA-256
+parity OK; no dev forensics in release [UNIT]. macOS zip sha256 83ab06aee59430a4c471a7d31497b7589dfd5472e60dda14399b6407bc0a1263; iOS ipa sha256 82cdb2ab8cef77c81750661e0212e72a73c526d8c596948bd352046f450b1714.
+The macOS app is ad-hoc re-signed with rcodesign (its verify: OK). That is not `codesign --verify --deep --strict` on a Mac,
+which stays [DEVICE] (handoff commands in CLAUDE.md).
 
 ## 2026.3-r13 (2026-12-18) — hypothesis and evidence log
 Tiers: **[WK]** WebKitGTK 2.52, **[UNIT]** static/unit, **[DEVICE]** needs native Safari/macOS/device. Details: CHANGELOG.
