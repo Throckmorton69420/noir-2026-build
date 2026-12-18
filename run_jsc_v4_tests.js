@@ -469,11 +469,15 @@ pass("2026.3-r8: fringed navy ring -> invert, resilient fallback injection, runt
     var hmName = /this\.helperManager=new (\w+)\)/.exec(hostSrc)[1];
     var states = [];
     var win = { __noirCoreLifecycle: { onState: function (k) { states.push(k); } } };
-    var Host = (new Function(waitName, hmName, ctorName, "document", "window",
+    // The shipped helper itself (not a copy): compiled from the bundle against the stub window.
+    var ownsSrc = /function __noirOwns\(h\)\{[^}]*\}/.exec(src);
+    assert(ownsSrc, name + ": Patch 28 owner helper present");
+    var ownsFn = (new Function("window", ownsSrc[0] + ";return __noirOwns;"))(win);
+    var Host = (new Function(waitName, hmName, ctorName, "document", "window", "__noirOwns",
       "return class{" + hostSrc + "}"))(function () { return Promise.resolve(); }, function () {}, function (d, t, sa, del) {
         var c = { enabled: false, enable: function () { this.enabled = true; c.host.disable(); }, disable: function () { this.enabled = false; } };
         return c;
-      }, { head: {} }, win);
+      }, { head: {} }, win, ownsFn);
     var h = new Host();
     h.pageConfig = { theme: { _primitive: { id: "t" } } };
     // the stub container learns its host when enable() stores it, then disables the host from inside enable()
@@ -482,6 +486,34 @@ pass("2026.3-r8: fringed navy ring -> invert, resilient fallback injection, runt
     assert(win.__noirCoreState && win.__noirCoreState.active === false, name + ": a disable() inside rootContainer.enable() stays disabled (" + JSON.stringify(win.__noirCoreState) + ")");
     assert(states.join(",") === "disable", name + ": only the disable lifecycle event fires: " + states.join(","));
     assert(/disable\(\)\{this\.__noirGen=\(this\.__noirGen\|0\)\+1,this\.enabled=!1,/.test(src), name + ": disable() retires any parked enable()");
+    // (b2) Patch 28: a replaced (destroyed) instance never publishes over the live one (A themed, B took over, A's
+    //      parked updateState() resumes and calls disable() / reload()).
+    assert(/disable\(\)\{this\.__noirGen=\(this\.__noirGen\|0\)\+1,this\.enabled=!1,this\.rootContainer\?\.disable\(\);if\(this\.destroyed\|\|!__noirOwns\(this\)\)return;window\.__noirCoreState=/.test(src), name + ": Patch 28 guards disable()");
+    assert(/this\.rootContainer\.reload\(\)\);if\(!__noirOwns\(this\)\)return;window\.__noirCoreState=\{active:!!this\.enabled/.test(src), name + ": Patch 28 guards reload()");
+    assert(/keyboardShortcutsManager\.disable\(\);if\(!__noirOwns\(this\)\)return;window\.__noirCoreOwner=null;_h&&/.test(src), name + ": Patch 28 guards destroy()");
+    assert(/\(window\.__noirCoreOwner=this,window\.__noirCoreState=\{active:!0,/.test(src), name + ": Patch 28 enable() takes ownership");
+    // Behaviour, with the real WNHost.disable(): A was replaced by B (the live owner); A's parked updateState() resumes and
+    // calls disable(). It must neither publish inactive nor fire the lifecycle teardown over B's frame.
+    (function () {
+      var A = new Host(), B = { destroyed: false };
+      A.pageConfig = { theme: { _primitive: { id: "t" } } }; A._rc = { disable: function () {}, enabled: false };
+      var pub = { active: true, theme: "t" }; win.__noirCoreState = pub; win.__noirCoreOwner = B; states.length = 0;
+      A.destroyed = true; A.disable();
+      assert(win.__noirCoreState === pub && states.length === 0, name + ": a replaced WNHost's late disable() leaves the live owner's state (" + JSON.stringify(win.__noirCoreState) + " " + states.join(",") + ")");
+      A.destroyed = false; A.disable();
+      assert(win.__noirCoreState === pub && states.length === 0, name + ": a live WNHost that is not the owner does not publish over the owner");
+      win.__noirCoreOwner = A; A.disable();
+      assert(win.__noirCoreState && win.__noirCoreState.active === false && states.join(",") === "disable", name + ": the owner's own disable() still publishes");
+      win.__noirCoreOwner = null; win.__noirCoreState = null; states.length = 0;
+    })();
+    (function () {
+      var w = {}, ow = (new Function("window", ownsSrc[0] + ";return __noirOwns;"))(w);
+      var A = { destroyed: false }, B = { destroyed: false };
+      w.__noirCoreOwner = A; A.destroyed = true; w.__noirCoreOwner = null; w.__noirCoreOwner = B;   // A hand-off destroyed, B enabled
+      assert(ow(B) && !ow(A), name + ": owner model: only the live owner publishes");
+      w.__noirCoreOwner = A; A.destroyed = true;                                                    // owner destroyed without a successor yet
+      assert(ow(B), name + ": owner model: a live instance publishes once the owner is destroyed");
+    })();
     // (c) Patch 23b: bfcache / SPA re-entry never runs before pageConfig exists.
     assert(src.indexOf("e.persisted&&this.pageConfig&&") !== -1, name + ": pageshow re-measure waits for pageConfig");
     assert(src.indexOf("this.__noirNDLightAt=0,this.pageConfig&&this.updateState()") !== -1, name + ": SPA URL change waits for pageConfig");
@@ -617,8 +649,25 @@ pass("2026.3-r11: dark-grey native pages stand down (deepened by enhance), mid-g
   kids.forEach(function (n) { var r = n.getAttribute("result"); if (r) res[r] = n; });
   assert(g.getAttribute("x") === "0" && g.getAttribute("width") === "1" && g.getAttribute("filterUnits") === "objectBoundingBox", "filter region is exactly the box: no rim outside an opaque rectangle");
   ["W", "Wo", "Kh", "Ks", "K", "U", "rim", "T"].forEach(function (r) { assert(res[r], "filter stage " + r + " present"); });
-  assert(res.Wo.getAttribute("operator") === "dilate" && res.We.getAttribute("operator") === "erode", "whiteness is OPENED (highlights survive)");
-  assert(!res.Bm && !res.G && !kids.some(function (n) { return n.localName === "feGaussianBlur"; }), "no blurred global gates (8-bit banding, r11a)");
+  // r12: the opening and the zone dilations are blur + alpha-threshold steps (constant cost per pixel at any radius);
+  // the r11 feMorphology graph is kept behind objectFilterGraph(b, tile, true) for the lab's A/B.
+  assert(res.Wo.localName === "feComposite" && res.Wo.getAttribute("in") === "W" && res.Wo.getAttribute("in2") === "M" && res.Wo.getAttribute("operator") === "in", "whiteness is OPENED: W kept only inside the regrown mask (soft ramp kept)");
+  assert(res.We.localName === "feColorMatrix" && res.We.getAttribute("in") === "Wnd" && /-1 1$/.test(res.We.getAttribute("values")), "erode = NOT grow(not-backdrop)");
+  var wnF = res.Wn.children[0];
+  assert(res.Wn.localName === "feComponentTransfer" && res.Wn.getAttribute("in") === "W" && wnF.getAttribute("slope") === "-10" && wnF.getAttribute("intercept") === "1.5", "not-backdrop = W alpha under 0.05, a soft floor (W > 0.15) is backdrop");
+  assert(!res.Bm && !res.G, "no blurred global gates (8-bit banding, r11a)");
+  kids.forEach(function (n, i) {
+    if (n.localName !== "feGaussianBlur") return;
+    var nx = kids[i + 1], fA = nx && nx.children[0];
+    assert(+n.getAttribute("stdDeviation") <= 8 && nx.localName === "feComponentTransfer" && nx.getAttribute("in") === n.getAttribute("result") && fA.getAttribute("slope") === "25" && fA.getAttribute("intercept") === "-3.25",
+      "every blur is one local dilation step (sigma <= 8) thresholded at alpha 0.13-0.17, never a global statistic: " + n.getAttribute("result"));
+  });
+  var morph = kids.filter(function (n) { return n.localName === "feMorphology"; });
+  assert(morph.length === 1 && morph[0].getAttribute("result") === "Ud" && +morph[0].getAttribute("radius") <= 1.5, "the only feMorphology left is the 1 px rim (O(radius) cost repainted per frame: pdp-xo 4 s frames)");
+  var g2 = E.objectFilterGraph(2, "#1c1c1c"), z2 = [].filter.call(g2.children, function (n) { return n.localName === "feGaussianBlur"; });
+  assert(z2.length <= 16 && z2.every(function (n) { return +n.getAttribute("stdDeviation") <= 14; }), "r = 40 in at most 3 steps per dilation: " + z2.length + " blurs");
+  var ex = E.objectFilterGraph(1, "#1c1c1c", true), exM = [].filter.call(ex.children, function (n) { return n.localName === "feMorphology"; });
+  assert(exM.length === 7 && ![].some.call(ex.children, function (n) { return n.localName === "feGaussianBlur"; }), "exact (lab) graph = the r11 morphology graph");
   assert(res.U.getAttribute("k2") === "1" && res.U.getAttribute("k3") === "-1", "un-matte = source - key");
   var last = kids[kids.length - 1], order = [].slice.call(last.children).map(function (n) { return n.getAttribute("in"); }).join(",");
   assert(last.localName === "feMerge" && order === "T,rim,U", "tile under rim under object, got " + order);

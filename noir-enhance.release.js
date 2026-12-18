@@ -691,8 +691,16 @@
     if (activateHandle) return;
     activateHandle = nextFrame(function () { activateHandle = null; activate(); });
   }
+  // The prepaint load veil (#noir-prepaint-veil) forces canvas/fg on every element until Core is active plus two frames.
+  // Nothing may be measured under it: planning would read the veil's colours as the author's. Wait for it (bounded).
+  var veilWaits = 0;
   function activate() {
     if (!isNoirActiveInDoc(document)) { if (active) teardownAll(); deepSync(); return; }
+    if (document.getElementById("noir-prepaint-veil")) {
+      if (veilWaits < 30) { veilWaits++; scheduleActivate(); return; }
+      try { if (window.__noirPrepaint && window.__noirPrepaint.removeVeil) window.__noirPrepaint.removeVeil(); } catch (_) {}
+    }
+    veilWaits = 0;
     deepStop(); nativeDarkFlag(false);
     var tv = readThemeVarsFresh(document);
     if (!tv) {
@@ -704,9 +712,14 @@
     persistPrefsCache(tv);
     var key = tv.bg + "|" + tv.text + "|" + tv.isLightTheme + "|" + prefs.antiSmear + "|" + prefs.hdrLimit + "|" + getActiveTransparentMode();
     var changed = key !== themeKey;
+    // A real switch (another theme/mode than the one our marks were planned under) is not a re-plan: every per-element
+    // record holds the old theme's Core colours as its base (an own-rule colour never re-inherits), so a re-plan would
+    // keep contrast-fixing against colours that no longer exist. Drop all theme state and marks, then plan from scratch:
+    // the result depends only on the current theme, whatever order the frame's engines started in.
+    var switched = active && appliedKey !== "" && key !== appliedKey;
     themeVars = tv;
-    if (changed && active) resetVerdicts();
-    themeKey = key;
+    if (switched) dropThemeState(); else if (changed && active) resetVerdicts();
+    themeKey = key; appliedKey = key;
     active = true;
     // Our sheet first, then the shield goes: cutouts never flash for a frame.
     ensureStyleInRoot(document, false);
@@ -727,7 +740,28 @@
     schedule();
   }
 
-  // Theme / mode changed: drop every verdict (attributes stay until re-planned regions rewrite or clear them).
+  var appliedKey = "";
+  function dropThemeState() {
+    resetVerdicts();
+    cancelFrame(sliceHandle); sliceHandle = null;
+    if (restyleTimer) { clearTimeout(restyleTimer); restyleTimer = null; }
+    judgedMedia = [];
+    queue.length = 0; mediaQueue.length = 0; earlyMedia.clear(); imageJobs.length = 0; writes.length = 0; cursor = null;
+    objDefs = new WeakMap();
+    record = new WeakMap(); overMedia = new WeakMap(); mediaTexts = new WeakMap(); mediaScanned = new WeakMap();
+    cleanRoot(document, true);
+    trackedShadowRoots.forEach(function (sr) { cleanRoot(sr, true); });
+    trackedFrameDocs.forEach(function (fd) { if (fd.defaultView) cleanRoot(fd, true); });
+    // queued must go with the queue: enqueue() skips a region still flagged queued, so a region that was waiting when the
+    // theme switched would never be planned again (r12 stress: 55 of 571 frames finished the switch with no marks).
+    regions.forEach(function (r) { r.gen = 0; r.queued = false; r.patch = null; });
+    // Media already on screen never re-enters an IntersectionObserver: a fresh one delivers an initial entry for every
+    // element the re-plan registers again, so copy over media is judged under the new theme (r11 kept the old verdicts;
+    // clearing them without this left text over media unplanned).
+    if (mediaIO) { try { mediaIO.disconnect(); } catch (_) {} mediaIO = newMediaIO(); }
+  }
+  // Re-plan under the same theme (Core restyle, reload): drop every verdict (attributes stay until re-planned regions
+  // rewrite or clear them).
   function resetVerdicts() {
     gen++;
     layerCache = new WeakMap();
@@ -749,6 +783,9 @@
     restyleTimer = setTimeout(function () {
       restyleTimer = null;
       if (!active) return;
+      // Core may swap its theme by rewriting a sheet with no lifecycle event: a changed root theme is a switch, not a re-plan.
+      var tv = readThemeVarsFresh(document);
+      if (tv && (tv.bg !== themeVars.bg || tv.text !== themeVars.text || tv.isLightTheme !== themeVars.isLightTheme)) { scheduleActivate(); return; }
       lastRestyleAt = now(); restyleCount++;
       gen++;
       requeueNear();
@@ -765,10 +802,11 @@
   // Regions: the DOM split into <= REGION_MAX-element subtrees, each observed by IntersectionObserver.
   // A "shallow" region covers only its root (its children are regions of their own).
   // =====================================================================================================
+  function newMediaIO() { return new IntersectionObserver(onMediaIntersect, { rootMargin: "0px", threshold: [0.01, 0.3, 0.6, 0.95] }); }
   function ensureIO() {
     if (regionIO || typeof IntersectionObserver === "undefined") return;
     regionIO = new IntersectionObserver(onRegionIntersect, { rootMargin: "100% 0px 100% 0px" });
-    mediaIO = new IntersectionObserver(onMediaIntersect, { rootMargin: "0px", threshold: [0.01, 0.3, 0.6, 0.95] });
+    mediaIO = newMediaIO();
     verifyIO = new IntersectionObserver(function (entries) {
       if (!active) return;
       for (var i = 0; i < entries.length; i++) {
@@ -1456,6 +1494,35 @@
     }
     return cap;
   }
+  // r12 — a band the AUTHOR painted dark enough to carry light copy (a brand masthead, a promo strip) must stay a dark
+  // band under every dark theme. Core maps lightness linearly between the theme's background and text poles; with a
+  // mid-grey background (Gray, custom tints) that lands an author-dark band ABOVE the light-copy ceiling, so Core also
+  // flips its copy to dark: a light slab on a dark page. The band keeps Core's hue and is set just above the page by the
+  // dark-mode surface separation (≤ 1.35:1), never past the luminance where the theme's own text keeps 4.5:1; the text
+  // pass then restores light copy on it. Themes whose poles already keep the band dark (Dark, Black) never reach this.
+  function darkBandTone(el, L, p) {
+    if (!themeVars || themeVars.isLightTheme || L.media || L.motion || L.authOwn.a < 0.9 || isSwatchLike(el)) return null;
+    var tx = parseColor(themeVars.text);
+    if (!tx) return null;
+    var ceil = (relativeLuminance(tx) + 0.05) / 4.5 - 0.05;
+    if (!(ceil > 0) || relativeLuminance(L.authOwn) >= ceil) return null;
+    var P = layerOf(p), base = blend(L.curOwn, P.cur), cl = relativeLuminance(base);
+    if (cl <= ceil) return null;
+    var r = el.getBoundingClientRect();
+    if (Math.max(r.width, r.height) <= 48 || r.width * r.height < 4800) return null;
+    var pl = relativeLuminance(P.cur), lum = 1.35 * 1.06 * (pl + 0.05) - 0.05;
+    if (lum > ceil) lum = Math.max(0, pl < ceil ? ceil : (pl + 0.05) / (1.35 * 1.06) - 0.05);
+    return rgbStr(darkenToward(base, lum));
+  }
+  function darkenToward(base, lum) {
+    if (relativeLuminance(base) <= lum) return { r: base.r, g: base.g, b: base.b, a: 1 };
+    var lo = 0, hi = 1;
+    for (var i = 0; i < 16; i++) {
+      var t = (lo + hi) / 2, m = { r: base.r * (1 - t), g: base.g * (1 - t), b: base.b * (1 - t), a: 1 };
+      if (relativeLuminance(m) > lum) lo = t; else hi = t;
+    }
+    return { r: Math.round(base.r * (1 - hi)), g: Math.round(base.g * (1 - hi)), b: Math.round(base.b * (1 - hi)), a: 1 };
+  }
   function planSurface(el, L) {
     var rec = record.get(el);
     var p = parentOf(el);
@@ -1480,6 +1547,7 @@
     // composite, which a re-plan can catch mid-restyle (a late-mounted swatch row lost its tag on transitionend).
     else if ((L.cs.getPropertyValue("--noir-o-bi") || "").indexOf("gradient(") >= 0 && isSwatchLike(el)) { want = "swatch"; val = "g"; }
     else if (L.unknown) { if (!(rec && rec.bg)) return; }
+    else if ((val = darkBandTone(el, L, p))) { want = "lift"; }
     else if (L.curOwn.a > 0.05 || L.authOwn.a > 0.05) {
       var P = layerOf(p);
       var authD = contrastRatio(L.auth, P.auth), curD = contrastRatio(L.curBase, P.cur);
@@ -2673,18 +2741,58 @@
     return "#" + h(c.r) + h(c.g) + h(c.b);
   }
   // The filter graph, exposed (dev API) so the unit suite can check its wiring without a renderer.
-  function buildObjectFilter(doc, id, B, tile, rimA) {
+  // r12: every wide dilation and the luminance opening are built from feGaussianBlur + an alpha threshold instead of
+  // feMorphology. A morphology max/min costs O(radius) per pixel per pass and is re-run on every repaint of the picture:
+  // with radius 40 on two 1152x576 product shots, WebKitGTK spent ~4 s per frame after load (pdp-xo: 7-40 idle frames,
+  // 4 s frame gaps, vs r7's ~290 frames; radius 2 everywhere brought it back to r7 [WK]). A box/Gaussian blur costs the
+  // same at any radius, and a threshold on it is a dilation by a disc: a half-plane blurred with sigma s passes the
+  // 0.13-0.17 alpha ramp at 0.95-1.13 s from its edge, so sigma = r reaches r. The ramp is 4 alpha steps wide on a
+  // slope of ~1.5/255 per pixel, a soft edge of a few pixels, not the concentric 8-bit bands of the r11a global gates
+  // (those thresholded tails at 1-6/255). exact=true keeps the feMorphology graph for the filter lab's A/B check.
+  var GROW_SLOPE = "25", GROW_ICPT = "-3.25";
+  // A blur only reaches r from a set at least ~2 sigma wide (a 13 px strip of backdrop beside a frame reached 15 px of
+  // 24 in one step, r12 lab), so a dilation is taken in steps of sigma <= 8 (each step's input is already grown), at
+  // most 3: one step for r = 12 left 4% of a 120 px swatch off, 2 steps 0.05%; 5 steps for r = 40 matched no better
+  // than 3 and cost 8 more blurs per repaint of a product shot.
+  var GROW_STEP = 8, GROW_MAX_STEPS = 3;
+  function growMask(doc, f, inn, r, out, exact) {          // alpha dilation of a mask (RGB 0) by about r px
+    if (exact) return fe(doc, "feMorphology", { "in": inn, operator: "dilate", radius: r, result: out }, f);
+    var k = Math.min(GROW_MAX_STEPS, Math.max(1, Math.ceil(r / GROW_STEP))), sd = String(Math.round(r / k * 100) / 100), src = inn;
+    for (var i = 0; i < k; i++) {
+      var res = i === k - 1 ? out : out + "_" + i;
+      fe(doc, "feGaussianBlur", { "in": src, stdDeviation: sd, result: res + "_b" }, f);
+      fe(doc, "feFuncA", { type: "linear", slope: GROW_SLOPE, intercept: GROW_ICPT }, fe(doc, "feComponentTransfer", { "in": res + "_b", result: res }, f));
+      src = res;
+    }
+  }
+  var ALPHA_NOT = "0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 -1 1";
+  function buildObjectFilter(doc, id, B, tile, rimA, exact) {
     var f = fe(doc, "filter", { id: id, x: "0", y: "0", width: "1", height: "1", filterUnits: "objectBoundingBox", primitiveUnits: "userSpaceOnUse", "color-interpolation-filters": "sRGB" });
     var SG = "SourceGraphic";
     fe(doc, "feColorMatrix", { type: "matrix", "in": SG, values: lumRamp(0.90, 0.965), result: "W" }, f);
-    fe(doc, "feMorphology", { "in": "W", operator: "erode", radius: B.ro, result: "We" }, f);
-    fe(doc, "feMorphology", { "in": "We", operator: "dilate", radius: B.ro, result: "Wo" }, f);
+    if (exact) {
+      fe(doc, "feMorphology", { "in": "W", operator: "erode", radius: B.ro, result: "We" }, f);
+      fe(doc, "feMorphology", { "in": "We", operator: "dilate", radius: B.ro, result: "Wo" }, f);
+    } else {
+      // Opening as a mask: erode = NOT grow(Wn), where Wn marks what is clearly not backdrop (W alpha under 0.05; W
+      // above 0.15 counts as backdrop, so a studio floor fading through W's soft ramp is not eaten the way a binarised
+      // complement of the ramp ate it in the r12 lab). Outside the picture counts as backdrop, as the key wants at
+      // the picture's edge. Grow back to the eroded reach and keep W's own soft luminance ramp inside it.
+      fe(doc, "feFuncA", { type: "linear", slope: "-10", intercept: "1.5" }, fe(doc, "feComponentTransfer", { "in": "W", result: "Wn" }, f));
+      // A blur sums both sides of a gap: a backdrop gap of g px between two dark masses closes at g < 2.9 sigma, where
+      // an exact erode closes it at g < 2 ro. sigma = 0.6 ro gives 1.7 ro for gaps and for white strokes inside a
+      // frame (r12 lab: sigma = ro closed the backdrop under a 120 px bridge, 4.6% of pixels off).
+      growMask(doc, f, "Wn", B.ro * 0.6, "Wnd", false);
+      fe(doc, "feColorMatrix", { type: "matrix", "in": "Wnd", values: ALPHA_NOT, result: "We" }, f);
+      growMask(doc, f, "We", B.ro, "M", false);
+      fe(doc, "feComposite", { "in": "W", in2: "M", operator: "in", result: "Wo" }, f);
+    }
     // Kh = Wo. No pixel statistic decides WHICH pictures are keyed (productContext does, from the markup): every
     // global gate tried in a filter banded in 8-bit or vetoed a frame's own thin temples (r11a-c, STATE.md).
     fe(doc, "feOffset", { "in": "Wo", dx: "0", dy: "0", result: "Kh" }, f);
     fe(doc, "feFlood", { "flood-color": "#ffffff", "flood-opacity": "1", result: "F" }, f);
     // Ks: low-chroma light ramp inside the zone around Kh
-    fe(doc, "feMorphology", { "in": "Kh", operator: "dilate", radius: B.rz, result: "Z" }, f);
+    growMask(doc, f, "Kh", B.rz, "Z", exact);
     fe(doc, "feColorMatrix", { type: "matrix", "in": SG, values: lumRamp(0.5, 0.92), result: "S0" }, f);
     fe(doc, "feColorMatrix", { type: "matrix", "in": SG, values: chanDiff(0, 1), result: "c1" }, f);
     fe(doc, "feColorMatrix", { type: "matrix", "in": SG, values: chanDiff(1, 0), result: "c2" }, f);
@@ -2698,11 +2806,11 @@
     // the backdrop is followed under the object, while a specular highlight ringed by dark frame never joins it.
     fe(doc, "feFuncA", { type: "linear", slope: "4", intercept: "-0.4" }, fe(doc, "feComponentTransfer", { "in": "Sa", result: "Sb" }, f));
     fe(doc, "feComposite", { "in": "Z", in2: "Sb", operator: "in", result: "Z1" }, f);
-    fe(doc, "feMorphology", { "in": "Z1", operator: "dilate", radius: B.rz, result: "Z1d" }, f);
+    growMask(doc, f, "Z1", B.rz, "Z1d", exact);
     fe(doc, "feComposite", { "in": "Z1d", in2: "Sb", operator: "in", result: "Z2" }, f);
-    fe(doc, "feMorphology", { "in": "Z2", operator: "dilate", radius: B.rz, result: "Z2d" }, f);
+    growMask(doc, f, "Z2", B.rz, "Z2d", exact);
     fe(doc, "feComposite", { "in": "Z2d", in2: "Sb", operator: "in", result: "Z3" }, f);
-    fe(doc, "feMorphology", { "in": "Z3", operator: "dilate", radius: B.rz, result: "Z3d" }, f);
+    growMask(doc, f, "Z3", B.rz, "Z3d", exact);
     fe(doc, "feComposite", { "in": "Z", in2: "Z3d", operator: "arithmetic", k1: "-1", k2: "1", k3: "1", k4: "0", result: "Zg" }, f);
     fe(doc, "feComposite", { "in": "Sa", in2: "Zg", operator: "in", result: "Ks" }, f);
     fe(doc, "feComposite", { "in": "Kh", in2: "Ks", operator: "arithmetic", k1: "-1", k2: "1", k3: "1", k4: "0", result: "K" }, f);
@@ -2710,7 +2818,7 @@
     fe(doc, "feComposite", { "in": "F", in2: "K", operator: "in", result: "KW" }, f);
     fe(doc, "feComposite", { "in": SG, in2: "KW", operator: "arithmetic", k1: "0", k2: "1", k3: "-1", k4: "0", result: "U" }, f);
     // rim from the object's own alpha
-    fe(doc, "feMorphology", { "in": "U", operator: "dilate", radius: B.rim, result: "Ud" }, f);
+    fe(doc, "feMorphology", { "in": "U", operator: "dilate", radius: B.rim, result: "Ud" }, f);   // radius <= 1.5: cheap
     fe(doc, "feComposite", { "in": "Ud", in2: "U", operator: "out", result: "rA" }, f);
     fe(doc, "feFlood", { "flood-color": "#ffffff", "flood-opacity": String(rimA), result: "Wf" }, f);
     fe(doc, "feComposite", { "in": "Wf", in2: "rA", operator: "in", result: "rim" }, f);
@@ -3358,10 +3466,10 @@
   // =====================================================================================================
   // Teardown
   // =====================================================================================================
-  function cleanRoot(root) {
+  function cleanRoot(root, keepSheet) {
     if (!root) return;
     try {
-      var st = root.querySelectorAll("style[" + STYLE_ATTR + "], svg[" + STYLE_ATTR + "]");
+      var st = root.querySelectorAll(keepSheet ? "svg[" + STYLE_ATTR + "]" : "style[" + STYLE_ATTR + "], svg[" + STYLE_ATTR + "]");
       for (var s = 0; s < st.length; s++) if (st[s].parentNode) st[s].parentNode.removeChild(st[s]);
       var tagged = root.querySelectorAll(DATA_ATTRS.map(function (a) { return "[" + a + "]"; }).join(","));
       for (var i = 0; i < tagged.length; i++) {
@@ -3377,7 +3485,7 @@
   }
   function teardownAll() {
     active = false;
-    themeKey = "";
+    themeKey = ""; appliedKey = "";
     themeVars = null;
     gen++;
     cancelFrame(sliceHandle); sliceHandle = null;
@@ -3750,7 +3858,7 @@
     classifyImagePixels: classifyImagePixels,
     classifyImage: classify,
     kindByFormat: kindByFormat,
-    objectFilterGraph: function (bucket, tile) { return buildObjectFilter(document, "noir-obj-test", OBJ_BUCKETS[bucket || 0], tile === undefined ? "#1c1c1c" : tile, 0.34); },
+    objectFilterGraph: function (bucket, tile, exact) { return buildObjectFilter(document, "noir-obj-test", OBJ_BUCKETS[bucket || 0], tile === undefined ? "#1c1c1c" : tile, 0.34, !!exact); },
     objectLumRamp: lumRamp,
     resolveTimg: function (kind, group, motion, mode) {
       return resolveTimg(kind, group ? { level: group.level || 0, readable: !!group.readable, members: { size: group.size || 0 } } : null, !!motion, mode || getActiveTransparentMode());

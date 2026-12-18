@@ -218,6 +218,9 @@ ALIAS_VAR_HELPER = (
 )
 
 
+# Patch 28: lifecycle ownership (see PATCH 28 below).
+OWNER_HELPER = "function __noirOwns(h){var o=window.__noirCoreOwner;return!o||o===h||!!o.destroyed}"
+
 # Patch 23: WNHost methods (class-field syntax, inserted before pageHasActiveDarkMode).
 NATIVE_DARK_METHODS = (
     '__noirNDAt=0;__noirNDV=!1;__noirNDW=0;__noirNDLightAt=0;'
@@ -886,8 +889,30 @@ def patch_core_js(src, label):
         '(window.__noirCoreState={active:!1,theme:null,handoff:!0},window.__noirPrepaint.holdForHandoff())'
         ':(window.__noirCoreState={active:!1,theme:null},window.__noirPrepaintRelease?.(),window.__noirCoreLifecycle?.onState?.("destroy",null))}', 1)
 
+    # --- PATCH 28 (r12): one owner for the published lifecycle state ---
+    # A page or frame can hold two WNHost instances for a moment (background.js's fallback injection, a bfcache
+    # restore): the new one broadcasts "noir-initialized" and the old one destroy()s itself. An async step of the OLD
+    # instance (updateState() awaiting the load event, a status or config reply) can still resume after that and call
+    # disable() or reload(), which published {active:false} over the NEW instance's {active:true}: enhance tore down and
+    # the prepaint veil was released while the new instance's sheets stayed, leaving the frame half-themed (WebKitGTK
+    # frame-tracker stress, r12). Only the instance that last published "enable" (or any live instance once that one is
+    # destroyed) may publish; a destroyed instance never publishes again.
+    _own = {
+        'pub_enable': ('(window.__noirCoreState={active:!0,', '(window.__noirCoreOwner=this,window.__noirCoreState={active:!0,'),
+        'disable': ('disable(){this.__noirGen=(this.__noirGen|0)+1,this.enabled=!1,this.rootContainer?.disable(),window.__noirCoreState=',
+                    'disable(){this.__noirGen=(this.__noirGen|0)+1,this.enabled=!1,this.rootContainer?.disable();if(this.destroyed||!__noirOwns(this))return;window.__noirCoreState='),
+        'reload': ('this.rootContainer.reload()),window.__noirCoreState={active:!!this.enabled,',
+                   'this.rootContainer.reload());if(!__noirOwns(this))return;window.__noirCoreState={active:!!this.enabled,'),
+        'destroy': ('this.keyboardShortcutsManager&&this.keyboardShortcutsManager.disable(),_h&&window.__noirPrepaint?.holdForHandoff?',
+                    'this.keyboardShortcutsManager&&this.keyboardShortcutsManager.disable();if(!__noirOwns(this))return;window.__noirCoreOwner=null;_h&&window.__noirPrepaint?.holdForHandoff?'),
+    }
+    for _k, (_o, _n) in _own.items():
+        if patched.count(_o) != 1:
+            raise RuntimeError(f"[{label}] Patch 28 failed: {_k} anchor found {patched.count(_o)}x")
+        patched = patched.replace(_o, _n, 1)
+
     # Prepend the WeakMap-cached multi-color brand SVG helper
-    patched = MULTI_COLOR_SVG_HELPER + "\n" + BG_LONGHAND_HELPER + "\n" + OUT_OF_BODY_HELPER + "\n" + ORIG_PROPS_HELPER + "\n" + ALIAS_VAR_HELPER + "\n" + patched
+    patched = OWNER_HELPER + "\n" + MULTI_COLOR_SVG_HELPER + "\n" + BG_LONGHAND_HELPER + "\n" + OUT_OF_BODY_HELPER + "\n" + ORIG_PROPS_HELPER + "\n" + ALIAS_VAR_HELPER + "\n" + patched
     return patched
 
 
