@@ -101,6 +101,14 @@ if S == "themeswitch":  # r12: copy over pictures (media model) after a late swi
 if S in ("keyview", "all"):  # r13: keyed pictures out of view are not painted; keyed and shown once in view
     for v in ("mac", "iphone", "ipad"):
         vp, ua = VPS[v]; J("kv-%s" % v, fx("keyview-xo", True), vp=vp, ua=ua, probes=["core"], wait=5, extra='document.body.getAttribute("data-kv")')
+if S in ("r14", "all"):  # r14: copy over art and product grids, judged on the rendered pixels (tools/linux/copy_contrast.py)
+    CC = open(os.path.join(HERE, "copy_contrast_probe.js")).read()
+    for n in os.environ.get("R14FX", "tiles-xo,plp-xo").split(","):
+        if not os.path.exists(os.path.join(REPO, "fixtures", n + ".html")): continue
+        for v, vp, ua in (("mac", "1280x2600", "mac"), ("iphone", "390x3200", "iphone")):
+            for t in ("black", "defaultTheme"):
+                J("r14-%s-%s-%s" % (n, t, v), fx(n, n.endswith("-xo")), vp=vp, ua=ua, theme=t, settings=combo_settings("smart", 1), probes=["core"], wait=4, extra=CC)
+            J("r14-%s-off-%s" % (n, v), fx(n, n.endswith("-xo")), vp=vp, ua=ua, inject="off", probes=["core"], wait=4, extra=CC)
 if S == "perf":  # r12: cost against r7 (run once per dist); off = the same page with no extension, for the memory delta
     PF = ["news-article", "ecommerce", "pdp-xo", "iframes-xo", "app-dynamic", "dashboard", "docs-code", "search-results",
           "media-copy", "native-dark", "oled-torture", "cssom-heavy", "slow-hydrate"]

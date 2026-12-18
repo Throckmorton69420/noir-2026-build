@@ -235,6 +235,12 @@ MUTANTS = [
     dict(name="r13-key-a11y", tier="r13 a keyed picture out of view stays in the accessibility tree", file="noir-enhance.js",
          old="{ filter: none !important; opacity: 0 !important; }", new="{ filter: none !important; visibility: hidden !important; }",
          check=("runner", "keyview", "kv-", pred_keyview)),
+    dict(name="r14-art-sibling", tier="r14 copy in a sibling block over an art layer is judged against the art", file="noir-enhance.js",
+         old="      if (sh) hosts.push(sh);\n", new="\n",
+         check=("runner", "r14", "r14-tiles-xo", "copy-contrast")),
+    dict(name="r14-art-late", tier="r14 CSS art that arrives after the first pass re-judges its copy", file="noir-enhance.js",
+         old="\n    startArtWatch();", new="",
+         check=("runner", "r14", "r14-tiles-xo", "copy-contrast")),
 ]
 
 
@@ -324,7 +330,13 @@ def run_check(check, repeat=1):
     for i in range(repeat):
         out = tempfile.mkdtemp(prefix="mut-", dir="/tmp")
         r = sh([PY_WK, "tools/linux/noir_runner.py", suite, "--filter", filt, "--out", out], timeout=900)
-        if pred in ("legibility", "legibility-matrix"):
+        if pred == "copy-contrast":   # r14: copy judged on the rendered pixels against the page without Noir
+            cc = sh([sys.executable, "tools/linux/copy_contrast.py", out])
+            bad = [ln for ln in cc.stdout.splitlines() if ln.startswith("FAIL")]
+            if "FAILS" not in cc.stdout:
+                shutil.rmtree(out, ignore_errors=True)
+                return False, "copy_contrast produced no verdict: " + (cc.stderr or "")[-300:]
+        elif pred in ("legibility", "legibility-matrix"):
             bad = pred_legibility_fail(out, pred == "legibility-matrix")
         elif pred in ("themeswitch", "ifstress"):
             try:

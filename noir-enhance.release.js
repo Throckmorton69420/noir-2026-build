@@ -2976,6 +2976,91 @@
       });
     }
   }
+  // r14 — CSS art that arrives after the first pass. A lazy loader adds a class (or an inline style) that gives a tile
+  // its background-image; a carousel swaps a slide's art. The element was planned without media, so the copy over it
+  // was judged against Core's dark surface (light ink) and stayed light over the light art that then painted.
+  // Two cheap signals, neither re-plans churn: (1) class/style changes only queue the element; a debounced sweep reads
+  // its computed background-image once and acts only when a url() appeared on a box of media size; (2) a css-initiated
+  // resource load sweeps the viewport (art enabled by a class on an ancestor). Nothing else is re-planned.
+  var artMO = null, artPO = null, artPending = new Set(), artSweepTimer = 0, artSweepGrid = false, artSeen = new WeakMap();
+  function artQueue(grid) {
+    if (grid) artSweepGrid = true;
+    if (!artSweepTimer) artSweepTimer = setTimeout(artSweep, 120);
+  }
+  function artOnMutations(muts, skip) {
+    if (!active) return;
+    for (var i = 0; i < muts.length; i++) {
+      var t = muts[i].target;
+      if (!t || t.nodeType !== 1 || (skip && muts[i].attributeName === "style" && skip.has(t))) continue;
+      if (artPending.size >= 256) { artPending.clear(); artQueue(true); return; }
+      artPending.add(t);
+    }
+    if (artPending.size) artQueue(false);
+  }
+  function artCheck(el, vh) {
+    if (!el.isConnected || SKIP_TAGS[el.tagName] || /^(HTML|BODY|IMG|VIDEO|CANVAS)$/.test(el.tagName)) return false;
+    var bi = "";
+    try { bi = getComputedStyle(el).backgroundImage || ""; } catch (_) { return false; }
+    var was = artSeen.get(el);
+    if (was === bi) return false;
+    artSeen.set(el, bi);
+    if (!hasUrlImage(bi)) return false;
+    var Lc = layerCache.get(el);
+    // Not planned yet: its region's own pass sees the art. Planned as media already: nothing new.
+    if (!Lc || (Lc.media === el && Lc.g === gen)) return false;
+    var r = el.getBoundingClientRect();
+    if (r.width < 160 || r.height < 90 || r.bottom < -vh || r.top > 2 * vh) return false;
+    layerCache.delete(el); mediaScanned.delete(el);
+    patchNode(el);
+    return true;
+  }
+  function artSweep() {
+    artSweepTimer = 0;
+    if (!active) { artPending.clear(); artSweepGrid = false; return; }
+    var vh = window.innerHeight || 800, vw = window.innerWidth || 1000, any = false, t0 = now();
+    var list = Array.from(artPending); artPending.clear();
+    for (var i = 0; i < list.length; i++) {
+      if (artCheck(list[i], vh)) any = true;
+      if (now() - t0 > 3) { for (var j = i + 1; j < list.length; j++) artPending.add(list[j]); artQueue(false); break; }
+    }
+    if (artSweepGrid) {
+      artSweepGrid = false;
+      var done = new Set();
+      for (var gy = 0; gy < 5; gy++) for (var gx = 0; gx < 5; gx++) {
+        var st = document.elementsFromPoint((gx + 0.5) * vw / 5, (gy + 0.5) * vh / 5);
+        for (var k = 0; k < st.length && k < 12; k++) {
+          if (done.has(st[k])) continue;
+          done.add(st[k]);
+          if (artCheck(st[k], vh)) any = true;
+        }
+      }
+    }
+    if (any) schedule();
+  }
+  function startArtWatch() {
+    if (!artMO && document.body && typeof MutationObserver !== "undefined") {
+      try {
+        artMO = new MutationObserver(function (m) { artOnMutations(m, null); });
+        artMO.observe(document.body, { subtree: true, attributes: true, attributeFilter: ["class", "style"] });
+      } catch (_) { artMO = null; }
+    }
+    if (!artPO && typeof PerformanceObserver !== "undefined") {
+      try {
+        artPO = new PerformanceObserver(function (list) {
+          if (!active) return;
+          var es = list.getEntries();
+          for (var i = 0; i < es.length; i++) if (es[i].initiatorType === "css") { artQueue(true); return; }
+        });
+        artPO.observe({ type: "resource" });
+      } catch (_) { artPO = null; }
+    }
+  }
+  function stopArtWatch() {
+    if (artMO) { try { artMO.disconnect(); } catch (_) {} artMO = null; }
+    if (artPO) { try { artPO.disconnect(); } catch (_) {} artPO = null; }
+    if (artSweepTimer) { clearTimeout(artSweepTimer); artSweepTimer = 0; }
+    artPending.clear(); artSweepGrid = false; artSeen = new WeakMap();
+  }
   // Scanned once per generation per visible fraction step: a hero entering from below is rescanned as it uncovers.
   function mediaNeedsScan(el, ratio) {
     var m = mediaScanned.get(el);
@@ -3034,8 +3119,22 @@
     }
     // The grid only finds copy under its 12 points: a short line between rows (an eyebrow above a headline) is missed.
     // Every direct-text element of the media's own container that overlaps the media is judged at its own centre.
-    var host = bgMedia ? M : mediaHost(M, r);
-    if (host) {
+    var hosts = bgMedia ? [M] : [mediaHost(M, r)];
+    // r14: a background-image layer that paints under a sibling copy block (an absolutely placed art <figure>, the
+    // tile's text in its own z-indexed column) holds no copy itself: its copy lives in the container they share.
+    // The container is the largest ancestor no bigger than the art (a grid of such tiles is not one host).
+    if (bgMedia) {
+      var sh = null, ma = r.width * r.height * 1.1;
+      for (var sp = parentOf(M), su = 0; sp && sp !== document.body && sp !== document.documentElement && su < 6; sp = parentOf(sp), su++) {
+        var spr = sp.getBoundingClientRect();
+        if (spr.width * spr.height > ma) break;
+        sh = sp;
+      }
+      if (sh) hosts.push(sh);
+    }
+    for (var hi = 0; hi < hosts.length; hi++) {
+      var host = hosts[hi];
+      if (!host) continue;
       var all = host.querySelectorAll("*"), n = 0;
       for (var q = 0; q < all.length && q < 160 && n < 24; q++) {
         var T = all[q];
@@ -3343,6 +3442,7 @@
   function flushWrites() {
     if (!writes.length) return;
     var w = writes; writes = [];
+    var ownStyled = artMO ? new Set() : null;
     for (var i = 0; i < w.length; i++) {
       var op = w[i], el = op.el;
       if (!el || !el.isConnected) continue;
@@ -3352,6 +3452,7 @@
         if (op.prop && el.style) {
           if (op.pval == null) { if (op.val == null && el.style.getPropertyValue(op.prop)) el.style.removeProperty(op.prop); }
           else if (el.style.getPropertyValue(op.prop) !== op.pval) el.style.setProperty(op.prop, op.pval);
+          if (ownStyled) ownStyled.add(el);
         }
         if (op.props && el.style) {
           for (var pi = 0; pi < op.props.length; pi++) {
@@ -3359,9 +3460,11 @@
             if (pv == null) { if (el.style.getPropertyValue(pn)) el.style.removeProperty(pn); }
             else if (el.style.getPropertyValue(pn) !== pv) el.style.setProperty(pn, pv);
           }
+          if (ownStyled) ownStyled.add(el);
         }
       } catch (_) {}
     }
+    if (artMO && ownStyled.size) { try { var ar = artMO.takeRecords(); if (ar.length) artOnMutations(ar, ownStyled); } catch (_) {} }
     
   }
 
@@ -3458,6 +3561,7 @@
       // No style/class across the body: animation and hover churn must never re-plan anything.
       bodyObserver.observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: OBSERVED_ATTRS });
     }
+    startArtWatch();
     if (!window.__noirEnhListenersHooked) {
       window.__noirEnhListenersHooked = true;
       // Images: (re)plan on load (responsive srcset swaps included).
@@ -3555,6 +3659,7 @@
     queue.length = 0; mediaQueue.length = 0; earlyMedia.clear(); imageJobs.length = 0; writes.length = 0; cursor = null;
     if (regionIO) { try { regionIO.disconnect(); } catch (_) {} regionIO = null; }
     if (mediaIO) { try { mediaIO.disconnect(); } catch (_) {} mediaIO = null; }
+    stopArtWatch();
     if (verifyIO) { try { verifyIO.disconnect(); } catch (_) {} verifyIO = null; }
     if (keyIO) { try { keyIO.disconnect(); } catch (_) {} keyIO = null; }
     keyedEls.clear();
