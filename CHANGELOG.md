@@ -16,6 +16,18 @@ All notable changes to the patched Noir Safari extension (macOS WebExtension, ma
 Evidence tiers: [WK] WebKitGTK 2.52, [UNIT] static/unit, [DEVICE] needs native Safari, macOS or a device.
 
 ### Fixed
+- **Thin rings drawn with a CSS border stay visible on dark themes** (Patch 34, `tools/patch_core_engine.py`):
+  Core's `WNColorMapper3.mapBorder` maps every author border to the theme's quiet border tone, so a 2 px navy
+  `border-radius:50%` ring (USPS-style status icon) painted at 1.7:1 (black) / 2.0:1 (Dark) on its ground. On dark themes
+  only, a mapped border is now lifted (hue kept, lift only) to min(the contrast the author's border had on white, 3.2:1)
+  against the theme background: WCAG 1.4.11's 3:1 for graphics plus headroom for 8-bit rendering. A hairline the author
+  drew faint (#e5e5e5, 1.26:1) keeps its quiet tone, a 10 % alpha border stays faint, light themes are untouched.
+  ring_check FAILS 4 -> 0 on both pixel paths (best 3.2) [WK]; JSC asserts [UNIT]; mutants r14-p34-border-floor and
+  r14-p34-border-wire killed.
+- **Copy over a shape or picture Noir changed meets the contrast floor after rendering** (`planTextOverMedia`): Core's
+  own colour was accepted 0.02 below the floor and the adapted colour aimed exactly at it, so 8-bit rendering of text and
+  fill left a promo bar's copy at 4.497:1 on the Gray theme. Over changed media Core's colour must now meet the floor
+  itself and the adapted colour aims 0.05 above it. shape-copy FAILS 1 -> 0 [WK]; mutant r14-svg-copy-floor killed.
 - **Labels over keyed product photos stay readable on Safari's pixel path** (`noir-enhance.js` lumRange, objKeyAlpha,
   keyOut): the copy judge modelled the object filter as "linear luminance >= 0.8 becomes the key colour", while the
   filter keys a light low-chroma ramp too and un-mattes against white. A studio ground at file luminance 0.48–0.64 was
@@ -52,6 +64,15 @@ Evidence tiers: [WK] WebKitGTK 2.52, [UNIT] static/unit, [DEVICE] needs native S
   Core's quiet border tone (known risk, documented in STATE.md R6).
 
 ### Tooling
+- **Fixtures for the checks that no longer reached their code**: `shape-copy.html` (copy on inline SVG badges and two
+  split promo bars, judged on the rendered pixels in all six themes) reaches svgFill's per-glyph hit test and planSvg's
+  light-theme judge: r11-svgfill-textbox and r11-light-theme-shape-copy, which survived since r13, are killed again.
+  `gallery-life-xo.html` + `gallery_check.py` (assets from `gen_lifestyle.py`): a product page's main gallery with a
+  studio shot, a worn-outdoors photo (blown sky along the top, light sand along the bottom) and a figure on a studio
+  seamless; mutants r14-e3-ring-rule and r14-e3-opaque-merge killed.
+- **Scripted fixtures are judged at rest**: a fixture that swipes or scrolls marks `<html data-fixture-run="busy">`
+  until its last step; the harness waits for it (up to 16 s) and then gives Noir its normal 8 s settle budget, and
+  reports the script time apart (`scriptMs`). keyview-xo matrix: 42/42 cells settled (2 did not before).
 - `NOIR_PIXELS=extension` in the WebKitGTK harness (disable-web-security) grades the readable-pixel path Safari uses
   (archive C13 / 2026.2.4-r17 lesson). Default stays the tainted structural path; both are run.
 - SETTLE_JS skips zero-size frames (they boot when shown); new reveal job `r14-frames-reveal-*`.
