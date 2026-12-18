@@ -132,6 +132,15 @@ if S in ("r14", "all"):  # r14: copy over art and product grids, judged on the r
         for v, vp, ua in (("mac", "1280x2000", "mac"), ("iphone", "390x1400", "iphone")):
             for t in ("black", "defaultTheme"):
                 J("r14-gal-%s-%s" % (t, v), fx("gallery-life-xo", True), vp=vp, ua=ua, theme=t, settings=combo_settings("smart", 1), probes=["core"], wait=4, extra=GL)
+    # r15 (user's iPhone, persol PDP after r14b): colour-variant thumbnails under the price kept their light studio
+    # plates while the main photo was keyed. Graded by tools/linux/swatch_check.py from the screenshot and these rects.
+    SW = ('(function(){var o={},H=window.__noirDevHooks;["logo","hero","s1-0","s1-1","s1-2","s1-3","s2-0","s2-1","s2-2","s2-3","promo"].forEach(function(id){var e=document.getElementById(id);'
+          'if(!e)return;var i=e.tagName==="IMG"?e:e.querySelector("img")||e;var r=i.getBoundingClientRect();o[id]={x:r.left,y:r.top,w:r.width,h:r.height,t:i.getAttribute("data-noir-timg")||"",'
+          'f:getComputedStyle(i).filter,b:getComputedStyle(e).backgroundColor,v:H&&i.tagName==="IMG"?H.verdict(i):null,st:H&&i.tagName==="IMG"?H.imgStats(i):null}});return o})()')
+    if os.environ.get("R15SW", "1") == "1":
+        for v, vp, ua in (("mac", "1280x1600", "mac"), ("iphone", "390x1400", "iphone")):
+            for t in ("black", "defaultTheme"):
+                J("r15-sw-%s-%s" % (t, v), fx("pdp-swatch-xo", True), vp=vp, ua=ua, theme=t, settings=combo_settings("smart", 1), probes=["core"], wait=4, extra=SW)
     # r14 defect 11 (USPS): thin navy rings and outline icons stay visible rings on a dark theme, never a white box;
     # mail scans stay as scanned. Graded by tools/linux/ring_check.py from the screenshot and these rects.
     RG = ('(function(){var o={};["r-xo","r-so","r-ck","p-xo","r-svg","r-css","m1"].forEach(function(id){var e=document.getElementById(id);'

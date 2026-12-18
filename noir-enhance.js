@@ -2347,6 +2347,11 @@
   // visible = ink readable on the current backdrop; colour = chromatic ink. edgeLight = opaque light frame (self-backed).
   // A decorative wash: opaque, achromatic, light on average and SMOOTH (gradients, soft light boxes); photos and
   // illustrations carry neighbour-to-neighbour detail.
+  // r15: share of the picture's outer ring that is its light studio backdrop. A variant thumbnail is a TIGHT crop: the
+  // frame's temples and the near rim run off its edges (persol: 0.88-0.92 at the sampler, so 0.9 rejected it); a
+  // worn-outdoors photo splits its ring between sky, sea and sand (0.45). The ring's uniformity (ringDev) and the
+  // light-area test (deepLight) still guard everything else.
+  var RING_STUDIO = 0.8;
   function isWash(st) { return st.opaqueShare > 0.98 && st.colour < 0.05 && st.lumMean > 0.45 && st.detail < 0.01; }
   function classifyImagePixels(data, w, h, cur, auth) {
     var total = w * h, drift = 0, opaque = 0, vanish = 0, visible = 0, colour = 0, edge = 0, edgeLight = 0, ls = 0, ls2 = 0, dsum = 0, dn = 0, achromBins = 0, lumBins = 0, achromDark = 0, hueBins = 0;
@@ -2436,8 +2441,8 @@
     }
     // Enclosed backdrop-coloured area: flood the backdrop in from the ring; backdrop-coloured pixels it cannot reach are
     // INSIDE the object (a white sneaker's upper, a white shirt, clear lenses). Keying those would erase the product.
-    var enclosed = 0, objArea = 0, boxLight = 0;
-    if (ringBg && ringN && ringBg / ringN >= 0.9) {
+    var enclosed = 0, objArea = 0, boxLight = 0, deepLight = 0;
+    if (ringBg && ringN && ringBg / ringN >= RING_STUDIO) {
       var Km = ringS / ringBg - 0.03, seen = new Uint8Array(w * h), stack = [];
       for (var bx = 0; bx < w; bx++) { stack.push(bx, (h - 1) * w + bx); }
       for (var by = 1; by < h - 1; by++) { stack.push(by * w, by * w + w - 1); }
@@ -2457,10 +2462,26 @@
       // (white sneaker ~0.45) where a dark product with a shadow does not (eyewear ~0.17).
       var bx0 = w, bx1 = -1, by0 = h, by1 = -1;
       for (var q2 = 0; q2 < w * h; q2++) if (avm[q2] < Km) { var qx = q2 % w, qy = (q2 / w) | 0; if (qx < bx0) bx0 = qx; if (qx > bx1) bx1 = qx; if (qy < by0) by0 = qy; if (qy > by1) by1 = qy; }
+      // r15: boxLight also counts the backdrop seen THROUGH a see-through object (clear demo lenses, the gap between a
+      // temple and its rim): persol's variant thumbnails measured 0.31-0.34 and kept their studio plates. What marks a
+      // light OBJECT surface (the sneaker's upper, a shirt) is a light AREA inside the box: backdrop-coloured pixels
+      // with no object pixel within 2 samples (eyewear 0.02-0.08, white objects 0.28-0.43, a figure on a seamless 0.43).
       if (bx1 >= 0) {
-        var bn = 0, bl = 0;
-        for (var yy = by0; yy <= by1; yy++) for (var xx = bx0; xx <= bx1; xx++) { bn++; if (avm[yy * w + xx] >= Km) bl++; }
+        var bn = 0, bl = 0, dl = 0;
+        for (var yy = by0; yy <= by1; yy++) for (var xx = bx0; xx <= bx1; xx++) {
+          bn++;
+          if (avm[yy * w + xx] < Km) continue;
+          bl++;
+          var deep = 1;
+          for (var oy2 = -2; oy2 <= 2 && deep; oy2++) {
+            var y3 = yy + oy2;
+            if (y3 < 0 || y3 >= h) continue;
+            for (var ox2 = -2; ox2 <= 2; ox2++) { var x3 = xx + ox2; if (x3 >= 0 && x3 < w && avm[y3 * w + x3] < Km) { deep = 0; break; } }
+          }
+          dl += deep;
+        }
         boxLight = bn ? bl / bn : 0;
+        deepLight = bn ? dl / bn : 0;
       }
     }
     // r11 — Object vs mark. A product cutout (eyewear, watch, bag) is ONE connected opaque body; a wordmark, icon set
@@ -2520,6 +2541,7 @@
       bodyFill: bodyFill,
       enclosedLight: objArea ? enclosed / objArea : 0,
       boxLight: boxLight,
+      deepLight: deepLight,
       tainted: false
     };
   }
@@ -2537,7 +2559,7 @@
   function mergeable(st) {
     // A uniform light neutral ring with real ink inside, and blob-like ink (product), not thin strokes (a document
     // screenshot keyed to black would lose its text).
-    return st.ringBg >= 0.9 && st.ringDev <= 0.03 && st.inkShare >= 0.03 && st.inkBlob >= 0.3 && st.enclosedLight <= 0.2 && st.boxLight <= 0.3 && !isWash(st);
+    return st.ringBg >= RING_STUDIO && st.ringDev <= 0.03 && st.inkShare >= 0.03 && st.inkBlob >= 0.3 && st.enclosedLight <= 0.2 && st.deepLight <= 0.15 && !isWash(st);
   }
   function classify(st, motion, rect) {
     if (!st || st.tainted) return motion ? "none" : "unknown";
@@ -4260,7 +4282,8 @@
     },
     regionCount: function () { return regions.size; },
     regionOf: function (el) { var r = regionContaining(el); return r ? { tag: r.el.tagName + "." + String(r.el.className).slice(0, 30), near: !!r.near, gen: r.gen, cur: gen, queued: !!r.queued, deep: !!r.deep } : null; },
-    queueLength: function () { return queue.length; }
+    queueLength: function () { return queue.length; },
+    imgStats: function (img) { try { var L = layerOf(img), st = pixelStats(img, img.currentSrc || img.src || "", { cur: L.curBase, auth: L.auth }); return st && st !== "defer" ? JSON.parse(JSON.stringify(st)) : st; } catch (e) { return String(e); } }
   };
   window.__noirDumpForensics = function (reset) {
     if (reset) {

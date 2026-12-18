@@ -356,11 +356,20 @@ MUTANTS = [
          old="Math.min(3.2,1.05/(Y0+.05))", new="0",
          check=("runner", "r14", "r14-rings", "rings")),
     dict(name="r14-e3-ring-rule", tier="r14 E3 an opaque photo is keyed only when a uniform light backdrop surrounds its perimeter (lifestyle slide in a product gallery)", file="noir-enhance.js",
-         old="return st.ringBg >= 0.9 && st.ringDev <= 0.03 && st.inkShare", new="return st.inkShare",
+         old="return st.ringBg >= RING_STUDIO && st.ringDev <= 0.03 && st.inkShare", new="return st.inkShare",
          check=("runner", "r14", "r14-gal", "gallery", {"NOIR_PIXELS": "extension"})),
     dict(name="r14-e3-opaque-merge", tier="r14 E3 a readable opaque photo is keyed only when mergeable (lifestyle slide in a product gallery)", file="noir-enhance.js",
          old='return mergeable(st) ? "merge" : "none-light";', new='return "merge";',
          check=("runner", "r14", "r14-gal", "gallery", {"NOIR_PIXELS": "extension"})),
+    dict(name="r15-deep-light", tier="r15 see-through openings (clear demo lenses) are not a light object surface (persol variant thumbnails)", file="noir-enhance.js",
+         old="st.deepLight <= 0.15 && !isWash(st)", new="st.boxLight <= 0.3 && !isWash(st)",
+         check=("runner", "r14", "r15-sw", "swatch", {"NOIR_PIXELS": "extension", "R14FX": "none", "R14GL": "0", "R14RG": "0"})),
+    dict(name="r15-ring-studio", tier="r15 a tight studio crop (temples on the ring) is still a studio shot", file="noir-enhance.js",
+         old="var RING_STUDIO = 0.8;", new="var RING_STUDIO = 0.9;",
+         check="jsc"),
+    dict(name="r15-deep-light-white", tier="r15 a white object's light area inside its box keeps it from being keyed (white sneaker)", file="noir-enhance.js",
+         old="st.deepLight <= 0.15 && !isWash(st)", new="!isWash(st)",
+         check="jsc"),
     dict(name="r14-p34-border-wire", tier="r14 Patch 34 is wired into WNColorMapper3.mapBorder", file="tools/patch_core_engine.py",
          old="f'__noirBorderFloor({_bm.group(5)},{_be},{_bt}.bgColorPole?.oklch)'", new="_bm.group(5)",
          check="jsc"),
@@ -510,6 +519,12 @@ def run_check(check, repeat=1):
             if "FAILS" not in gc.stdout:
                 shutil.rmtree(out, ignore_errors=True)
                 return None, "gallery_check produced no verdict: " + (gc.stderr or "")[-300:]
+        elif pred == "swatch":   # r15: colour-variant thumbnails keyed like the main photo (swatch_check.py)
+            gc = sh([PY_PIL, "tools/linux/swatch_check.py", out])
+            bad = [ln for ln in gc.stdout.splitlines() if ln.startswith("FAIL")]
+            if "FAILS" not in gc.stdout:
+                shutil.rmtree(out, ignore_errors=True)
+                return None, "swatch_check produced no verdict: " + (gc.stderr or "")[-300:]
         elif pred == "grid-consistent":
             okg, msg = pred_grid_consistent(out)
             bad = [] if okg else [msg]

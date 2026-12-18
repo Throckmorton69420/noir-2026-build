@@ -635,6 +635,16 @@ pass("2026.3-r11: dark-grey native pages stand down (deepened by enhance), mid-g
     else px(b, i, 255, 255, 255);
   }));
   assert(E.classifyImage(shoe, false, R16) !== "merge", "white product on white is never keyed (enclosed/box light guard), got " + E.classifyImage(shoe, false, R16));
+  // r15: the variant thumbnails of a persol product page as the user's iPhone showed them after r14b (light studio
+  // plates under a keyed main photo), sampled at the engine's own size. Clear demo lenses put backdrop inside the
+  // frame's box (boxLight 0.31-0.34) and a tighter crop puts the temples on the ring (0.88-0.90): both are studio
+  // product shots and are keyed. The white sneaker above still is not (a light AREA inside its box).
+  JSON.parse(read(BUILD + "/fixtures/assets/xo/persol-thumbs-32.json")).vectors.forEach(function (v) {
+    var b = new Uint8ClampedArray(v.w * v.h * 4);
+    for (var q = 0; q < v.w * v.h; q++) px(b, q * 4, parseInt(v.hex.substr(q * 6, 2), 16), parseInt(v.hex.substr(q * 6 + 2, 2), 16), parseInt(v.hex.substr(q * 6 + 4, 2), 16));
+    var st = E.classifyImagePixels(b, v.w, v.h, BLACK, WHITE), k = E.classifyImage(st, false, { x: 0, y: 0, width: 67, height: 67 });
+    assert(k === "merge", "persol variant thumbnail " + v.name + " -> merge (ring " + st.ringBg.toFixed(3) + ", deepLight " + st.deepLight.toFixed(3) + "), got " + k);
+  });
   // Document screenshot: thin dark text lines on white. Keying would only make black text on black.
   var docShot = st16(b16(function (b, i, x, y) { if (y % 4 === 1 && x > 3 && x < 60 && (x % 7) !== 0) px(b, i, 20, 20, 20); else px(b, i, 255, 255, 255); }));
   assert(E.classifyImage(docShot, false, R16) !== "merge", "a text screenshot is never keyed (stroke guard), got " + E.classifyImage(docShot, false, R16));
