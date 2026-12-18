@@ -21,6 +21,10 @@ Tiers: **[WK]** WebKitGTK 2.52, **[UNIT]** static/unit, **[DEVICE]** needs nativ
 pdp-xo (median, 6 runs, three builds rotated over both core pairs): after load blocked 957 -> 500 ms, worst frame 942 ->
 571 ms, load phase 1,299 -> 834 ms (r7: 8 / 74 / 93 ms) [WK]. Open: the in-view picture's 2-3 engine repaints in
 software rendering [WK]; Safari GPU path, fast-swipe blank frame [DEVICE].
+Frame fix cost (frames-hidden-xo, 8 zero-size frames, before -> after, medians of 12): load 334 -> 199 ms, after load
+26 -> 25 ms [WK]. Final build: full suite 1,995 jobs, 0 failing elements, matrix 0 failing [WK]; themeswitch 102/102,
+ifswitch 36/36, ifstress 1,000/0 stuck [WK]; JSC 16/16, release clean, parity [UNIT]. Open [DEVICE]: Safari all_frames /
+about:blank behaviour for shared.js, real background failures, the 3 s local-pack wait.
 
 ## 2026.3-r12 (2026-12-18) — hypothesis and evidence log
 Tiers: **[WK]** WebKitGTK 2.52, **[UNIT]** static/unit, **[DEVICE]** needs native Safari/macOS/device. Details: CHANGELOG.

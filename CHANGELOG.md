@@ -49,6 +49,11 @@ Evidence tiers: [WK] WebKitGTK 2.52, [UNIT] static/unit, [DEVICE] needs native S
   Races iframes-xo `bgfail` and `bgnever` now settle with every frame dark [WK]; mutants `r13-frame-local` (no local
   pack) and `r13-frame-core` (shared.js top frame only, as before) killed [WK]. `repack_r8.py` writes the manifest
   (Extension.appex on macOS, the .ipa) and ships `frame.js` under the parity check.
+- Cost of `shared.js` in every frame: fixture `frames-hidden-xo` (one visible frame and eight zero-size frames, four
+  of them cross-origin), r13 before vs after the frame fix, 12 runs each, cores swapped, medians: load-phase blocked
+  334 -> 199 ms, after load 26 -> 25 ms, worst frame 94 -> 93 ms; iframes-xo load 298 -> 234 ms, after load 0 -> 0 ms;
+  news-article (no frames) 122 -> 116 ms, 110 -> 107 ms. The static copy costs nothing measurable and replaces the
+  background's executeScript of the same bundle. [WK]
 
 ### Performance (WebKitGTK, 13 fixtures x 3 runs, three builds rotated over both core pairs, pooled, flash probe off)
 | | r7 | r12 | r13 |
@@ -73,6 +78,14 @@ during the after-load window and inflated every build, r7 included. With the pro
 - Runner switches `PERFFX` (fixture list), `PERF_NOFLASH`, `PERF_NORAF`, `PERF_MUTDBG` (mutation, load, stylesheet and
   font event trace in the perf window).
 
+### Verification (final r13 build)
+- Full suite: 1,995 jobs (fixtures, cross-origin, races, popup, matrix, legibility, keyview): 0 failing fixture
+  elements, matrix 0 failing cells (0/38 per cell), no script errors. Unsettled: only race `iframes-xo-standalone`,
+  which runs the old top-frame-only manifest on purpose (same as r12). [WK]
+- themeswitch 102/102, ifswitch 36/36 frames on the expected theme, ifstress 1,000 randomized runs 0 stuck. [WK]
+- JSC unit suites 16/16. Release `noir-enhance.release.js` has no dev forensics markers; 3-way SHA-256 parity of the
+  shipped files (frame.js included) across macOS Extension.appex, Mac Extension.appex and the .ipa. [UNIT]
+
 ### Rejected
 - Caching the keyed result in a canvas: WebKitGTK has no `CanvasRenderingContext2D.filter`, and `-webkit-canvas()`
   on an img showed nothing. It would also lean on a WebKit-only legacy API. Not verifiable here.
@@ -82,6 +95,8 @@ during the after-load window and inflated every build, r7 included. With the pro
   rendering re-runs its filter on 2-3 engine repaints (one ~2 s after load with no DOM, style, font or load event).
   Safari's GPU filter path and its repaint pattern [DEVICE].
 - On a fast swipe the incoming slide can be blank for a frame until the observer fires [DEVICE].
+- Safari's handling of `all_frames` + `match_about_blank` for `shared.js`, real background failure modes, and whether
+  3 s is the right wait before a frame builds its own starter pack [DEVICE].
 
 ## [2026.3-r12] — 2026-12-18 (gray header, atomic frame theme switch, product-page repaint cost)
 
