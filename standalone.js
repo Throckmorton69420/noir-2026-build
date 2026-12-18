@@ -1954,17 +1954,11 @@ function __noirTextGamut(c,bg,fl){try{const x=c&&c.LCha;if(!x||!(x.L>=0))return 
                  (!(themeVars && themeVars.isLightTheme) && relativeLuminance(blend(L.authOwn, WHITE)) < 0.04))) { want = "swatch"; val = rgbStr(L.authOwn); }
       } else if (!L.media && !(themeVars && themeVars.isLightTheme) && authD < 1.02 && L.authOwn.a >= 0.9 && hasElevation(L.cs) && curD < 1.06 && !isTextControl(el)) {
         // r15 (OLED benchmark #9 / #11): a surface the author separated ONLY by its shadow (a white card or pill on a
-        // white page) has no separation left on a dark page: a shadow does not show on black. On a true-black page it
-        // stays black and takes a hairline edge (how a control is drawn on an OLED page); on a lighter dark page it is
-        // set one surface tier up (1.2:1, at least 0.016 in luminance so the step survives 8-bit rounding).
-        var plE = relativeLuminance(P.cur);
-        if (plE < 0.004) {
-          var ia = el.matches(INTERACTIVE_FILL_SELECTOR);
-          want = "edge"; val = themeVars && themeVars.text ? "color-mix(in srgb, " + themeVars.text + " " + (ia ? 34 : 20) + "%, transparent)" : "rgba(255, 255, 255, " + (ia ? 0.34 : 0.2) + ")";
-        } else {
-          var lumE = clamp01(Math.max(1.2 * 1.06 * (plE + 0.05) - 0.05, plE + 0.016));
-          want = L.stops ? "mark" : "lift"; val = rgbStr(liftToward(blend(L.curOwn, P.cur), lumE));
-        }
+        // white page) has no separation left on a dark page: a shadow does not show on black. It keeps its fill and
+        // takes a hairline edge (how a control is drawn on an OLED page). Not a lighter fill: on the Gray theme a lifted
+        // card took the muted copy inside it below AA (oklch 0.829 on rgb(89,92,90): 3.99 where the author had 7.7).
+        var ia = el.matches(INTERACTIVE_FILL_SELECTOR);
+        want = "edge"; val = themeVars && themeVars.text ? "color-mix(in srgb, " + themeVars.text + " " + (ia ? 34 : 20) + "%, transparent)" : "rgba(255, 255, 255, " + (ia ? 0.34 : 0.2) + ")";
       } else if (!L.media && !(themeVars && themeVars.isLightTheme) && (authD >= 1.02 || (authD >= 1.01 && L.authOwn.a > 0.5 && el.matches(INTERACTIVE_FILL_SELECTOR)))
                  && (L.authOwn.a >= 0.9 || smallBox(el) || el.matches(INTERACTIVE_FILL_SELECTOR))
                  && curD < (L.authOwn.a > 0.5 && el.matches(INTERACTIVE_FILL_SELECTOR) ? Math.max(Math.min(authD, 3), 1.2) : Math.min(authD, 3)) * 0.97) {
