@@ -389,7 +389,7 @@ function __noirAliasVar(v,m,a){if(!v||v.indexOf('var(--noir-')<0)return v;var re
   var STYLE_ATTR = "data-noir-enhance";
   // Every attribute this engine writes (teardown removes exactly these). Bridge-owned tags (data-noir-surface="card",
   // data-noir-text="base" in closed roots, data-noir-canvas-*) are cleaned by the bridge itself.
-  var DATA_ATTRS = ["data-noir-fg", "data-noir-timg", "data-noir-qr", "data-noir-swatch", "data-noir-surface", "data-noir-scrim", "data-noir-ink"];
+  var DATA_ATTRS = ["data-noir-fg", "data-noir-timg", "data-noir-koff", "data-noir-qr", "data-noir-swatch", "data-noir-surface", "data-noir-scrim", "data-noir-ink"];
   var INLINE_PROPS = ["--noir-enh-fg", "--noir-enh-bg", "--noir-enh-ink-b", "--noir-enh-ink-a", "--noir-enh-bd", "--noir-enh-bi", "--noir-enh-fill", "--noir-enh-key"];
 
   var VALID_MODES = ["smart", "studio-gray", "light-pill", "white-mat", "neutral-pad", "halo", "original"];
@@ -786,7 +786,7 @@ function __noirAliasVar(v,m,a){if(!v||v.indexOf('var(--noir-')<0)return v;var re
 
   var regions = new Set();       // { el, deep, gen, near, dist, patch: Set|null }
   var regionOf = new WeakMap();  // region root -> region
-  var regionIO = null, mediaIO = null, verifyIO = null, bodyObserver = null, headObserver = null, pruneIntervalId = 0;
+  var regionIO = null, mediaIO = null, verifyIO = null, keyIO = null, keyedEls = new Set(), bodyObserver = null, headObserver = null, pruneIntervalId = 0;
   var queue = [];                // regions waiting to be planned (near the viewport)
   var cursor = null;             // in-flight region plan { region, stack }
   var earlyMedia = new Set();      // media scanned ahead of the on-screen walk: re-judged once when the walk is done
@@ -959,6 +959,9 @@ function __noirAliasVar(v,m,a){if(!v||v.indexOf('var(--noir-')<0)return v;var re
       pre + "[data-noir-ink~=\"ib\"]::before, " + pre + "[data-noir-ink~=\"ia\"]::after { filter: invert(1) hue-rotate(180deg) !important; }\n" +
       "html body img[data-noir-timg=\"wash\"] { filter: brightness(0.1) !important; }\n" +
       pre + "[data-noir-timg=\"uninvert\"] { filter: none !important; }\n" +
+      // r13: a keyed picture out of view (scrolled away, or clipped by a carousel) is not painted, so its filter is
+      // not run on every repaint of the tiles or scroller around it; it is keyed again as it comes into view.
+      "html body img[data-noir-koff], " + pre + "[data-noir-koff] { visibility: hidden !important; }\n" +
       // r10 product imagery on OLED black (see "Model 2+3"): STAGE = a cutout left on the page's black with a soft
       // rim light so a black frame keeps its silhouette; MERGE = a white-backed photo whose backdrop pixels are keyed
       // out by an in-document SVG filter (the photo's white was the page; the page is now black), then the same rim.
@@ -1131,6 +1134,9 @@ function __noirAliasVar(v,m,a){if(!v||v.indexOf('var(--noir-')<0)return v;var re
     // element the re-plan registers again, so copy over media is judged under the new theme (r11 kept the old verdicts;
     // clearing them without this left text over media unplanned).
     if (mediaIO) { try { mediaIO.disconnect(); } catch (_) {} mediaIO = newMediaIO(); }
+    // The records went with the verdicts: re-planned keyed pictures are watched again from setTimg.
+    if (keyIO) { try { keyIO.disconnect(); } catch (_) {} keyIO = null; }
+    keyedEls.clear();
   }
   // Re-plan under the same theme (Core restyle, reload): drop every verdict (attributes stay until re-planned regions
   // rewrite or clear them).
@@ -1257,6 +1263,7 @@ function __noirAliasVar(v,m,a){if(!v||v.indexOf('var(--noir-')<0)return v;var re
   function enqueue(r) { if (!r.queued) { r.queued = true; queue.push(r); } }
   function requeueNear() { regions.forEach(function (r) { if (r.near && r.el.isConnected) enqueue(r); }); }
   function pruneRegions() {
+    keyedEls.forEach(function (el) { if (!el.isConnected) keyUnwatch(el); });
     regions.forEach(function (r) {
       if (!r.el.isConnected) { regions.delete(r); regionOf.delete(r.el); if (regionIO) { try { regionIO.unobserve(r.el); } catch (_) {} } }
     });
@@ -3230,6 +3237,51 @@ function __noirAliasVar(v,m,a){if(!v||v.indexOf('var(--noir-')<0)return v;var re
     ent[id] = svg;
     return "url(#" + id + ")";
   }
+  // r13 — key only what can be seen. A keyed picture runs the whole object filter (about 40 primitives over its full
+  // box) every time the engine repaints any part of it: a tile, a scroller's layer, a dot drawn over it. A carousel's
+  // other slides sit in the same layer as the one in view, so pdp-xo paid the filter for the hidden second shot on every
+  // repaint (static page, no extension: ~1.0 s repaints with both shots keyed, ~0.55 s with the hidden one not painted
+  // [WK]). A keyed picture out of view (half a viewport of margin above and below; a scroller's clip counts, as it does
+  // for IntersectionObserver) is visibility:hidden, so no engine paints or filters it, and it is shown keyed as it
+  // comes into view: never painted unkeyed (white) in between. Writes stay unchanged-value guarded (flushWrites).
+  var KEY_MARGIN = 0.5;
+  function keyInView(el) {
+    try {
+      var r = el.getBoundingClientRect(), vh = window.innerHeight || 0, vw = window.innerWidth || 0, m = vh * KEY_MARGIN;
+      if (r.bottom < -m || r.top > vh + m || r.right <= 0 || r.left >= vw) return false;
+      for (var a = parentOf(el), d = 0; a && a.nodeType === 1 && d < 16; a = parentOf(a), d++) {
+        var cs = getComputedStyle(a), ox = cs.overflowX !== "visible", oy = cs.overflowY !== "visible";
+        if (!ox && !oy) continue;
+        var c = a.getBoundingClientRect();
+        if (ox && (r.right <= c.left || r.left >= c.right)) return false;
+        if (oy && (r.bottom <= c.top || r.top >= c.bottom)) return false;
+      }
+    } catch (_) {}
+    return true;
+  }
+  function onKeyIntersect(entries) {
+    if (!active) return;
+    for (var i = 0; i < entries.length; i++) {
+      var el = entries[i].target, rec = record.get(el);
+      if (!el.isConnected || !rec || !rec.timgKey) { keyUnwatch(el); continue; }
+      try {
+        if (entries[i].isIntersecting) { if (el.hasAttribute("data-noir-koff")) el.removeAttribute("data-noir-koff"); }
+        else if (!el.hasAttribute("data-noir-koff")) el.setAttribute("data-noir-koff", "1");
+      } catch (_) {}
+    }
+  }
+  function keyUnwatch(el) {
+    if (!keyedEls.delete(el)) return;
+    if (keyIO) { try { keyIO.unobserve(el); } catch (_) {} }
+  }
+  function keyWatch(el, keyed) {
+    if (!keyed) { keyUnwatch(el); writes.push({ el: el, attr: "data-noir-koff", val: null }); return; }
+    writes.push({ el: el, attr: "data-noir-koff", val: keyInView(el) ? null : "1" });
+    if (keyedEls.has(el) || typeof IntersectionObserver === "undefined") return;
+    if (!keyIO) keyIO = new IntersectionObserver(onKeyIntersect, { rootMargin: (KEY_MARGIN * 100) + "% 0px " + (KEY_MARGIN * 100) + "% 0px" });
+    keyedEls.add(el);
+    try { keyIO.observe(el); } catch (_) {}
+  }
   var BG_TIMG = { plate: 1, "studio-gray": 1, "light-pill": 1, "white-mat": 1, "neutral-pad": 1 };
   function setTimg(el, val, bgVal) {
     var rec = record.get(el) || {};
@@ -3245,6 +3297,8 @@ function __noirAliasVar(v,m,a){if(!v||v.indexOf('var(--noir-')<0)return v;var re
     // r11 — ONE write: the attribute and both custom properties land together in the same flush (r10 queued two
     // writes for the same attribute; a slice boundary between them painted the cutout with a stale key for a frame).
     writes.push({ el: el, attr: "data-noir-timg", val: val, props: [["--noir-enh-key", keyVal], ["--noir-enh-bg", val === "plate" ? bgVal : null]] });
+    // r13: the key and its out-of-view state land in the same flush, so a picture out of view never paints keyed.
+    keyWatch(el, !!keyVal);
     // A plate puts the author's backdrop back under the image: copy laid over it is re-judged in the next slice, so the
     // card and its words never disagree for a frame (full-bleed card art with unreadable pixels).
     if (plateMoved && mediaIO && el.isConnected) {
@@ -3870,6 +3924,8 @@ function __noirAliasVar(v,m,a){if(!v||v.indexOf('var(--noir-')<0)return v;var re
     if (regionIO) { try { regionIO.disconnect(); } catch (_) {} regionIO = null; }
     if (mediaIO) { try { mediaIO.disconnect(); } catch (_) {} mediaIO = null; }
     if (verifyIO) { try { verifyIO.disconnect(); } catch (_) {} verifyIO = null; }
+    if (keyIO) { try { keyIO.disconnect(); } catch (_) {} keyIO = null; }
+    keyedEls.clear();
     regions.clear(); regionOf = new WeakMap();
     objDefs = new WeakMap();
     layerCache = new WeakMap(); record = new WeakMap(); overMedia = new WeakMap(); mediaTexts = new WeakMap(); mediaScanned = new WeakMap(); groups = new WeakMap();

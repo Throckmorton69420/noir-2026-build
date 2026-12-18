@@ -75,6 +75,32 @@ def pred_legibility_fail(out_dir, matrix=False):
     return [ln.strip() for ln in r.stdout.splitlines() if re.search(r"fail\s+[1-9]", ln)] if m.group(1) != "0" else []
 
 
+def pred_keyview(s):
+    """r13: keyed pictures out of view are not painted (no re-filtering off screen), and a keyed picture is shown,
+    still keyed, once it scrolls into view. Expects the carousel state written by fixtures/keyview-xo.html."""
+    out, n = [], 0
+    for k, v in s.items():
+        if not k.startswith("kv-") or not isinstance(v, dict):
+            continue
+        n += 1
+        try:
+            d = json.loads((v.get("core") or {}).get("extra"))
+            B = {r[0]: r for r in d["before"]}; A = {r[0]: r for r in d["after"]}
+        except Exception as ex:
+            out.append(f"{k} no carousel state ({ex})"); continue
+        if B["black-green"][2:] != [None, "visible", "key"]:
+            out.append(f"{k} main before {B['black-green'][2:]}")
+        if B["black-green.webp"][1:4] != ["stage", "1", "hidden"]:
+            out.append(f"{k} hidden slide before {B['black-green.webp'][1:]}")
+        if A["black-green.webp"][2:] != [None, "visible", "key"]:
+            out.append(f"{k} slide after swipe {A['black-green.webp'][2:]}")
+        if A["black-green"][2] != "1":
+            out.append(f"{k} main after swipe koff={A['black-green'][2]}")
+    if n < 3:
+        return [f"keyview: only {n} jobs"]
+    return out
+
+
 MUTANTS = [
     # ---- r8 ----
     dict(name="r8-p23-adm-scope", tier="r8 Patch 23", file="tools/patch_core_engine.py",
@@ -183,6 +209,13 @@ MUTANTS = [
     dict(name="r12-gray-dark-band", tier="r12 dark author band kept dark", file="noir-enhance.js",
          old="  function darkBandTone(el, L, p) {\n", new="  function darkBandTone(el, L, p) {\n    return null;\n",
          check=("runner", "matrix", "audit-r8", "legibility-matrix")),
+    dict(name="r13-key-offscreen", tier="r13 keyed pictures out of view are not painted", file="noir-enhance.js",
+         old="    keyWatch(el, !!keyVal);\n", new="    keyWatch(el, false);\n",
+         check=("runner", "keyview", "kv-", pred_keyview)),
+    dict(name="r13-key-reveal", tier="r13 a keyed picture is shown once it scrolls into view", file="noir-enhance.js",
+         old="        if (entries[i].isIntersecting) { if (el.hasAttribute(\"data-noir-koff\")) el.removeAttribute(\"data-noir-koff\"); }\n",
+         new="        if (entries[i].isIntersecting) { }\n",
+         check=("runner", "keyview", "kv-", pred_keyview)),
 ]
 
 

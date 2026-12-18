@@ -98,12 +98,16 @@ if S == "themeswitch":  # r12: copy over pictures (media model) after a late swi
             if u != t:
                 J("tswm-%s-to-%s" % (t, u), fx("media-copy"), vp="1280x900", theme=t, settings=combo_settings("smart", 1), switch={"at": 5500, "theme": u},
                   probes=["core"], wait=12, extra=EXM)
+if S in ("keyview", "all"):  # r13: keyed pictures out of view are not painted; keyed and shown once in view
+    for v in ("mac", "iphone", "ipad"):
+        vp, ua = VPS[v]; J("kv-%s" % v, fx("keyview-xo", True), vp=vp, ua=ua, probes=["core"], wait=5, extra='document.body.getAttribute("data-kv")')
 if S == "perf":  # r12: cost against r7 (run once per dist); off = the same page with no extension, for the memory delta
     PF = ["news-article", "ecommerce", "pdp-xo", "iframes-xo", "app-dynamic", "dashboard", "docs-code", "search-results",
           "media-copy", "native-dark", "oled-torture", "cssom-heavy", "slow-hydrate"]
+    if os.environ.get("PERFFX"): PF = os.environ["PERFFX"].split(",")  # r13: targeted perf runs
     for r in range(int(os.environ.get("PERFREPS", "3"))):
         for n in PF:
-            J("pf-%s-%d" % (n, r), fx(n, n.endswith("-xo")), vp="1280x900", ua="mac", theme="black", settings=combo_settings(os.environ.get("PERFMODE", "smart"), 0), probes=["perf", "flash"], nosettle=True, nosnap=True, wait=8)
+            J("pf-%s-%d" % (n, r), fx(n, n.endswith("-xo")), vp="1280x900", ua="mac", theme="black", settings=combo_settings(os.environ.get("PERFMODE", "smart"), 0), probes=(["perf"] if os.environ.get("PERF_NOFLASH") else ["perf", "flash"]) + (["core"] if os.environ.get("NOIR_EXTRA") else []), nosettle=True, nosnap=True, wait=8)
             J("pfoff-%s-%d" % (n, r), fx(n, n.endswith("-xo")), vp="1280x900", ua="mac", inject="off", probes=["perf"], nosettle=True, nosnap=True, wait=8)
 if S == "ifstress":  # r12: same-origin frame theming under randomized injection / reply timing (no settle wait)
     import random; R = random.Random(int(os.environ.get("IFSEED", "12")))

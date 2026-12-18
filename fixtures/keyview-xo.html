@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Eyewear PDP carousel, keyed pictures in and out of view (r13 fixture)</title>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"Product","name":"PO3019S","offers":{"@type":"Offer","price":"298.00","priceCurrency":"USD"}}</script>
+<style>
+/* r11: modelled on the luxury-eyewear PDP the user reported on iPhone. Every product image comes from origin B
+   (no CORS headers): an extension-less CDN route, .webp and .avif re-encodes, white-backed JPG swatches in white
+   square plates, a fixed bottom bar with a dark "Frame: Black" pill (green icon) and a black ADD TO BAG button. */
+*{box-sizing:border-box} body{margin:0;font:15px/1.45 -apple-system,Helvetica,Arial,sans-serif;color:#1a1a1a;background:#fff;padding-bottom:96px}
+.hdr{background:#000;color:#fff;height:56px;display:flex;align-items:center;justify-content:space-between;padding:0 16px;position:sticky;top:0;z-index:5}
+.hdr .logo{font:600 18px/1 Georgia,serif;letter-spacing:.3em}.hdr a{color:#fff;margin-left:14px;text-decoration:none;font-size:13px}
+.gallery{background:#fff;position:relative}
+.slides{display:flex;overflow-x:auto;scroll-snap-type:x mandatory}
+.slide{flex:0 0 100%;aspect-ratio:4/3;display:flex;align-items:center;justify-content:center;scroll-snap-align:start}
+.slide img{width:90%;height:auto;display:block}
+.dots{display:flex;gap:6px;justify-content:center;padding:8px}.dots i{width:6px;height:6px;border-radius:3px;background:#c8c8c8}.dots i.on{background:#000}
+.pdp{padding:16px}.pdp h1{font:400 22px/1.2 Georgia,serif;margin:4px 0}.price{font-weight:600;margin:4px 0 14px}
+.lbl{font-size:13px;color:#555;margin:0 0 8px}.lbl b{color:#111}
+.sw{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:0 0 18px;padding:0;list-style:none}
+.sw button{all:unset;display:block;aspect-ratio:1/1;background:#fff;border:1px solid #ddd;cursor:pointer}
+.sw button.on{border:2px solid #000}.sw img{width:100%;height:100%;object-fit:contain;display:block}
+.desc{color:#333}.desc h2{font:400 18px Georgia,serif}
+.life img{width:100%;display:block}.spec img{width:100%;display:block;border:1px solid #eee}
+.bar{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid #e5e5e5;padding:10px 12px;display:flex;gap:10px;align-items:center;z-index:9}
+.pill{display:flex;align-items:center;gap:8px;background:#1c1c1c;color:#fff;border-radius:999px;padding:10px 14px;font-size:13px;white-space:nowrap}
+.pill .dot{width:14px;height:14px;border-radius:50%;background:#1f8a4c;box-shadow:inset 0 0 0 2px #0d4f2a}
+.add{flex:1;background:#000;color:#fff;border:0;padding:15px;font:600 14px/1 -apple-system,Helvetica,Arial,sans-serif;letter-spacing:.1em;text-transform:uppercase}
+.search{margin:16px;display:flex;border:1px solid #dfe1e5;border-radius:24px;padding:10px 16px;background:#fff}.search input{all:unset;flex:1;color:#202124}
+</style></head><body>
+<header class="hdr"><span class="logo">EYEWEAR</span><nav><a href="#">Shop</a><a href="#">Bag</a></nav></header>
+<section class="gallery"><div class="slides">
+ <div class="slide"><img id="main" src="{{XO}}/cdn/assets/xo/black-green" alt="PO3019S black front"></div>
+ <div class="slide"><img src="{{XO}}/fmt/assets/xo/black-green.webp" alt="PO3019S black side"></div>
+ <div class="slide"><img loading="lazy" src="{{XO}}/fmt/assets/xo/black-green.avif" alt="PO3019S black back"></div>
+ <div class="slide"><img loading="lazy" src="{{XO}}/cdn/assets/xo/black-green-w" alt="PO3019S on white"></div>
+</div><div class="dots"><i class="on"></i><i></i><i></i><i></i></div></section>
+<main class="pdp">
+ <h1>PO3019S</h1><div class="price">$333.00</div>
+ <p class="lbl">Frame: <b>Black</b> · Lens: Green</p>
+ <ul class="sw">
+  <li><button class="on" aria-label="Black Green"><img src="{{XO}}/cdn/assets/xo/black-green-sw" alt=""></button></li>
+  <li><button aria-label="Havana"><img src="{{XO}}/cdn/assets/xo/havana-sw" alt=""></button></li>
+  <li><button aria-label="Grey"><img src="{{XO}}/fmt/assets/xo/grey-sw.webp" alt=""></button></li>
+  <li><button aria-label="Crystal"><img src="{{XO}}/fmt/assets/xo/crystal-sw.avif" alt=""></button></li>
+ </ul>
+ <div class="search"><input placeholder="Search frames" value=""></div>
+ <section class="desc"><h2>Details</h2><p>Acetate frame with the arrow hinge and green crystal lenses. Made in Italy.</p></section>
+ <div class="life"><img loading="lazy" src="{{XO}}/cdn/assets/xo/lifestyle" alt="worn outdoors"></div>
+ <div class="spec"><img loading="lazy" src="{{XO}}/cdn/assets/xo/spec-sheet" alt="size guide"></div>
+</main>
+<div class="bar"><span class="pill"><span class="dot"></span>Frame: Black</span><button class="add">Add to bag</button></div>
+<script>
+/* r13: a keyed picture clipped out of view (the carousel's next slide) must not be painted (data-noir-koff, visibility
+   hidden) and must be keyed and shown once it is scrolled into view; the one in view the other way round. The page records
+   the state 2.5 s after load, swipes to slide 2, and records it again 1.2 s later (body[data-kv], read by the probe). */
+(function(){function st(){return [].map.call(document.querySelectorAll(".slides img"),function(i){var cs=getComputedStyle(i);
+ return [i.src.split("/").pop(),i.getAttribute("data-noir-timg"),i.getAttribute("data-noir-koff"),cs.visibility,/url\(/.test(cs.filter)?"key":cs.filter.slice(0,12)]})}
+addEventListener("load",function(){setTimeout(function(){var b=st(),s=document.querySelector(".slides");s.scrollLeft=s.clientWidth;
+ setTimeout(function(){document.body.setAttribute("data-kv",JSON.stringify({before:b,after:st()}))},1200)},2500)})})();
+</script></body></html>
