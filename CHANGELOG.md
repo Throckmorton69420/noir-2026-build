@@ -11,6 +11,66 @@ All notable changes to the patched Noir Safari extension (macOS WebExtension, ma
 
 ---
 
+## [2026.3-r13] — 2026-12-18 (product page: filter only the pictures that can be seen)
+
+r12 left pdp-xo blocking ~1 s after load in WebKitGTK. This round finds the cause and removes the unchanged work.
+Evidence tiers: [WK] WebKitGTK 2.52, [UNIT] static/unit, [DEVICE] needs native Safari, macOS or a device.
+
+### Cause (all [WK])
+- WebKit re-runs a keyed picture's whole object filter (about 40 primitives over its box) whenever the engine repaints
+  part of it. It does not re-run it on every frame: a small element toggling far from or over the picture every 150 ms
+  added no filter runs; one toggling next to it added about two. The repaints come from the engine (tiles, the
+  scroller's layer), not from Noir: the generated filter markup copied onto a static page with no extension still
+  repaints 2-4 times at ~0.9-1.0 s each.
+- A carousel's other slides sit in the same layer as the slide in view. pdp-xo keyed its hidden second shot too, so
+  every repaint paid for two filters: main shot alone ~0.51-0.64 s per repaint, main plus the clipped slide
+  ~0.95-1.03 s, the clipped slide not painted ~0.59-0.62 s. Swatches cost almost nothing.
+
+### Fixed
+- **Keyed pictures out of view run no filter** (`noir-enhance.js` keyWatch/keyInView/onKeyIntersect): a keyed picture
+  that is out of view (half a viewport of margin above and below) or clipped by a scroller gets `data-noir-koff`:
+  `filter: none; opacity: 0`. An IntersectionObserver (the scroller's clip counts) removes it as the picture comes into
+  view, so it is shown keyed and never painted unkeyed (white). Opacity, not visibility: a hidden picture would leave
+  the accessibility tree, so VoiceOver could not reach or scroll to it. The key and its out-of-view state are queued
+  in the same flush; the attribute is stripped on pagehide teardown and dropped with the observer on a theme switch.
+  Without IntersectionObserver nothing is hidden. Works the same on any engine: no hostname or engine branching.
+- On-screen output is unchanged: pdp-xo and pdp-eyewear snapshots, r12 vs r13, 0 pixels differ when the page state
+  matches (two runs of the same build differ by 690-738 px on a thumbnail that loads late; r12 vs r13 at the same
+  state: 0). [WK]
+
+### Performance (WebKitGTK, 13 fixtures x 3 runs, three builds rotated over both core pairs, pooled, flash probe off)
+| | r7 | r12 | r13 |
+|---|---|---|---|
+| pdp-xo load-phase blocked (median) | 93 ms | 1,299 ms | 834 ms |
+| pdp-xo after load: blocked / worst frame (median) | 8 / 74 ms | 957 / 942 ms | 500 / 571 ms |
+| pdp-xo frames over 400 ms after load (per run) | 0 | 2-3 | 2-3 |
+| 12 other fixtures after load: blocked (sum of per-page means) / worst frame | 828 / 190 ms | 866 / 194 ms | 836 / 181 ms |
+| 12 other fixtures load-phase blocked (sum of per-page means) | 1,289 ms | 1,339 ms | 1,428 ms |
+Per-page load-phase spread run to run is about +-50 %. A follow-up on four fixtures with no pictures, where no r13
+code runs (native-dark, slow-hydrate, search-results, app-dynamic; 12 runs each, cores swapped): load-phase 203 ms
+(r12) vs 213 ms (r13), mixed per page; after load 285 ms vs 260 ms. The load-phase difference above is noise. [WK]
+Correction to r12: the r12 "+12 % after load on ordinary pages" came from the flash probe, which samples the page
+during the after-load window and inflated every build, r7 included. With the probe off the three builds are within
+5 % after load. Perf jobs keep the probe unless `PERF_NOFLASH=1`; the r13 numbers use `PERF_NOFLASH=1`. [WK]
+
+### Added
+- Fixture `keyview-xo` and runner suite `keyview` (mac, iPhone, iPad): before and after a carousel swipe, the slide in
+  view is keyed and painted, the clipped slide runs no filter and is transparent, both stay visible to the
+  accessibility tree. Mutants `r13-key-offscreen` (hidden slide keyed again), `r13-key-reveal` (slide never shown),
+  `r13-key-a11y` (visibility back) killed. [WK]
+- Runner switches `PERFFX` (fixture list), `PERF_NOFLASH`, `PERF_NORAF`, `PERF_MUTDBG` (mutation, load, stylesheet and
+  font event trace in the perf window).
+
+### Rejected
+- Caching the keyed result in a canvas: WebKitGTK has no `CanvasRenderingContext2D.filter`, and `-webkit-canvas()`
+  on an img showed nothing. It would also lean on a WebKit-only legacy API. Not verifiable here.
+
+### Open
+- pdp-xo still pays ~0.5 s after load and ~0.8 s during load for the one picture in view: WebKitGTK software
+  rendering re-runs its filter on 2-3 engine repaints (one ~2 s after load with no DOM, style, font or load event).
+  Safari's GPU filter path and its repaint pattern [DEVICE].
+- On a fast swipe the incoming slide can be blank for a frame until the observer fires [DEVICE].
+
 ## [2026.3-r12] — 2026-12-18 (gray header, atomic frame theme switch, product-page repaint cost)
 
 Review of r11 found three open items: the gray theme lifted an author-dark header band to a purple tint behind the theme's

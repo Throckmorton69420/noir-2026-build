@@ -2892,8 +2892,10 @@
   // other slides sit in the same layer as the one in view, so pdp-xo paid the filter for the hidden second shot on every
   // repaint (static page, no extension: ~1.0 s repaints with both shots keyed, ~0.55 s with the hidden one not painted
   // [WK]). A keyed picture out of view (half a viewport of margin above and below; a scroller's clip counts, as it does
-  // for IntersectionObserver) is visibility:hidden, so no engine paints or filters it, and it is shown keyed as it
-  // comes into view: never painted unkeyed (white) in between. Writes stay unchanged-value guarded (flushWrites).
+  // for IntersectionObserver) gets data-noir-koff: filter none and opacity 0, so no engine runs its filter and it is
+  // never seen unkeyed (white); it stays in the accessibility tree (opacity, not visibility). It is shown keyed as it
+  // comes into view. Without IntersectionObserver nothing is hidden (it could never be shown again). Writes stay
+  // unchanged-value guarded (flushWrites).
   var KEY_MARGIN = 0.5;
   function keyInView(el) {
     try {
@@ -2925,9 +2927,9 @@
     if (keyIO) { try { keyIO.unobserve(el); } catch (_) {} }
   }
   function keyWatch(el, keyed) {
-    if (!keyed) { keyUnwatch(el); writes.push({ el: el, attr: "data-noir-koff", val: null }); return; }
+    if (!keyed || typeof IntersectionObserver === "undefined") { keyUnwatch(el); writes.push({ el: el, attr: "data-noir-koff", val: null }); return; }
     writes.push({ el: el, attr: "data-noir-koff", val: keyInView(el) ? null : "1" });
-    if (keyedEls.has(el) || typeof IntersectionObserver === "undefined") return;
+    if (keyedEls.has(el)) return;
     if (!keyIO) keyIO = new IntersectionObserver(onKeyIntersect, { rootMargin: (KEY_MARGIN * 100) + "% 0px " + (KEY_MARGIN * 100) + "% 0px" });
     keyedEls.add(el);
     try { keyIO.observe(el); } catch (_) {}
