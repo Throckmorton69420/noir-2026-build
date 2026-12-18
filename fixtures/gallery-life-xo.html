@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Product gallery with a lifestyle slide, cross-origin CDN (r14 E3 fixture)</title>
+<meta property="og:type" content="product">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"Product","name":"PO3019S","offers":{"@type":"Offer","price":"333.00","priceCurrency":"USD"}}</script>
+<style>
+/* r14 E3: the MAIN product gallery mixes studio shots with a worn-outdoors photo. Every slide comes from origin B (no
+   CORS headers) and every slide is unpriced, so the markup cannot tell them apart: only the pixels can.
+   g-studio  studio shot on #f6f6f6: its backdrop surrounds the frame -> keyed (object on the theme)
+   g-life    blown sky along the top edge, light sand along the bottom, dark sea across both sides -> as published
+   g-seam    the same figure on a white seamless that surrounds the picture -> a studio shot, keyed
+   Slides are stacked (not a scroller) so every one is in view and graded from one screenshot. */
+*{box-sizing:border-box} body{margin:0;font:15px/1.45 -apple-system,Helvetica,Arial,sans-serif;color:#1a1a1a;background:#fff}
+.gallery{background:#fff;display:grid;gap:12px;padding:12px}
+.slide{display:flex;align-items:center;justify-content:center;background:#fff}
+.slide img{width:90%;max-width:560px;height:auto;display:block}
+.pdp{padding:16px}.pdp h1{font:400 22px/1.2 Georgia,serif;margin:4px 0}.price{font-weight:600}
+</style></head><body>
+<section class="gallery">
+ <div class="slide"><img id="g-studio" src="{{XO}}/cdn/assets/xo/black-green-f6" alt="PO3019S black front"></div>
+ <div class="slide"><img id="g-life" src="{{XO}}/cdn/assets/xo/lifestyle-sky" alt="PO3019S worn at the beach"></div>
+ <div class="slide"><img id="g-seam" src="{{XO}}/cdn/assets/xo/lifestyle-seamless" alt="PO3019S worn, studio"></div>
+</section>
+<main class="pdp"><h1>PO3019S</h1><div class="price">$333.00</div><p>Acetate frame with green crystal lenses.</p></main>
+</body></html>

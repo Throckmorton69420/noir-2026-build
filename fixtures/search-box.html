@@ -1,0 +1,33 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Search page with text boxes (r11 fixture)</title>
+<!-- r11: modelled on a search-engine home and results page: a light page whose search field is an author
+     textarea with no background of its own (transparent over a white pill), grey placeholder, dark #202124
+     text, a white suggestion list, small grey footer links, and an input[type=search] in the results header. -->
+<style>
+body{margin:0;font:14px/1.5 arial,sans-serif;color:#202124;background:#fff}
+.top{display:flex;justify-content:flex-end;gap:14px;padding:14px 20px;font-size:13px}.top a{color:#202124;text-decoration:none}
+.home{display:flex;flex-direction:column;align-items:center;margin-top:12vh}
+.logo{font:500 64px/1 'Product Sans',arial,sans-serif;letter-spacing:-2px;color:#4285f4}
+.box{width:min(584px,92vw);margin-top:24px;border:1px solid #dfe1e5;border-radius:24px;display:flex;align-items:center;padding:0 14px;background:#fff;box-shadow:none}
+.box:hover{box-shadow:0 1px 6px rgba(32,33,36,.28)}
+.box textarea{flex:1;border:0;outline:0;resize:none;background:transparent;font:16px/34px arial,sans-serif;color:#202124;height:44px;padding:5px 8px}
+.box textarea::placeholder{color:#70757a}
+.sugg{width:min(584px,92vw);background:#fff;box-shadow:0 4px 6px rgba(32,33,36,.28);border-radius:0 0 24px 24px;padding:8px 0}
+.sugg div{padding:6px 20px;color:#212121}
+.btns{margin-top:18px;display:flex;gap:12px}.btns button{background:#f8f9fa;border:1px solid #f8f9fa;border-radius:4px;color:#3c4043;padding:0 16px;height:36px;font-size:14px}
+.res{max-width:652px;margin:32px auto;padding:0 16px}.res .r{margin:22px 0}.res cite{color:#4d5156;font-style:normal;font-size:12px}.res a{color:#1a0dab;font-size:20px;text-decoration:none;display:block}.res p{color:#4d5156;margin:4px 0}
+.hdr2{border-bottom:1px solid #ebebeb;padding:12px 16px}.hdr2 input[type=search]{width:100%;max-width:560px;border:1px solid #dfe1e5;border-radius:24px;padding:10px 16px;font-size:16px;color:#202124;background:#fff}
+footer{background:#f2f2f2;color:#70757a;padding:14px 20px;font-size:13px}footer a{color:#70757a;margin-right:20px}
+</style></head><body>
+<div class="top"><a href="#">Mail</a><a href="#">Images</a><a href="#">Sign in</a></div>
+<div class="home"><div class="logo">Searchly</div>
+<form class="box" onsubmit="return false"><textarea rows="1" placeholder="Search or type a URL" aria-label="Search">pulmonary nodule follow up</textarea></form>
+<div class="sugg"><div>pulmonary nodule follow up guidelines</div><div>pulmonary nodule fleischner</div><div>pulmonary nodule size chart</div></div>
+<div class="btns"><button>Search</button><button>I'm Feeling Lucky</button></div></div>
+<div class="hdr2"><input type="search" value="fleischner society 2017" aria-label="Search again"></div>
+<div class="res">
+<div class="r"><cite>radiology-reference.example › articles</cite><a href="#">Fleischner Society pulmonary nodule recommendations</a><p>Guidelines for management of incidentally detected pulmonary nodules on CT in adults.</p></div>
+<div class="r"><cite>journal.example › doi</cite><a href="#">Guidelines for Management of Incidental Pulmonary Nodules</a><p>Solid nodules smaller than 6 mm do not require routine follow-up in low-risk patients.</p></div>
+</div>
+<footer><a href="#">Privacy</a><a href="#">Terms</a><a href="#">Settings</a></footer>
+</body></html>

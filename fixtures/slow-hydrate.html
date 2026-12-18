@@ -1,0 +1,11 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Slow hydrate (r11 fixture)</title>
+<!-- r11: a page whose real stylesheet and content arrive after DOMContentLoaded (SPA hydration, like a
+     radiology case viewer): an unstyled white shell first, then a light theme stylesheet at 900 ms, then a
+     content block at 1800 ms, then a second stylesheet that repaints body white at 2600 ms. -->
+</head><body><div id="app">Loading…</div>
+<script>
+setTimeout(function(){var s=document.createElement('style');s.textContent='body{margin:0;background:#fafafa;color:#1d1d1f;font:16px/1.5 -apple-system,Helvetica,sans-serif}.case{background:#fff;border:1px solid #e3e3e3;margin:16px;padding:16px;border-radius:6px}.case h2{margin:0 0 8px}.meta{color:#6e6e73}.tag{display:inline-block;background:#e8f1ff;color:#0b5cad;padding:2px 8px;border-radius:10px;font-size:12px}';document.head.appendChild(s);},900);
+setTimeout(function(){var a=document.getElementById('app');a.innerHTML='';for(var i=0;i<8;i++){var d=document.createElement('div');d.className='case';d.innerHTML='<h2>Case '+(i+1)+': Pulmonary nodule</h2><p class=meta>Published 2026 · CT chest</p><p>Findings: a solitary well-circumscribed nodule in the right upper lobe with no calcification.</p><span class=tag>Chest</span>';a.appendChild(d);}},1800);
+setTimeout(function(){var s=document.createElement('style');s.textContent='html,body{background:#ffffff}';document.head.appendChild(s);},2600);
+</script></body></html>

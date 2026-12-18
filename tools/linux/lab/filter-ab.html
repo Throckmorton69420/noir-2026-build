@@ -1,0 +1,29 @@
+<!doctype html><html><head><meta charset="utf-8"><title>object filter A/B</title>
+<style>body{margin:0;background:#000}.c{position:absolute;object-fit:contain;display:block}</style>
+<script src="/noir-enhance.js"></script></head><body>
+<script>
+// r12: each test picture through the shipped (blur-threshold) object filter and through the r11 feMorphology graph,
+// at each bucket's size, on a fixed grid; filter_ab.py screenshots it and compares the pairs pixel by pixel.
+var q = new URLSearchParams(location.search), imgs = (q.get("imgs") || "").split(",").filter(Boolean);
+var SIZES = [[120, 0], [300, 1], [600, 2]], NS = "http://www.w3.org/2000/svg";
+var svg = document.createElementNS(NS, "svg"); svg.setAttribute("width", 0); svg.setAttribute("height", 0); svg.style.position = "absolute";
+SIZES.forEach(function (s) { [0, 1].forEach(function (ex) {
+  var f = window.__noirEnhance.objectFilterGraph(s[1], "#1b1b1b", !!ex); f.setAttribute("id", "ab-" + s[1] + "-" + ex);
+  var st = q.get("st");     // ?st=Kh shows one intermediate stage as white on black, as filter-lab.html does
+  if (st) {
+    var m = f.lastElementChild; f.removeChild(m);
+    var fl = document.createElementNS(NS, "feFlood"); fl.setAttribute("flood-color", "#fff"); fl.setAttribute("result", "wh"); f.appendChild(fl);
+    var c = document.createElementNS(NS, "feComposite"); c.setAttribute("in", "wh"); c.setAttribute("in2", st); c.setAttribute("operator", "in"); f.appendChild(c);
+  }
+  svg.appendChild(f); }); });
+document.documentElement.appendChild(svg);
+var y = 0, layout = [];
+imgs.forEach(function (u, i) { SIZES.forEach(function (s) {
+  [0, 1].forEach(function (ex) {
+    var im = document.createElement("img"); im.className = "c"; im.src = u;
+    im.style.cssText = "left:" + (ex * (s[0] + 10)) + "px;top:" + y + "px;width:" + s[0] + "px;height:" + s[0] + "px;filter:url(#ab-" + s[1] + "-" + ex + ")";
+    document.body.appendChild(im);
+  });
+  layout.push({ img: u, size: s[0], bucket: s[1], y: y }); y += s[0] + 10; }); });
+document.body.style.height = y + "px"; window.__ab = layout;
+</script></body></html>

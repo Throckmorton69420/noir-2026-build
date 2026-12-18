@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Root scheme pinned light by a cross-origin sheet (r12 fixture)</title>
+<link rel="stylesheet" href="{{XO}}/assets/xo/scheme-light.css">
+<style>
+body{margin:0;font:16px/1.5 -apple-system,Helvetica,Arial,sans-serif;color:#222;background:#fff}
+main{max-width:720px;margin:0 auto;padding:24px}
+h1{font:600 28px/1.2 Georgia,serif;margin:0 0 12px}
+label{display:block;margin:16px 0 4px;color:#444}
+input,select,textarea{font:inherit}
+.box{height:120px;overflow:auto;border:1px solid #ccc;padding:8px}
+</style></head><body>
+<main>
+<h1>Account settings</h1>
+<p>A site whose third-party theme sheet declares <code>html:root { color-scheme: light }</code>. Unstyled form
+controls, the scrollbar and system colours follow the root scheme, so a light scheme here paints white controls
+on an OLED-black page.</p>
+<label for="n">Display name</label><input id="n" value="Sample User">
+<label for="s">Region</label><select id="s"><option>North America</option><option>Europe</option></select>
+<label for="t">Notes</label><textarea id="t" rows="3">Plain textarea with no author colours.</textarea>
+<label>Scrolling panel</label>
+<div class="box"><p>Line one of a scrolling panel.</p><p>Line two.</p><p>Line three.</p><p>Line four.</p><p>Line five.</p><p>Line six.</p></div>
+<p><button>Save</button> <a href="#">Cancel</a></p>
+</main>
+</body></html>

@@ -11,6 +11,387 @@ All notable changes to the patched Noir Safari extension (macOS WebExtension, ma
 
 ---
 
+## [2026.3-r14] — 2026-12-18 (in progress: legible copy over product photos, frames that boot everywhere)
+
+Evidence tiers: [WK] WebKitGTK 2.52, [UNIT] static/unit, [DEVICE] needs native Safari, macOS or a device.
+
+### Fixed
+- **Thin rings drawn with a CSS border stay visible on dark themes** (Patch 34, `tools/patch_core_engine.py`):
+  Core's `WNColorMapper3.mapBorder` maps every author border to the theme's quiet border tone, so a 2 px navy
+  `border-radius:50%` ring (USPS-style status icon) painted at 1.7:1 (black) / 2.0:1 (Dark) on its ground. On dark themes
+  only, a mapped border is now lifted (hue kept, lift only) to min(the contrast the author's border had on white, 3.2:1)
+  against the theme background: WCAG 1.4.11's 3:1 for graphics plus headroom for 8-bit rendering. A hairline the author
+  drew faint (#e5e5e5, 1.26:1) keeps its quiet tone, a 10 % alpha border stays faint, light themes are untouched.
+  ring_check FAILS 4 -> 0 on both pixel paths (best 3.2) [WK]; JSC asserts [UNIT]; mutants r14-p34-border-floor and
+  r14-p34-border-wire killed.
+- **Copy over a shape or picture Noir changed meets the contrast floor after rendering** (`planTextOverMedia`): Core's
+  own colour was accepted 0.02 below the floor and the adapted colour aimed exactly at it, so 8-bit rendering of text and
+  fill left a promo bar's copy at 4.497:1 on the Gray theme. Over changed media Core's colour must now meet the floor
+  itself and the adapted colour aims 0.05 above it. shape-copy FAILS 1 -> 0 [WK]; mutant r14-svg-copy-floor killed.
+- **Labels over keyed product photos stay readable on Safari's pixel path** (`noir-enhance.js` lumRange, objKeyAlpha,
+  keyOut): the copy judge modelled the object filter as "linear luminance >= 0.8 becomes the key colour", while the
+  filter keys a light low-chroma ramp too and un-mattes against white. A studio ground at file luminance 0.48–0.64 was
+  judged light and the author's #333 was restored on a ~73/255 painted ground (persol "5 colors"). Found only once the
+  harness read cross-origin pixels like Safari's extension world (see Tooling). plp-xo/tiles-xo FAILS 0 on both pixel
+  paths [WK]; Safari itself [DEVICE].
+- **Product grids keyed consistently** (`gridSlot`): a tile is a product when it sits among same-tag/class sibling cards
+  of which two or more carry a price (any currency) or schema Product markup; an unpriced campaign photo in the grid
+  keeps its colours; alt-text words no longer veto a priced tile [WK].
+- **Embedded frames in the Mac bundle no longer stay white** (Patch 30, `standalone.js`): a subframe awaited the native
+  tab URL with no bound; now 1.2 s, then the top page / top-most http(s) ancestor / referrer [WK].
+- **frame.js never returns silently**: the background reply is bounded at 1.2 s (was 3 s) and the local starter pack
+  uses the top-most http(s) ancestor origin and the document base URL for about:blank/srcdoc frames [WK].
+- **data-noir-koff** (out-of-view keyed pictures): one reach rule for writes and the observer (half a viewport
+  vertically, one viewport sideways), released on theme switch and teardown. Inside a carousel the slides within one
+  clip width are shown only once the carousel is touched, scrolled, focused or animates (armed 2 s, judged in that same
+  event), so no swipe shows an empty slide and the hidden neighbour no longer re-runs the object filter on every
+  repaint. An earlier r14 step (always-on clip reach) raised pdp-xo after-load blocking to 2486 ms; armed reach brings
+  it back to r13's cost (18-run medians 1671 ms for both). It is not lower than r13: the rest is software paint in the
+  test renderer; the Safari GPU cost is [DEVICE].
+- **Colour tokens registered only with `@property`** (Patch 32): Core skipped `CSSPropertyRule`, so a token whose
+  value lives in `initial-value` had no mapped variant and a brand button kept its fill under theme-coloured text
+  (2.8:1 in sepia/paper). The initial value now maps like a `:root` declaration (4.48 / 6.04) [WK].
+- **Coloured text stays as light as Core chose** (Patch 33): a link or other saturated text lifted to a new
+  lightness kept its full chroma, fell outside sRGB, and was painted darker by the engine's clip (UA link on the Gray
+  theme 3.41:1). Chroma is now cut into sRGB with hue and lightness kept, and on dark themes text that already reads
+  light reaches 5:1 against the theme background (frame-reply-edge-xo: all 42 cells pass) [WK].
+- **Letterboxed photos**: copy on contain/scale-down bars is judged on the box backdrop, not the picture [WK].
+- **Mac bundle pages no longer stay white until a refresh** (Patch 31, `standalone.js` getRemoteConfig): the App
+  Extension asked the app for its config once and waited forever; a lost reply left Core off for the whole page (the
+  informeddelivery.usps.com "white after a link click" report). It now asks again at 0.6/1.2/1.8/2.4 s and takes the
+  first answer [WK mechanism; DEVICE trigger].
+- **Navy line-art rings**: no white plate on image or SVG rings on either pixel path [WK]. A CSS-border ring stays at
+  Core's quiet border tone (known risk, documented in STATE.md R6).
+
+### Tooling
+- **Fixtures for the checks that no longer reached their code**: `shape-copy.html` (copy on inline SVG badges and two
+  split promo bars, judged on the rendered pixels in all six themes) reaches svgFill's per-glyph hit test and planSvg's
+  light-theme judge: r11-svgfill-textbox and r11-light-theme-shape-copy, which survived since r13, are killed again.
+  `gallery-life-xo.html` + `gallery_check.py` (assets from `gen_lifestyle.py`): a product page's main gallery with a
+  studio shot, a worn-outdoors photo (blown sky along the top, light sand along the bottom) and a figure on a studio
+  seamless; mutants r14-e3-ring-rule and r14-e3-opaque-merge killed.
+- **Scripted fixtures are judged at rest**: a fixture that swipes or scrolls marks `<html data-fixture-run="busy">`
+  until its last step; the harness waits for it (up to 16 s) and then gives Noir its normal 8 s settle budget, and
+  reports the script time apart (`scriptMs`). keyview-xo matrix: 42/42 cells settled (2 did not before).
+- `NOIR_PIXELS=extension` in the WebKitGTK harness (disable-web-security) grades the readable-pixel path Safari uses
+  (archive C13 / 2026.2.4-r17 lesson). Default stays the tainted structural path; both are run.
+- SETTLE_JS skips zero-size frames (they boot when shown); new reveal job `r14-frames-reveal-*`.
+- Fixtures: plp-xo (priced grid, color-count labels, editorial tile, letterbox caption); frames-hidden-xo `?reveal=1`;
+  rings-and-mail-xo (USPS-like dashboard) with `ring_check.py`; mpa-nav-xo (auto link click to a second page).
+- Harness `appext` mock: runs standalone.js as the Mac App Extension (no `chrome`, `safari.extension.dispatchMessage`),
+  with `drop` to lose the first N config replies. New runner jobs r14-rings-*, r14-mpa-*, races appext/appext-cfgdrop.
+- Mutants added and killed [WK]: r14-key-model (pixel path), r14-p30-standalone-tab, r14-frame-reveal, r14-grid-veto,
+  r14-key-label, r14-p31-config-resend, r14-letterbox, r14-editorial, r14-slot-words, r14-key-neighbour, r14-frame-empty. r14-key-release
+  survives (equivalent: no observable state differs in the current fixtures).
+- legibility-probe.js skips zero-size frames (they paint nothing); the 4 frames-hidden-xo "failures" were text inside
+  0x0 frames (r13 identical). The reveal job now also shows a news-article frame and judges it with the probe (16.29:1).
+- Mutant harness: copy_contrast.py runs under the system python3 (it needs PIL); a check that cannot run is ERROR, not
+  SURVIVED. The 5 copy-over-photo mutants had "survived" the final run only because their check never ran; all killed on
+  rerun [WK]. keyview-xo scrolls the page three screens down and back (page state): the slide must hide out of reach and
+  show again on return, which only the IntersectionObserver can do; r13-key-reveal killed again [WK]. r14-key-neighbour
+  retargeted (its scrollMargin anchor went with armed koff) to the same-task re-judge on arming; killed [WK].
+  Final: 46/50 killed. Survivors: r11-p25-runtime-scheme (expected), r14-key-release (equivalent), r11-svgfill-textbox and
+  r11-light-theme-shape-copy (survive on r13 0633e1d too: check drift since r11, not an r14 regression; open).
+- keyview-xo records a rest state 6.5 s after the swipe: with no interaction the carousel disarms and only the slide in
+  view stays painted. Mutants added and killed: r14-key-armed-reach, r14-key-scroll-arm, r14-p32-property-rule,
+  r14-p33-text-gamut (JSC), r14-p33-text-floor [WK].
+- Fixtures: frame-reply-edge-xo (about:blank + document.write, srcdoc, appended about:blank, a page rewritten by
+  document.write, sandboxed srcdoc, javascript: URL) with jobs r14-fedge-{split,dup,late,appext}-{mac,iphone};
+  modern-css-xo (light-dark(), oklch, color-mix, relative colour, @property, @layer, nesting, :has(), @container,
+  @scope, system colours, background-clip:text, -webkit-text-fill-color, accent-color, mask icon, dialog).
+- Themeswitch kvts check counts a slide as near view only inside the carousel's visible box.
+- Mutants added: r14-key-armed-reach, r14-key-scroll-arm, r14-p32-property-rule.
+
+## [2026.3-r13] — 2026-12-18 (product page: filter only the pictures that can be seen)
+
+r12 left pdp-xo blocking ~1 s after load in WebKitGTK. This round finds the cause and removes the unchanged work.
+Evidence tiers: [WK] WebKitGTK 2.52, [UNIT] static/unit, [DEVICE] needs native Safari, macOS or a device.
+
+### Cause (all [WK])
+- WebKit re-runs a keyed picture's whole object filter (about 40 primitives over its box) whenever the engine repaints
+  part of it. It does not re-run it on every frame: a small element toggling far from or over the picture every 150 ms
+  added no filter runs; one toggling next to it added about two. The repaints come from the engine (tiles, the
+  scroller's layer), not from Noir: the generated filter markup copied onto a static page with no extension still
+  repaints 2-4 times at ~0.9-1.0 s each.
+- A carousel's other slides sit in the same layer as the slide in view. pdp-xo keyed its hidden second shot too, so
+  every repaint paid for two filters: main shot alone ~0.51-0.64 s per repaint, main plus the clipped slide
+  ~0.95-1.03 s, the clipped slide not painted ~0.59-0.62 s. Swatches cost almost nothing.
+
+### Fixed
+- **Keyed pictures out of view run no filter** (`noir-enhance.js` keyWatch/keyInView/onKeyIntersect): a keyed picture
+  that is out of view (half a viewport of margin above and below) or clipped by a scroller gets `data-noir-koff`:
+  `filter: none; opacity: 0`. An IntersectionObserver (the scroller's clip counts) removes it as the picture comes into
+  view, so it is shown keyed and never painted unkeyed (white). Opacity, not visibility: a hidden picture would leave
+  the accessibility tree, so VoiceOver could not reach or scroll to it. The key and its out-of-view state are queued
+  in the same flush; the attribute is stripped on pagehide teardown and dropped with the observer on a theme switch.
+  Without IntersectionObserver nothing is hidden. Works the same on any engine: no hostname or engine branching.
+- On-screen output is unchanged: pdp-xo and pdp-eyewear snapshots, r12 vs r13, 0 pixels differ when the page state
+  matches (two runs of the same build differ by 690-738 px on a thumbnail that loads late; r12 vs r13 at the same
+  state: 0). [WK]
+- **Embedded frames stay dark when the background fails or never answers** (found in the r13 full run; also in r12).
+  A subframe got Core (`shared.js`) only when `frame.js` asked the background (`injectContentScriptIntoFrame`), so a
+  background that replied with failure or not at all left every embedded frame light under a dark page (WebKitGTK
+  races `bgfail`, `bgnever` on iframes-xo). Now the manifest loads `shared.js` in all frames. In a subframe the bundle
+  only registers a boot function (Patch 29: no module runs, so a hidden or zero-size frame pays the parse alone);
+  `frame.js` (now a repo file, forked from r7) boots it, takes the background's starter pack when it answers within
+  3 s, and otherwise builds the pack itself (parsed tab and frame URLs, no site assist, as the top frame uses for a site
+  with none). The top frame boots at once, as before. The background's executeScript of `shared.js` and its fallback
+  injection steps are unchanged; a second copy only re-registers the boot function, and Core boots once per frame.
+  Races iframes-xo `bgfail` and `bgnever` now settle with every frame dark [WK]; mutants `r13-frame-local` (no local
+  pack) and `r13-frame-core` (shared.js top frame only, as before) killed [WK]. `repack_r8.py` writes the manifest
+  (Extension.appex on macOS, the .ipa) and ships `frame.js` under the parity check.
+- Cost of `shared.js` in every frame: fixture `frames-hidden-xo` (one visible frame and eight zero-size frames, four
+  of them cross-origin), r13 before vs after the frame fix, 12 runs each, cores swapped, medians: load-phase blocked
+  334 -> 199 ms, after load 26 -> 25 ms, worst frame 94 -> 93 ms; iframes-xo load 298 -> 234 ms, after load 0 -> 0 ms;
+  news-article (no frames) 122 -> 116 ms, 110 -> 107 ms. The static copy costs nothing measurable and replaces the
+  background's executeScript of the same bundle. [WK]
+
+### Performance (WebKitGTK, 13 fixtures x 3 runs, three builds rotated over both core pairs, pooled, flash probe off)
+| | r7 | r12 | r13 |
+|---|---|---|---|
+| pdp-xo load-phase blocked (median) | 93 ms | 1,299 ms | 834 ms |
+| pdp-xo after load: blocked / worst frame (median) | 8 / 74 ms | 957 / 942 ms | 500 / 571 ms |
+| pdp-xo frames over 400 ms after load (per run) | 0 | 2-3 | 2-3 |
+| 12 other fixtures after load: blocked (sum of per-page means) / worst frame | 828 / 190 ms | 866 / 194 ms | 836 / 181 ms |
+| 12 other fixtures load-phase blocked (sum of per-page means) | 1,289 ms | 1,339 ms | 1,428 ms |
+Per-page load-phase spread run to run is about +-50 %. A follow-up on four fixtures with no pictures, where no r13
+code runs (native-dark, slow-hydrate, search-results, app-dynamic; 12 runs each, cores swapped): load-phase 203 ms
+(r12) vs 213 ms (r13), mixed per page; after load 285 ms vs 260 ms. The load-phase difference above is noise. [WK]
+Correction to r12: the r12 "+12 % after load on ordinary pages" came from the flash probe, which samples the page
+during the after-load window and inflated every build, r7 included. With the probe off the three builds are within
+5 % after load. Perf jobs keep the probe unless `PERF_NOFLASH=1`; the r13 numbers use `PERF_NOFLASH=1`. [WK]
+
+### Added
+- Fixture `keyview-xo` and runner suite `keyview` (mac, iPhone, iPad): before and after a carousel swipe, the slide in
+  view is keyed and painted, the clipped slide runs no filter and is transparent, both stay visible to the
+  accessibility tree. Mutants `r13-key-offscreen` (hidden slide keyed again), `r13-key-reveal` (slide never shown),
+  `r13-key-a11y` (visibility back) killed. [WK]
+- Runner switches `PERFFX` (fixture list), `PERF_NOFLASH`, `PERF_NORAF`, `PERF_MUTDBG` (mutation, load, stylesheet and
+  font event trace in the perf window).
+
+### Verification (final r13 build)
+- Full suite: 1,995 jobs (fixtures, cross-origin, races, popup, matrix, legibility, keyview): 0 failing fixture
+  elements, matrix 0 failing cells (0/38 per cell), no script errors. Unsettled: only race `iframes-xo-standalone`,
+  which runs the old top-frame-only manifest on purpose (same as r12). [WK]
+- themeswitch 102/102, ifswitch 36/36 frames on the expected theme, ifstress 1,000 randomized runs 0 stuck. [WK]
+- JSC unit suites 16/16. Release `noir-enhance.release.js` has no dev forensics markers; 3-way SHA-256 parity of the
+  shipped files (frame.js included) across macOS Extension.appex, Mac Extension.appex and the .ipa. [UNIT]
+
+### Rejected
+- Caching the keyed result in a canvas: WebKitGTK has no `CanvasRenderingContext2D.filter`, and `-webkit-canvas()`
+  on an img showed nothing. It would also lean on a WebKit-only legacy API. Not verifiable here.
+
+### Open
+- pdp-xo still pays ~0.5 s after load and ~0.8 s during load for the one picture in view: WebKitGTK software
+  rendering re-runs its filter on 2-3 engine repaints (one ~2 s after load with no DOM, style, font or load event).
+  Safari's GPU filter path and its repaint pattern [DEVICE].
+- On a fast swipe the incoming slide can be blank for a frame until the observer fires [DEVICE].
+- Safari's handling of `all_frames` + `match_about_blank` for `shared.js`, real background failure modes, and whether
+  3 s is the right wait before a frame builds its own starter pack [DEVICE].
+
+## [2026.3-r12] — 2026-12-18 (gray header, atomic frame theme switch, product-page repaint cost)
+
+Review of r11 found three open items: the gray theme lifted an author-dark header band to a purple tint behind the theme's
+text, a same-origin iframe under sepia sometimes stayed on its first theme, and pdp-xo idled with multi-second frames.
+Evidence tiers: [WK] WebKitGTK 2.52, [UNIT] static/unit, [DEVICE] needs native Safari, macOS or a device.
+
+### Fixed
+- **Gray theme purple header** (`noir-enhance.js` darkBandTone/darkenToward): a large author band that was darker
+  than the luminance at which the theme text keeps 4.5:1, and that Core lifted above it (the tinted header), is
+  toned back in its own hue to about 1.35x luminance separation from its parent, never above that ceiling. The gray
+  palette is unchanged elsewhere. Gray matrix row 0/7 failing cells (r11: 7/7); probe clean on all fixtures. [WK]
+  Mutant `r12-gray-dark-band` killed. [WK]
+- **Same-origin iframe stuck on its first theme** (three causes, each instrumented):
+  1. A re-injected Core instance in the same window could disable or destroy the live one. Core Patch 28 adds one
+     lifecycle owner per window (`__noirCoreOwner`); a stale instance's disable, reload and destroy are no-ops. [WK][UNIT]
+  2. A theme switch in a frame kept per-element bases and verdicts and the regions' `queued` flag, so regions that
+     were waiting were never re-queued. The switch now drops all theme state and re-queues (idempotent). [WK]
+  3. The media IntersectionObserver kept its old entries, so on-screen media copy was never judged again. It is
+     re-created on a switch. [WK]
+  - Load veil guard: the veil is removed after 30 activation retries. [WK]
+  - Stress (no runner waits added): `ifstress` 1,000 runs with randomized injection delays and CPU contention, 0 stuck;
+    `themeswitch` 60/60, `tswm` (media copy) 30/30 matched. [WK] Mutants `r12-enhance-root-pin`, `r12-p28-owner`,
+    `r12-p28-disable-guard`, `r12-theme-switch-reset`, `r12-switch-queued-reset`, `r12-media-io-reset` killed. [WK]
+- **Product page repaint cost** (`noir-enhance.js` buildObjectFilter/growMask): WebKitGTK re-runs an image's SVG
+  filter on every repaint, and feMorphology costs O(radius) per pixel, so pdp-xo idled with ~4 s frames. The luminance
+  opening and all zone dilations now use feGaussianBlur plus an alpha threshold (constant cost per pixel, at most 3
+  steps of sigma <= 8); only the 1-1.5 px rim keeps feMorphology. pdp-xo idle: worst frame ~4 s -> ~1 s, blocked
+  ~9.2 s -> ~0.9 s (r7: 0). Lab A/B against the r11 graph, 60 picture x size cells: mean difference 0.14/255, worst
+  2.1 % of pixels off by > 32 (it removes an r11 light bar under a crystal bridge). [WK] Mutants `r12-obj-morph-steps`,
+  `r12-obj-step-cap`, `r12-obj-soft-floor` killed. [UNIT] Safari's GPU filter path [DEVICE].
+
+- **Matrix coverage: slow-hydrate had no judged text** (`tools/linux/noir_runner.py`): the Noir-off reference was
+  probed at 1.5 s, before the fixture's content lands (1.8 s), so no element matched and 42 cells were empty. The
+  reference now waits 3.5 s: 32 texts judged per cell, 0 failing. [WK]
+
+### Performance (WebKitGTK, r7 vs r12, 13 fixtures x 3 runs, both core assignments swapped and pooled)
+| | r7 | r12 |
+|---|---|---|
+| Load-phase blocked, 12 fixtures without pdp-xo | 5,689 ms | 5,389 ms |
+| pdp-xo load-phase blocked | 252 ms | 1,392 ms |
+| pdp-xo after load: blocked / worst frame | 26 ms / 92 ms | 1,102 ms / 1,040 ms (r11: ~9.2 s / ~4 s) |
+| After load, 12 fixtures without pdp-xo | 6,417 ms | 7,209 ms |
+The after-load difference on ordinary pages is not attributable to r12 code: an ablation (r12 with r7's enhance, r12
+with r7's prepaint, 7 fixtures x 4 runs) put all four builds within 3 % of each other, r12-with-r7-enhance highest;
+those frames run no extension callbacks. [WK] pdp-xo's cost is the product-picture filter that r7 does not have;
+peak memory there is +90 MB over r7 in software rendering, the same as r11's graph (+78 MB). [WK]; Safari [DEVICE].
+
+### Added
+- Runner suites `ifstress`, `themeswitch`, `tswl`, `tswm`, `perf`; perf probe (frame gaps, long-frame timeline);
+  filter A/B lab (`tools/linux/lab/filter-ab.html`, `filter_ab.py`, `filter_ab_diff.py`); fixture `scheme-xo`.
+
+### Full run (r12, 1,942 WebKitGTK jobs)
+- Matrix 6x7: 0 failing cells of 42 (37 fixtures per cell; r11: 8 failing cells). Fixtures, cross-origin, races,
+  popup: 0 failing elements. Audit: no new findings except light canvases under the light themes on the new
+  scheme-xo fixture, as on every other fixture. [WK]
+
+### Open
+- pdp-xo still blocks ~1.1 s after load and ~1.4 s during load in WebKitGTK software rendering (r7 ~0 / ~0.25 s; r7
+  does not key product pictures). Remaining cost is the ~45-primitive graph re-run on repaint. [WK]; Safari [DEVICE].
+
+### Dead ends (do not retry)
+- `will-change: transform/filter` on keyed pictures (idle blocked time rose to 4.5-5.9 s). Rim via blur steps
+  (lab mean difference rose to 1.64/255).
+
+## [2026.3-r11] — 2026-12-17 (one object filter for product pictures, Linux WebKitGTK runner)
+
+Field report on r10 (persol PO3019S, iPhone): the black frame vanished into OLED black, the four swatches sat in white
+square plates, ADD TO BAG turned grey. Evidence tiers: [WK] WebKitGTK, [UNIT] static/unit, [DEVICE] needs his devices.
+
+### Fixed
+- **Light flash while a page loads** (`noir-prepaint.js`): a load veil (canvas background and theme text colour on
+  every element, in the noir-floor layer) covers the page until Core is active and its sheet has painted two frames.
+  Not used under light themes, plain text, or on an origin last seen in its own dark mode. Races: 13 of 70 jobs
+  flashed light before, 0 after; first dark frame ~100 ms. [WK]
+- **Light flash when the scripts run twice** (Core Patch 27, `noir-prepaint.js` `holdForHandoff`): the old WNHost's
+  hand-off destroy keeps the shield and veil until the new instance decides; a real destroy is unchanged. Dup races:
+  3-6 light jobs per run before, 0 in 3 runs after. [WK]
+- **Masthead link darkened over an inline SVG** (`noir-enhance.js` svgFill): only shapes under the text box count. [WK]
+- **Harness**: light-grid and 6.5 s flash timeline probes, pixel contrast for text over pictures (glyph box), 6×7
+  matrix comparator, origin B served with image re-encoding working (webp/avif routes had returned 500). [WK]
+- **Cross-origin product pictures** (`noir-enhance.js`): any format (.webp, .avif, extension-less CDN routes) reaches
+  one bounded SVG object filter: luminance opening keys the white backdrop (highlights and thin white strokes survive),
+  a soft low-chroma key follows contact shadows and studio floors through three geodesic steps, the un-matte keeps
+  shadows dark, a dark neutral tile (theme canvas + 1.1 % luminance) keeps a black frame's silhouette, a hairline rim
+  from the object's own alpha. Three size buckets × tile, one `<svg>` per root, deduplicated. No pixel readback, no
+  CORS, no crossOrigin. [WK] pdp-xo iPhone/iPad/Mac; [UNIT] graph wiring.
+- **Which pictures**: decided from markup (schema.org Product JSON-LD or microdata, og:type product, swatch inside a
+  control). Size guides, charts and documents (alt/title/file name) and photos on other pages are left as published. [UNIT][WK]
+- **setTimg** is one atomic write (attribute plus custom properties). **authorMultiplied** reads cached layers only (no
+  `getComputedStyle` walk). [UNIT]
+- **ADD TO BAG**: a large author-black control keeps true black with a theme-text hairline (`data-noir-surface=edge`). [WK]
+- **iPad popup blank (only the "Noir" title)**: an iPad popover can report zero touch points, so the r8 platform
+  check fell back to macOS and the Mac popover sizing clipped it. Platform now also comes from
+  `-webkit-touch-callout` support (iOS WebKit only) and `any-pointer:coarse`; the Mac html/body sizing is off on
+  touch hardware. [WK] with emulated iPad navigator; the popover clip itself [DEVICE].
+- **iPad compact width**: the popup no longer overflows a 320 px split-view sheet; long labels and values ellipsize. [WK]
+- **Native dark-grey sites clobbered (r9 regression)** (`tools/patch_core_engine.py` Patch 23, `noir-enhance.js`):
+  measured native dark is back to r8's principled gate (canvas L < .05, light text, ≤ 8 % light viewport); r9's
+  L < .0035 had Core re-tone already-dark designs (brand buttons dulled, selected chips lost their state, tinted
+  canvases desaturated). OLED black on those pages now comes from a deepen pass that replaces only the page's canvas
+  colour with the theme black (html/body and large non-interactive surfaces in that colour); cards, controls, brand and
+  state colours are kept. Stand-down publishes the theme (`__noirCoreState.nd`). [WK] six native-dark fixtures incl.
+  hydration and a dark→light switch; [UNIT] suite 14; live sites [DEVICE].
+- Removed `fixtures/proto-*.html`; fixtures no longer use brand look-alikes.
+- **Dark copy over a light hero lightened for 1-3 s** (`noir-enhance.js`): on-screen media hosts are registered when
+  their region starts and their copy is judged before the rest of the on-screen walk, then once more after the walk.
+  general-classes 42/42 and media-copy 42/42 matrix cells [WK].
+- **Copy on badge shapes under light themes (sepia, paper)** (`noir-enhance.js` planSvg): Core recolours the shape
+  there too, so the copy is judged against the shape as rendered; the shape stays Core's. media-copy 42/42 [WK].
+- **Off-screen image verdicts never ran after the walk** (`noir-enhance.js` runSlice, introduced earlier in r11 and
+  fixed before release): with images waiting below the fold the slice loop kept media and image work queued forever
+  (perpetual frames, `pending()` never false). Now drained in order; pdp-eyewear settles [WK].
+- `__noirEnhance.pending()` (dev and harness): true while enhance still has queued work.
+- Harness: steps bound to their job (late timers from a timed-out job no longer probe the next page), URL-mismatch and
+  retry, settle on `pending()` in every same-origin frame, CSS canvas propagation in the light grid, translucent scrims
+  over media judged as media, xo_server serialises image re-encoding (AVIF stalls). Repack ships popup.css and checks
+  popup.js/popup.css/background.js parity. [WK][UNIT]
+- Mutants for the batch 5 guards (`r11-offscreen-image-jobs`, `r11-light-theme-shape-copy`): both killed. [WK]
+- Full run, batch 5: 1,892 WebKitGTK jobs; fixtures, cross-origin, races and popup clean; matrix 1,504/1,512 results, 34/42 cells fully clean (Gray
+  masthead is Core's palette, legible; one intermittent iframe timing flag). [WK]
+
+### Added
+- `tools/linux/noir_runner.py`, `xo_server.py`, `assemble_dist.py`, `stage_linux.py`, `run_jsc_node.js`,
+  `gen_eyewear.py`, `lab/filter-lab.html`; fixtures pdp-xo, iframes-xo, slow-hydrate, search-box, native-dark-palettes(-nometa), native-dark-wrapper, native-dark-dynamic.
+
+### Dead ends (do not retry)
+- Blurred global gates inside the filter (8-bit banding); thin-ink morphology veto (cuts boxes around temples).
+
+## [2026.3-r10] — 2026-12-17 (One Image Model for OLED Black, Engine Ownership Map)
+
+Field report on r9 (persol.com product page on iPhone): product photos boxed in white plates or left as white rectangles, swatch buttons white, and the black brand header rendered grey. Root causes, from reading the engines together:
+
+- The transparent-image engine had two answers for a product on black: leave it (`none-light`, white-backed JPEGs stay white boxes) or give it back its author backdrop (`plate`, a white box). Neither is OLED black.
+- Merged SVG filters were defined under `<head>`; WebKit does not resolve a `<filter>` in a non-rendered subtree, so the image painted unfiltered.
+- A dark product cutout at thumbnail size read as "flat colourful ink lost on black" and got a white plate.
+- Surface separation lifted an author-black header to `#282828` to imitate its light-page contrast.
+
+### Added
+- **`stage` and `merge` image verdicts (`noir-enhance.js`)**: cutouts stay on black with a rim light built from the object's own alpha; white/light-backed photos have their backdrop keyed out by an SVG filter with an un-matte, keeping contact shadows dark. Each filter gets its own `<svg>` under `documentElement` (or the shadow root).
+- **Core Patch 27 (`tools/patch_core_engine.py`)**: records the author's `multiply|darken|color-burn` in `--noir-o-mbm` before Core rewrites it, so enhance can merge cross-origin photos without reading pixels.
+- **Format rules for cross-origin images** (`kindByFormat`): no pixel read, no CORS re-fetch.
+- **Object-vs-mark test**: connected components of the opaque mask (`mainBody`, `parts`, `bodyFill`) separate a product cutout from a wordmark.
+- Stage-0 prepaint copies of the `stage`/`merge` rules; `verify_all.py` checks for Patch 27, the r10 rules and filter hosting.
+- Suite 15 extended: merge on white and `#f6` backdrops, white-shoe and text-screenshot guards, full-bleed photo, dark eyewear cutout → stage, multi-letter wordmark → plate, format rules, filter matrix.
+
+### Fixed
+- White plates around dark product cutouts and colour swatches.
+- White-backed product photos left as white rectangles on black.
+- Author-black large surfaces (header, footer, promo band) lifted to grey; buttons and small controls keep their lift.
+- Swatch-classed buttons that hold a product image are no longer treated as colour swatches.
+
+### Verified
+16/16 JSC suites under Node; `verify_all.py`; WebKitGTK 2.52 screenshots of the eyewear PDP at iPhone, iPad and desktop sizes, scrolled with lazy images; regression pass over 18 earlier fixture renders. Live sites could not be reached from the cloud VM.
+
+## [2026.3-r9] — 2026-12-17 (Native-Dark Sites Back to OLED Black, r8 Media Scheme Revert)
+
+Field report on r8: worse than r7. Root cause, from reading the three engines together (Noir Core, the enhance/transparent-image engine with the prepaint shield, Safari 27.3 Adaptive Dark Mode):
+
+- r7's `__noirMeasureDark` always threw in `finally{}` (the `adm` scope bug fixed in r8), and `pageHasActiveDarkMode` swallowed the throw. So in the field r7 never stood down on a measured native-dark page: every dark-grey site (`#121212`, `#0d1117`, `#1f1f1f`, `#202124`) went through Noir and came out true black.
+- r8 fixed the throw, so the measurement started working, and Noir began standing down on those sites. They stayed dark grey instead of OLED black, and a page could flip from Noir black to its own grey once the measurement ran after DOMContentLoaded. r8's tighter `l/k<=.08` did not change this, because it only looks at light samples.
+- Adaptive Dark Mode is not involved on Noir-themed pages: every Noir path declares `dark only` before first paint, ADM leaves dark and `only` schemes alone, and script cannot read ADM's output, so Noir's measurement cannot be skewed by it.
+
+### Fixed
+- **Dark-grey native-dark sites left grey, not OLED black — r8 regression (`tools/patch_core_engine.py` Patch 23)**: a measured page now counts as native dark only when its canvas is already OLED black (relative luminance `< .0035`, about `#0b0b0b`), on top of the light-text and `l/k<=.08` viewport checks. Grey dark sites are themed by Noir again (r7 behaviour, now on purpose); true-black sites keep their own rendering, which saves Core's full restyle there. Pages that declare `<meta name="color-scheme" content="dark">` and Site Assist's built-in dark-mode rules still stand Noir down, as in r7.
+- **`video, canvas, picture { color-scheme: light only }` reverted to r7's `normal` (`noir-enhance.js`)**: under a `dark only` root it made light islands for media UA colours (controls, letterboxing) and bought nothing, since ADM never runs on a Noir-themed page.
+
+### Kept from r8 (each re-checked)
+- Patch 23 `adm` scope fix, Patch 23b `pageConfig` guards, Patch 26 enable()/disable() generation guard, `dark only` declarations (prepaint, enhance, Core Patch 2/25), the per-step background fallback chain, the runtime iPadOS popup platform, the navy-ring fringe rule and the Patch 7 mid-grey text guard.
+
+### Tests & Verification
+- `run_jsc_v4_tests.js` Suite 14 (new): runs `__noirMeasureDark` from both bundles on `#000`/`#0a0a0a` (native, stand down) and `#121212`/`#0d1117`/`#1f1f1f`/`#202124` (themed), plus a black canvas with a light viewport (themed); pins the media `normal` rule. 15/15 suites pass under Node.
+- `verify_all.py`: pins the OLED-black canvas gate in both Core bundles and the media `normal` rule.
+- New fixtures: `fixtures/search-results.html` (search results page: logo, pill search box, chips, ad label, visited links), `fixtures/native-dark-grey.html`, `fixtures/native-dark-black.html`.
+
+---
+
+## [2026.3-r8] — 2026-12-17 (Dark-Check Sheet Restore, Start-Up Race, Adaptive Dark Mode Opt-Out, Fallback Chain Isolation, iPadOS Popup Platform, Navy-Ring Plates, Partial-Dark Stand-Down, Mid-Grey Text)
+
+### Fixed
+- **White / light pages that only went dark after a refresh — r7 regression (`tools/patch_core_engine.py` Patch 23)**: `__noirMeasureDark` declared `let adm` inside `try{}`, but `finally{}` read it, so `finally` threw `ReferenceError: adm is not defined` before its loop that re-enables Noir's sheets. Every `style.noir` sheet, `style[data-noir-enhance]` and `#noir-prepaint-shield` stayed `disabled` while `__noirCoreState.active` stayed `true`. Found by tracing `disabled` writes in a real WebKit engine (WebKitGTK 2.52); `adm` is now declared with `off`/`mOff`, and the `finally` block guards each restore separately.
+- **Core reporting "on" with every sheet off (`tools/patch_core_engine.py` new Patch 26)**: `rootContainer.enable()` creates the style managers synchronously, and a manager's first style resolve re-enters `updateState()` → `shouldBeEnabled()`. When that (correctly) found native dark and called `disable()`, control returned to `enable()`, which then wrote `__noirCoreState={active:true}` and fired `onState("enable")` over the disable. The same happened when `enable()` was parked on `await <domReady>` and a `disable()` ran meanwhile. `enable()` now takes a generation number, gives up if a `disable()` ran while it waited, and only publishes the active state when the host and its root container are still enabled. Repro: WebKitGTK, `fixtures/native-dark.html`, default `auto` config.
+- **Darkened text and controls under Safari 27.3 Adaptive Dark Mode (`noir-prepaint.js`, `noir-enhance.js`, `tools/patch_core_engine.py` Patch 2 and new Patch 25)**: ADM recolours pages it judges light at paint time and skips only schemes that carry `only` (or `light dark`). Noir's dark output said plain `dark`, so ADM could invert it a second time. The prepaint shields, the prepaint meta, enhance's root, control and iframe rules, enhance's active meta, Core's root rule and Core's mapping of author `color-scheme` now all declare `dark only` (plain `dark` first, for engines without `only`); the inverted-PDF rule and `video, canvas, picture` use `light only`.
+- **Unhandled rejection on SPA start-up (`tools/patch_core_engine.py` Patch 23b)**: the `pageshow` and `updateTabURLIfNeeded` re-measure called `updateState()` before `pageConfig` existed (`history.pushState` during start-up threw in `shouldBeEnabled`). Both now wait for `pageConfig`.
+- **White pages until refresh (`patch_noir_all.py` `build_background` → `background.js`)**: the `webNavigation.onDOMContentLoaded` fallback chain ended in a single `.catch`, so one rejected `executeScript` step (e.g. `allFrames` prepaint on an unscriptable subframe) silently skipped `shared.js`, `main.js`, `frame.js` and `noir-enhance.js`. Each step now settles on its own (`FALLBACK_INJECT_JS`), keeping the r6 order prepaint → shared → (main ∥ frame) → enhance.
+- **Blank / broken iPadOS popup (`patch_noir_all.py` `build_popup_js` → `popup.js`)**: upstream popup module `8816` hardcodes `CURRENT_PLATFORM:"macOS"`, and the `.ipa` ships that popup, so iPad rendered `#container.Mac` and took Mac-only branches (the r6 timeouts only masked this). The popup now detects iOS/iPadOS at runtime (`iPhone|iPad|iPod`, or `MacIntel` with `maxTouchPoints > 1`). Core's own `8816` copy is left alone on purpose: its only platform branch is the iPad `disablePopupIfNeeded` path.
+- **White plates on thin dark-navy rings (`noir-enhance.js` `classifyImagePixels`)**: near-black anti-aliased rims around a chromatic ring counted as dark achromatic ink (`achromDarkShare` 0.61), so the ring was plated with `#ffffff`. Dark achromatic pixels that touch a chromatic pixel (8-neighbour) are now treated as fringe and left out of `achromDarkShare`. Separate dark ink still plates; red rings are unchanged.
+- **Partial dark sites falling back to light (`tools/patch_core_engine.py` Patch 23)**: `__noirMeasureDark` treated viewports with up to 25% light samples as natively dark and stood Noir down. Threshold tightened to `l/k<=.08`.
+- **Mid-grey text darkened on dark backgrounds (`tools/patch_core_engine.py` Patch 7)**: the text-lightness guard only protected `Lr >= .6`, so the mapper's tent curve pulled greys such as `#8c8c8c` on `#000000` from L 0.64 to 0.58. Guard is now `Lr >= Math.min(.6, bgLr + .35)`, so text that already reads light on the dark pole is never darkened.
+- **Docs**: `CLAUDE.md` generated-artifact names now `Noir-2026.3-Fixed-macOS.zip` / `Noir-2026.3-Fixed-iOS.ipa`.
+
+### Tests & Verification
+- `run_jsc_v4_tests.js`: Suite 9/10 assertions updated; new Suite 12 (fringed navy ring inverts, fringed red ring never plates, dark ink inside a ring still plates, popup platform detection for iPad/iPadOS-desktop/iPhone/Mac, Patch 7 and Patch 23 contracts in `shared.js` and `standalone.core.patched.js`) and Suite 13 (fallback chain settles under every single-step failure and keeps order). New assertions fail on r7 and pass on r8.
+- `verify_all.py`: pins the per-step fallback in `background.js` and the runtime platform check in the macOS and iOS `popup.js`.
+- `run_jsc_v4_tests.js` Suite 14: runs the extracted `__noirMeasureDark` from both Core bundles against a stub DOM (normal and error path) and asserts every sheet comes back enabled and the ADM probe is removed (the r7 code throws `adm is not defined` here); runs the extracted `WNHost.enable()/disable()` with a container that disables its host from inside `enable()` and asserts the published state stays `active:false` with only a `disable` event; pins Patch 23b, Patch 25 and the `dark only` declarations in prepaint and enhance.
+- `verify_all.py`: pins the Patch 23 `adm` scope, Patch 26, Patch 2/25 and the prepaint/enhance `dark only` declarations; the Patch 8 contract accepts the Patch 26 guarded publish.
+- **Real WebKit engine (WebKitGTK 2.52, Linux, offscreen)**: `standalone.js` injected at document start (and at document end, to model the fallback path) with a stub `chrome`, on all 14 `fixtures/` pages, black theme and default `auto` config. After r8: 13/13 light fixtures dark with enhance active, 0 unhandled errors, every text control at or above 4.5:1; the only sub-3:1 text left is stroked transparent-fill text and text over photos (intended); `native-dark.html` stands down with `__noirCoreState.active=false`. Before the fixes the same harness showed all Noir sheets left disabled after the dark check, and `active:true` with every sheet off on `native-dark.html`.
+- Linux cloud VM (headless): `run_jsc_v4_tests.js` under a Node shim → 14/14 suites pass; `tools/patch_core_engine.py` dry-run on copies of `base_core/` (24 patches, idempotent); `node --check` on all 10 shipped JS files; `py_compile` on the three build scripts; `verify_all.py` static, Core-patch, background-handler and fault-injection sections → pass.
+- **Not run (macOS-only)**: full `python3 patch_noir_all.py && python3 verify_all.py` (native JSC, `/Applications` app, `codesign`, `otool`, zip/ipa packaging, 3-way SHA-256 parity), `test_webkit.swift`, and live Safari 27.3 on iOS/iPadOS/macOS.
+- **Builds (Linux)**: `tools/linux/repack_r8.py` rebuilt both outputs from the r7 builds (every shipped r7 script matched its r7 repo output byte for byte first): the 8 changed scripts were swapped into both macOS extensions and the .ipa, the dylib, each PlugIns `.appex` and `Patched-Noir.app` were re-signed ad hoc with `rcodesign` and `PATCHED_ENTITLEMENTS`, and `tools/linux/verify_sig.py` (code pages, Info.plist, requirements, CodeResources and entitlements slots, sealed files, nested cdhashes) passed on the result after a fresh unzip. 3-way SHA-256 parity OK on all 6 shipped scripts. `Noir-2026.3-Fixed-macOS.zip` 12,758,082 B (sha256 3404f3e0…a1f), `Noir-2026.3-Fixed-iOS.ipa` 15,419,179 B (sha256 2026c3e3…41e). `rcodesign verify` is not used: it reports CMS errors on any ad-hoc signature, including the Apple-signed r7 app.
+- **Still needs a device**: google.com itself (blocked from this VM), Safari 27.3 Adaptive Dark Mode (Apple-only, not in WebKitGTK), tainted cross-origin images.
+
+---
+
 ## [2026.3-r7] — 2026-12-16 (Multi-Engine & Adaptive Dark Mode Race Elimination, Textbox Legibility & BODY Surface Fix)
 
 ### Fixed

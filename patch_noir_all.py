@@ -128,6 +128,9 @@ POPUP_CUTOUT_CSS = """
 .noir-cutout-row{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .noir-cutout-row select{-webkit-appearance:none;appearance:none;height:34px;min-height:34px;max-width:190px;padding:4px 12px;border-radius:8px;border:1px solid var(--system-row-separator);background:var(--system-secondary-background);color:var(--system-text-color);font-size:12px;cursor:pointer}
 .noir-cutout-toggle input[type="checkbox"]{width:18px;height:18px;accent-color:var(--system-purple);cursor:pointer}
+@media (min-width:200px) and (max-width:419px){#container.iPad{width:auto}}
+@media (min-width:200px) and (max-width:379px){#container:not(.xlFonts) section .row.option .label>span{display:inline-block;max-width:calc(54vw - 64px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:middle}#container:not(.xlFonts) section .row .detail .cover{max-width:40vw}#container:not(.xlFonts) section .row .detail .cover>span{min-width:0;overflow:hidden;text-overflow:ellipsis}}
+@media (any-pointer:coarse){html:has(#container.Mac.webExtension){width:auto;height:auto;overflow:visible}body:has(#container.Mac.webExtension){position:static;height:auto;overflow:visible}}
 """
 
 def read_text(path):
@@ -153,7 +156,7 @@ def build_manifest(existing_manifest_path):
     m = json.loads(read_text(existing_manifest_path))
     m["content_scripts"] = [
         {"matches": ["<all_urls>"], "js": ["dist/content/noir-prepaint.js"], "all_frames": True, "match_about_blank": True, "run_at": "document_start"},
-        {"matches": ["<all_urls>"], "js": ["dist/content/shared.js"], "all_frames": False, "run_at": "document_start"},
+        {"matches": ["<all_urls>"], "js": ["dist/content/shared.js"], "all_frames": True, "match_about_blank": True, "run_at": "document_start"},  # r13: Core in every frame; frame.js boots it (Patch 29)
         {"matches": ["<all_urls>"], "js": ["dist/content/main.js"], "all_frames": False, "run_at": "document_start"},
         {"matches": ["<all_urls>"], "js": ["dist/content/frame.js"], "all_frames": True, "match_about_blank": True, "run_at": "document_start"},
         {"matches": ["<all_urls>"], "js": ["dist/content/noir-enhance.js"], "all_frames": True, "match_about_blank": True, "run_at": "document_start"},
@@ -163,6 +166,33 @@ def build_manifest(existing_manifest_path):
         war.append("dist/content/noir-main-bridge.js")
     m["web_accessible_resources"] = war
     return json.dumps(m, indent=4) + "\n"
+
+# Background fallback injection (validateContentScriptLoaded): prepaint -> shared -> (main, frame) -> enhance, each step
+# settled independently so a single rejected executeScript cannot strand the page without Core.
+FALLBACK_INJECT_JS = (
+    '(()=>{const s=(a,f)=>Promise.resolve().then(()=>l({tabId:e,allFrames:a},{file:"dist/content/"+f})).catch(()=>{});'
+    'return s(!0,"noir-prepaint.js").then(()=>s(!0,"shared.js"))'
+    '.then(()=>Promise.all([s(!1,"main.js"),s(!0,"frame.js")])).then(()=>s(!0,"noir-enhance.js"))})()'
+)
+
+# Upstream popup.js hardcodes webpack module 8816 to {CURRENT_PLATFORM:"macOS"}, and the same file ships in the iOS
+# .ipa, so the iPad/iPhone popup rendered as #container.Mac with Mac-only branches. Decide at runtime instead
+# (iPadOS desktop-class Safari reports MacIntel with touch points). Core keeps its constant: its only platform use is
+# the iPad popup-disable workaround, which must stay off in this build.
+POPUP_PLATFORM_OLD = '8816:e=>{e.exports={CURRENT_PLATFORM:"macOS"}}'
+# r8 shipped the first runtime check below. r11: an iPad popover can report navigator.maxTouchPoints 0 (the extension
+# web view is created before a touch arrives), which fell back to "macOS" and applied the Mac popover sizing
+# (html 370x540 overflow:hidden, body position:absolute): on iPad that clips the popover to the "Noir" title.
+# iOS-family WebKit alone parses -webkit-touch-callout, and only touch hardware reports any-pointer:coarse.
+POPUP_PLATFORM_R8 = (
+    '8816:e=>{e.exports={CURRENT_PLATFORM:(()=>{try{const p=String(navigator.platform||""),t=+navigator.maxTouchPoints||0;'
+    'return/iPhone|iPad|iPod/.test(p)||(p==="MacIntel"&&t>1)?"iOS":"macOS"}catch(_){return"macOS"}})()}}'
+)
+POPUP_PLATFORM_NEW = (
+    '8816:e=>{e.exports={CURRENT_PLATFORM:(()=>{try{const p=String(navigator.platform||""),u=String(navigator.userAgent||""),t=+navigator.maxTouchPoints||0;'
+    'let c=!1;try{c=CSS.supports("-webkit-touch-callout","none")||matchMedia("(any-pointer: coarse)").matches}catch(_){}'
+    'return/iPhone|iPad|iPod/.test(p)||/iPhone|iPad|iPod/.test(u)||(p==="MacIntel"&&t>1)||(p==="MacIntel"&&c)?"iOS":"macOS"}catch(_){return"macOS"}})()}}'
+)
 
 def build_background(existing_bg_path):
     bg = read_text(existing_bg_path)
@@ -215,9 +245,11 @@ def build_background(existing_bg_path):
         raise RuntimeError("background.js getNumberOfTabsInWindow anchor not found")
     bg = bg.replace(tabs_old, tabs_new, 1)
 
-    # 2. Sequential fallback executeScript injection so shared.js defines WNHost before main.js/frame.js run
+    # 2. Sequential fallback executeScript injection so shared.js defines WNHost before main.js/frame.js run.
+    # Each step is settled on its own (r8): one rejected step (a frame the extension may not script, a page torn down
+    # mid-injection) must not abort the rest, or the page stays light until a manual refresh.
     fallback_old = 'l({tabId:e,allFrames:!0},{file:"dist/content/shared.js"}),l({tabId:e,allFrames:!1},{file:"dist/content/main.js"}),l({tabId:e,allFrames:!0},{file:"dist/content/frame.js"})'
-    fallback_new = 'l({tabId:e,allFrames:!0},{file:"dist/content/noir-prepaint.js"}).then(()=>l({tabId:e,allFrames:!0},{file:"dist/content/shared.js"})).then(()=>Promise.all([l({tabId:e,allFrames:!1},{file:"dist/content/main.js"}),l({tabId:e,allFrames:!0},{file:"dist/content/frame.js"})])).then(()=>l({tabId:e,allFrames:!0},{file:"dist/content/noir-enhance.js"})).catch(()=>{})'
+    fallback_new = FALLBACK_INJECT_JS
     if fallback_old not in bg:
         raise RuntimeError("background.js onDOMContentLoaded fallback injection anchor not found")
     bg = bg.replace(fallback_old, fallback_new, 1)
@@ -259,6 +291,10 @@ def build_popup_js(existing_js_path):
     if lpc_old not in js:
         raise RuntimeError("popup.js loadPageConfig head anchor not found")
     js = js.replace(lpc_old, lpc_new, 1)
+
+    if POPUP_PLATFORM_OLD not in js:
+        raise RuntimeError("popup.js platform module 8816 anchor not found")
+    js = js.replace(POPUP_PLATFORM_OLD, POPUP_PLATFORM_NEW, 1)
 
     lpc_tail_old = 'setTimeout(()=>{this.isReady=!0},300)},parseStatus(e){'
     lpc_tail_new = '}finally{setTimeout(()=>{this.isReady=!0},300)}},parseStatus(e){'
@@ -398,6 +434,7 @@ def main():
     user_script_js = read_text(os.path.join(BUILD_DIR, "SafariExtensionViewUserScript.js"))
     patched_standalone_core = read_text(os.path.join(BUILD_DIR, "standalone.core.patched.js"))
     patched_shared_js = read_text(os.path.join(BUILD_DIR, "shared.js"))
+    frame_js = read_text(os.path.join(BUILD_DIR, "frame.js"))  # r13 fork of the r7 frame.js (local starter pack)
 
     # 1. Build derived files from clean upstream Noir.app resources (fallback to Patched-Noir.app)
     manifest_str = build_manifest(os.path.join(UPSTREAM_RES, "manifest.json"))
@@ -422,6 +459,7 @@ def main():
         write_text(os.path.join(target_res, "dist/content/noir-main-bridge.js"), main_bridge_js)
         write_text(os.path.join(target_res, "dist/content/noir-enhance.js"), enhance_js)
         write_text(os.path.join(target_res, "dist/content/shared.js"), patched_shared_js)
+        write_text(os.path.join(target_res, "dist/content/frame.js"), frame_js)
         write_text(os.path.join(target_res, "dist/content/standalone.js"), standalone_str)
         write_text(os.path.join(target_res, "dist/popup/js/noir-diag-bar.js"), diag_bar_js)
         write_text(os.path.join(target_res, "dist/popup/js/popup.js"), popup_js_str)
@@ -466,7 +504,7 @@ def main():
         zf.extractall(ios_work)
 
     ios_ext = os.path.join(ios_work, "Payload/Noir.app/PlugIns/Extension.appex")
-    for rel in ["dist/content/main.js", "dist/content/frame.js", "dist/popup/js/popup.js"]:
+    for rel in ["dist/content/main.js", "dist/popup/js/popup.js"]:
         shutil.copy2(os.path.join(EXT_RES, rel), os.path.join(ios_ext, rel))
     ios_mf = json.loads(build_manifest(os.path.join(ios_ext, "manifest.json")))
     ios_mf["version"] = "2026.3"
@@ -477,6 +515,7 @@ def main():
     write_text(os.path.join(ios_ext, "dist/content/noir-main-bridge.js"), main_bridge_js)
     write_text(os.path.join(ios_ext, "dist/content/noir-enhance.js"), enhance_js)
     write_text(os.path.join(ios_ext, "dist/content/shared.js"), patched_shared_js)
+    write_text(os.path.join(ios_ext, "dist/content/frame.js"), frame_js)
     write_text(os.path.join(ios_ext, "dist/content/standalone.js"), standalone_str)
     write_text(os.path.join(ios_ext, "dist/popup/js/noir-diag-bar.js"), diag_bar_js)
     write_text(os.path.join(ios_ext, "dist/popup/js/popup.js"), popup_js_str)

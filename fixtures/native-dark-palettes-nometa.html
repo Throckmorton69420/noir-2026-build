@@ -1,0 +1,21 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+
+<title>Native dark palettes, no meta (r11)</title>
+<!-- r11: the real dark palettes of large native-dark sites, measured from their public CSS: a code host
+     (#0d1117 canvas, #161b22 cards, #30363d borders, #e6edf3 text, #7d8590 muted), a video site (#0f0f0f,
+     #272727 chips, #f1f1f1 text, #aaa muted), a forum (#0b1416 canvas, #1a282d cards, #b7cad4 muted) and a
+     documents app (#1b1b1b, #2d2e30 page). Noir must keep every line legible and must not flatten the cards. -->
+<style>
+body{margin:0;background:#0d1117;color:#e6edf3;font:14px/1.5 -apple-system,Segoe UI,Helvetica,Arial,sans-serif}
+section{padding:16px}.muted{color:#7d8590}
+.gh .card{background:#161b22;border:1px solid #30363d;border-radius:6px;padding:16px;margin:8px 0}.gh a{color:#4493f8}.gh .btn{background:#238636;color:#fff;border:1px solid rgba(240,246,252,.1);border-radius:6px;padding:5px 16px}
+.gh input{background:#0d1117;border:1px solid #30363d;color:#e6edf3;border-radius:6px;padding:5px 12px}
+.yt{background:#0f0f0f;color:#f1f1f1}.yt .chip{display:inline-block;background:#272727;color:#f1f1f1;border-radius:8px;padding:6px 12px;margin:4px}.yt .chip.on{background:#f1f1f1;color:#0f0f0f}.yt .muted{color:#aaa}
+.rd{background:#0b1416;color:#f2f4f5}.rd .post{background:#1a282d;border-radius:16px;padding:12px;margin:8px 0}.rd .muted{color:#b7cad4}
+.gd{background:#1b1b1b;color:#e3e3e3}.gd .page{background:#2d2e30;margin:0 auto;max-width:600px;padding:24px;color:#e3e3e3}
+</style></head><body>
+<section class="gh"><h2>Repository</h2><input placeholder="Go to file" value=""><div class="card"><b>README.md</b><p class="muted">Updated 3 days ago</p><p>Body text on a #161b22 card with <a href="#">a link</a>.</p><button class="btn">Code</button></div></section>
+<section class="yt"><span class="chip on">All</span><span class="chip">Music</span><span class="chip">Radiology</span><p>Video title in #f1f1f1</p><p class="muted">12K views · 2 days ago</p></section>
+<section class="rd"><div class="post"><b>r/Radiology</b><p>Post body on a #1a282d card.</p><p class="muted">42 comments</p></div></section>
+<section class="gd"><div class="page"><h3>Document</h3><p>A page in a dark documents app.</p></div></section>
+</body></html>
