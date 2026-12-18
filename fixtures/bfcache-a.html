@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Back/forward cache: page A (r15 A2)</title>
+<style>
+/* r15 (OLED benchmark #41, AUDIT-40 #36): a light page left for page B and restored from the back/forward cache
+   (pageshow persisted). Noir must still be on when it comes back: black canvas, light text, cards themed, no frame
+   of the light page. The harness's "bf" job loads A, navigates to B, goes back and probes A as restored. */
+body{margin:0;font:16px/1.5 -apple-system,Helvetica,Arial,sans-serif;color:#1f2937;background:#fff}
+main{max-width:720px;margin:0 auto;padding:24px}.card{background:#f3f4f6;border:1px solid #e5e7eb;border-radius:10px;padding:16px;margin:12px 0}
+a{color:#1d4ed8}
+</style></head><body>
+<main><h1>Back/forward cache</h1><p id="p1">Leave this page, then come back with Back. It is restored from the cache, not reloaded.</p>
+<div class="card" id="card"><strong>Card</strong><p>Muted copy inside a card.</p></div>
+<p><a id="go" href="bfcache-b.html">Go to page B</a></p></main>
+<script>
+window.__bf = window.__bf || { loads: 0, shows: [] }; window.__bf.loads++;
+addEventListener("pageshow", function (e) { window.__bf.shows.push({ persisted: !!e.persisted, t: Math.round(performance.now()) }); document.documentElement.setAttribute("data-bf", JSON.stringify(window.__bf)); });
+addEventListener("pagehide", function (e) { document.documentElement.setAttribute("data-bf-hide", String(!!e.persisted)); });
+</script>
+</body></html>

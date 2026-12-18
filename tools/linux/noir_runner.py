@@ -122,6 +122,12 @@ if S in ("oled42", "all"):  # r15: the repo's 42-assertion OLED benchmark (injec
         if not os.path.exists(os.path.join(REPO, "fixtures", n + ".html")): continue
         for v, vp, ua in (("mac", os.environ.get("O42VPM", "1280x900"), "mac"), ("iphone", os.environ.get("O42VPI", "390x844"), "iphone")):
             J("o42-%s-%s" % (n, v), fx(n, n.endswith("-xo")), vp=vp, ua=ua, theme="black", settings=combo_settings("smart", 1), lazy=True, probes=["core", "oled42"], wait=3, timeout=90, console=bool(os.environ.get("O42CON")))
+if S in ("bfcache",):  # r15 A2 (own suite: it needs the browser cache model): a page restored from the back/forward cache is still themed (pageshow persisted)
+    BF = ('(function(){var b=window.__bf||{},c=getComputedStyle(document.body),k=getComputedStyle(document.getElementById("card")),p=getComputedStyle(document.getElementById("p1"));'
+          'return {bf:document.documentElement.getAttribute("data-bf"),hide:document.documentElement.getAttribute("data-bf-hide"),url:location.pathname,body:c.backgroundColor,html:getComputedStyle(document.documentElement).backgroundColor,card:k.backgroundColor,text:p.color,core:!!(window.__noirCoreState&&window.__noirCoreState.active)}})()')
+    for v, vp, ua in (("mac", "1280x900", "mac"), ("iphone", "390x844", "iphone")):
+        for t in ("black", "defaultTheme"):
+            J("bf-%s-%s" % (t, v), fx("bfcache-a"), vp=vp, ua=ua, theme=t, settings=combo_settings("smart", 1), bf=True, probes=["core", "legibility"], wait=3, extra=BF, timeout=60)
 if S in ("r14", "all"):  # r14: copy over art and product grids, judged on the rendered pixels (tools/linux/copy_contrast.py)
     CC = open(os.path.join(HERE, "copy_contrast_probe.js")).read()
     for n in os.environ.get("R14FX", "tiles-xo,plp-xo,shape-copy").split(","):

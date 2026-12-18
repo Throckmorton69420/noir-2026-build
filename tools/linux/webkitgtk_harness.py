@@ -187,7 +187,8 @@ ctx = WebKit2.WebContext.get_default()
 proxy = os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy")
 if proxy:
     ctx.get_website_data_manager().set_network_proxy_settings(WebKit2.NetworkProxyMode.CUSTOM, WebKit2.NetworkProxySettings.new(proxy, ["localhost", "127.0.0.1"]))
-ctx.set_cache_model(WebKit2.CacheModel.DOCUMENT_VIEWER)
+# DOCUMENT_VIEWER turns the back/forward cache off; the bf jobs (A2) need the browser model
+ctx.set_cache_model(WebKit2.CacheModel.WEB_BROWSER if any(j.get("bf") for j in JOBS) else WebKit2.CacheModel.DOCUMENT_VIEWER)
 state = {"i": -1, "wv": None, "win": None}
 
 def make_view(job):
@@ -236,7 +237,7 @@ def _fin(v, res):
 def next_job():
     state["i"] += 1
     if state["i"] >= len(JOBS): Gtk.main_quit(); return False
-    job = JOBS[state["i"]]; state["job"] = job; state["res"] = {"id": job["id"], "url": job["url"]}; state["loaded"] = False
+    job = JOBS[state["i"]]; state["job"] = job; state["res"] = {"id": job["id"], "url": job["url"]}; state["loaded"] = False; state["bfstage"] = 0
     os.makedirs(os.path.dirname(job["out"]), exist_ok=True)
     wv = make_view(job)
     state["timer"] = GLib.timeout_add(int(job.get("timeout", 60)) * 1000, lambda: (finish({"timeout": True}), False)[1])
@@ -244,6 +245,17 @@ def next_job():
     return False
 
 def on_load(view, ev):
+    job0 = state["job"]
+    # r15 (A2, back/forward cache): load A, follow a link to B, go Back, then judge A as the cache restored it.
+    if job0.get("bf") and ev == WebKit2.LoadEvent.FINISHED and state.get("bfstage", 0) < 2:
+        st = state.get("bfstage", 0); i = state["i"]
+        if st == 0:
+            state["bfstage"] = 1
+            GLib.timeout_add(int(job0.get("wait", 3) * 1000), lambda: (state["i"] == i and state["wv"].evaluate_javascript("document.getElementById('go').click();1", -1, None, None, None, None), False)[1])
+        elif st == 1:
+            state["bfstage"] = 2
+            GLib.timeout_add(1500, lambda: (state["i"] == i and state["wv"].go_back(), False)[1])
+        return
     if ev == WebKit2.LoadEvent.FINISHED and not state["loaded"]:
         state["loaded"] = True
         job = state["job"]
