@@ -225,7 +225,7 @@ MUTANTS = [
     dict(name="r11-p27-handoff", tier="r11 Patch 27", file="tools/patch_core_engine.py",
          old="patched = patched.replace(_ho_old, '(this.destroy(!0),this.broadcastEvent(\"noir-destroyed\")', 1)",
          new="patched = patched.replace(_ho_old, '(this.destroy(),this.broadcastEvent(\"noir-destroyed\")', 1)",
-         check=("runner", "races", "dup", pred_leak), repeat=2),
+         check="jsc"),   # r14: the race-dup light gap shows only when injections interleave (killed 4 of 6 runs); the JSC assert is exact
     dict(name="r11-svgfill-textbox", tier="r11 svgFill hit test", file="noir-enhance.js",
          old="function svgFill(svg, under, inv, tr) {", new="function svgFill(svg, under, inv, tr) { tr = null;",
          check=("runner", "r14", "r14-shape-copy", "copy-contrast", {"R14FX": "shape-copy"})),   # r14: the split promo bar (copy on each half of one SVG); audit-r8 never reached the hit test

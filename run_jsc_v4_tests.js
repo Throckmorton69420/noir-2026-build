@@ -524,6 +524,9 @@ pass("2026.3-r8: fringed navy ring -> invert, resilient fallback injection, runt
     assert(/disable\(\)\{this\.__noirGen=\(this\.__noirGen\|0\)\+1,this\.enabled=!1,this\.rootContainer\?\.disable\(\);if\(this\.destroyed\|\|!__noirOwns\(this\)\)return;window\.__noirCoreState=/.test(src), name + ": Patch 28 guards disable()");
     assert(/this\.rootContainer\.reload\(\)\);if\(!__noirOwns\(this\)\)return;window\.__noirCoreState=\{active:!!this\.enabled/.test(src), name + ": Patch 28 guards reload()");
     assert(/keyboardShortcutsManager\.disable\(\);if\(!__noirOwns\(this\)\)return;window\.__noirCoreOwner=null;_h&&/.test(src), name + ": Patch 28 guards destroy()");
+    // (b3) Patch 27: a host replaced by a newer injection hands off (destroy(!0)) so the prepaint veil is held until the
+    //      new host paints; the race-dup jobs see the light gap only when the two injections interleave (4 of 6 runs).
+    assert(/\(this\.destroy\(!0\),this\.broadcastEvent\("noir-destroyed"\)/.test(src), name + ": Patch 27 hands off on noir-initialized (veil held)");
     assert(/\(window\.__noirCoreOwner=this,window\.__noirCoreState=\{active:!0,/.test(src), name + ": Patch 28 enable() takes ownership");
     // Behaviour, with the real WNHost.disable(): A was replaced by B (the live owner); A's parked updateState() resumes and
     // calls disable(). It must neither publish inactive nor fire the lifecycle teardown over B's frame.
