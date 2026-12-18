@@ -220,7 +220,7 @@ ORIG_PROPS_HELPER = (
 # reduced, hue and lightness kept, until the colour is inside sRGB, so the painted contrast is the one Core computed.
 TEXT_GAMUT_HELPER = (
     # lin(L,a,b) -> linear sRGB (OKLab inverse); inG: inside sRGB (+-0.002); fit(L,C): largest in-gamut chroma at L, same hue.
-    'function __noirTextGamut(c,bg){try{const x=c&&c.LCha;if(!x||!(x.L>=0))return c;'
+    'function __noirTextGamut(c,bg,fl){try{const x=c&&c.LCha;if(!x||!(x.L>=0))return c;const F0=typeof fl==="number"?fl:5;'
     'const r=(x.h||0)*Math.PI/180,ch=Math.cos(r),sh=Math.sin(r);'
     'const lin=(L,A,B)=>{const l=(L+.3963377774*A+.2158037573*B)**3,m=(L-.1055613458*A-.0638541728*B)**3,'
     's=(L-.0894841775*A-1.291485548*B)**3;return[4.0767416621*l-3.3077115913*m+.2309699292*s,'
@@ -236,8 +236,19 @@ TEXT_GAMUT_HELPER = (
     'const b=bg&&typeof bg.L==="number"?bg:null;if(!b||!(b.L<.5)||!(x.L>b.L))return c;'
     'const br=(b.h||0)*Math.PI/180,Yb=Y(lin(b.L,(b.C||0)*Math.cos(br),(b.C||0)*Math.sin(br))),al=typeof x.a==="number"?Math.min(1,Math.max(0,x.a)):1;'
     'const cr=(L,C)=>{const t=al*Y(lin(L,C*ch,C*sh))+(1-al)*Yb;return(t+.05)/(Yb+.05)};'
-    'if(cr(x.L,x.C)>=5)return c;let lo=x.L,hi=.98;if(cr(hi,fit(hi,x.C))<5){x.L=hi;x.C=fit(hi,x.C);return c}'
-    'for(let i=0;i<16;i++){const md=(lo+hi)/2;cr(md,fit(md,x.C))>=5?hi=md:lo=md}x.C=fit(hi,x.C);x.L=hi;return c}catch(_){return c}}'
+    'if(cr(x.L,x.C)>=F0)return c;let lo=x.L,hi=.98;if(cr(hi,fit(hi,x.C))<F0){x.L=hi;x.C=fit(hi,x.C);return c}'
+    'for(let i=0;i<16;i++){const md=(lo+hi)/2;cr(md,fit(md,x.C))>=F0?hi=md:lo=md}x.C=fit(hi,x.C);x.L=hi;return c}catch(_){return c}}'
+    # Patch 34 (r14 final): borders keep the contrast they had. Core maps every author border to the theme's border tone
+    # by its lightness alone, so a navy ring, an input outline or a table rule (14:1 against the light page Core is
+    # mapping) and a #e5e5e5 hairline (1.3:1) both land near 1.5:1 on black: the ring and the outline vanish. The border's
+    # own contrast against white (Core only maps light pages; alpha over white) sets a floor of min(that, 3.2:1) (WCAG 1.4.11 3:1 plus headroom for 8-bit rounding of a 2 px edge),
+    # for graphics and component boundaries, through the same gamut-and-floor path as text (dark themes only, lift only,
+    # hue kept). Hairlines stay quiet (their floor is their own low contrast); no shape or role guess.
+    'function __noirBorderFloor(c,e,bg){try{const o=e&&e.oklch;if(!o||!(o.L>=0))return __noirTextGamut(c,bg,0);'
+    'const r=(o.h||0)*Math.PI/180,A=(o.C||0)*Math.cos(r),B=(o.C||0)*Math.sin(r);'
+    'const l=(o.L+.3963377774*A+.2158037573*B)**3,m=(o.L-.1055613458*A-.0638541728*B)**3,s=(o.L-.0894841775*A-1.291485548*B)**3;'
+    'const k=v=>Math.min(1,Math.max(0,v)),Yo=.2126*k(4.0767416621*l-3.3077115913*m+.2309699292*s)+.7152*k(-1.2684380046*l+2.6097574011*m-.3413193965*s)+.0722*k(-.0041960863*l-.7034186147*m+1.707614701*s);'
+    'const a=typeof e.a==="number"?k(e.a):1,Y0=a*Yo+(1-a);return __noirTextGamut(c,bg,Math.min(3.2,1.05/(Y0+.05)))}catch(_){return c}}'
 )
 
 
@@ -320,7 +331,7 @@ NATIVE_DARK_METHODS = (
 )
 
 def patch_core_js(src, label):
-    """Apply all surgical patches (1..33) to a core Noir JS bundle (standalone.js core or shared.js)."""
+    """Apply all surgical patches (1..34) to a core Noir JS bundle (standalone.js core or shared.js)."""
     if PATCH_MARKER in src:
         raise RuntimeError(f"{label} already contains {PATCH_MARKER}; patch from clean base_core instead")
 
@@ -1016,6 +1027,14 @@ def patch_core_js(src, label):
     # passes through it, backgrounds and borders are unchanged.
     if patched.count('const _out=__noirTextGamut(') != 1:
         raise RuntimeError(f"[{label}] Patch 33 failed: mapText gamut wrap missing")
+
+    # Patch 34 (r14 final): see __noirBorderFloor in TEXT_GAMUT_HELPER. WNColorMapper3.mapBorder only (the legacy mapper
+    # is used only with forceLegacyMapper).
+    _bm = _re.search(r'static mapBorder\((\w),(\w)\)\{const (\w)=\2\.bgColorPole\.oklch,(\w)=\2\.bgColorPole\.Lr;return (\w\([^{}]*?\))\}', patched)
+    if not _bm or len(_re.findall(r'static mapBorder\(\w,\w\)\{const \w=\w\.bgColorPole\.oklch', patched)) != 1:
+        raise RuntimeError(f"[{label}] Patch 34 failed: WNColorMapper3.mapBorder not found")
+    _be, _bt = _bm.group(1), _bm.group(2)
+    patched = patched[:_bm.start(5)] + f'__noirBorderFloor({_bm.group(5)},{_be},{_bt}.bgColorPole?.oklch)' + patched[_bm.end(5):]
 
     # Prepend the WeakMap-cached multi-color brand SVG helper
     patched = OWNER_HELPER + "\n" + MULTI_COLOR_SVG_HELPER + "\n" + BG_LONGHAND_HELPER + "\n" + OUT_OF_BODY_HELPER + "\n" + ORIG_PROPS_HELPER + "\n" + ALIAS_VAR_HELPER + "\n" + TEXT_GAMUT_HELPER + "\n" + patched

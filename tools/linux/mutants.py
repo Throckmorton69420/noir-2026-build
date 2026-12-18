@@ -348,6 +348,12 @@ MUTANTS = [
     dict(name="r14-key-scroll-arm", tier="r14 a swipe shows the next slide in the scroll event itself (no empty frame)", file="noir-enhance.js",
          old='  document.addEventListener("scroll", onKeyScroll, { passive: true, capture: true });\n', new="",
          check=("runner", "keyview", "kv-", pred_keyview)),
+    dict(name="r14-p34-border-floor", tier="r14 Patch 34 a border keeps min(its own contrast, 3.2:1) on dark themes (CSS navy ring)", file="tools/patch_core_engine.py",
+         old="Math.min(3.2,1.05/(Y0+.05))", new="0",
+         check=("runner", "r14", "r14-rings", "rings")),
+    dict(name="r14-p34-border-wire", tier="r14 Patch 34 is wired into WNColorMapper3.mapBorder", file="tools/patch_core_engine.py",
+         old="f'__noirBorderFloor({_bm.group(5)},{_be},{_bt}.bgColorPole?.oklch)'", new="_bm.group(5)",
+         check="jsc"),
     dict(name="r14-p32-property-rule", tier="r14 Patch 32 a token registered only with @property is mapped like a declared token", file="tools/patch_core_engine.py",
          old='case"CSSPropertyRule":', new='case"CSSPropertyRuleX":',
          check=("runner", "legibility", "modern-css", "legibility-matrix")),
@@ -482,6 +488,12 @@ def run_check(check, repeat=1):
             if "FAILS" not in cc.stdout:
                 shutil.rmtree(out, ignore_errors=True)
                 return None, "copy_contrast produced no verdict: " + (cc.stderr or "")[-300:]
+        elif pred == "rings":   # r14 final: thin rings and outline icons stay visible on dark themes (ring_check.py)
+            rc = sh([PY_PIL, "tools/linux/ring_check.py", out])
+            bad = [ln for ln in rc.stdout.splitlines() if ln.startswith("FAIL ")]
+            if "FAILS" not in rc.stdout:
+                shutil.rmtree(out, ignore_errors=True)
+                return None, "ring_check produced no verdict: " + (rc.stderr or "")[-300:]
         elif pred == "grid-consistent":
             okg, msg = pred_grid_consistent(out)
             bad = [] if okg else [msg]

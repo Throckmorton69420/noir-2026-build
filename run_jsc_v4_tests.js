@@ -429,6 +429,20 @@ if (typeof read === "function") {
     var g4 = tg({ LCha: { L: .2, C: .02, h: 30, a: 1 } }, { L: .43, C: .005, h: 150 }).LCha;
     assert(g4.L === .2, "Patch 33: text darker than the dark pole is not lifted");
     assert(tg(null, gb) === null && tg({ LCha: { L: .9, C: 0, h: 0, a: 1 } }, null).LCha.L === .9, "Patch 33: no pole / no colour is a no-op");
+    // Patch 34 (r14 final): a border keeps min(its contrast against the light page, 3:1) on dark themes; hairlines stay quiet.
+    var bAt = src.indexOf("function __noirBorderFloor("), bEnd = src.indexOf("catch(_){return c}}", bAt) + "catch(_){return c}}".length;
+    assert(bAt !== -1 && bEnd > bAt && /return __noirBorderFloor\(\w\(/.test(src), "Patch 34 helper present and wired into mapBorder");
+    var bf = (new Function(src.slice(gAt, gEnd) + ";" + src.slice(bAt, bEnd) + ";return __noirBorderFloor"))();
+    var navy = { oklch: { L: .2887, C: .0614, h: 266.2 }, a: 1 };   // #1b2a4e, 14.4:1 on white
+    var b1 = bf({ LCha: { L: .18, C: .03, h: 266.2, a: 1 } }, navy, { L: 0, C: 0, h: 0 }).LCha, crb1 = (Yof(okl(b1.L, b1.C, b1.h)) + .05) / .05;
+    assert(crb1 >= 3.19 && crb1 < 3.5 && b1.h === 266.2, "Patch 34: navy ring border reaches 3.2:1 on black, hue kept (got " + crb1.toFixed(2) + ")");
+    var hair = { oklch: { L: .9249, C: 0, h: 0 }, a: 1 };            // #e5e5e5, 1.26:1 on white
+    var b2 = bf({ LCha: { L: .25, C: 0, h: 0, a: 1 } }, hair, { L: 0, C: 0, h: 0 }).LCha;
+    assert(b2.L === .25, "Patch 34: a hairline already at its own contrast is not lifted (got L " + b2.L + ")");
+    var b3 = bf({ LCha: { L: .18, C: .03, h: 266.2, a: 1 } }, navy, { L: .95, C: .01, h: 90 }).LCha;
+    assert(b3.L === .18, "Patch 34: light themes keep the mapper's border");
+    var b4 = bf({ LCha: { L: .18, C: .03, h: 266.2, a: 1 } }, { oklch: navy.oklch, a: .1 }, { L: 0, C: 0, h: 0 }).LCha, crb4 = (Yof(okl(b4.L, b4.C, b4.h)) + .05) / .05;
+    assert(crb4 < 2, "Patch 34: a 10% alpha border is judged as painted over white, a faint line stays faint (got " + crb4.toFixed(2) + ")");
   });
 }
 pass("2026.3-r8: fringed navy ring -> invert, resilient fallback injection, runtime popup platform, Patch 7/23 thresholds");
