@@ -43,7 +43,7 @@ for res in targets:
         d = os.path.join(res, dst); assert os.path.exists(d), f"missing in r7 app: {d}"
         open(d, "wb").write(rd(src))
 # r13: shared.js loads in every frame (pna.build_manifest); only Extension.appex is a web extension with a manifest
-mfp = os.path.join(targets[0], "manifest.json"); open(mfp, "w").write(pna.build_manifest(mfp))
+mfp = os.path.join(targets[0], "manifest.json"); _mtxt = pna.build_manifest(mfp); open(mfp, "w").write(_mtxt)  # read before truncating
 ent = os.path.join(W, "ent.plist"); open(ent, "w").write(pna.PATCHED_ENTITLEMENTS)
 def sign(path, ents=True):
     cmd = [RC, "sign", "--shallow"] + (["--entitlements-xml-file", ent] if ents else []) + [path]
