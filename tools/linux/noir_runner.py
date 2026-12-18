@@ -117,12 +117,21 @@ if S in ("keyview", "all"):  # r13: keyed pictures out of view are not painted; 
         vp, ua = VPS[v]; J("kv-%s" % v, fx("keyview-xo", True), vp=vp, ua=ua, probes=["core"], wait=13, extra='document.body.getAttribute("data-kv")')
 if S in ("r14", "all"):  # r14: copy over art and product grids, judged on the rendered pixels (tools/linux/copy_contrast.py)
     CC = open(os.path.join(HERE, "copy_contrast_probe.js")).read()
-    for n in os.environ.get("R14FX", "tiles-xo,plp-xo").split(","):
+    for n in os.environ.get("R14FX", "tiles-xo,plp-xo,shape-copy").split(","):
         if not os.path.exists(os.path.join(REPO, "fixtures", n + ".html")): continue
         for v, vp, ua in (("mac", "1280x2600", "mac"), ("iphone", "390x3200", "iphone")):
-            for t in ("black", "defaultTheme"):
+            # shape-copy: Core recolours SVG fills in light themes too, so every theme is judged there
+            for t in os.environ.get("R14TH", ",".join(THEMES) if n == "shape-copy" else "black,defaultTheme").split(","):
                 J("r14-%s-%s-%s" % (n, t, v), fx(n, n.endswith("-xo")), vp=vp, ua=ua, theme=t, settings=combo_settings("smart", 1), probes=["core"], wait=4, extra=CC)
             J("r14-%s-off-%s" % (n, v), fx(n, n.endswith("-xo")), vp=vp, ua=ua, inject="off", probes=["core"], wait=4, extra=CC)
+    # r14 E3: a product page's MAIN gallery mixing studio shots and a worn-outdoors photo (all unpriced, all
+    # cross-origin). Graded by tools/linux/gallery_check.py from the screenshot and these rects.
+    GL = ('(function(){var o={};["g-studio","g-life","g-seam"].forEach(function(id){var e=document.getElementById(id);'
+          'if(!e)return;var r=e.getBoundingClientRect();o[id]={x:r.left,y:r.top,w:r.width,h:r.height,t:e.getAttribute("data-noir-timg")||""}});return o})()')
+    if os.environ.get("R14GL", "1") == "1":
+        for v, vp, ua in (("mac", "1280x2000", "mac"), ("iphone", "390x1400", "iphone")):
+            for t in ("black", "defaultTheme"):
+                J("r14-gal-%s-%s" % (t, v), fx("gallery-life-xo", True), vp=vp, ua=ua, theme=t, settings=combo_settings("smart", 1), probes=["core"], wait=4, extra=GL)
     # r14 defect 11 (USPS): thin navy rings and outline icons stay visible rings on a dark theme, never a white box;
     # mail scans stay as scanned. Graded by tools/linux/ring_check.py from the screenshot and these rects.
     RG = ('(function(){var o={};["r-xo","r-so","r-ck","p-xo","r-svg","r-css","m1"].forEach(function(id){var e=document.getElementById(id);'

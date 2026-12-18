@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Copy laid on inline SVG shapes (r14 fixture)</title>
+<style>
+/* r14: copy laid on inline SVG shapes (badges, bursts, split promo bars). Core recolours SVG fills as ink in every theme
+   and recolours the copy as text, so the pairing has to be judged against the shape as rendered (planSvg -> svgFill
+   -> planTextOverMedia), in light themes too. The split bar has a dark half and a light half: each line of copy must be
+   judged against the shape under ITS OWN glyphs (svgFill's hit test), not against both halves. */
+body{margin:0;padding:24px;font:16px/1.4 -apple-system,Helvetica,Arial,sans-serif;background:#fff;color:#1a1a1a}
+.row{display:flex;flex-wrap:wrap;gap:24px;margin:0 0 28px}
+.b{position:relative;display:inline-block;width:180px;height:180px}
+.b svg{position:absolute;inset:0;width:100%;height:100%}
+.b span{position:absolute;left:0;right:0;top:50%;transform:translateY(-50%);text-align:center;font-weight:700;font-size:17px}
+.bar{position:relative;width:520px;height:72px}
+.bar svg{position:absolute;inset:0;width:100%;height:100%}
+.bar span{position:absolute;top:22px;font-weight:700;font-size:18px}
+</style></head><body>
+<h1>Badges</h1>
+<div class="row">
+ <div class="b"><svg viewBox="0 0 100 100"><polygon fill="#1b2a4e" points="50,2 61,30 92,22 74,48 98,70 66,72 62,98 46,78 22,96 26,66 2,58 28,42 12,14 40,24"/></svg><span data-cc="sc-navy" style="color:#ffffff">New in</span></div>
+ <div class="b"><svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="48" fill="#0b6b3a"/></svg><span data-cc="sc-green" style="color:#ffffff">30% off</span></div>
+ <div class="b"><svg viewBox="0 0 100 100"><rect x="4" y="22" width="92" height="56" rx="12" fill="#ffd400"/></svg><span data-cc="sc-sun" style="color:#222222">Hot deal</span></div>
+ <div class="b"><svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="48" fill="#c8102e"/></svg><span data-cc="sc-red" style="color:#ffffff">Last day</span></div>
+</div>
+<h1>Split promo bar</h1>
+<div class="bar"><svg viewBox="0 0 520 72" preserveAspectRatio="none"><rect x="0" y="0" width="200" height="72" fill="#1b2a4e"/><rect x="200" y="0" width="320" height="72" fill="#fde68a"/></svg>
+ <span data-cc="sc-split-dark" style="left:24px;color:#f9fafb">Members</span><span data-cc="sc-split-light" style="left:236px;color:#1f2937">Free returns all year</span></div>
+<div class="bar" style="margin-top:20px"><svg viewBox="0 0 520 72" preserveAspectRatio="none"><rect x="0" y="0" width="200" height="72" fill="#111827"/><rect x="200" y="0" width="320" height="72" fill="#fde68a"/></svg>
+ <span data-cc="sc-split2-dark" style="left:24px;color:#f9fafb">Members</span><span data-cc="sc-split2-light" style="left:236px;color:#1f2937">Free returns all year</span></div>
+<p>Shapes and copy above are author-drawn; nothing here is an image.</p>
+</body></html>

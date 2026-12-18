@@ -228,13 +228,17 @@ MUTANTS = [
          check=("runner", "races", "dup", pred_leak), repeat=2),
     dict(name="r11-svgfill-textbox", tier="r11 svgFill hit test", file="noir-enhance.js",
          old="function svgFill(svg, under, inv, tr) {", new="function svgFill(svg, under, inv, tr) { tr = null;",
-         check=("runner", "fixtures", "audit-r8", "legibility")),
+         check=("runner", "r14", "r14-shape-copy", "copy-contrast", {"R14FX": "shape-copy"})),   # r14: the split promo bar (copy on each half of one SVG); audit-r8 never reached the hit test
     dict(name="r11-offscreen-image-jobs", tier="r11 batch 5 runSlice drain", file="noir-enhance.js",
          old="        if (first && imageJobs.length) { runImageJob(imageJobs.shift()); continue; }\n", new="",
          check=("runner", "matrix", "pdp-eyewear-black-", pred_not_settled)),
     dict(name="r11-light-theme-shape-copy", tier="r11 batch 5 planSvg", file="noir-enhance.js",
          old="    var copy = copyOver(svg, rect);", new="    var copy = themeVars.isLightTheme ? [] : copyOver(svg, rect);",
-         check=("runner", "matrix", "media-copy", "legibility-matrix")),
+         check=("runner", "r14", "r14-shape-copy", "copy-contrast", {"R14FX": "shape-copy"})),   # r14: badges in sepia / custom-paper; media-copy's light cells passed without the judge
+    dict(name="r14-svg-copy-floor", tier="r14 copy over media Noir changed meets the contrast floor itself (no 0.02 slack, 8-bit headroom)", file="noir-enhance.js",
+         old='else if (smp.alt ? sc >= tgt : sc + 0.02 >= tgt) choice = "cur";\n      else if (sa + 0.02 < tgt && smp.alt) {\n        var ad = adaptiveContrastColor(fgCur, fgCur.a, bc, tgt + 0.05, true);',
+         new='else if (sc + 0.02 >= tgt) choice = "cur";\n      else if (sa + 0.02 < tgt && smp.alt) {\n        var ad = adaptiveContrastColor(fgCur, fgCur.a, bc, tgt, true);',
+         check=("runner", "r14", "r14-shape-copy", "copy-contrast", {"R14FX": "shape-copy"})),
     dict(name="r11-deepen", tier="r11 native-dark deepen", file="noir-enhance.js",
          old="    nativeDarkFlag(true);\n    var key = t.r", new="    nativeDarkFlag(true); deepStop(); return;\n    var key = t.r",
          check=("runner", "fixtures", "native-dark-grey", pred_not_deepened)),
@@ -351,6 +355,12 @@ MUTANTS = [
     dict(name="r14-p34-border-floor", tier="r14 Patch 34 a border keeps min(its own contrast, 3.2:1) on dark themes (CSS navy ring)", file="tools/patch_core_engine.py",
          old="Math.min(3.2,1.05/(Y0+.05))", new="0",
          check=("runner", "r14", "r14-rings", "rings")),
+    dict(name="r14-e3-ring-rule", tier="r14 E3 an opaque photo is keyed only when a uniform light backdrop surrounds its perimeter (lifestyle slide in a product gallery)", file="noir-enhance.js",
+         old="return st.ringBg >= 0.9 && st.ringDev <= 0.03 && st.inkShare", new="return st.inkShare",
+         check=("runner", "r14", "r14-gal", "gallery", {"NOIR_PIXELS": "extension"})),
+    dict(name="r14-e3-opaque-merge", tier="r14 E3 a readable opaque photo is keyed only when mergeable (lifestyle slide in a product gallery)", file="noir-enhance.js",
+         old='return mergeable(st) ? "merge" : "none-light";', new='return "merge";',
+         check=("runner", "r14", "r14-gal", "gallery", {"NOIR_PIXELS": "extension"})),
     dict(name="r14-p34-border-wire", tier="r14 Patch 34 is wired into WNColorMapper3.mapBorder", file="tools/patch_core_engine.py",
          old="f'__noirBorderFloor({_bm.group(5)},{_be},{_bt}.bgColorPole?.oklch)'", new="_bm.group(5)",
          check="jsc"),
@@ -494,6 +504,12 @@ def run_check(check, repeat=1):
             if "FAILS" not in rc.stdout:
                 shutil.rmtree(out, ignore_errors=True)
                 return None, "ring_check produced no verdict: " + (rc.stderr or "")[-300:]
+        elif pred == "gallery":   # r14 E3: a product gallery keys studio shots and shows a lifestyle photo as published
+            gc = sh([PY_PIL, "tools/linux/gallery_check.py", out])
+            bad = [ln for ln in gc.stdout.splitlines() if ln.startswith("FAIL")]
+            if "FAILS" not in gc.stdout:
+                shutil.rmtree(out, ignore_errors=True)
+                return None, "gallery_check produced no verdict: " + (gc.stderr or "")[-300:]
         elif pred == "grid-consistent":
             okg, msg = pred_grid_consistent(out)
             bad = [] if okg else [msg]
