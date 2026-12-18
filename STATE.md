@@ -76,41 +76,32 @@ Tiers: **[WK]** WebKitGTK 2.52, **[UNIT]** static/unit, **[DEVICE]** needs nativ
 | R13 | r11-svgfill-textbox and r11-light-theme-shape-copy survive because no check reaches their code | fixtures/shape-copy.html: copy on inline SVG badges (navy, green, sun, red) and two split promo bars, judged on rendered pixels in all six themes. The tr=null mutant fails the navy split bar (1.39), the light-theme mutant fails sepia and paper badges (1.44): both killed [WK]. The fixture also found a real gap: over changed media the copy judge accepted a colour within 0.02 of the 4.5:1 floor, and gray's #111827 split bar measured 4.50 (4.497). The acceptance has no slack when the sample is from changed media and the adaptive colour aims 0.05 above the floor: 4.54 [WK]; mutant r14-svg-copy-floor killed. In dark themes the mixed-polarity bar is flipped whole (navy half becomes light lavender, copy 4.53): legible, and whole-SVG flip is the design | gap closed; floor bug confirmed, fixed [WK] |
 | R14 | The 2 unsettled keyview matrix cells are Noir still working, not the fixture | The fixture swipes and scrolls until ~11 s after load, so the 8 s settle budget, counted from load, ended while the page was still being driven. The fixture now marks `<html data-fixture-run="busy">` until its last step; the harness waits for it (up to 16 s), then gives Noir its 8 s from that point and reports scriptMs apart. keyview-xo matrix 42/42 settled, legibility 0 failing; kv- 3/3; r13-key-reveal and r14-key-neighbour still killed [WK] | rejected as a defect; harness fixed |
 
-### r14 final verification (r14d12 = this commit's staging, against r13 shipped = r13d5, same VM, same runner)
-| Check | r13 shipped | r14 final | Tier |
-|---|---|---|---|
-| Full sweep (`noir_runner.py all`) | 2396 jobs, 0 missing/timeouts, 3 unsettled | 2346 jobs (mpa-nav-xo runs only as its r14-mpa jobs), 0 missing/timeouts, 2 unsettled | [WK] |
-| Legibility, fixtures | 4 failing elements (frames-hidden-xo, zero-size frames) | 0 | [WK] |
-| Legibility, matrix (6 themes x 7 image modes) | 76 failing elements: modern-css sepia/paper 14, frame-reply-edge gray 7, frames-hidden 55 | 0 in every cell (44 fixtures per cell) | [WK] |
-| Copy over photos (copy_contrast) | 0 | 0 | [WK] |
-| Frame races (bgempty, standalone) | 2 failing | 0 | [WK] |
-| Priced-grid consistency (plp-xo) | failing (product kept on stage) | ok | [WK] |
-| Carousel (keyview: before, swipe, rest, flash) | 6 failing | 0 | [WK] |
-| ring_check | FAILS 4 (CSS-border ring, R6) | FAILS 4 (same, open risk) | [WK] |
-| pdp-xo cost, 18 runs | 1592 / 1671 / 794 ms | 1581 / 1671 / 830 ms | [WK]; GPU [DEVICE] |
-| JSC v4 | 16/16 | 16/16 (Patch 33 asserts added) | [UNIT] |
-| Mutants (`mutants.py`, 50) | not run on r13 as a whole | 46 killed, 4 survive (below) | [WK]/[UNIT] |
-Unsettled: the 2 r14 jobs are keyview-xo matrix cells, where the fixture itself swipes the carousel at 2.5 s and the carousel
-disarms 2 s after the swipe ends; the showing and re-hiding of neighbour slides is real work started by that swipe, and it
-can run past the harness's 8 s settle budget on the software renderer (keyview matrix settle median 1.2 s in r13, 3.5 s in
-r14: the neighbour filter cost moved from page load to the swipe). The legibility verdicts of those cells pass.
-Mutants: the first full run reported 39/50. Two causes were in the harness, not the build. (1) `run_check` started
-copy_contrast.py with the WebKit python, which has no PIL, so the 5 copy-over-photo mutants (r14-art-sibling, -art-late,
--key-label, -key-model, -letterbox) "survived" a check that never ran; copy_contrast now runs under the system python3
-and a check that cannot run is reported as ERROR, never as a survivor. All 5 killed on rerun [WK]. (2) Armed koff moved
-the carousel reveal into keyRejudge, so r13-key-reveal (drop the observer's show) was no longer seen by a carousel-only
-fixture, and r14-key-neighbour's anchor (`scrollMargin = "100%"`) no longer exists. keyview-xo now also scrolls the page
-three screens down and back (a document scroll arms no clip, so only the observer can hide and show the slide), and
-r14-key-neighbour now drops the same-task re-judge when a clip is first armed: both killed [WK]; kvts 5/5 and the
-keyview matrix (43 jobs, legibility 0 failing) still pass with the longer fixture [WK].
-Survivors: r11-p25-runtime-scheme (expected, the enhance root pin is a second layer; pair mutant killed);
-r14-key-release (equivalent: cleanRoot strips data-noir-koff on every switch and teardown, documented in r14);
-r11-svgfill-textbox and r11-light-theme-shape-copy, which also survive on r13 (worktree at 0633e1d, same harness), so
-they are not r14 regressions: their checks (audit-r8 fixture legibility, media-copy matrix) no longer reach the guarded
-code. The r11 CHANGELOG records them killed; the guards stay, and the check gap is open (UNVERIFIED RISK, tracked here).
-Packages (repack_r8.py from commit 354a4b4, generated files identical to 44a26c9's staging): every shipped script in the
-iOS .ipa and both macOS extensions is byte-identical to the r14d12 dist that ran the sweep, perf and mutants; 3-way SHA-256
-parity OK; no dev forensics in release [UNIT]. macOS zip sha256 83ab06aee59430a4c471a7d31497b7589dfd5472e60dda14399b6407bc0a1263; iOS ipa sha256 82cdb2ab8cef77c81750661e0212e72a73c526d8c596948bd352046f450b1714.
+### r14 final verification (r14b = commit 7618c0e's staging, the build in the r14b packages; r14 = r14d12, r13 shipped = r13d5; same VM, same runner)
+| Check | r13 shipped | r14 (r14d12) | r14b final | Tier |
+|---|---|---|---|---|
+| Full sweep (`noir_runner.py all`) | 2396 jobs, 0 missing/timeouts, 3 unsettled | 2346 jobs, 0 missing/timeouts, 2 unsettled | 2464 jobs (gallery and shape-copy jobs added), 0 missing/timeouts, 0 unsettled | [WK] |
+| Legibility, fixtures | 4 failing elements | 0 | 0 | [WK] |
+| Legibility, matrix (6 themes x 7 image modes) | 76 failing elements | 0 (44 fixtures per cell) | 0 (46 fixtures per cell) | [WK] |
+| Copy over photos and shapes (copy_contrast) | 0 | 0 | 0 of 212 judged elements (shape-copy in all six themes: gray split bar 4.50 -> 4.54) | [WK] |
+| ring_check (CSS-border navy ring) | FAILS 4 (1.7 / 2.0) | FAILS 4 | FAILS 0, best 3.2 on both pixel paths (Patch 34) | [WK] |
+| Main-gallery lifestyle photo (gallery_check, Safari's pixel path) | not tested | not tested | studio 1.000 keyed, lifestyle 0.000, seamless 0.000; FAILS 0 | [WK]; which path persol runs [DEVICE] |
+| Carousel (keyview) | 6 failing | 0 (2 matrix cells unsettled) | 0, 42/42 matrix cells settled | [WK] |
+| Frame races, priced grid, popup | 2 failing | 0 / ok | 0 / ok | [WK] |
+| JSC v4 | 16/16 | 16/16 | 16/16 (Patch 27 handoff and Patch 34 asserts added) | [UNIT] |
+| Mutants (`mutants.py`) | not run as a whole | 46 of 50 killed | 53 of 55 killed | [WK]/[UNIT] |
+| pdp-xo cost, 18 runs | 1592 / 1671 / 794 ms | 1581 / 1671 / 830 ms | not re-measured: Patch 34 adds one clamp per mapped border | [WK]; GPU [DEVICE] |
+Mutant survivors (2): r11-p25-runtime-scheme (expected: the enhance root pin is a second layer; the pair mutant is killed) and
+r14-key-release (equivalent: cleanRoot strips data-noir-koff on every switch and teardown). r11-svgfill-textbox and
+r11-light-theme-shape-copy are killed by the shape-copy fixture (R13). r11-p27-handoff survived one full run (2 runs clean)
+after being killed in 3 earlier runs and 2 of 3 single reruns: its race-dup check sees the light gap only when two injections
+interleave, so it now uses an exact JSC assert on the handoff call (killed).
+Sweep notes: the `pred_leak` / `pred_not_deepened` lists from sweep_cmp name extension-off and native-dark jobs and match
+earlier sweeps (they are predicates for the races and native-dark suites, not failures of the whole sweep). copy_contrast
+crashed on the new gallery and ring probes during the sweep compare, which reported an empty list; fixed (7dd1727) and rerun.
+Packages (repack_r8.py at b2f0a68; no shipped file changed since 7618c0e): every shipped script in the iOS .ipa and both macOS
+extensions is byte-identical to the r14d13 dist assembled from the tested staging; 3-way SHA-256 parity OK; no dev forensics in
+release [UNIT]. macOS zip sha256 cc40fdee291212bc21dfa4b2b9f692caecd2cef513563292ca25d18826e8c6c6; iOS ipa sha256
+24a2d6e0de68b49331da7b4deabf02c98466098323afb386106822d84d3cf780 (stored zip of the ipa: 68a8c4fd36d90b7972c63c17c5fe3fbbb0e6a0c0b3b7925ba869f3ef1d53aa1b).
 The macOS app is ad-hoc re-signed with rcodesign (its verify: OK). That is not `codesign --verify --deep --strict` on a Mac,
 which stays [DEVICE] (handoff commands in CLAUDE.md).
 

@@ -64,6 +64,7 @@ Evidence tiers: [WK] WebKitGTK 2.52, [UNIT] static/unit, [DEVICE] needs native S
   Core's quiet border tone (known risk, documented in STATE.md R6).
 
 ### Tooling
+- **Patch 27 handoff mutant** is checked by an exact JSC assert; the race-dup jobs saw its light gap only when two injections interleaved. **copy_contrast** skips ring and gallery probes instead of crashing on a full sweep.
 - **Fixtures for the checks that no longer reached their code**: `shape-copy.html` (copy on inline SVG badges and two
   split promo bars, judged on the rendered pixels in all six themes) reaches svgFill's per-glyph hit test and planSvg's
   light-theme judge: r11-svgfill-textbox and r11-light-theme-shape-copy, which survived since r13, are killed again.
