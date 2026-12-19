@@ -70,7 +70,9 @@ def pred_not_settled(s):
 
 
 def pred_legibility_fail(out_dir, matrix=False):
-    r = subprocess.run([sys.executable, os.path.join(REPO, "tools/linux/compare_legibility.py"), out_dir] + (["--matrix"] if matrix else []),
+    # r15: the comparator judges copy over media from the screenshots with PIL; under an interpreter without PIL those
+    # elements were skipped silently (a mutant that only broke copy over media could pass).
+    r = subprocess.run([PY_PIL, os.path.join(REPO, "tools/linux/compare_legibility.py"), out_dir] + (["--matrix"] if matrix else []),
                        capture_output=True, text=True)
     m = re.search(r"TOTAL failing elements: (\d+)", r.stdout)
     if not m:
@@ -403,6 +405,9 @@ MUTANTS = [
     dict(name="r15-csp-mirror", tier="r15 Noir's refused <style> text is mirrored into an adopted sheet on a strict-CSP page", file="noir-prepaint.js",
          old="if (ev && /^style-src/.test(ev.effectiveDirective || ev.violatedDirective || \"\")) cspStart();", new="if (false) cspStart();",
          check=("runner", "oled42", "o42-csp-lifecycle", "csp", {"O42FX": "csp-lifecycle"})),
+    dict(name="r15-dim-copy", tier="r15 dark copy over unreadable media the theme dims is judged against the dimmed light ground (custom Navy Buy)", file="noir-enhance.js",
+         old="if (dk0 < 0.97 && relativeLuminance(fgAuth) < 0.18)", new="if (false)",
+         check=("runner", "matrix", "tiles-xo", "legibility-matrix")),
     dict(name="r14-p34-border-wire", tier="r14 Patch 34 is wired into WNColorMapper3.mapBorder", file="tools/patch_core_engine.py",
          old="f'__noirBorderFloor({_bm.group(5)},{_be},{_bt}.bgColorPole?.oklch)'", new="_bm.group(5)",
          check="jsc"),

@@ -135,8 +135,8 @@ if S in ("r14", "all"):  # r14: copy over art and product grids, judged on the r
         for v, vp, ua in (("mac", "1280x2600", "mac"), ("iphone", "390x3200", "iphone")):
             # shape-copy: Core recolours SVG fills in light themes too, so every theme is judged there
             for t in os.environ.get("R14TH", ",".join(THEMES) if n == "shape-copy" else "black,defaultTheme").split(","):
-                J("r14-%s-%s-%s" % (n, t, v), fx(n, n.endswith("-xo")), vp=vp, ua=ua, theme=t, settings=combo_settings("smart", 1), probes=["core"], wait=4, extra=CC)
-            J("r14-%s-off-%s" % (n, v), fx(n, n.endswith("-xo")), vp=vp, ua=ua, inject="off", probes=["core"], wait=4, extra=CC)
+                J("r14-%s-%s-%s" % (n, t, v), fx(n, n.endswith("-xo")), vp=vp, ua=ua, theme=t, settings=combo_settings("smart", 1), probes=["core"], wait=4, extra=os.environ.get("R14XTRA") or CC)
+            J("r14-%s-off-%s" % (n, v), fx(n, n.endswith("-xo")), vp=vp, ua=ua, inject="off", probes=["core"], wait=4, extra=os.environ.get("R14XTRA") or CC)
     # r14 E3: a product page's MAIN gallery mixing studio shots and a worn-outdoors photo (all unpriced, all
     # cross-origin). Graded by tools/linux/gallery_check.py from the screenshot and these rects.
     GL = ('(function(){var o={};["g-studio","g-life","g-seam"].forEach(function(id){var e=document.getElementById(id);'

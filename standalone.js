@@ -4136,6 +4136,15 @@ function __noirTextGamut(c,bg,fl){try{const x=c&&c.LCha;if(!x||!(x.L>=0))return 
     }
     var tr = textRect(T);
     var smp = mediaSample(M, tr, T);
+    // r15: unreadable media that the theme DIMS (a custom theme's image brightness) under copy the author drew dark,
+    // i.e. for a light part of the picture. Nothing is known of the pixels, but that light part is now darker by the dim
+    // factor, so the author's pairing no longer holds (custom Navy: the author's blue "Buy" over a white-backed photo
+    // at 2.69:1). Its best case, white under the copy, dimmed, is what the copy is judged against; light copy (drawn for a
+    // dark part, which dimming only helps) and undimmed media keep "no evidence".
+    if (!smp && M.tagName !== "CANVAS" && M.tagName !== "VIDEO") {
+      var dk0 = mediaDim(M, T, false);
+      if (dk0 < 0.97 && relativeLuminance(fgAuth) < 0.18) { var wl = Math.pow(dk0, 2.2); smp = { lo: wl, hi: wl, alo: 1, ahi: 1, alt: true }; }
+    }
     var target = aaTarget(TL.cs);
     function over(lumList, useAuth) {
       var out = [];
