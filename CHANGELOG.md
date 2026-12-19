@@ -52,6 +52,11 @@ Evidence tiers as in r15. Built on r15 without resetting it; no Core patch added
 - Full run on the final build (ff1f00a): 2,804 sweep jobs + 52 for dim-copy-xo, 0 timeouts; legibility fixtures and the
   6 x 7 matrix 0 on both pixel paths; copy, rings, swatches, Nightmare 0; gallery tainted 4 (R12, unchanged); benchmark
   2 findings per path, both the H40 report on csp-lifecycle; BFCache 0; JSC 16/16; mutants 73 of 73 scored killed.
+- Benchmark #15 (gray-ramp monotonicity): `tools/linux/ramp_check.py` grades each themed matrix job against the same
+  fixture without Noir: title, body and the copy the author made quieter keep L(h) >= L(b) > L(m) > L(bg). Default path
+  0 of 3,143 ramps broken; readable path one intermittent frame-heading lift (STATE R15i), not reproduced in 1,400 reruns.
+- The 4 tainted-path gallery reports (one lifestyle slide in 4 cells) re-examined: no signal short of pixels or a
+  forbidden re-fetch separates it from a studio shot (STATE R12b).
 - pdp-xo after-load blocked time, 6 interleaved rounds of 6 runs each: r14b mean 2,003 ms, r15 mean 2,003 ms (medians 1,980 /
   2,016). The 106 ms gap in the r15 report was run-to-run noise [WK].
 
