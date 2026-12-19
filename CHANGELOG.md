@@ -23,7 +23,8 @@ Evidence tiers as in r15. Built on r15 without resetting it; no Core patch added
   report), legibility matrix 21 -> 0 [WK]. The page's nonce is never copied onto Noir's styles.
 - **Copy over a dimmed picture keeps its contrast on custom-navy** (`planTextOverMedia`): with no readable sample, copy over
   a picture the theme dims is now planned against that dim level as its backdrop (dark author ink only). tiles-xo outlined
-  "Buy" 2.69 -> over 2.70 on all 7 cells; the Gray theme stays clean [WK].
+  "Buy" 2.69 -> over 2.70 on all 7 cells; the Gray theme stays clean [WK]. New fixture dim-copy-xo (a plain blue link and a
+  grey caption over origin-B art, no pill): 7 custom-navy cells fail without this rule, 0 with it.
 - **A transparent pill over media nobody can read gets the theme scrim** on the tainted path, as on the readable path
   (tiles-xo 3.56:1 -> 0 benchmark findings) [WK].
 - **No planning while the page scrolls** (benchmark #36): Noir's enhance pass waits for 150 ms of scroll quiet before
@@ -48,6 +49,9 @@ Evidence tiers as in r15. Built on r15 without resetting it; no Core patch added
   mutants r15-csp-mirror, r15-dim-copy, r15-pill-unread; a JSC assert on Patch 25's runtime string kills
   r11-p25-runtime-scheme; r14-key-release is marked equivalent (both callers already strip `data-noir-koff` through
   `cleanRoot`) and is no longer scored.
+- Full run on the final build (ff1f00a): 2,804 sweep jobs + 52 for dim-copy-xo, 0 timeouts; legibility fixtures and the
+  6 x 7 matrix 0 on both pixel paths; copy, rings, swatches, Nightmare 0; gallery tainted 4 (R12, unchanged); benchmark
+  2 findings per path, both the H40 report on csp-lifecycle; BFCache 0; JSC 16/16; mutants 73 of 73 scored killed.
 - pdp-xo after-load blocked time, 6 interleaved rounds of 6 runs each: r14b mean 2,003 ms, r15 mean 2,003 ms (medians 1,980 /
   2,016). The 106 ms gap in the r15 report was run-to-run noise [WK].
 

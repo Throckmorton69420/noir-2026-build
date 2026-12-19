@@ -411,7 +411,7 @@ MUTANTS = [
          check=("runner", "oled42", "o42-csp-lifecycle", "csp", {"O42FX": "csp-lifecycle"})),
     dict(name="r15-dim-copy", tier="r15 dark copy over unreadable media the theme dims is judged against the dimmed light ground (custom Navy Buy)", file="noir-enhance.js",
          old="if (dk0 < 0.97 && relativeLuminance(fgAuth) < 0.18)", new="if (false)",
-         check=("runner", "matrix", "tiles-xo", "legibility-matrix")),
+         check=("runner", "matrix", "dim-copy-xo", "legibility-matrix")),   # r15b: tiles-xo Buy is now also held by the pill ground
     dict(name="r15-pill-unread", tier="r15 an outlined control on a picture whose pixels cannot be read gets a theme ground (tiles-xo Buy, tainted path)", file="noir-enhance.js",
          old="if (!smp && !scr.length && TL.authOwn.a < 0.05", new="if (false && !scr.length && TL.authOwn.a < 0.05",
          check=("runner", "oled42", "o42-tiles-xo", "oled42", {"O42FX": "tiles-xo"})),
