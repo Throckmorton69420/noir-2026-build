@@ -1,4 +1,4 @@
-# STATE — Noir 2026.3 patched build   (updated 2026-12-18, 2026.3-r15)
+# STATE — Noir 2026.3 patched build   (updated 2026-12-19, 2026.3-r15b)
 
 ## Goal
 Zero-lag, zero-pop-in OLED dark mode across macOS Extension.appex, Mac Extension.appex and the unsigned iOS .ipa,
@@ -50,10 +50,10 @@ two-origin reproduction of a live site's structure (never the live site); **[UNI
 | N2 | Stripe-style hero: navy headline over a light WebGL/2D canvas lightened onto it (2.96:1) | CONFIRMED BUG, fixed | copy over a canvas nobody read keeps the author's pairing; only a canvas the bridge darkened keeps Core's colours. 7.2–11.4:1 [WK-REPRO]; mutant r15-canvas-auth killed |
 | N3 | Mermaid flowchart: labels lightened on light lavender nodes (1.2–1.5:1, dark themes) and darkened with their darkened nodes (1.04:1, Sepia and Paper) | CONFIRMED BUG, fixed | a shape under its own label (`<text>` or foreignObject) is that label's surface: where the label's ink reads below 3:1 on it, the shape takes its fill with the lightness flipped (hue kept) when that is the theme's polarity and clearly better, `data-noir-surface="shape"` (planSvg owns it; svg children are never planSurface'd). nightmare-xo matrix 14 -> 0, nightmare_check 0 [WK-REPRO]; mutant r15-label-surface killed |
 | N4 | Airbnb-style wishlist heart over a listing photo recoloured to 72% white (1.4–1.65:1 on a light photo) | CONFIRMED BUG, fixed | an svg laid straight on a photo gets its inline author paints back (`data-noir-surface="paint"`, values from its own style declaration); stylesheet paints keep Core's [WK-REPRO]; mutant r15-author-paints killed |
-| N5 | strict-CSP nonce page (benchmark #40) | OPEN (upstream limitation) | csp-lifecycle: the page's CSP refuses the `<style>` elements Core inserts, so the body stays white [WK]. Upstream Core only records `injectionBlockedByCSP` (the popup's "blocked by CSP"); Noir's own enhance CSS has a background insertCSS fallback, Core's sheets do not, and the harness has no insertCSS to exercise it. Safari [DEVICE] |
-| N6 | tiles-xo on the custom-navy theme: outlined "Buy" in the author's blue over its art 2.69:1 where the floor is 2.70 (pixel judge, 7 matrix cells) | OPEN (marginal) | appeared when shadow-only surfaces moved from a lighter fill to an edge (O1); the lighter fill instead took Gray-theme muted card copy to 3.99:1. Both are met only with a per-child text check on the lift, left for r16 [WK] |
-| G36 | keyview-xo (mac, tainted): 18 style reads during the scripted scroll | OPEN in the first r15 benchmark run (accepted r14 trade-off); not reported in the final sweep | armed carousel reach reads layout on the scroll it arms; removing it brought back the r13 blind spot |
-| D14t | tiles-xo (mac, tainted): outlined "Buy" over the watch art 3.56:1 | OPEN on the tainted path only | no pixels to judge there; readable path 6.22 (pill scrim) [WK] |
+| N5 | strict-CSP nonce page (benchmark #40) | CONFIRMED BUG, fixed (r15b) | csp-lifecycle: the page's CSP refuses the `<style>` elements Core and enhance insert, so the body stayed white. A constructable sheet adopted through `document.adoptedStyleSheets` is not governed by `style-src` [WK]: on the first `style-src` violation the prepaint mirrors every refused Noir `<style>` (text, its `media`) into one adopted sheet (`replaceSync`) and keeps it in step with a MutationObserver. csp-lifecycle: 9 -> 1 auditor finding per viewport, legibility matrix 21 -> 0 cells, #000 canvas, focus ring judged [WK]; mutant r15-csp-mirror killed. The one finding left is the auditor's H40 report itself (see #40). The page's nonce is never copied onto Noir's styles: that would defeat the site's policy. Safari [DEVICE] |
+| N6 | tiles-xo on the custom-navy theme: outlined "Buy" in the author's blue over its art 2.69:1 where the floor is 2.70 (pixel judge, 7 matrix cells) | CONFIRMED BUG, fixed (r15b) | root cause: custom-navy dims images (`brightness`), so on the tainted path the copy had no backdrop sample and kept the author's blue over art Core had darkened. Copy over a dimmed picture with no readable sample is now planned against the dim level as its backdrop (dark author ink only). tiles-xo matrix 7 -> 0, Gray theme still 0 (the shadow-only edge from O1 is unchanged) [WK]; mutant r15-dim-copy killed. The first try (keying a tainted background image) changed nothing and was removed |
+| G36 | benchmark #36, style reads during scroll | MEASUREMENT FIXED, Noir's reads reduced (r15b); see the final verification for the count | the auditor wraps the PAGE world's `getComputedStyle`, which never sees Noir's calls (Noir runs in its own content world, as in Safari): every G36 report so far was the fixture's own probe script (stack traces: all 6–26 reads at keyview-xo.html:65/69). The harness now installs the same counters in Noir's world and oled42_check judges #35/#36 on them; the page-world counts become notes. Measured that way, Noir read styles 19–124 times in keyview-xo's scripted scroll: six ancestors re-read per picture verify job, `object-fit` per copy element, a clip's overflow per scroll tick. Now a verify job keeps this generation's ancestor layers (it only needs its hit test), `object-fit` is read once per picture per generation and a clip's overflow once per 2 s arming window. keyview-xo: iPhone 11–12, mac 14–30 (a region walk that lands in the scroll adds more); pdp-xo 0–10, plp-xo 0 [WK]. The rest is first verdicts for pictures entering view, which cannot wait for scroll idle without showing undecided pictures |
+| D14t | tiles-xo (mac, tainted): outlined "Buy" over the watch art 3.56:1 | CONFIRMED BUG, fixed (r15b) | no pixels to judge on the tainted path: a transparent pill over media nobody can read now gets the theme scrim (theme background at 85%, same as the readable path's pill scrim). oled42 tiles-xo 1 -> 0 [WK]; mutant r15-pill-unread killed |
 
 ### r15 final verification (build 8df5820 staging = the r15 packages; r14b = 7618c0e; same VM, same runner)
 | Check | r14b | r15 | Tier |
@@ -92,8 +92,8 @@ Pass = 0 findings on every fixture on both pixel paths unless the cell says othe
 | 2 | Scroll-triggered lazy layers | implemented (harness scrolls before the audit) [WK] |
 | 3 | Portal / overlay triggers | implemented (up to 3 triggers opened; shadcn body portal in nightmare-xo) [WK] |
 | 4 | Shadow DOM + same-origin frame traversal | implemented [WK] |
-| 5 | True-OLED canvas #000 | PASS [WK] (csp-lifecycle FAIL, see N5) |
-| 6 | Light-island detector | PASS [WK] (tainted-path math plate, csp-lifecycle) |
+| 5 | True-OLED canvas #000 | PASS [WK] (csp-lifecycle too since r15b, N5) |
+| 6 | Light-island detector | PASS [WK] (tainted-path math plate is a light island by design, N1) |
 | 7 | Pre-paint white flash | PASS [WK] (flash probe, perf suite); Safari first paint [DEVICE] |
 | 8 | Overscroll / root canvas / color-scheme | PASS [WK]; rubber-band bleed [DEVICE] |
 | 9 | Control boundary vs backdrop | PASS [WK] |
@@ -101,7 +101,7 @@ Pass = 0 findings on every fixture on both pixel paths unless the cell says othe
 | 11 | Bento / sibling cards | PASS [WK] |
 | 12 | Dividers, table cells, hairlines | PASS [WK] (legibility matrix, ring_check; not an auditor code) |
 | 13 | Frosted glass polarity | PASS [WK] |
-| 14 | Composited contrast | PASS [WK] except D14t (tainted path) |
+| 14 | Composited contrast | PASS [WK] (D14t fixed in r15b) |
 | 15 | Gray-ramp monotonicity | NOT IMPLEMENTED in the auditor (unverified) |
 | 16 | Halation ceiling | PASS [WK] |
 | 17 | background-clip:text survival | PASS [WK] |
@@ -119,15 +119,15 @@ Pass = 0 findings on every fixture on both pixel paths unless the cell says othe
 | 29 | KaTeX / MathML strokes | PASS [WK]; MediaWiki math images [WK-REPRO] (N1) |
 | 30 | Code, diffs, editor cursor | PASS [WK] (legibility docs-code) |
 | 31 | Callouts, badges, skeletons | PASS [WK] (legibility grader) |
-| 32 | :focus-visible ring | [WK] probe cascade-edges (r14); csp-lifecycle focus ring not judged (N5) |
+| 32 | :focus-visible ring | PASS [WK] (cascade-edges probe; csp-lifecycle since r15b) |
 | 33 | Load overhead | pdp-xo: see r15 final verification (same-VM r14b vs r15) |
 | 34 | Long tasks | PASS [WK] (software renderer); Safari [DEVICE] |
 | 35 | Forced sync layout | PASS [WK] |
-| 36 | Style reads during scroll | PASS in the final sweep; keyview-xo mac tainted reported 18 reads in the first run (G36) |
+| 36 | Style reads during scroll | measured in Noir's world since r15b (G36); result in the final verification |
 | 37 | MutationObserver self-loop | PASS [WK] (every sweep job settles) |
 | 38 | Memory / Jetsam | [UNIT] (caps in code); Safari [DEVICE] |
 | 39 | CSSOM insertRule | PASS [WK] (cssom-heavy) |
-| 40 | Strict CSP nonce page | FAIL [WK] (N5) |
+| 40 | Strict CSP nonce page | PASS on the spec's criterion [WK] (no violation stops the OLED sheet: N5). The auditor still records H40 reports: Noir's first `<style>` inserts at document_start are refused before any refusal is known, plus the harness's `data:` bridge-script stub. Whether Safari reports its extension-URL bridge script [DEVICE] |
 | 41 | BFCache + print exclusion | BFCache PASS [WK] (A2); print: every Noir rule sits in `@media screen` [UNIT] |
 | 42 | .ipa / .app parity | 3-way SHA-256 parity [UNIT]; `codesign --verify --deep --strict` [DEVICE] |
 

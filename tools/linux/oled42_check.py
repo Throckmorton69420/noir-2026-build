@@ -79,6 +79,21 @@ for f in sorted(os.listdir(out)):
         (row["regs"] if live else row["notes"]).append(("A1_INVALID_CAPTURE", "%d visible text elements" % (au.get("textEls") or 0)))
     for r in au.get("regressions") or []:
         row["regs"].append((r.get("id"), "%s %s %s" % (r.get("severity"), r.get("selector"), (r.get("message") or "")[:140])))
+    # r15b: #35/#36 are judged on Noir's own content world (harness oled42noir); the page-world counters only ever saw the
+    # page's scripts (Noir runs in its own world), so their findings become notes.
+    nt = j.get("oled42noir")
+    if isinstance(nt, str):
+        try: nt = json.loads(nt)
+        except Exception: nt = None
+    if isinstance(nt, dict):
+        keep = []
+        for k, m in row["regs"]:
+            if k in ("G36_STYLE_READS_DURING_SCROLL", "G35_FORCED_SYNC_LAYOUT_THRASHING"): row["notes"].append(("page " + k, "page's own scripts, not Noir: " + m[:80]))
+            else: keep.append((k, m))
+        row["regs"] = keep
+        if (nt.get("styleReadsDuringScroll") or 0) > 15: row["regs"].append(("G36_STYLE_READS_DURING_SCROLL", "Noir called getComputedStyle %d times during scroll ticks" % nt["styleReadsDuringScroll"]))
+        if (nt.get("interleavedReadAfterWriteCount") or 0) > 25: row["regs"].append(("G35_FORCED_SYNC_LAYOUT_THRASHING", "Noir: %d getComputedStyle-after-write cycles" % nt["interleavedReadAfterWriteCount"]))
+        row["noirTel"] = nt
     dom, islands, logos, canvas, ptxt = screen(png, au)
     core = j.get("core") or {}
     standdown = isinstance(core.get("core"), dict) and core["core"].get("active") is False and core.get("nd") == "1"

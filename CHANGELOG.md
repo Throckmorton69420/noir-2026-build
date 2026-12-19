@@ -11,6 +11,36 @@ All notable changes to the patched Noir Safari extension (macOS WebExtension, ma
 
 ---
 
+## [2026.3-r15b] — 2026-12-19 (strict-CSP pages, custom-navy copy over dimmed art, tainted pill copy, benchmark #36 measured on Noir)
+
+Evidence tiers as in r15. Built on r15 without resetting it; no Core patch added or changed (still Patches 1–34).
+
+### Fixed
+- **Strict-CSP pages turn dark** (`noir-prepaint.js`): a page whose `style-src` refuses the `<style>` elements Noir inserts
+  stayed white. On the first `style-src` violation the prepaint mirrors every refused Noir `<style>` into one constructable
+  sheet adopted through `document.adoptedStyleSheets` (`replaceSync`, `@media` kept), which `style-src` does not govern in
+  WebKit, and keeps it in step with the page. csp-lifecycle: 9 -> 1 benchmark finding per viewport (the auditor's own CSP
+  report), legibility matrix 21 -> 0 [WK]. The page's nonce is never copied onto Noir's styles.
+- **Copy over a dimmed picture keeps its contrast on custom-navy** (`planTextOverMedia`): with no readable sample, copy over
+  a picture the theme dims is now planned against that dim level as its backdrop (dark author ink only). tiles-xo outlined
+  "Buy" 2.69 -> over 2.70 on all 7 cells; the Gray theme stays clean [WK].
+- **A transparent pill over media nobody can read gets the theme scrim** on the tainted path, as on the readable path
+  (tiles-xo 3.56:1 -> 0 benchmark findings) [WK].
+- **Fewer style reads while scrolling** (benchmark #36): a picture verify job keeps this generation's ancestor layers,
+  `object-fit` is read once per picture per generation, and a clip's overflow once per 2 s arming window. keyview-xo's
+  scripted scroll: 19–124 -> 11–30 reads [WK].
+
+### Tests
+- Benchmark #35/#36 now measure Noir: the auditor's counters wrapped the page world's `getComputedStyle` and never saw
+  Noir's calls (every earlier G36 report was the fixture's own script). The harness installs them in Noir's content world
+  too, and `oled42_check.py` judges #35/#36 on those counts.
+- `mutants.py`: the legibility-matrix predicate now grades with Pillow (pixel-judged items were skipped before); new
+  mutants r15-csp-mirror, r15-dim-copy, r15-pill-unread; a JSC assert on Patch 25's runtime string kills
+  r11-p25-runtime-scheme; r14-key-release is marked equivalent (both callers already strip `data-noir-koff` through
+  `cleanRoot`) and is no longer scored.
+- pdp-xo after-load blocked time, 6 interleaved rounds of 6 runs each: r14b mean 2,003 ms, r15 mean 2,003 ms (medians 1,980 /
+  2,016). The 106 ms gap in the r15 report was run-to-run noise [WK].
+
 ## [2026.3-r15] — 2026-12-18 (Persol variant thumbnails, the 42-assertion OLED benchmark, Nightmare-tier patterns)
 
 Evidence tiers: [WK] WebKitGTK 2.52 (both pixel paths unless stated), [WK-REPRO] the same on a two-origin reproduction of a

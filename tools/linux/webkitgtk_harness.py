@@ -208,6 +208,11 @@ def make_view(job):
             ucm.add_script(WebKit2.UserScript.new_for_world(FLASH, WebKit2.UserContentInjectedFrames.TOP_FRAME, WebKit2.UserScriptInjectionTime.START, world, None, None) if world else WebKit2.UserScript.new(FLASH, WebKit2.UserContentInjectedFrames.TOP_FRAME, WebKit2.UserScriptInjectionTime.START, None, None))
         if "audit" in job.get("probes", []) or "oled42" in job.get("probes", []):
             ucm.add_script(WebKit2.UserScript.new(AUD + ";installPreNavigationProbes();", WebKit2.UserContentInjectedFrames.TOP_FRAME, WebKit2.UserScriptInjectionTime.START, None, None))
+            # r15b: the auditor's style-read / read-after-write counters (#35 #36) wrap the PAGE world's getComputedStyle and
+            # setProperty, which never see Noir's calls (Noir runs in its own content world, as in Safari): all they counted
+            # were the page's own scripts. The same probes go into Noir's world, and oled42_check judges #35/#36 on those.
+            if world and "oled42" in job.get("probes", []):
+                ucm.add_script(WebKit2.UserScript.new_for_world(AUD + ";installPreNavigationProbes();", WebKit2.UserContentInjectedFrames.TOP_FRAME, WebKit2.UserScriptInjectionTime.START, world, None, None))
         for src, allf in scripts_for(job):
             fr = WebKit2.UserContentInjectedFrames.ALL_FRAMES if allf else WebKit2.UserContentInjectedFrames.TOP_FRAME
             us = WebKit2.UserScript.new_for_world(src, fr, when, world, None, None) if world else WebKit2.UserScript.new(src, fr, when, None, None)
@@ -342,7 +347,9 @@ def probe():
                 def got(r):
                     if state["i"] != i: return
                     if r in (None, "null") and time.time() - t1 < 30: GLib.timeout_add(300, lambda: (poll(), False)[1]); return
-                    state["res"]["oled42"] = r if r not in (None, "null") else {"err": "audit timed out"}; go(k + 1)
+                    state["res"]["oled42"] = r if r not in (None, "null") else {"err": "audit timed out"}
+                    if not world: go(k + 1); return
+                    run_js(NOIR_TEL, world, lambda t: (state["res"].__setitem__("oled42noir", t), go(k + 1)))
                 run_js("JSON.stringify(window.__oled42||null)", None, got)
             run_js(js, None, lambda r: GLib.timeout_add(300, lambda: (poll(), False)[1]))
             return
@@ -363,6 +370,9 @@ setTimeout(function(){try{runInPageOledAudit().then(function(r){var m=[];[].forE
  function al(c){if(!c||c==='transparent')return 0;var q=c.match(/,\s*([\d.]+)\s*\)$/);if(/^rgba/.test(c)&&q)return +q[1];q=c.match(/\/\s*([\d.]+)(%?)\s*\)$/);return q?(+q[1])/(q[2]?100:1):1}
  var cv=[];for(var y=16;y<innerHeight;y+=32)for(var x=16;x<innerWidth;x+=32){var c=document.elementFromPoint(x,y);while(c&&c.nodeType===1&&c!==document.documentElement&&c!==document.body){var cs=getComputedStyle(c);if(cs.backgroundImage!=='none'||al(cs.backgroundColor)>0.02){c=null;break}c=c.parentElement}if(c)cv.push([x,y])}r.canvasPts=cv;
  r.media=m.slice(0,600);r.triggered=n;r.dpr=devicePixelRatio;r.vw=innerWidth;r.vh=innerHeight;var c=0;r.textEls=r.metrics.textElementsChecked;window.__oled42=r},function(e){window.__oled42={err:String(e)}})}catch(e){window.__oled42={err:String(e)}}},500);return 1})()"""
+
+# r15b: Noir's own style reads during scroll and read-after-write cycles, counted in Noir's content world.
+NOIR_TEL = r"""(function(){var t=window.__OLED_TELEMETRY__;return JSON.stringify(t?{styleReadsDuringScroll:t.styleReadsDuringScroll,styleReadsTotal:t.styleReadsTotal,interleavedReadAfterWriteCount:t.interleavedReadAfterWriteCount}:null)})()"""
 
 POPUP_PROBE = r"""(function(){var app=document.getElementById("app"),c=document.getElementById("container");
 var vis=[].filter.call(document.querySelectorAll("body *"),function(e){var r=e.getBoundingClientRect(),s=getComputedStyle(e);return r.width>2&&r.height>2&&s.visibility!=="hidden"&&+s.opacity>0.05&&e.childElementCount===0&&(e.textContent||"").trim()});
