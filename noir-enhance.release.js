@@ -3078,13 +3078,25 @@
   // painted), and disarms 2 s after its last such event. While armed the reach is one clip-width/height, as in r14.
   var KEY_MARGIN = 0.5, KEY_SM = typeof IntersectionObserver !== "undefined" && "scrollMargin" in IntersectionObserver.prototype;
   var KEY_ARM_MS = 2000, keyArmed = new Map();
+  // r15b (#36): a clip's overflow is read once per arming window, not on every scroll tick of the gesture. A clip that
+  // changes overflow mid-gesture is read again within 2 s.
+  var keyOv = new WeakMap();
+  function keyOverflow(a, t) {
+    var c = keyOv.get(a);
+    if (c && t - c.at < KEY_ARM_MS) return c;
+    var cs = getComputedStyle(a);
+    c = { x: cs.overflowX !== "visible", y: cs.overflowY !== "visible", at: t };
+    keyOv.set(a, c);
+    return c;
+  }
   function keyInView(el) {
     try {
       var r = el.getBoundingClientRect(), vh = window.innerHeight || 0, vw = window.innerWidth || 0, m = vh * KEY_MARGIN;
       if (r.bottom < -m || r.top > vh + m || r.right < -vw || r.left > 2 * vw) return false;
       if (!KEY_SM) return true;
+      var t0 = Date.now();
       for (var a = parentOf(el), d = 0; a && a.nodeType === 1 && d < 16; a = parentOf(a), d++) {
-        var cs = getComputedStyle(a), ox = cs.overflowX !== "visible", oy = cs.overflowY !== "visible";
+        var ov = keyOverflow(a, t0), ox = ov.x, oy = ov.y;
         if (!ox && !oy) continue;
         var c = a.getBoundingClientRect(), k = keyArmed.has(a) ? 1 : 0, cw = c.width * k, ch = c.height * k;
         if (ox && (r.right < c.left - cw || r.left > c.right + cw)) return false;
@@ -3115,8 +3127,8 @@
       if (a === document.documentElement || a === document.body) break;
       var arm = keyArmed.get(a);
       if (!arm) {
-        var cs = getComputedStyle(a);
-        if (cs.overflowX === "visible" && cs.overflowY === "visible") continue;
+        var ov = keyOverflow(a, now);
+        if (!ov.x && !ov.y) continue;
         arm = { at: 0, t: 0 }; keyArmed.set(a, arm); fresh.push(a);
       } else if (now - arm.at < 250) continue;   // re-armed within the last quarter second: the timer is fresh enough
       arm.at = now;
@@ -3160,6 +3172,7 @@
   // (r13: a picture hidden off screen kept opacity 0 after a switch until its region was planned again).
   function keyReleaseAll() {
     keyDisarmAll();
+    keyOv = new WeakMap();
     keyedEls.forEach(function (el) { try { if (el.hasAttribute("data-noir-koff")) el.removeAttribute("data-noir-koff"); } catch (_) {} });
     if (keyIO) { try { keyIO.disconnect(); } catch (_) {} keyIO = null; }
     keyedEls.clear();
@@ -3214,7 +3227,10 @@
     if (!el || !el.isConnected) return;
     var r = regionContaining(el);
     if (r && !r.near && !job.inView) { r.gen = 0; return; }       // planned when its region comes near
-    for (var a = el, d = 0; a && d < 6; a = parentOf(a), d++) layerCache.delete(a);
+    // r15b (#36): a verify job (the picture reached the viewport to have its backdrop hit-tested) keeps its ancestors'
+    // layers from this generation: what it needs is the hit test, and re-reading six ancestors per picture during the
+    // scroll that brought it in was most of Noir's style reads in that scroll (keyview-xo 19-103). Other jobs re-read.
+    for (var a = el, d = 0; a && d < (job.inView ? 1 : 6); a = parentOf(a), d++) layerCache.delete(a);
     var L = layerOf(el);
     if (!L.cs || L.cs.display === "none") return;
     if (job.glyph) {
@@ -3643,10 +3659,13 @@
   }
   // r14: an <img> with object-fit contain / scale-down / none paints its file inside its box (letterbox): copy on the
   // bars is on the box's own backdrop, not on the picture.
+  // r15b (#36): object-fit is read once per picture per generation, not once per copy element tested against it.
+  var fitCache = new WeakMap();
   function imgContentRect(M, b) {
     if (M.tagName !== "IMG" || !M.naturalWidth || !M.naturalHeight) return b;
-    var fit = "";
-    try { fit = getComputedStyle(M).objectFit; } catch (_) {}
+    var fc = fitCache.get(M), fit = "";
+    if (fc && fc.g === gen) fit = fc.f;
+    else { try { fit = getComputedStyle(M).objectFit; } catch (_) {} fitCache.set(M, { g: gen, f: fit }); }
     if (fit !== "contain" && fit !== "scale-down" && fit !== "none") return b;
     var nw = M.naturalWidth, nh = M.naturalHeight, sc = Math.min(b.width / nw, b.height / nh);
     if (fit === "none") sc = 1; else if (fit === "scale-down") sc = Math.min(1, sc);
