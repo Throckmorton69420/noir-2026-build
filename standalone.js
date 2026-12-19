@@ -1184,7 +1184,7 @@ function __noirTextGamut(c,bg,fl){try{const x=c&&c.LCha;if(!x||!(x.L>=0))return 
     judgedMedia = [];
     queue.length = 0; mediaQueue.length = 0; earlyMedia.clear(); imageJobs.length = 0; writes.length = 0; cursor = null;
     objDefs = new WeakMap();
-    record = new WeakMap(); overMedia = new WeakMap(); mediaTexts = new WeakMap(); mediaScanned = new WeakMap();
+    record = new WeakMap(); overMedia = new WeakMap(); mediaTexts = new WeakMap(); mediaScanned = new WeakMap(); stickyOver.clear();
     cleanRoot(document, true);
     trackedShadowRoots.forEach(function (sr) { cleanRoot(sr, true); });
     trackedFrameDocs.forEach(function (fd) { if (fd.defaultView) cleanRoot(fd, true); });
@@ -1357,6 +1357,7 @@ function __noirTextGamut(c,bg,fl){try{const x=c&&c.LCha;if(!x||!(x.L>=0))return 
       try { if (t.clientWidth * t.clientHeight < 0.25 * (window.innerWidth || 0) * (window.innerHeight || 0)) return; } catch (_) { return; }
     }
     lastScrollAt = now();
+    if (active && stickyOver.size) schedule();   // the sticky copy is re-checked once the scroll stops
   }
   function scrollBusy() {
     var t = now(), q = t - lastScrollAt;
@@ -1383,6 +1384,7 @@ function __noirTextGamut(c,bg,fl){try{const x=c&&c.LCha;if(!x||!(x.L>=0))return 
       if (ran) { flushWrites(); if (vpPictureFirst()) schedule(true); }
       return;
     }
+    if (stickyOver.size && lastScrollAt > stickyCheckAt) { try { recheckStickyCopy(); } catch (_) {} }
     var t0 = now();
     // Pay whatever style/layout the page left pending up front (measured apart from engine time).
     try { void document.documentElement.offsetWidth; } catch (_) {}
@@ -1816,7 +1818,7 @@ function __noirTextGamut(c,bg,fl){try{const x=c&&c.LCha;if(!x||!(x.L>=0))return 
     var cs = L.cs, rec = record.get(el);
     var negA = invertedAncestor(el);
     if (negA && !negativeLosesCopy(negA)) { if (rec && rec.fg) queueFg(el, null); return; }
-    if (rec && rec.overM && staleOverMedia(el, rec)) { rec.over = false; rec.overM = null; overMedia.delete(el); }
+    if (rec && rec.overM && staleOverMedia(el, rec)) { rec.over = false; rec.overM = null; overMedia.delete(el); releaseCopyScrims(el, rec); }
     else if (overMedia.get(el) === gen || (rec && rec.over)) return;   // decided by the media model
     var fg = (rec && rec.fg) ? baseFgOf(el, rec) : (parseColor(cs.webkitTextFillColor) || parseColor(cs.color));
     if (!fg || fg.a < 0.05) {   // transparent fill: gradient/clip text
@@ -3950,6 +3952,9 @@ function __noirTextGamut(c,bg,fl){try{const x=c&&c.LCha;if(!x||!(x.L>=0))return 
   // changed what the user sees there. null = no pixel evidence.
   // r15: a control over media with no colour that reads gets its own ground, the theme background at 85% (Core's copy
   // colour stays).
+  // r15b: the ground a re-judge finds under a pill may be our own (scrolled away and back: the media is scanned again);
+  // it is not the author's fill, so the pill keeps it.
+  function ownPillGround(T) { var r = record.get(T); return !!(r && r.scrim && T.hasAttribute("data-noir-scrim")); }
   function pillGround(T, rec) {
     var sv0 = parseColor(themeVars.bg) || BLACK, sv = rgbStr({ r: sv0.r, g: sv0.g, b: sv0.b, a: 0.85 });
     var srcP = record.get(T) || {};
@@ -4140,6 +4145,38 @@ function __noirTextGamut(c,bg,fl){try{const x=c&&c.LCha;if(!x||!(x.L>=0))return 
     var ow = Math.min(a.right, b.right) - Math.max(a.left, b.left), oh = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
     return ow > 0 && oh > 0 && ow * oh >= 0.5 * a.width * a.height;
   }
+  // r15b — an author scrim restored for copy over media is owned by that copy: when the last copy that needed it is no
+  // longer over the media, the scrim goes back to Core's (a sticky frosted nav whose links were judged over a picture
+  // passing under it kept the author's light glass after the page scrolled back: light nav bar on the black theme).
+  function releaseCopyScrims(T, rec) {
+    var els = rec && rec.scrimEls;
+    if (!els) return;
+    rec.scrimEls = null;
+    for (var i = 0; i < els.length; i++) {
+      var srec = record.get(els[i]);
+      if (!srec || !srec.scrimBy) continue;
+      srec.scrimBy.delete(T);
+      if (!srec.scrimBy.size && srec.scrim) { srec.scrim = null; writes.push({ el: els[i], attr: "data-noir-scrim", val: null, prop: "--noir-enh-bg", pval: null }); }
+    }
+  }
+  // Copy inside a fixed or sticky box only passes over the media that scroll under it: once the scroll stops, copy that
+  // is no longer over its media is released (its scrims with it) and planned on the page again.
+  var stickyOver = new Set(), stickyCheckAt = -1e9;
+  function recheckStickyCopy() {
+    stickyCheckAt = now();
+    stickyOver.forEach(function (T) {
+      var rec = record.get(T);
+      if (!T.isConnected || !rec || !rec.overM) { stickyOver.delete(T); return; }
+      if (!staleOverMedia(T, rec)) return;
+      stickyOver.delete(T);
+      var mt = mediaTexts.get(rec.overM), k = mt ? mt.indexOf(T) : -1;
+      if (k >= 0) mt.splice(k, 1);
+      rec.over = false; rec.overM = null; overMedia.delete(T); releaseCopyScrims(T, rec);
+      layerCache.delete(T);
+      var TL = layerOf(T);
+      if (TL.cs && TL.cs.visibility === "visible") planText(T, TL);
+    });
+  }
   function releaseStaleCopy(M) {
     var mt = mediaTexts.get(M);
     if (!mt) return;
@@ -4148,7 +4185,7 @@ function __noirTextGamut(c,bg,fl){try{const x=c&&c.LCha;if(!x||!(x.L>=0))return 
       if (!T.isConnected || !rec || rec.overM !== M) { mt.splice(i, 1); continue; }
       if (!staleOverMedia(T, rec)) continue;
       mt.splice(i, 1);
-      rec.over = false; rec.overM = null; overMedia.delete(T);
+      rec.over = false; rec.overM = null; overMedia.delete(T); releaseCopyScrims(T, rec);
       layerCache.delete(T);
       var TL = layerOf(T);
       if (TL.cs && TL.cs.visibility === "visible") planText(T, TL);
@@ -4177,7 +4214,7 @@ function __noirTextGamut(c,bg,fl){try{const x=c&&c.LCha;if(!x||!(x.L>=0))return 
     if (!fgCur || fgCur.a < 0.05) return;
     var fgAuth = authorFg(T, TL.cs);
     // Layers painted between the media and the text (scrims), bottom-up.
-    var scr = [];
+    var scr = [], stickyCopy = false;
     var chain = between.slice();
     // Slotted copy is painted on its shadow tree's layers (web-component pills and badges), which hit testing retargets
     // to the host: they lie between the text and the media too, closest first.
@@ -4191,8 +4228,12 @@ function __noirTextGamut(c,bg,fl){try{const x=c&&c.LCha;if(!x||!(x.L>=0))return 
       if (E !== T && T.contains(E)) continue;
       var EL = layerOf(E);
       if (!EL.cs) continue;
+      if (EL.cs.position === "fixed" || EL.cs.position === "sticky") stickyCopy = true;
       var co = EL.curOwn, ao = EL.authOwn;
       if (co.a < 0.03 && ao.a < 0.03) continue;
+      // Our own pill ground (author fill transparent) is not an author scrim to restore (scrolled away and back, the
+      // re-judge restored "transparent" over it and the outlined Buy fell back to 3.56:1).
+      if (ao.a < 0.03 && ownPillGround(E)) continue;
       // An opaque layer between: the text sits on a surface, not on the media (the floor owns it).
       if (co.a >= 0.95 || ao.a >= 0.95) return;
       scr.push({ el: E, cur: co, auth: ao });
@@ -4212,7 +4253,7 @@ function __noirTextGamut(c,bg,fl){try{const x=c&&c.LCha;if(!x||!(x.L>=0))return 
     // r15 (benchmark #14): an outlined control laid straight on a picture whose pixels cannot be read. Nothing can show
     // that its copy reads over the art (the readable path found 1.4:1 for the "Buy" pill on a tan watch, with or without
     // Noir, and filled it), so on a dark theme it gets the same ground: the theme background at 85% inside its own box.
-    if (!smp && !scr.length && TL.authOwn.a < 0.05 && TL.curOwn.a < 0.05 && el_isPill(T, TL.cs) && !(themeVars && themeVars.isLightTheme)
+    if (!smp && !scr.length && TL.authOwn.a < 0.05 && (TL.curOwn.a < 0.05 || ownPillGround(T)) && el_isPill(T, TL.cs) && !(themeVars && themeVars.isLightTheme)
         && (M.tagName === "IMG" || M.tagName === "VIDEO" || M.tagName === "CANVAS" || M.tagName === "PICTURE" || M.tagName === "svg" || M.tagName === "SVG" || urlTainted(glyphUrl(getComputedStyle(M).backgroundImage) || ""))) {
       pillGround(T, rec);
       return;
@@ -4259,7 +4300,7 @@ function __noirTextGamut(c,bg,fl){try{const x=c&&c.LCha;if(!x||!(x.L>=0))return 
         var aa = adaptiveContrastColor(baseFg, fgCur.a, baseBg, target + 0.05, true);
         // Over the author's own scrims the author's pairing is restored with its scrims (below), in the AA colour.
         if (aa && minContrastOver(aa, fgCur.a, baseBg) + 0.02 >= target) { if (choice === "auth" && scr.length) authAA = aa; else { choice = "adapt"; pick = aa; } }
-        else if (!scr.length && TL.authOwn.a < 0.05 && TL.curOwn.a < 0.05 && el_isPill(T, TL.cs) && !(themeVars && themeVars.isLightTheme)) {
+        else if (!scr.length && TL.authOwn.a < 0.05 && (TL.curOwn.a < 0.05 || ownPillGround(T)) && el_isPill(T, TL.cs) && !(themeVars && themeVars.isLightTheme)) {
           // No colour reads over BOTH ends of the media under it (a "Buy" pill outlined over a tan watch on black:
           // 1.4:1 with or without Noir). A control the author drew as a box (border / pill) is filled with the theme
           // ground at 85% so its copy has a ground of its own; Core's copy colour stays.
@@ -4277,6 +4318,7 @@ function __noirTextGamut(c,bg,fl){try{const x=c&&c.LCha;if(!x||!(x.L>=0))return 
     overMedia.set(T, gen);
     if (smp) noteJudgedMedia(M, T);
     var trc = record.get(T) || {}; trc.overM = M; record.set(T, trc);
+    if (stickyCopy) stickyOver.add(T);
     var mt = mediaTexts.get(M); if (!mt) { mt = []; mediaTexts.set(M, mt); }
     if (mt.indexOf(T) === -1) { if (mt.length >= 64) mt.shift(); mt.push(T); }
     if (choice === "cur") { if (rec && rec.fg) queueFg(T, null); return; }
@@ -4288,8 +4330,10 @@ function __noirTextGamut(c,bg,fl){try{const x=c&&c.LCha;if(!x||!(x.L>=0))return 
       if (contrastRatio(blend(S.auth, BLACK), blend(S.cur, BLACK)) < 1.15 && Math.abs(S.auth.a - S.cur.a) < 0.1) continue;
       var srec = record.get(S.el) || {};
       var sv = rgbStr(S.auth);
+      (srec.scrimBy || (srec.scrimBy = new Set())).add(T); record.set(S.el, srec);
+      var trs = record.get(T); if (trs) { if (!trs.scrimEls) trs.scrimEls = []; if (trs.scrimEls.indexOf(S.el) === -1) trs.scrimEls.push(S.el); }
       if (srec.scrim === sv) continue;
-      srec.scrim = sv; record.set(S.el, srec);
+      srec.scrim = sv;
       writes.push({ el: S.el, attr: "data-noir-scrim", val: "1", prop: "--noir-enh-bg", pval: sv });
     }
   }
@@ -4522,7 +4566,7 @@ function __noirTextGamut(c,bg,fl){try{const x=c&&c.LCha;if(!x||!(x.L>=0))return 
     keyReleaseAll();
     regions.clear(); regionOf = new WeakMap();
     objDefs = new WeakMap();
-    layerCache = new WeakMap(); record = new WeakMap(); overMedia = new WeakMap(); mediaTexts = new WeakMap(); mediaScanned = new WeakMap(); groups = new WeakMap();
+    layerCache = new WeakMap(); record = new WeakMap(); overMedia = new WeakMap(); mediaTexts = new WeakMap(); mediaScanned = new WeakMap(); groups = new WeakMap(); stickyOver.clear();
     imageUrlCache.clear(); colorCache.clear(); glyphImgs.clear();
     freeSampler();
     removeCspFallbackCss();

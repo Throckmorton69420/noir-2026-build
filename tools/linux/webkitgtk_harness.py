@@ -375,7 +375,15 @@ def probe():
                     except Exception: b = None
                     state["res"]["pure36"] = {"page": a, "noir": b}
                     # back to the top and at rest before the screenshot (the audit's rects are for the top of the page)
-                    run_js("scrollTo(0,0);1", None, lambda _r: GLib.timeout_add(1200, lambda: (state["i"] == i and done(), False)[1]))
+                    t2 = time.time()
+                    def rest(_r=None):
+                        if state["i"] != i: return
+                        def chk(v):
+                            if state["i"] != i: return
+                            if (v is True or v == "busy") and time.time() - t2 < float(job.get("settleMax", 8)): GLib.timeout_add(150, lambda: (rest(), False)[1]); return
+                            state["res"]["pure36"]["restMs"] = int((time.time() - t2) * 1000); done()
+                        run_js(SETTLE_JS, world, chk)
+                    run_js("scrollTo(0,0);1", None, lambda _r: GLib.timeout_add(400, lambda: (rest(), False)[1]))
                 GLib.timeout_add(200, lambda: (run_js("(function(){var t=window.__OLED_TELEMETRY__;return JSON.stringify(t?{reads:t.styleReadsDuringScroll,total:t.styleReadsTotal-(t.__t0||0)}:null)})()", world, fin), False)[1])
             run_js("JSON.stringify(window.__s36&&window.__s36.done?window.__s36:null)", None, got)
         run_js("scrollTo(0,0);1", None, lambda _r: GLib.timeout_add(700, lambda: (start(), False)[1]))

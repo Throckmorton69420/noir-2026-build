@@ -32,11 +32,18 @@ Evidence tiers as in r15. Built on r15 without resetting it; no Core patch added
   ancestor layers, `object-fit` is read once per picture per generation, and a clip's overflow once per 2 s arming
   window. Smooth scroll at rest: up to 1,156 -> 0–7 style reads on all 82 benchmark jobs [WK].
 
+- **Scrolling away and back keeps the fixes**: a pill's own theme ground is no longer mistaken for an author scrim when
+  its picture is judged again (tiles-xo "Buy" stayed at its ground instead of 3.56:1), and an author scrim restored for copy
+  over a picture is released with the last copy that needed it, with copy in a fixed or sticky box re-checked once the
+  scroll stops (a sticky frosted nav no longer stays light after a picture passed under it) [WK].
+
 ### Tests
 - Benchmark #35/#36 now measure Noir: the auditor's counters wrapped the page world's `getComputedStyle` and never saw
   Noir's calls (every earlier G36 report was the fixture's own script). The harness installs them in Noir's content world
   too and adds the spec's own #36 setup (a smooth scroll on the page at rest, page node mounts counted);
-  `oled42_check.py` judges #35/#36 on those counts. New mutant r15b-scroll-quiet (killed).
+  `oled42_check.py` judges #35/#36 on those counts. The smooth-scroll phase returns to the top and waits for Noir to
+  settle before the screenshot, so every benchmark job also checks scroll-away-and-back. New mutants r15b-scroll-quiet,
+  r15b-pill-own-ground, r15b-sticky-release (all killed).
 - `mutants.py`: the legibility-matrix predicate now grades with Pillow (pixel-judged items were skipped before); new
   mutants r15-csp-mirror, r15-dim-copy, r15-pill-unread; a JSC assert on Patch 25's runtime string kills
   r11-p25-runtime-scheme; r14-key-release is marked equivalent (both callers already strip `data-noir-koff` through
