@@ -3491,6 +3491,14 @@
   // Pixels under the copy's glyph box `tr`: { lo, hi } as rendered now, { alo, ahi } as the author drew them (no Noir
   // treatment, the author's backdrop through transparent pixels, no Noir dimming; null when unknown) and alt = Noir
   // changed what the user sees there. null = no pixel evidence.
+  // r15: a control over media with no colour that reads gets its own ground, the theme background at 85% (Core's copy
+  // colour stays).
+  function pillGround(T, rec) {
+    var sv0 = parseColor(themeVars.bg) || BLACK, sv = rgbStr({ r: sv0.r, g: sv0.g, b: sv0.b, a: 0.85 });
+    var srcP = record.get(T) || {};
+    if (srcP.scrim !== sv) { srcP.scrim = sv; record.set(T, srcP); writes.push({ el: T, attr: "data-noir-scrim", val: "1", prop: "--noir-enh-bg", pval: sv }); }
+    overMedia.set(T, gen); if (rec && rec.fg) queueFg(T, null);
+  }
   // A control the author drew as a box over media: a visible border or a pill / rounded radius on an interactive tag.
   function el_isPill(T, cs) {
     try {
@@ -3743,6 +3751,14 @@
       if (dk0 < 0.97 && relativeLuminance(fgAuth) < 0.18) { var wl = Math.pow(dk0, 2.2); smp = { lo: wl, hi: wl, alo: 1, ahi: 1, alt: true }; }
     }
     var target = aaTarget(TL.cs);
+    // r15 (benchmark #14): an outlined control laid straight on a picture whose pixels cannot be read. Nothing can show
+    // that its copy reads over the art (the readable path found 1.4:1 for the "Buy" pill on a tan watch, with or without
+    // Noir, and filled it), so on a dark theme it gets the same ground: the theme background at 85% inside its own box.
+    if (!smp && !scr.length && TL.authOwn.a < 0.05 && TL.curOwn.a < 0.05 && el_isPill(T, TL.cs) && !(themeVars && themeVars.isLightTheme)
+        && (M.tagName === "IMG" || M.tagName === "VIDEO" || M.tagName === "CANVAS" || M.tagName === "PICTURE" || M.tagName === "svg" || M.tagName === "SVG" || urlTainted(glyphUrl(getComputedStyle(M).backgroundImage) || ""))) {
+      pillGround(T, rec);
+      return;
+    }
     function over(lumList, useAuth) {
       var out = [];
       for (var j = 0; j < lumList.length; j++) {
@@ -3789,10 +3805,7 @@
           // No colour reads over BOTH ends of the media under it (a "Buy" pill outlined over a tan watch on black:
           // 1.4:1 with or without Noir). A control the author drew as a box (border / pill) is filled with the theme
           // ground at 85% so its copy has a ground of its own; Core's copy colour stays.
-          var sv0 = parseColor(themeVars.bg) || BLACK, sv = rgbStr({ r: sv0.r, g: sv0.g, b: sv0.b, a: 0.85 });
-          var srcP = record.get(T) || {};
-          if (srcP.scrim !== sv) { srcP.scrim = sv; record.set(T, srcP); writes.push({ el: T, attr: "data-noir-scrim", val: "1", prop: "--noir-enh-bg", pval: sv }); }
-          overMedia.set(T, gen); if (rec && rec.fg) queueFg(T, null);
+          pillGround(T, rec);
           return;
         }
       }
