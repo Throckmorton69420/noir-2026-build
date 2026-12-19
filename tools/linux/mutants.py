@@ -249,7 +249,7 @@ MUTANTS = [
          new="'color-scheme: ${this.theme.isDarkTheme?\"dark\":\"light only\"};'",
          also=[("if(\"color-scheme\"==={prop_v}){out_v}=this.theme.isDarkTheme?\"dark only\":\"light only\";",
                 "if(\"color-scheme\"==={prop_v}){out_v}=this.theme.isDarkTheme?\"dark\":\"light only\";")],
-         check=("runner", "fixtures", "news-article", pred_scheme_not_only)),
+         check="jsc"),   # r15: runtime survives (enhance pins the root scheme too); the JSC string assert is exact
     # Patch 25 alone survives at runtime because enhance pins the root scheme too (two independent layers); the pair
     # must be needed together:
     dict(name="r11-p25+enhance-root-pin", tier="Patch 25 + enhance root pin", file="tools/patch_core_engine.py",
@@ -326,7 +326,11 @@ MUTANTS = [
          check=("runner", "keyview", "kv-", pred_keyview)),
     dict(name="r14-key-release", tier="r14 a theme switch leaves no picture hidden by a dropped watcher", file="noir-enhance.js",
          old='    keyedEls.forEach(function (el) { try { if (el.hasAttribute("data-noir-koff")) el.removeAttribute("data-noir-koff"); } catch (_) {} });\n', new="",
-         check=("runner", "themeswitch", "kvts-", pred_kv_switch)),
+         check=("runner", "themeswitch", "kvts-", pred_kv_switch),
+         # r15: both callers (dropThemeState, teardownAll) run cleanRoot over the document and every tracked root, which
+         # strips data-noir-koff (DATA_ATTRS) from every element keyedEls can hold; the line is a second layer with no
+         # observable effect, so the mutant is equivalent and is not scored.
+         equivalent="cleanRoot strips data-noir-koff in both callers"),
     dict(name="r14-art-sibling", tier="r14 copy in a sibling block over an art layer is judged against the art", file="noir-enhance.js",
          old="      if (sh) hosts.push(sh);\n", new="\n",
          check=("runner", "r14", "r14-tiles-xo", "copy-contrast")),
@@ -621,6 +625,10 @@ def main():
     for m in MUTANTS:
         if only and m["name"] not in only:
             continue
+        if m.get("equivalent"):
+            results.append((m["name"], m["tier"], "EQUIV", m["equivalent"]))
+            print(results[-1], flush=True)
+            continue
         path = os.path.join(REPO, m["file"])
         snap = {p: open(os.path.join(REPO, p), "rb").read() for p in set(GEN + [m["file"]] + [x[0] for x in m.get("extra", [])])}
         src = open(path, encoding="utf-8").read()
@@ -656,7 +664,8 @@ def main():
     clean = sh(["git", "diff", "--quiet", "--"] + GEN).returncode == 0
     print(f"\nrestored, restage ok={ok}")
     k = sum(r[2] == "KILLED" for r in results)
-    print(f"{k}/{len(results)} killed")
+    eq = sum(r[2] == "EQUIV" for r in results)
+    print(f"{k}/{len(results) - eq} killed" + (f" ({eq} equivalent, not scored)" if eq else ""))
     for r in results:
         print(f"  {r[2]:8} {r[0]:32} {r[1]:26} {r[3]}")
     json.dump(results, open(os.path.join(REPO, ".build", "mutants.json"), "w"), indent=1)

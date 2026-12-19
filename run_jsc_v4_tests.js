@@ -307,6 +307,10 @@ if (typeof read === "function") {
   assert(/Lr>=Math\.min\(\.6,\w+\+\.35\)&&_out\?\.LCha/.test(scSrc), "Patch 7 must preserve already-light text (Lr >= min(0.6, bgLr + 0.35)) on dark themes");
   assert(scSrc.indexOf("v=ft>=2&&k>=8&&l/k<=.08") !== -1, "Patch 23 must require >=2 light-text samples and an (almost) entirely dark viewport");
   assert(scSrc.indexOf("c[3]>.5") !== -1, "Patch 23 must composite translucent light wrappers (alpha > 0.5)");
+  // r15: Patch 25 runtime keeps "dark only" in both the root rule and the computed color-scheme (mutant r11-p25-runtime-scheme;
+  // at runtime the enhance root pin hides it, so the patched core text is the exact check).
+  assert(scSrc.indexOf('isDarkTheme?"dark;color-scheme: dark only":"light only"') !== -1, "Patch 25 root rule must say color-scheme: dark only on dark themes");
+  assert(/"color-scheme"===\w+\)\w+=this\.theme\.isDarkTheme\?"dark only":"light only"/.test(scSrc), "Patch 25 computed color-scheme must be dark only on dark themes");
   assert(scSrc.indexOf("else if(this.status.wnStyleContainsDarkModeStyling)") === -1, "Patch 5 must not blindly trust partial prefers-color-scheme:dark rules without __noirMeasureDark");
 }
 pass("Core Patch 7 (already-light text preservation) + Patch 5/23 (measured native-dark detection)");
