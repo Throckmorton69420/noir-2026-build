@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>late ink child</title>
+<style>body{margin:0;font:16px/1.5 Georgia,serif;color:#222;background:#fff}article{padding:12px 16px}
+h1{font-size:30px;line-height:1.1;margin:0 0 6px}p{margin:0 0 6px}.meta{color:#6b7280;font-size:13px}</style>
+<script>
+// how=big: a large author stylesheet (N colour rules) with the heading's colour as its LAST rule, so Core is still
+// mapping the sheet when it reports itself active.
+// how=latebg: the page paints no ground of its own until T ms (its sheet arrives late) while its heading is #111 from
+// the start, so a native-dark measurement taken before then sees only the prepaint's dark canvas.
+(function(){if(new URLSearchParams(location.search).get("how")!=="latebg")return;document.write("<style>html,body{background:transparent!important}article h1{color:#111}</style>");})();
+// noveil=1: the prepaint load veil is taken down the moment it appears (what its 30-frame timeout does when Core is
+// slow), so nothing covers the gap between Core reporting active and Core mapping this sheet.
+(function(){if(new URLSearchParams(location.search).get("noveil")!=="1")return;function kill(){var v=document.getElementById("noir-prepaint-veil");if(v)v.remove();}
+kill();new MutationObserver(kill).observe(document.documentElement,{childList:true,subtree:true});})();
+(function(){var q=new URLSearchParams(location.search);if(q.get("how")!=="big")return;var n=+q.get("n")||4000,a=[];
+for(var i=0;i<n;i++)a.push(".x"+i+"{color:#"+(("00000"+(i*2654435&0xffffff).toString(16)).slice(-6))+";background:#fafafa;border-color:#e5e7eb}");
+a.push("article h1{color:#111}");document.write("<style>"+a.join("\n")+"</style>");})();
+</script></head>
+<body><article><h1 id="h">Central bank holds rates as inflation cools</h1><p class="meta" id="m">By Jordan Avery · 2 hours ago</p>
+<p id="b">Policymakers signal patience while labour markets stay tight and price growth slows for a third month.</p></article>
+<script>
+// r15b: forces the order suspected in STATE R15i. The heading's author colour arrives T ms after load (a late
+// stylesheet, an inline style or a class switch), after Noir's first pass has planned the frame, so Core has to map a
+// colour it has not seen yet while the enhance pass may already be judging it.
+(function(){var q=new URLSearchParams(location.search),t=+q.get("t")||600,how=q.get("how")||"sheet",h=document.getElementById("h");
+setTimeout(function(){
+  if(how==="sheet"){var s=document.createElement("style");s.textContent="article h1{color:#111}";document.head.appendChild(s);}
+  else if(how==="inline"){h.style.color="#111";}
+  else if(how==="class"){var s2=document.createElement("style");s2.textContent="h1.ink{color:#111}";document.head.appendChild(s2);setTimeout(function(){h.className="ink";},t);}
+  else if(how==="big"){}
+  else if(how==="latebg"){var s4=document.createElement("style");s4.textContent="html,body{background:#fff!important}";document.head.appendChild(s4);}
+  else if(how==="imp"){var s3=document.createElement("style");s3.textContent="article h1{color:#111 !important}";document.head.appendChild(s3);}
+},t);
+// every distinct computed colour the heading shows in its first 5 s, with the time it first appeared (read by tests)
+var seen={},t0=performance.now();(function tick(){var c=getComputedStyle(h).color;if(!(c in seen)){seen[c]=Math.round(performance.now()-t0);document.documentElement.setAttribute("data-ink-log",JSON.stringify(seen));}if(performance.now()-t0<5000)requestAnimationFrame(tick);})();
+})();
+</script></body></html>

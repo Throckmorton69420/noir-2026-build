@@ -55,6 +55,9 @@ Evidence tiers as in r15. Built on r15 without resetting it; no Core patch added
 - Benchmark #15 (gray-ramp monotonicity): `tools/linux/ramp_check.py` grades each themed matrix job against the same
   fixture without Noir: title, body and the copy the author made quieter keep L(h) >= L(b) > L(m) > L(bg). Default path
   0 of 3,143 ramps broken; readable path one intermittent frame-heading lift (STATE R15i), not reproduced in 1,400 reruns.
+- New fixture frame-late-ink-xo (same-origin frames whose heading colour arrives late in 9 ways, each recording every
+  colour its heading shows) and harness option `bg.frameDelay` (holds only subframes' background replies): seven forced
+  orders for the intermittent frame-heading lift (STATE R15i), none reproduces it [WK].
 - The 4 tainted-path gallery reports (one lifestyle slide in 4 cells) re-examined: no signal short of pixels or a
   forbidden re-fetch separates it from a studio shot (STATE R12b).
 - pdp-xo after-load blocked time, 6 interleaved rounds of 6 runs each: r14b mean 2,003 ms, r15 mean 2,003 ms (medians 1,980 /

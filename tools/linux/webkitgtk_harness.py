@@ -68,7 +68,7 @@ function answer(t,p){switch(t){
    var tu=parsed(TOP),fu=parsed(p&&p.rawFrameURL||location.href);if(!tu||!fu)return {starterPack:null};
    return {starterPack:{tabURL:tu,frameURL:fu,rawSiteAssist:window.__noirStubMods.lookup(fu)}};
  default:return undefined}}
-function reply(t,p,cb){__bgLog.push(t);if(BG.mode==="never")return;var d=BG.delay|0;if(BG.jitter)d+=Math.random()*BG.jitter;
+function reply(t,p,cb){__bgLog.push(t);if(BG.mode==="never")return;var d=BG.delay|0;if(BG.jitter)d+=Math.random()*BG.jitter;if(BG.frameDelay&&window!==window.top)d+=BG.frameDelay|0;
  setTimeout(function(){if(BG.mode==="fail"){cb({success:false});return}if(BG.mode==="empty"&&t==="injectContentScriptIntoFrame"){cb({success:true,response:{}});return}var r;try{r=answer(t,p)}catch(e){__harnessErrs.push("stub "+t+" "+e)}
  cb(r===undefined?{success:true}:{success:true,response:r})},d)}
 function Port(name){var L=[],D=[],self=this;this.name=name;this.onMessage={addListener:function(f){L.push(f)},removeListener:function(){}};
