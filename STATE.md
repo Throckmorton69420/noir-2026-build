@@ -1,4 +1,4 @@
-# STATE — Noir 2026.3 patched build   (updated 2026-12-18, 2026.3-r14 in progress)
+# STATE — Noir 2026.3 patched build   (updated 2026-12-18, 2026.3-r15)
 
 ## Goal
 Zero-lag, zero-pop-in OLED dark mode across macOS Extension.appex, Mac Extension.appex and the unsigned iOS .ipa,
@@ -25,6 +25,145 @@ which the tool withheld ("it may hold a key or password"; only the user can atta
 | H6 | Punting real pages (2026.2.4-r10 Persol/Yahoo "documented as blocked"; 92ca901 "noise-bound") | user-reported pages left open as pre-existing | the persol label and USPS white-frame reports each get a root cause and a fixture (plp-xo; Patch 30 + race-iframes-xo-standalone) |
 | H7 | Mock confidence / verification drift (C01–C13 "0 regressions" every release) | passes in toy captures while Safari failed | every claim carries [WK]/[UNIT]/[DEVICE]; Persol, Apple, USPS, Google remain [DEVICE]; final build re-runs everything after the last change with 3-way SHA parity |
 
+## 2026.3-r15 (2026-12-18) — Persol variant thumbnails, the 42-assertion OLED benchmark, Nightmare tier
+
+Tiers: **[WK]** WebKitGTK 2.52 on the tested staging (both pixel paths unless stated: tainted = cross-origin pixels
+unreadable, readable = `NOIR_PIXELS=extension`, Safari's extension world); **[WK-REPRO]** the same on a faithful
+two-origin reproduction of a live site's structure (never the live site); **[UNIT]** static/JSC; **[DEVICE]** needs Safari
+27.3, macOS or a device. No r14/r14b work was reset: Patches 23–34, NOIR_PIXELS, E3, E10 and every keep-list item stand.
+
+### r15 findings
+| ID | Finding | Tag | Evidence |
+|---|---|---|---|
+| P1 | persol.com PO8004V (user's iPhone, after r14b): the four colour-variant thumbnails kept light grey plates (232,233,237) while the main photo was keyed | CONFIRMED BUG, fixed | Root cause on Safari's readable path: clear demo lenses let the studio ground show through the frame, `boxLight` 0.31–0.34 failed `<= 0.3`, and the tight crops put only 0.88–0.90 of the ring on the backdrop (`>= 0.9`). Now `deepLight` (backdrop pixels with no object pixel within 2 samples: eyewear 0.02–0.08, white objects 0.28–0.43) and `RING_STUDIO = 0.8`. pdp-swatch-xo (the user's own thumbnails at 64 px): hero 1.000, all 8 thumbnails 0.917–1.000 keyed, swatch_check FAILS 0 on both paths [WK]; 32 px sampler vectors in JSC suite 16 [UNIT]; the old rule reproduces the screenshot (s1-0 keyed 0.000); mutants r15-deep-light, r15-ring-studio, r15-deep-light-white killed. On the phone [DEVICE] |
+| P2 | persol promo banner is dark slate (38,41,48), not #000 | BY DESIGN | the author's #262930 band is a dark surface; Core keeps it a dark surface (black theme rgb(40,40,40)), not a light island (B6 clean) [WK]; the exact device colour [DEVICE] |
+| O1 | oled-torture (hard gate): shadow-only buttons and cards merged into #000, a near-black colour swatch lost its ring, a `brightness(0)` icon stayed black | CONFIRMED BUG, fixed | 6 regressions -> 0 on mac and iPhone [WK]; mutants r15-shadow-edge, r15-elevation-oklch, r15-dark-swatch-ring, r15-brightness-ink killed. A shadow-only surface keeps its fill and takes a hairline edge on every dark theme: an earlier r15 step lifted it on lighter dark themes and the full sweep caught the Gray theme's muted card copy at 3.99:1 (author 7.7); legibility matrix 15 -> 0 [WK] |
+| O2 | 42-assertion benchmark on every fixture (injected-auditor.js + oled42_check.py screenshot assertions) | CONFIRMED BUGS, fixed | 164 findings -> 2 (tainted) / 0 (readable) [WK]; auditor false positives fixed in the auditor, each documented in a comment there (frame-local rects, text over CSS art, occluded logos, outlined text, color()/oklch() rings) |
+| O3 | text the author left below AA on its own dark design (native-dark stand-down) | CONFIRMED BUG, fixed | deep-pass text floor `data-noir-ndfg` (hue kept; clip-text gradients; mask icons) [WK]; mutant r15-nd-text-floor killed |
+| O4 | copy over media below AA after the relative floor; outlined pill over two-tone art | CONFIRMED BUG, fixed | same hue at an AA lightness, else an 85% theme-ground scrim for a pill: b-laptop-2 4.31 -> 4.59, b-watch-2 (readable) 1.39 -> 6.22 [WK] |
+| O5 | interactive fills one tier above the page on dark themes | CONFIRMED BUG, fixed | mutant r15-control-floor killed [WK] |
+| A2 | back/forward cache | CLEAN | new `bfcache` suite: load, follow a link, Back; page restored from the cache (pageshow and pagehide persisted), Core active, #000 canvas, light copy, bf_check FAILS 0 on 4 jobs [WK]. The harness had kept no page cache (DOCUMENT_VIEWER); bf jobs use WEB_BROWSER |
+| A3 | prerendering | UNVERIFIED (disposition) | WebKitGTK 2.52: `document.prerendering` undefined, speculation rules supported; Noir has no prerender code, its scripts run at document_start on any load. Safari 27.3's prerender and content-script timing [DEVICE] |
+| A8 | sandboxed iframe with no ancestorOrigins and no referrer | UNVERIFIED (disposition, unchanged from r14) | themes from its own URL, so a parent the user disabled can still have such a frame themed; srcdoc sandboxed frame renders dark (R9) [WK]; Safari [DEVICE] |
+| N0 | Nightmare/Perf URLs live | BLOCKED (cannot run here) | every host refused at this VM's network proxy (HTTP 403 "this session's network settings don't allow this host"): reddit, shoelace, logitech, ikea, shadcn, mui, airbnb, wikipedia, katex, mermaid, yahoo, stripe, dailymail; persol, apple, usps, google refused earlier (persol scrape also denied by the safety check, not retried) |
+| N1 | MediaWiki math fallback SVG (black glyph ink inside `<img>`) invisible on Safari's readable path | CONFIRMED BUG, fixed | the 64x12 sample smeared 1.5 px strokes below the opaque cut (0.4% opaque -> "none"). Faint ink with nothing opaque is re-read through the same 64x32 sampler in tiles at up to 4x (`sampleTiled`) -> invert [WK-REPRO]; mutant r15-thin-ink killed. Tainted path: white plate (legible; a light island by design there) |
+| N2 | Stripe-style hero: navy headline over a light WebGL/2D canvas lightened onto it (2.96:1) | CONFIRMED BUG, fixed | copy over a canvas nobody read keeps the author's pairing; only a canvas the bridge darkened keeps Core's colours. 7.2–11.4:1 [WK-REPRO]; mutant r15-canvas-auth killed |
+| N3 | Mermaid flowchart: labels lightened on light lavender nodes (1.2–1.5:1, dark themes) and darkened with their darkened nodes (1.04:1, Sepia and Paper) | CONFIRMED BUG, fixed | a shape under its own label (`<text>` or foreignObject) is that label's surface: where the label's ink reads below 3:1 on it, the shape takes its fill with the lightness flipped (hue kept) when that is the theme's polarity and clearly better, `data-noir-surface="shape"` (planSvg owns it; svg children are never planSurface'd). nightmare-xo matrix 14 -> 0, nightmare_check 0 [WK-REPRO]; mutant r15-label-surface killed |
+| N4 | Airbnb-style wishlist heart over a listing photo recoloured to 72% white (1.4–1.65:1 on a light photo) | CONFIRMED BUG, fixed | an svg laid straight on a photo gets its inline author paints back (`data-noir-surface="paint"`, values from its own style declaration); stylesheet paints keep Core's [WK-REPRO]; mutant r15-author-paints killed |
+| N5 | strict-CSP nonce page (benchmark #40) | OPEN (upstream limitation) | csp-lifecycle: the page's CSP refuses the `<style>` elements Core inserts, so the body stays white [WK]. Upstream Core only records `injectionBlockedByCSP` (the popup's "blocked by CSP"); Noir's own enhance CSS has a background insertCSS fallback, Core's sheets do not, and the harness has no insertCSS to exercise it. Safari [DEVICE] |
+| N6 | tiles-xo on the custom-navy theme: outlined "Buy" in the author's blue over its art 2.69:1 where the floor is 2.70 (pixel judge, 7 matrix cells) | OPEN (marginal) | appeared when shadow-only surfaces moved from a lighter fill to an edge (O1); the lighter fill instead took Gray-theme muted card copy to 3.99:1. Both are met only with a per-child text check on the lift, left for r16 [WK] |
+| G36 | keyview-xo (mac, tainted): 18 style reads during the scripted scroll | OPEN in the first r15 benchmark run (accepted r14 trade-off); not reported in the final sweep | armed carousel reach reads layout on the scroll it arms; removing it brought back the r13 blind spot |
+| D14t | tiles-xo (mac, tainted): outlined "Buy" over the watch art 3.56:1 | OPEN on the tainted path only | no pixels to judge there; readable path 6.22 (pill scrim) [WK] |
+
+### r15 final verification (build 8df5820 staging = the r15 packages; r14b = 7618c0e; same VM, same runner)
+| Check | r14b | r15 | Tier |
+|---|---|---|---|
+| Full sweep (`noir_runner.py all`) | 2464 jobs, 0 missing/timeouts/unsettled | 2804 jobs (oled42, nightmare, swatch, csp jobs added), 0 missing/timeouts/unsettled | [WK] |
+| Legibility, fixtures | 0 | 0 | [WK] |
+| Legibility, matrix (6 themes x 7 image modes, 51 fixtures per cell) | 0 | 28: 21 on csp-lifecycle (N5, page stays light) and 7 on tiles-xo custom-navy (N6, 2.69 vs 2.70) | [WK] |
+| copy_contrast / ring_check | 0 / 0 | 0 of 212 / 0 (best 3.2) | [WK] |
+| gallery_check, readable path / tainted path | 0 / 4 (R12) | 0 / 4 (unchanged, R12) | [WK] |
+| swatch_check (persol thumbnails), both paths | not tested | 0 / 0 | [WK] |
+| nightmare_check, both paths | not tested | 0 / 0 | [WK-REPRO] |
+| 42-assertion benchmark, tainted / readable | not run | 1 (tiles-xo D14 tainted) + 18 csp-lifecycle / 18 csp-lifecycle | [WK] |
+| BFCache (bf_check) | not tested | 0 of 4 | [WK] |
+| JSC v4 | 16/16 | 16/16 (suite 16 adds the thumbnail vectors) | [UNIT] |
+| pdp-xo after-load blocked, 3 x 18 runs each, interleaved | 2004 / 2061 / 2083 ms (1671 in r14b's own run; this VM is slower today) | 2060 / 2170 / 2235 ms | [WK]; Noir's own script work on pdp-xo is 41–58 ms per load (dev counters), the rest is software paint of the object filter; GPU [DEVICE]. No cost-free reduction found |
+
+Mutants (`mutants.py`, 68 on the 8df5820 staging): 65 killed in the full run; r12-switch-queued-reset survived its 2 race
+runs (ifstress) and was killed on a single rerun, so 66 of 68 count as killed. Survivors as in r14b: r11-p25-runtime-scheme
+(expected) and r14-key-release (equivalent). All 13 r15 mutants killed.
+Packages (repack_r8.py on the 8df5820 staging): every shipped script in the iOS .ipa and both macOS extensions is
+byte-identical to the r15 dist (noir-enhance.js ce92a632..., standalone.js a2cc5d7b...); 3-way SHA-256 parity OK; no dev
+forensics in release [UNIT]. macOS zip sha256 634b9be489153a050330df0851e8ff269f506001bf041e6b3ad05779dd316276; iOS ipa sha256
+1856b850cbaf767fd276acd79e52df92665f03d2a6f06a794800a126c406dced (stored zip of the ipa:
+caba1d042343af635f4b3cde8e3444e2e6797b2724a81297c39747d8df508269). The macOS app is ad-hoc re-signed with rcodesign; that is
+not `codesign --verify --deep --strict`.
+**Still needs the Mac [DEVICE]:** `python3 patch_noir_all.py`, `python3 verify_all.py`,
+`codesign --verify --deep --strict /Applications/Patched-Noir.app`, `test_webkit` (swiftc build, then run), and live Safari
+27.3 with Adaptive Dark Mode: persol PO8004V thumbnails and promo band, the Nightmare sites, the strict-CSP case, USPS,
+Apple AirPods Max 2 hero, Google Doodle scrims.
+
+### OLED benchmark, 42 assertions (fixtures, black theme, mac + iPhone viewports)
+Pass = 0 findings on every fixture on both pixel paths unless the cell says otherwise.
+| # | Assertion | Result |
+|---|---|---|
+| 1 | Hydration / bot-wall gate | implemented (A1); fixtures are small by design (note only); live pages unreachable here |
+| 2 | Scroll-triggered lazy layers | implemented (harness scrolls before the audit) [WK] |
+| 3 | Portal / overlay triggers | implemented (up to 3 triggers opened; shadcn body portal in nightmare-xo) [WK] |
+| 4 | Shadow DOM + same-origin frame traversal | implemented [WK] |
+| 5 | True-OLED canvas #000 | PASS [WK] (csp-lifecycle FAIL, see N5) |
+| 6 | Light-island detector | PASS [WK] (tainted-path math plate, csp-lifecycle) |
+| 7 | Pre-paint white flash | PASS [WK] (flash probe, perf suite); Safari first paint [DEVICE] |
+| 8 | Overscroll / root canvas / color-scheme | PASS [WK]; rubber-band bleed [DEVICE] |
+| 9 | Control boundary vs backdrop | PASS [WK] |
+| 10 | Floating layer separation | PASS [WK] |
+| 11 | Bento / sibling cards | PASS [WK] |
+| 12 | Dividers, table cells, hairlines | PASS [WK] (legibility matrix, ring_check; not an auditor code) |
+| 13 | Frosted glass polarity | PASS [WK] |
+| 14 | Composited contrast | PASS [WK] except D14t (tainted path) |
+| 15 | Gray-ramp monotonicity | NOT IMPLEMENTED in the auditor (unverified) |
+| 16 | Halation ceiling | PASS [WK] |
+| 17 | background-clip:text survival | PASS [WK] |
+| 18 | Light text-shadow halo | PASS [WK] |
+| 19 | ::selection visibility | PASS [WK] |
+| 20 | Caret, placeholder, autofill | PASS [WK] |
+| 21 | Link vs prose | PASS [WK] |
+| 22 | Transparent dark logo | PASS [WK] |
+| 23 | Image display-mode switching | [UNIT] (JSC image modes); not in the auditor |
+| 24 | SVG mechanisms (currentColor, use, internal style, masks) | PASS [WK]; Mermaid internal style and KaTeX currentColor svg [WK-REPRO] |
+| 25 | Photos not inverted | PASS [WK] |
+| 26 | QR / barcode | [UNIT] (JSC); not in the auditor |
+| 27 | Colour swatches | PASS [WK] (+ P1) |
+| 28 | White scrims / fades | PASS [WK] |
+| 29 | KaTeX / MathML strokes | PASS [WK]; MediaWiki math images [WK-REPRO] (N1) |
+| 30 | Code, diffs, editor cursor | PASS [WK] (legibility docs-code) |
+| 31 | Callouts, badges, skeletons | PASS [WK] (legibility grader) |
+| 32 | :focus-visible ring | [WK] probe cascade-edges (r14); csp-lifecycle focus ring not judged (N5) |
+| 33 | Load overhead | pdp-xo: see r15 final verification (same-VM r14b vs r15) |
+| 34 | Long tasks | PASS [WK] (software renderer); Safari [DEVICE] |
+| 35 | Forced sync layout | PASS [WK] |
+| 36 | Style reads during scroll | PASS in the final sweep; keyview-xo mac tainted reported 18 reads in the first run (G36) |
+| 37 | MutationObserver self-loop | PASS [WK] (every sweep job settles) |
+| 38 | Memory / Jetsam | [UNIT] (caps in code); Safari [DEVICE] |
+| 39 | CSSOM insertRule | PASS [WK] (cssom-heavy) |
+| 40 | Strict CSP nonce page | FAIL [WK] (N5) |
+| 41 | BFCache + print exclusion | BFCache PASS [WK] (A2); print: every Noir rule sits in `@media screen` [UNIT] |
+| 42 | .ipa / .app parity | 3-way SHA-256 parity [UNIT]; `codesign --verify --deep --strict` [DEVICE] |
+
+### AUDIT-40 extras
+| Item | Result |
+|---|---|
+| BFCache (A2) | PASS [WK] |
+| Prerendering (A3) | disposition above; [DEVICE] |
+| @media print disengage | [UNIT] all Noir sheets are screen-only |
+| @layer noir-floor | [WK] (r14 legibility cascade-edges, mutation-checked) |
+| content-visibility | no dedicated handler in the code (AUDIT-40 #27's `contentvisibilityautostatechange` is not present); regions are planned by IntersectionObserver when they render; csp-lifecycle's section not judged (N5) — UNVERIFIED |
+| hdrLimit | [UNIT] `dynamic-range-limit: standard` on media when the pref is on |
+| Apple Pay / CAPTCHA white outline | [UNIT] protected-widget rule; live widgets [DEVICE] |
+| HTML4 bgcolor / text / link / font[color] | [WK] cascade-edges probe; Core bgcolor + enhance legacyColorAttr |
+| Fullscreen ::backdrop | [UNIT] |
+| antiSmear #010101 | [UNIT] (JSC) |
+| Sandboxed iframe (A8) | disposition above |
+| ipa / app parity | see #42 |
+
+### Nightmare tier (live hosts blocked, N0) — what was checked instead
+| Site | Element | Result |
+|---|---|---|
+| reddit.com | shreddit-post custom element, open shadow root, slotted title, vote pills | PASS [WK-REPRO] |
+| shoelace.style | panel and button inside shadow roots, styled through ::part | PASS [WK-REPRO] |
+| persol.com/usa | variant thumbnails / promo band | P1 fixed [WK] from the user's own pixels; P2 by design; live [DEVICE] |
+| logitech.com, ikea.com | product tiles, white-backed cutouts, swatches, labels over photos | PASS [WK] (plp-xo, tiles-xo, pdp-swatch-xo) |
+| ui.shadcn.com | HSL-triplet tokens, card, body portal | PASS [WK-REPRO] |
+| mui.com | emotion insertRule sheets, Paper elevation by shadow | PASS [WK] (cssom-heavy H39; oled-torture shadow-only surfaces O1) |
+| airbnb.com | wishlist heart over a listing photo | N4 fixed [WK-REPRO] |
+| en.wikipedia.org (Quadratic formula) | math fallback SVGs, wikitable | N1 fixed (readable path); wikitable PASS [WK-REPRO] |
+| katex.org | frac-line border, currentColor sqrt svg | PASS [WK-REPRO]; oled-torture katex block F29 PASS |
+| mermaid.js.org | flowchart nodes, foreignObject and `<text>` labels, edges | N3 fixed [WK-REPRO] |
+| stripe.com | WebGL gradient hero under navy copy | N2 fixed [WK-REPRO]; partner wordmarks: logos fixture E22 PASS |
+| dailymail.co.uk, yahoo.com | mutation storms, ad frames | not reproduced beyond cssom-heavy / app-dynamic / iframes-xo; live [DEVICE] |
+| USPS Informed Delivery, Apple AirPods Max 2 hero, Google Doodle scrims | — | [DEVICE] (USPS rings fixed in r14, rings-and-mail-xo [WK]) |
+
 ## 2026.3-r14 findings by area (runbook taxonomy A-H)
 
 Tags: [CONFIRMED BUG] (reproduced, then fixed unless stated), [UNVERIFIED RISK] (plausible, not reproduced here or not
@@ -33,7 +172,7 @@ fixable without a device), [CLEAN] (exercised, no defect). Tiers: [WK] WebKitGTK
 | ID | Area | Finding | Tag | Evidence |
 |---|---|---|---|---|
 | A1 | Navigation | Mac App Extension asked for its config once; a lost reply kept Core off until refresh (USPS white after a link click) | CONFIRMED BUG, fixed (Patch 31) | races appext-cfgdrop, r14-mpa-* [WK]; Safari dropping the reply [DEVICE] (R5) |
-| A2 | Navigation | bfcache `pageshow` restore | UNVERIFIED RISK | pageshow handlers in prepaint, shared and enhance since r4; no back/forward job in r14 |
+| A2 | Navigation | bfcache `pageshow` restore | UNVERIFIED RISK in r14; CLEAN in r15 | r15 `bfcache` suite (see r15 A2) [WK] |
 | A3 | Navigation | `document.prerendering` / `prerenderingchange` not observed by any script | UNVERIFIED RISK | code read [UNIT]; Safari's prerender support and content-script timing there [DEVICE] |
 | A5 | Load order | r13 #1/#2: frame.js returned silently on a reply without a starter pack and waited 3 s | CONFIRMED BUG, fixed | reply bounded at 1.2 s, any bad reply falls back to the local pack; races [WK] |
 | A6 | Ownership | enable/disable re-entrancy (Patches 26, 28) | CLEAN | ifswitch, themeswitch, ifstress sweeps [WK] |

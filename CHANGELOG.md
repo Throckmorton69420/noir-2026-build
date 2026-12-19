@@ -11,6 +11,50 @@ All notable changes to the patched Noir Safari extension (macOS WebExtension, ma
 
 ---
 
+## [2026.3-r15] — 2026-12-18 (Persol variant thumbnails, the 42-assertion OLED benchmark, Nightmare-tier patterns)
+
+Evidence tiers: [WK] WebKitGTK 2.52 (both pixel paths unless stated), [WK-REPRO] the same on a two-origin reproduction of a
+live site's structure (never the live site: every Nightmare/Perf host is refused by this VM's network), [UNIT] static/JSC,
+[DEVICE] needs native Safari, macOS or a device. No Core patch was added or changed (still Patches 1–34).
+
+### Fixed
+- **Product colour-variant thumbnails are keyed like the main photo** (`classifyImagePixels`, `mergeable`): see-through
+  parts of an object (clear demo lenses, the gap between temple and rim) were counted as a light object surface, and tight
+  crops whose temples run off the edge failed the 0.9 ring rule, so persol's four thumbnails kept their light plates
+  (user's iPhone, Dec 18). A light AREA inside the box (`deepLight`, backdrop pixels with no object pixel within 2
+  samples) now decides, and the ring rule is 0.8 (`RING_STUDIO`). The user's thumbnails at 64 px: all keyed 0.917–1.000
+  on both paths [WK]; JSC vectors [UNIT].
+- **Surfaces separated only by a shadow keep an edge on dark themes**; a near-black colour swatch keeps its ring; an
+  author `brightness(0)` icon is drawn as light ink; an interactive fill keeps one 1.2:1 tier on a dark page
+  (oled-torture hard gate: 6 regressions -> 0 [WK]).
+- **Text the author left below AA on its own dark design is lifted** during the native-dark stand-down (hue kept; clip-text
+  gradients and mask icons too) [WK].
+- **Copy over media reaches AA where the same hue can**; an outlined pill over two-tone art gets an 85% theme-ground
+  scrim [WK].
+- **Thin glyph ink in a transparent image is looked at closer**: a MediaWiki math fallback SVG (black glyphs inside
+  `<img>`) was sampled at 64x12, its strokes fell under the opaque cut, and it stayed black on black on Safari's readable
+  path. Faint ink with nothing opaque is re-read through the same 64x32 sampler in tiles at up to 4x [WK-REPRO].
+- **Copy over a canvas nobody read keeps the author's pairing** (a Stripe-style WebGL/2D gradient hero: navy headline was
+  lightened onto the light canvas at 2.96:1) [WK-REPRO].
+- **A diagram node under its own label takes the theme's surface polarity** where the label no longer reads on it
+  (Mermaid: labels lightened on light lavender nodes at 1.2–1.5:1 on dark themes, darkened with their darkened nodes at
+  1.04:1 on Sepia and Paper) [WK-REPRO].
+- **An icon laid on a photo keeps its inline author paints** (a listing's wishlist heart had turned 72% white) [WK-REPRO].
+
+### Tooling
+- `oled42` suite: the repo's 42-assertion benchmark (injected-auditor.js, harness corrections documented in comments) plus
+  screenshot assertions in `tools/linux/oled42_check.py` (#000 canvas, light islands, logo crops, text over media pixels).
+- `bfcache` suite and `bf_check.py`: load, follow a link, go Back, judge the restored page (A2).
+- `fixtures/pdp-swatch-xo.html` + `swatch_check.py`; `fixtures/nightmare-xo.html` + `nightmare_check.py`;
+  `fixtures/csp-lifecycle.html`; 13 new mutants (r15-*).
+
+### Known open
+- Strict-CSP nonce page: Core's inserted `<style>` elements are refused, the page stays light (upstream Core only reports
+  "blocked by CSP") [WK]; Safari [DEVICE].
+- tiles-xo outlined "Buy" 3.56:1 on the tainted path only; on the custom-navy theme 2.69:1 against a 2.70 floor since
+  shadow-only surfaces take an edge instead of a lighter fill (the lighter fill took Gray-theme muted card copy to 3.99).
+- pdp-xo after-load blocked time measured same-VM against r14b: 2,155 vs 2,049 ms (3 x 18 runs each).
+
 ## [2026.3-r14] — 2026-12-18 (in progress: legible copy over product photos, frames that boot everywhere)
 
 Evidence tiers: [WK] WebKitGTK 2.52, [UNIT] static/unit, [DEVICE] needs native Safari, macOS or a device.
