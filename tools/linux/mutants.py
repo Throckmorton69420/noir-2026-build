@@ -400,6 +400,9 @@ MUTANTS = [
     dict(name="r15-author-paints", tier="r15 an icon laid on a photo keeps its author paints (listing wishlist heart)", file="noir-enhance.js",
          old="authorPaints(svg, !!mediaUnder && !themeVars.isLightTheme);", new="authorPaints(svg, false);",
          check=("runner", "r14", "r15-nm", "nightmare", {"NOIR_PIXELS": "extension"})),
+    dict(name="r15-csp-mirror", tier="r15 Noir's refused <style> text is mirrored into an adopted sheet on a strict-CSP page", file="noir-prepaint.js",
+         old="if (ev && /^style-src/.test(ev.effectiveDirective || ev.violatedDirective || \"\")) cspStart();", new="if (false) cspStart();",
+         check=("runner", "oled42", "o42-csp-lifecycle", "csp", {"O42FX": "csp-lifecycle"})),
     dict(name="r14-p34-border-wire", tier="r14 Patch 34 is wired into WNColorMapper3.mapBorder", file="tools/patch_core_engine.py",
          old="f'__noirBorderFloor({_bm.group(5)},{_be},{_bt}.bgColorPole?.oklch)'", new="_bm.group(5)",
          check="jsc"),
@@ -555,6 +558,12 @@ def run_check(check, repeat=1):
             if "FAILS" not in gc.stdout:
                 shutil.rmtree(out, ignore_errors=True)
                 return None, "swatch_check produced no verdict: " + (gc.stderr or "")[-300:]
+        elif pred == "csp":   # r15: a strict-CSP page renders dark (oled42 findings other than the bridge's H40 report)
+            gc = sh([PY_PIL, "tools/linux/oled42_check.py", out])
+            bad = [ln.strip() for ln in gc.stdout.splitlines() if ln.strip().startswith("FAIL") and "H40_CSP" not in ln]
+            if "FAILS" not in gc.stdout:
+                shutil.rmtree(out, ignore_errors=True)
+                return None, "oled42_check produced no verdict: " + (gc.stderr or "")[-300:]
         elif pred == "nightmare":   # r15: Nightmare-tier reproductions (nightmare_check.py)
             gc = sh([PY_PIL, "tools/linux/nightmare_check.py", out])
             bad = [ln for ln in gc.stdout.splitlines() if ln.startswith("FAIL")]

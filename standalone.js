@@ -343,6 +343,60 @@
     bridgeNonce: BRIDGE_NONCE
   };
 
+  // r15 (OLED benchmark #40) — a strict Content-Security-Policy (style-src with a nonce or hash, no 'unsafe-inline')
+  // refuses every <style> element Noir inserts after it is parsed: Core's sheets carry their text but no sheet, Core's
+  // theme variables never resolve, and the page stays light (upstream Core only records injectionBlockedByCSP). A
+  // constructable stylesheet adopted by the document is not governed by style-src [WK: csp-lifecycle]. Once the page
+  // refuses a style, the text of every refused Noir <style> (class token "noir" or a data-noir attribute) is mirrored, in
+  // document order and under its media, into one adopted sheet that follows their edits; no refused Noir style, no sheet.
+  // The page's own refused styles are its policy and are left alone.
+  var cspSheet = null, cspTimer = 0, cspMO = null;
+  function noirStyle(s) {
+    if (/(^|\s)noir(\s|$)/.test(s.className || "")) return true;
+    for (var i = 0; i < s.attributes.length; i++) if (s.attributes[i].name.indexOf("data-noir") === 0) return true;
+    return false;
+  }
+  function cspMirror() {
+    cspTimer = 0;
+    var parts = [], list = document.getElementsByTagName("style");
+    for (var i = 0; i < list.length; i++) {
+      var st = list[i];
+      if (st.sheet || !noirStyle(st)) continue;
+      var t = st.textContent || "";
+      if (!t) continue;
+      var m = (st.getAttribute("media") || "").trim();
+      parts.push(m && m !== "all" ? "@media " + m + " {\n" + t + "\n}" : t);
+    }
+    var css = parts.join("\n");
+    try {
+      var cur = document.adoptedStyleSheets || [];
+      if (!css) { if (cspSheet && cur.indexOf(cspSheet) !== -1) document.adoptedStyleSheets = cur.filter(function (x) { return x !== cspSheet; }); return; }
+      if (!cspSheet) cspSheet = new CSSStyleSheet();
+      cspSheet.replaceSync(css);
+      if (cur.indexOf(cspSheet) === -1) document.adoptedStyleSheets = cur.concat([cspSheet]);
+    } catch (_) {}
+  }
+  function cspKick() { if (!cspTimer) cspTimer = setTimeout(cspMirror, 0); }
+  function cspStart() {
+    if (cspMO || typeof CSSStyleSheet !== "function" || !("adoptedStyleSheets" in document)) return;
+    cspMO = new MutationObserver(function (recs) {
+      for (var i = 0; i < recs.length; i++) {
+        var n = recs[i].target, e = n.nodeType === 1 ? n : n.parentNode;
+        if (recs[i].type === "childList") {
+          if (e && e.localName === "style") { cspKick(); return; }
+          var ad = recs[i].addedNodes, rm = recs[i].removedNodes;
+          for (var a = 0; a < ad.length; a++) if (ad[a].localName === "style") { cspKick(); return; }
+          for (var r = 0; r < rm.length; r++) if (rm[r].localName === "style") { cspKick(); return; }
+        } else if (e && e.localName === "style") { cspKick(); return; }
+      }
+    });
+    cspMO.observe(document, { childList: true, subtree: true, characterData: true });
+    cspMirror();
+  }
+  document.addEventListener("securitypolicyviolation", function (ev) {
+    if (ev && /^style-src/.test(ev.effectiveDirective || ev.violatedDirective || "")) cspStart();
+  }, { passive: true });
+
   window.addEventListener("pageshow", function (ev) {
     if (!ev || !ev.persisted) return;
     if (window.__noirCoreState && window.__noirCoreState.active === false) return;

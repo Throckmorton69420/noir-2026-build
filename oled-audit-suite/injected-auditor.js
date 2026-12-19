@@ -1043,7 +1043,7 @@ export async function runInPageOledAudit() {
       'H40_CSP_VIOLATION_TRIGGERED',
       'ARCHITECTURE',
       'medium',
-      `${tel.securityPolicyViolations.length} CSP violation(s) recorded (${tel.securityPolicyViolations[0].violatedDirective})`,
+      `${tel.securityPolicyViolations.length} CSP violation(s) recorded (${tel.securityPolicyViolations[0].violatedDirective}): ${[...new Set(tel.securityPolicyViolations.map((v) => v.violatedDirective + ' ' + String(v.blockedURI).slice(0, 60) + ' @' + String(v.sourceFile).slice(-60)))].slice(0, 6).join(' | ')}`,
       null
     );
   }
