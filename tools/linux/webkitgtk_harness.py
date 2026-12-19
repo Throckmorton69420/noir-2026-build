@@ -349,11 +349,36 @@ def probe():
                     if r in (None, "null") and time.time() - t1 < 30: GLib.timeout_add(300, lambda: (poll(), False)[1]); return
                     state["res"]["oled42"] = r if r not in (None, "null") else {"err": "audit timed out"}
                     if not world: go(k + 1); return
-                    run_js(NOIR_TEL, world, lambda t: (state["res"].__setitem__("oled42noir", t), go(k + 1)))
+                    run_js(NOIR_TEL, world, lambda t: (state["res"].__setitem__("oled42noir", t), pure36(lambda: go(k + 1))))
                 run_js("JSON.stringify(window.__oled42||null)", None, got)
             run_js(js, None, lambda r: GLib.timeout_add(300, lambda: (poll(), False)[1]))
             return
         run_js(js, w, lambda r: (state["res"].__setitem__(name, r), go(k + 1)))
+    # r15b — benchmark #36 as the spec states it: a programmatic smooth scroll on the page at rest (after the audit), with
+    # Noir's own style reads counted in its world and the page's node mounts counted alongside ("zero getComputedStyle
+    # calls during pure scroll ticks when no new DOM nodes mount"). The auditor's lazy-layer scroll (#2) runs 600 ms after
+    # load, during Noir's first pass, so the counts taken there are first-pass work, not scroll ticks.
+    def pure36(done):
+        def start(_r=None):
+            if state["i"] != i: return
+            run_js("(function(){var t=window.__OLED_TELEMETRY__;if(!t)return 0;t.styleReadsDuringScroll=0;t.__t0=t.styleReadsTotal;return 1})()", world, lambda _r: run_js(PURE36, None, lambda _r: GLib.timeout_add(250, lambda: (poll(), False)[1])))
+        t1 = time.time()
+        def poll():
+            if state["i"] != i: return
+            def got(r):
+                if state["i"] != i: return
+                if r in (None, "null") and time.time() - t1 < 12: GLib.timeout_add(150, lambda: (poll(), False)[1]); return
+                def fin(t):
+                    try: a = json.loads(r) if isinstance(r, str) else r
+                    except Exception: a = None
+                    try: b = json.loads(t) if isinstance(t, str) else t
+                    except Exception: b = None
+                    state["res"]["pure36"] = {"page": a, "noir": b}
+                    # back to the top and at rest before the screenshot (the audit's rects are for the top of the page)
+                    run_js("scrollTo(0,0);1", None, lambda _r: GLib.timeout_add(1200, lambda: (state["i"] == i and done(), False)[1]))
+                GLib.timeout_add(200, lambda: (run_js("(function(){var t=window.__OLED_TELEMETRY__;return JSON.stringify(t?{reads:t.styleReadsDuringScroll,total:t.styleReadsTotal-(t.__t0||0)}:null)})()", world, fin), False)[1])
+            run_js("JSON.stringify(window.__s36&&window.__s36.done?window.__s36:null)", None, got)
+        run_js("scrollTo(0,0);1", None, lambda _r: GLib.timeout_add(700, lambda: (start(), False)[1]))
     go(0)
     return False
 
@@ -370,6 +395,10 @@ setTimeout(function(){try{runInPageOledAudit().then(function(r){var m=[];[].forE
  function al(c){if(!c||c==='transparent')return 0;var q=c.match(/,\s*([\d.]+)\s*\)$/);if(/^rgba/.test(c)&&q)return +q[1];q=c.match(/\/\s*([\d.]+)(%?)\s*\)$/);return q?(+q[1])/(q[2]?100:1):1}
  var cv=[];for(var y=16;y<innerHeight;y+=32)for(var x=16;x<innerWidth;x+=32){var c=document.elementFromPoint(x,y);while(c&&c.nodeType===1&&c!==document.documentElement&&c!==document.body){var cs=getComputedStyle(c);if(cs.backgroundImage!=='none'||al(cs.backgroundColor)>0.02){c=null;break}c=c.parentElement}if(c)cv.push([x,y])}r.canvasPts=cv;
  r.media=m.slice(0,600);r.triggered=n;r.dpr=devicePixelRatio;r.vw=innerWidth;r.vh=innerHeight;var c=0;r.textEls=r.metrics.textElementsChecked;window.__oled42=r},function(e){window.__oled42={err:String(e)}})}catch(e){window.__oled42={err:String(e)}}},500);return 1})()"""
+
+PURE36 = r"""(function(){var S=window.__s36={m:0,frames:0,done:false,y:0};try{new MutationObserver(function(rs){rs.forEach(function(x){for(var j=0;j<x.addedNodes.length;j++){var n=x.addedNodes[j];if(n.nodeType===1&&!/^noir|^data-noir/.test(n.id||"")&&!(n.tagName==="STYLE"&&(n.hasAttribute("data-noir-enh")||/noir/.test(n.className||""))))S.m++}})}).observe(document,{childList:true,subtree:true})}catch(_){}
+var H=Math.max(document.documentElement.scrollHeight,document.body?document.body.scrollHeight:0)-innerHeight,T=Math.max(0,Math.min(H,3000)),D=1500,t0=performance.now();
+function f(){var p=Math.min(1,(performance.now()-t0)/D);scrollTo(0,Math.round(T*p));S.frames++;S.y=scrollY;if(p<1)requestAnimationFrame(f);else setTimeout(function(){S.done=true},150)}requestAnimationFrame(f);return 1})()"""
 
 # r15b: Noir's own style reads during scroll and read-after-write cycles, counted in Noir's content world.
 NOIR_TEL = r"""(function(){var t=window.__OLED_TELEMETRY__;return JSON.stringify(t?{styleReadsDuringScroll:t.styleReadsDuringScroll,styleReadsTotal:t.styleReadsTotal,interleavedReadAfterWriteCount:t.interleavedReadAfterWriteCount}:null)})()"""

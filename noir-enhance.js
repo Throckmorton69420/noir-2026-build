@@ -925,9 +925,45 @@
     return queue.length > 0 && !(queue[0].dist > 0);
   }
   function hasWork() { return !!(cursor || queue.length || mediaQueue.length || imageJobs.length || earlyMedia.size); }
+  // r15b — benchmark #36 ("zero getComputedStyle calls during pure scroll ticks"): no planning while the page scrolls.
+  // Work waits until the scroll has been quiet for SCROLL_QUIET_MS; the one exception is the verdict for an <img> already
+  // on screen, which would otherwise show undecided for the rest of the gesture. Regions are planned a viewport ahead
+  // (regionIO 100% margin) at rest, so a scroll of up to a screen finds them planned.
+  // Only the page's own scroll and scrollers of at least a quarter of the viewport count: a ticker or carousel that
+  // scrolls itself without end would otherwise starve planning. Past 4 s of continuous deferral one normal slice runs.
+  var SCROLL_QUIET_MS = 150, SCROLL_MAX_DEFER_MS = 4000, lastScrollAt = -1e9, quietTimer = 0, busySince = -1;
+  function noteScroll(ev) {
+    var t = ev && ev.target;
+    if (t && t.nodeType === 1 && t !== document.documentElement && t !== document.body) {
+      try { if (t.clientWidth * t.clientHeight < 0.25 * (window.innerWidth || 0) * (window.innerHeight || 0)) return; } catch (_) { return; }
+    }
+    lastScrollAt = now();
+  }
+  function scrollBusy() {
+    var t = now(), q = t - lastScrollAt;
+    if (q >= SCROLL_QUIET_MS) { busySince = -1; return false; }
+    if (busySince < 0) busySince = t;
+    else if (t - busySince > SCROLL_MAX_DEFER_MS) { busySince = t; return false; }
+    if (!quietTimer) quietTimer = setTimeout(function () { quietTimer = 0; schedule(); }, SCROLL_QUIET_MS - q + 5);
+    return true;
+  }
+  function vpPictureFirst() {
+    for (var ji = 0; ji < imageJobs.length && ji < 80; ji++) {
+      var jb = imageJobs[ji];
+      // Pictures only (an undecided product shot is a light plate); inline svg waits the 150 ms for the scroll to stop.
+      if (jb.el && jb.el.tagName === "IMG" && !jb.glyph && jb.el.isConnected && viewportDist(jb.el.getBoundingClientRect()) === 0) { if (ji) { imageJobs.splice(ji, 1); imageJobs.unshift(jb); } jb.vp = true; return true; }
+    }
+    return false;
+  }
   function runSlice() {
     sliceHandle = null;
     if (!active) return;
+    if (scrollBusy()) {
+      var td = now() + CHUNK_BUDGET_MS, ran = false;
+      try { while (now() < td && vpPictureFirst()) { runImageJob(imageJobs.shift()); ran = true; } } catch (_) {}
+      if (ran) { flushWrites(); if (vpPictureFirst()) schedule(true); }
+      return;
+    }
     var t0 = now();
     // Pay whatever style/layout the page left pending up front (measured apart from engine time).
     try { void document.documentElement.offsetWidth; } catch (_) {}
@@ -4484,6 +4520,7 @@
     }
   };
   window.addEventListener("scroll", onScrollForMedia, { passive: true, capture: true });
+  document.addEventListener("scroll", noteScroll, { passive: true, capture: true });
   document.addEventListener("scroll", onKeyScroll, { passive: true, capture: true });
   ["touchstart", "pointerdown", "wheel", "keydown", "focusin", "transitionrun", "animationstart"].forEach(function (name) {
     document.addEventListener(name, onKeyEngage, { passive: true, capture: true });

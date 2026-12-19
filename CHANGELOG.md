@@ -11,7 +11,7 @@ All notable changes to the patched Noir Safari extension (macOS WebExtension, ma
 
 ---
 
-## [2026.3-r15b] — 2026-12-19 (strict-CSP pages, custom-navy copy over dimmed art, tainted pill copy, benchmark #36 measured on Noir)
+## [2026.3-r15b] — 2026-12-19 (strict-CSP pages, custom-navy copy over dimmed art, tainted pill copy, benchmark #36: no planning while scrolling)
 
 Evidence tiers as in r15. Built on r15 without resetting it; no Core patch added or changed (still Patches 1–34).
 
@@ -26,14 +26,17 @@ Evidence tiers as in r15. Built on r15 without resetting it; no Core patch added
   "Buy" 2.69 -> over 2.70 on all 7 cells; the Gray theme stays clean [WK].
 - **A transparent pill over media nobody can read gets the theme scrim** on the tainted path, as on the readable path
   (tiles-xo 3.56:1 -> 0 benchmark findings) [WK].
-- **Fewer style reads while scrolling** (benchmark #36): a picture verify job keeps this generation's ancestor layers,
-  `object-fit` is read once per picture per generation, and a clip's overflow once per 2 s arming window. keyview-xo's
-  scripted scroll: 19–124 -> 11–30 reads [WK].
+- **No planning while the page scrolls** (benchmark #36): Noir's enhance pass waits for 150 ms of scroll quiet before
+  it reads styles again (the page or a scroller of at least a quarter of the viewport; the verdict for an `<img>` already
+  on screen still runs; past 4 s of continuous scrolling one slice runs). Also a verify job keeps this generation's
+  ancestor layers, `object-fit` is read once per picture per generation, and a clip's overflow once per 2 s arming
+  window. Smooth scroll at rest: up to 1,156 -> 0–7 style reads on all 82 benchmark jobs [WK].
 
 ### Tests
 - Benchmark #35/#36 now measure Noir: the auditor's counters wrapped the page world's `getComputedStyle` and never saw
   Noir's calls (every earlier G36 report was the fixture's own script). The harness installs them in Noir's content world
-  too, and `oled42_check.py` judges #35/#36 on those counts.
+  too and adds the spec's own #36 setup (a smooth scroll on the page at rest, page node mounts counted);
+  `oled42_check.py` judges #35/#36 on those counts. New mutant r15b-scroll-quiet (killed).
 - `mutants.py`: the legibility-matrix predicate now grades with Pillow (pixel-judged items were skipped before); new
   mutants r15-csp-mirror, r15-dim-copy, r15-pill-unread; a JSC assert on Patch 25's runtime string kills
   r11-p25-runtime-scheme; r14-key-release is marked equivalent (both callers already strip `data-noir-koff` through

@@ -91,7 +91,16 @@ for f in sorted(os.listdir(out)):
             if k in ("G36_STYLE_READS_DURING_SCROLL", "G35_FORCED_SYNC_LAYOUT_THRASHING"): row["notes"].append(("page " + k, "page's own scripts, not Noir: " + m[:80]))
             else: keep.append((k, m))
         row["regs"] = keep
-        if (nt.get("styleReadsDuringScroll") or 0) > 15: row["regs"].append(("G36_STYLE_READS_DURING_SCROLL", "Noir called getComputedStyle %d times during scroll ticks" % nt["styleReadsDuringScroll"]))
+        # #36 is judged on the spec's own setup: a smooth scroll on the page at rest (harness pure36), Noir's reads counted
+        # in its world, the auditor's threshold (15). The lazy-layer scroll during Noir's first pass is kept as a note.
+        p36 = j.get("pure36") or {}
+        pr = (p36.get("noir") or {}).get("reads") if isinstance(p36, dict) else None
+        pm = (p36.get("page") or {}).get("m", 0) if isinstance(p36, dict) else 0
+        if pr is None: row["regs"].append(("G36_STYLE_READS_DURING_SCROLL", "pure-scroll phase did not run"))
+        elif pr > 15 and not pm: row["regs"].append(("G36_STYLE_READS_DURING_SCROLL", "Noir called getComputedStyle %d times during a smooth scroll at rest" % pr))
+        elif pr > 15: row["notes"].append(("G36 mounts", "%d reads while the page mounted %d nodes" % (pr, pm)))
+        if (nt.get("styleReadsDuringScroll") or 0) > 15: row["notes"].append(("G36 first pass", "%d reads during the lazy-layer scroll in Noir's first pass" % nt["styleReadsDuringScroll"]))
+        row["pure36"] = pr
         if (nt.get("interleavedReadAfterWriteCount") or 0) > 25: row["regs"].append(("G35_FORCED_SYNC_LAYOUT_THRASHING", "Noir: %d getComputedStyle-after-write cycles" % nt["interleavedReadAfterWriteCount"]))
         row["noirTel"] = nt
     dom, islands, logos, canvas, ptxt = screen(png, au)
