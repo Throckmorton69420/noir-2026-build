@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Eyewear grid with colour carousels and composited tiles (r15b fixture)</title>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"ItemList","itemListElement":[{"@type":"Product","name":"PO3363S"},{"@type":"Product","name":"714"}]}</script>
+<!-- r15b: modelled on the mobile product grid the user photographed (Dec 19): two columns; tiles in the left column hold a
+     colour carousel (a track moved with transform: translate3d, one slide per colour, arrows and "1 / 4 colors"),
+     tiles in the right column hold one picture in a box promoted to its own layer (will-change: transform) with a
+     hover zoom. Every photo is an opaque studio shot on #f6f6f6 from origin B, shown whole (object-fit: contain).
+     Expected: each picture keyed onto the theme at its own size and position, never scaled or cropped, the frame's
+     colours as published, and the same treatment in both columns. -->
+<style>
+ body{margin:0;font:15px/1.4 -apple-system,"Helvetica Neue",Arial,sans-serif;color:#000;background:#fff}
+ .grid{display:grid;grid-template-columns:1fr 1fr;gap:16px;padding:16px}
+ .media{position:relative;background:#f6f6f6;aspect-ratio:1/1;overflow:hidden}
+ .media img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+ .track{position:absolute;inset:0;display:flex;transform:translate3d(0,0,0);transition:transform .3s}
+ .slide{position:relative;flex:0 0 100%;height:100%}
+ .nav{position:absolute;left:0;right:0;bottom:0;height:40px;display:flex;align-items:center;justify-content:space-between;padding:0 12px;background:rgba(246,246,246,.9);font-size:14px}
+ .nav button{border:0;background:transparent;font-size:20px}
+ .layered{will-change:transform;transform:translateZ(0)}
+ .layered img{transition:transform .4s}
+ .layered:hover img{transform:scale(1.08)}
+ h3{font-weight:400;font-size:17px;letter-spacing:.1em;margin:10px 0 4px}
+ .tag{position:absolute;top:10px;left:12px;font-size:14px;z-index:1}
+</style></head>
+<body><div class="grid">
+<div class="card"><div class="media" id="m-car1"><div class="track" id="tr1">
+  <div class="slide"><img id="c1-0" src="{{XO}}/cdn/assets/xo/black-green-f6" alt="PO3363S black"></div>
+  <div class="slide"><img id="c1-1" src="{{XO}}/cdn/assets/xo/havana-f6" alt="PO3363S havana"></div>
+  <div class="slide"><img id="c1-2" src="{{XO}}/cdn/assets/xo/black-green-f6" alt="PO3363S black 2"></div>
+ </div><div class="nav"><button>&lsaquo;</button><span>1 / 3 colors</span><button>&rsaquo;</button></div></div><h3>PO3363S</h3></div>
+<div class="card"><div class="media layered" id="m-lay1"><span class="tag">Foldable</span><img id="l1" src="{{XO}}/cdn/assets/xo/black-green-f6" alt="714 black"></div><h3>714 - Original</h3></div>
+<div class="card"><div class="media" id="m-car2"><div class="track"><div class="slide"><img id="c2-0" src="{{XO}}/cdn/assets/xo/havana-f6" alt="PO3328S havana"></div><div class="slide"><img id="c2-1" src="{{XO}}/cdn/assets/xo/black-green-f6" alt="PO3328S black"></div></div>
+ <div class="nav"><button>&lsaquo;</button><span>1 / 2 colors</span><button>&rsaquo;</button></div></div><h3>PO3328S</h3></div>
+<div class="card"><div class="media layered" id="m-lay2"><span class="tag">Foldable</span><img id="l2" src="{{XO}}/cdn/assets/xo/havana-f6" alt="PO3375S havana"></div><h3>PO3375S</h3></div>
+</div></body></html>

@@ -219,6 +219,10 @@ def make_view(job):
             ucm.add_script(us)
     wv = WebKit2.WebView.new_with_user_content_manager(ucm)
     s = wv.get_settings(); s.set_enable_developer_extras(True); s.set_enable_write_console_messages_to_stdout(bool(job.get("console")))
+    # r15b: composited rendering (iPhone Safari composites transformed tiles on the GPU); job hw=True or NOIR_HWACCEL=1
+    if job.get("hw") or os.environ.get("NOIR_HWACCEL"):
+        try: s.set_hardware_acceleration_policy(WebKit2.HardwareAccelerationPolicy.ALWAYS)
+        except Exception as e: (state.setdefault("hwErr", []).append(str(e)))
     # NOIR_PIXELS=extension: Safari's extension world reads cross-origin <img> pixels (archive C13 / 2026.2.4-r17:
     # test_webkit.swift uses webSecurityEnabled=false). Default stays "tainted" = the structural fallback path.
     if (job.get("pixels") or os.environ.get("NOIR_PIXELS", "tainted")) == "extension": s.set_disable_web_security(True)

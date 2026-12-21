@@ -563,3 +563,12 @@ Still needs his devices: real Safari 27.3 with ADM, live sites (blocked from the
 - `performance.now()` is 1 ms granular in WebKit: slice numbers are integers.
 - iOS: no simulator runs (user preference); iOS JS = macOS JS (SHA parity).
 - Safari relaunch disables the unsigned extension until the user's script + password: relaunch only when needed, batched, with a push notification first.
+
+## r15b open item: Smart auto-adapt on product grids (Persol, Dec 19) — NOT fixed
+Reported on iPhone (live persol.com, r15b): grid photos zoomed from the top-left and cut off, a light halo around the frames, washed colours; the product page hero and swatches render correctly; carousel tiles differ from plain tiles.
+Work stopped when the promotional credit window closed (Sun Dec 20, 9 PM ET). Shipped scripts unchanged; packages still ff1f00a.
+- fixtures/plp-carousel-xo.html: 2-column grid, colour carousels (translate3d track) and layered tiles (will-change/translateZ), object-fit:contain on #f6f6f6.
+- Harness: job hw=True or NOIR_HWACCEL=1 sets hardware acceleration ALWAYS.
+- Halo reproduces [WK]: the object filter's white rim (rimA 0.34, dilate(U) minus U, flooded white) draws a light outline around keyed frames, at scale 1 and at GDK_SCALE=3 with hw accel.
+- Zoom does NOT reproduce [WK] (WebKitGTK here falls back to software GL; no DRI3). Leading hypothesis, unverified [DEVICE]: iOS Safari evaluates the CSS-referenced SVG filter (primitiveUnits userSpaceOnUse) at device pixel scale on composited/transformed layers, so carousel/layered tiles are magnified from the top-left while the untransformed PDP hero is not.
+- Next: make keying geometry-safe on composited ancestors (no userSpaceOnUse radii there, or skip url() keying inside transformed/will-change layers), drop or tone the white rim, measure keyed-colour ΔE against the source, then full regression + mutants and rebuild.
