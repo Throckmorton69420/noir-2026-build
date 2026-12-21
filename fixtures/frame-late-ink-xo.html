@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en" data-fixture-run="busy"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Frame heading whose author colour lands after Noir's first pass (r15b fixture)</title>
+<style>body{margin:0;font:15px/1.5 -apple-system,Helvetica,Arial,sans-serif;color:#222;background:#fff}main{padding:12px}
+iframe{width:100%;height:150px;border:1px solid #ddd;display:block;margin:8px 0}</style></head>
+<body><main><h1>Late heading ink in same-origin frames</h1>
+<iframe src="frames/late-ink.html?t=300&how=sheet" title="sheet 300"></iframe>
+<iframe src="frames/late-ink.html?t=1200&how=sheet" title="sheet 1200"></iframe>
+<iframe src="frames/late-ink.html?t=600&how=inline" title="inline 600"></iframe>
+<iframe src="frames/late-ink.html?t=600&how=class" title="class 600"></iframe>
+<iframe src="frames/late-ink.html?t=900&how=imp" title="important 900"></iframe>
+<iframe src="frames/late-ink.html?how=big&n=4000" title="big sheet"></iframe>
+<iframe src="frames/late-ink.html?how=big&n=20000" title="bigger sheet"></iframe>
+<iframe src="frames/late-ink.html?how=big&n=20000&noveil=1" title="bigger sheet, no veil"></iframe>
+<iframe src="frames/late-ink.html?t=300&how=sheet&noveil=1" title="late sheet, no veil"></iframe>
+<iframe src="frames/late-ink.html?t=400&how=latebg" title="late ground 400"></iframe>
+<iframe src="frames/late-ink.html?t=1500&how=latebg" title="late ground 1500"></iframe>
+</main>
+<script>setTimeout(function(){document.documentElement.setAttribute("data-fixture-run","done")},4000);</script>
+</body></html>

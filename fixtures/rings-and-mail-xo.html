@@ -1,0 +1,37 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mail and package dashboard (r14 fixture)</title>
+<!-- r14 (USPS report: "a thin navy ring gets a white square plate"). A light mail dashboard with thin navy status
+     rings drawn four ways (cross-origin PNG, same-origin PNG, inline SVG, CSS border), navy outline icons, and opaque
+     greyscale mail scans. On a dark theme a ring must stay a visible ring (no white box behind it) and a scan stays as
+     scanned. Assets under assets/ load from origin B with ?xo=1 (unreadable pixels, as on a CDN); {{SELF}} stays on A. -->
+<style>
+body{margin:0;font:15px/1.5 -apple-system,Helvetica,Arial,sans-serif;color:#333366;background:#fff}
+header{background:#fff;border-bottom:3px solid #333366;padding:12px 20px;display:flex;gap:22px;align-items:center}
+header a{color:#333366;text-decoration:none;font-weight:600}
+main{max-width:900px;margin:0 auto;padding:16px}
+h1{font-size:24px;color:#333366;margin:8px 0 14px}
+.card{border:1px solid #d8d8e0;border-radius:6px;padding:14px;margin:0 0 14px;background:#fff}
+.row{display:flex;align-items:center;gap:12px;padding:8px 0;border-bottom:1px solid #eee}
+.row:last-child{border-bottom:0}
+.st{width:32px;height:32px;flex:none}
+.cssring{width:28px;height:28px;border:2px solid #1b2a4e;border-radius:50%;box-sizing:border-box;flex:none}
+.scan{width:300px;height:140px;display:block;border:1px solid #ccc}
+.mail{display:flex;gap:14px;align-items:flex-start}
+.from{color:#555;font-size:14px}
+.btn{display:inline-block;background:#333366;color:#fff;border-radius:4px;padding:6px 14px;text-decoration:none}
+</style></head><body>
+<header><a href="#">Informed Delivery</a><a href="#">Dashboard</a><a href="#">Mail</a><a href="#">Packages</a></header>
+<main>
+<h1>Your Daily Digest</h1>
+<div class="card" id="packages">
+  <div class="row"><img class="st" id="r-xo" src="assets/xo/ring-navy.png" alt=""><span>Expected today: 1 package</span></div>
+  <div class="row"><img class="st" id="r-so" src="{{SELF}}/fixtures/assets/xo/ring-navy-thin.png" alt=""><span>Out for delivery</span></div>
+  <div class="row"><img class="st" id="r-ck" src="assets/xo/ring-check-navy.png" alt=""><span>Delivered, in mailbox</span></div>
+  <div class="row"><img class="st" id="p-xo" src="assets/xo/pkg-navy.png" alt=""><span>Shipping label created</span></div>
+  <div class="row"><svg class="st" id="r-svg" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="13" fill="none" stroke="#1b2a4e" stroke-width="2"/></svg><span>Moving through network</span></div>
+  <div class="row"><span class="cssring" id="r-css"></span><span>Pre-shipment</span></div>
+</div>
+<div class="card" id="mail">
+  <div class="mail"><img class="scan" id="m1" src="assets/xo/mail-scan.jpg" alt="Scanned image of a mail piece"><div><div class="from">From: Utility Company</div><a class="btn" href="#">Ride along</a></div></div>
+</div>
+</main></body></html>

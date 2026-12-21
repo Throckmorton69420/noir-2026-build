@@ -35,6 +35,13 @@
       }
     }
   } catch (_) {}
+  var cachedThemeText = "";
+  var cachedNativeDark = false;
+  try {
+    var pc2 = window.localStorage && JSON.parse(window.localStorage.getItem("__noirPrefsCacheV1") || "null");
+    if (pc2 && typeof pc2.themeText === "string" && /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(pc2.themeText.trim())) cachedThemeText = pc2.themeText.trim();
+    cachedNativeDark = !!(window.localStorage && window.localStorage.getItem("__noirNativeDarkV1") === "1");
+  } catch (_) {}
   var canvasHex = cachedThemeBg || (cachedAntiSmear ? "#010101" : "#000000");
 
   function injectPrepaintStyle() {
@@ -51,14 +58,14 @@
     } else if (isPlainText) {
       style.textContent =
         "@media screen{" +
-        ":root,html,body{background-color:" + canvasHex + "!important;color:#e5e5e5!important;color-scheme:dark!important}" +
+        ":root,html,body{background-color:" + canvasHex + "!important;color:#e5e5e5!important;color-scheme:dark!important;color-scheme:dark only!important}" +
         "pre{background-color:" + canvasHex + "!important;color:#e5e5e5!important}" +
         "}";
     } else {
       // Stage 0 Zero-Pop-In: OLED canvas + transparent-image treatments ready before first paint
       style.textContent =
         "@media screen{" +
-        ":root{background-color:" + canvasHex + "!important;color-scheme:dark!important;--noir-surface-0:" + canvasHex + ";--noir-surface-1:color-mix(in srgb," + canvasHex + " 94%,#ffffff);--noir-surface-2:color-mix(in srgb," + canvasHex + " 89%,#ffffff)}" +
+        ":root{background-color:" + canvasHex + "!important;color-scheme:dark!important;color-scheme:dark only!important;--noir-surface-0:" + canvasHex + ";--noir-surface-1:color-mix(in srgb," + canvasHex + " 94%,#ffffff);--noir-surface-2:color-mix(in srgb," + canvasHex + " 89%,#ffffff)}" +
         "::view-transition-old(root),::view-transition-new(root),::view-transition-group(root){background-color:" + canvasHex + "!important}" +
         // Stage 0: image treatments exist the moment their attribute lands (same values as noir-enhance's sheet).
         "html body img[data-noir-timg=\"invert\"]{filter:invert(1) hue-rotate(180deg)!important}" +
@@ -68,11 +75,68 @@
         "html body img[data-noir-timg=\"white-mat\"]{background-color:#ffffff!important;background-image:none!important;border-radius:10px!important;box-shadow:inset 0 0 0 1px rgba(0,0,0,0.08)!important;filter:none!important}" +
         "html body img[data-noir-timg=\"neutral-pad\"]{background-color:#2c2f36!important;background-image:none!important;border-radius:10px!important;box-shadow:inset 0 0 0 1px rgba(255,255,255,0.14)!important;filter:none!important}" +
         "html body img[data-noir-timg=\"wash\"]{filter:brightness(0.1)!important}" +
+        "html body img[data-noir-timg=\"stage\"]{filter:var(--noir-enh-key,drop-shadow(0 0 0.5px rgba(255,255,255,0.42)) drop-shadow(0 0 3px rgba(255,255,255,0.11)))!important;mix-blend-mode:normal!important}" +
+        "html body img[data-noir-timg=\"merge\"]{filter:var(--noir-enh-key,drop-shadow(0 0 0.5px rgba(255,255,255,0.42)) drop-shadow(0 0 3px rgba(255,255,255,0.11)))!important;mix-blend-mode:normal!important;background-color:transparent!important}" +
         "html body img[data-noir-timg=\"halo\"]{filter:drop-shadow(0 0 0.65px rgba(255,255,255,0.92)) drop-shadow(0 0 0.65px rgba(255,255,255,0.92))!important}" +
         "}";
     }
     try { (document.head || root).appendChild(style); } catch (_) {}
   }
+
+  // r11 load veil. The shield above darkens only the root canvas; until Core has its config and its sheet is painted,
+  // the page's own white surfaces (body, cards, headers of a slow SPA) paint white over it: the light flash reported
+  // on Radiopaedia-style pages, measured at 0.4-1.0 of the viewport for 150-2600 ms in WebKitGTK when the config reply is
+  // slow. The veil is the classic fallback: every element gets the canvas as its background and a light text colour
+  // until Core is active and its sheet has painted. It sits in the noir-floor layer that this script declares before
+  // any page sheet, so its !important outranks author !important (incl. Tailwind "!" utilities); inline !important
+  // still wins, which is acceptable for a few hundred ms. background-image is left alone, so photos and gradients
+  // show. Not used under a light theme, for plain-text documents (the shield already themes them), or on an origin
+  // where Core last stood down for the page's own dark mode (its brand colours would flash neutral).
+  var VEIL_ID = "noir-prepaint-veil";
+  var veilAllowed = !cachedIsLightTheme && !isPlainText && !cachedNativeDark;
+  var veilWanted = veilAllowed;
+  function injectVeil() {
+    if (!veilWanted || document.getElementById(VEIL_ID) || !document.documentElement) return;
+    var v = document.createElement("style");
+    v.id = VEIL_ID;
+    v.setAttribute("data-noir-prepaint", "1");
+    var fg = cachedThemeText || "#e5e5e5";
+    v.textContent = "@layer noir-floor{@media screen{html,body,body :not(iframe){background-color:" + canvasHex +
+      "!important;color:" + fg + "!important;border-color:color-mix(in srgb," + fg + " 22%," + canvasHex + ")!important;" +
+      "-webkit-text-fill-color:currentColor!important;caret-color:" + fg + "!important}body ::placeholder{color:color-mix(in srgb," + fg + " 60%," + canvasHex + ")!important}}}";
+    try { (document.head || document.documentElement).appendChild(v); } catch (_) {}
+  }
+  var veilTimer = 0;
+  function removeVeil() {
+    veilWanted = false;
+    if (veilTimer) { clearTimeout(veilTimer); veilTimer = 0; }
+    try {
+      var el = document.getElementById(VEIL_ID);
+      if (el && el.parentNode) el.parentNode.removeChild(el);
+    } catch (_) {}
+  }
+  // Lift the veil only once Core's sheet has had two frames to apply (style recalc + paint), so the hand-over is
+  // dark-to-dark. Core publishes window.__noirCoreState on every lifecycle change; watch it with an accessor (no polling).
+  function liftVeilAfterPaint() {
+    if (veilTimer) return;
+    var raf = window.requestAnimationFrame || function (f) { return setTimeout(f, 16); };
+    veilTimer = setTimeout(removeVeil, 400); // rAF does not run in background tabs
+    raf(function () { raf(function () { removeVeil(); }); });
+  }
+  try {
+    var coreStateVal = window.__noirCoreState;
+    Object.defineProperty(window, "__noirCoreState", {
+      configurable: true, enumerable: false,
+      get: function () { return coreStateVal; },
+      set: function (v) {
+        coreStateVal = v;
+        try {
+          if (v && v.active === true) { handoffDone(); liftVeilAfterPaint(); }
+          else if (v && v.active === false && !v.handoff) { handoffDone(); removeVeil(); }
+        } catch (_) {}
+      }
+    });
+  } catch (_) {}
 
   function ensureMetaTag(name, content) {
     if (window !== window.top) return;
@@ -140,7 +204,11 @@
   }
 
   injectPrepaintStyle();
-  var prepaintScheme = cachedIsLightTheme ? "light only" : "dark";
+  injectVeil();
+  // `only` on both poles: Safari 27.3 Adaptive Dark Mode recolours (luminance-inverts) any page it judges light unless its
+  // scheme carries `only` (or `light dark`); plain `dark` is not a documented opt-out. Script cannot see ADM's output, so
+  // the opt-out has to be declared, before first paint, on every path that themes the page.
+  var prepaintScheme = cachedIsLightTheme ? "light only" : "dark only";
   if (document.head) {
     if (!cachedIsLightTheme) ensureMetaTag("theme-color", canvasHex);
     ensureMetaTag("color-scheme", prepaintScheme);
@@ -190,6 +258,7 @@
       return;
     }
     removePrepaintShield();
+    removeVeil();
     restoreMetaTags();
   }
 
@@ -233,8 +302,31 @@
     }
   } catch (_) {}
 
+  // r11 hand-off hold (Core Patch 27): an old WNHost destroyed because a newer copy of the scripts started keeps the
+  // page dark until the new one decides. Its sheet is already gone, so re-apply the shield and veil (the veil only
+  // where it was allowed at load). The new instance's enable() lifts the veil, its disable() releases both; if
+  // neither arrives the normal verify path releases them, so a hand-off can never leave a page stuck veiled.
+  var handoffTimer = 0;
+  function handoffDone() { if (handoffTimer) { clearTimeout(handoffTimer); handoffTimer = 0; } }
+  function holdForHandoff() {
+    try {
+      injectPrepaintStyle();
+      if (veilAllowed) { veilWanted = true; if (veilTimer) { clearTimeout(veilTimer); veilTimer = 0; } injectVeil(); }
+      handoffDone();
+      handoffTimer = setTimeout(function () {
+        handoffTimer = 0;
+        var st = window.__noirCoreState;
+        if (st && st.active === true) return;
+        removeVeil();
+        verifyNoirOrRelease();
+      }, 3000);
+    } catch (_) {}
+  }
+
   window.__noirPrepaintRelease = function () {
+    handoffDone();
     removePrepaintShield();
+    removeVeil();
     if (window.__noirCoreState && window.__noirCoreState.active === false) {
       restoreMetaTags();
     }
@@ -244,10 +336,66 @@
     ensureMeta: ensureMetaTag,
     restoreMeta: restoreMetaTags,
     removeShield: removePrepaintShield,
+    removeVeil: removeVeil,
+    holdForHandoff: holdForHandoff,
     applyShield: injectPrepaintStyle,
     isPlainText: isPlainText,
     bridgeNonce: BRIDGE_NONCE
   };
+
+  // r15 (OLED benchmark #40) — a strict Content-Security-Policy (style-src with a nonce or hash, no 'unsafe-inline')
+  // refuses every <style> element Noir inserts after it is parsed: Core's sheets carry their text but no sheet, Core's
+  // theme variables never resolve, and the page stays light (upstream Core only records injectionBlockedByCSP). A
+  // constructable stylesheet adopted by the document is not governed by style-src [WK: csp-lifecycle]. Once the page
+  // refuses a style, the text of every refused Noir <style> (class token "noir" or a data-noir attribute) is mirrored, in
+  // document order and under its media, into one adopted sheet that follows their edits; no refused Noir style, no sheet.
+  // The page's own refused styles are its policy and are left alone.
+  var cspSheet = null, cspTimer = 0, cspMO = null;
+  function noirStyle(s) {
+    if (/(^|\s)noir(\s|$)/.test(s.className || "")) return true;
+    for (var i = 0; i < s.attributes.length; i++) if (s.attributes[i].name.indexOf("data-noir") === 0) return true;
+    return false;
+  }
+  function cspMirror() {
+    cspTimer = 0;
+    var parts = [], list = document.getElementsByTagName("style");
+    for (var i = 0; i < list.length; i++) {
+      var st = list[i];
+      if (st.sheet || !noirStyle(st)) continue;
+      var t = st.textContent || "";
+      if (!t) continue;
+      var m = (st.getAttribute("media") || "").trim();
+      parts.push(m && m !== "all" ? "@media " + m + " {\n" + t + "\n}" : t);
+    }
+    var css = parts.join("\n");
+    try {
+      var cur = document.adoptedStyleSheets || [];
+      if (!css) { if (cspSheet && cur.indexOf(cspSheet) !== -1) document.adoptedStyleSheets = cur.filter(function (x) { return x !== cspSheet; }); return; }
+      if (!cspSheet) cspSheet = new CSSStyleSheet();
+      cspSheet.replaceSync(css);
+      if (cur.indexOf(cspSheet) === -1) document.adoptedStyleSheets = cur.concat([cspSheet]);
+    } catch (_) {}
+  }
+  function cspKick() { if (!cspTimer) cspTimer = setTimeout(cspMirror, 0); }
+  function cspStart() {
+    if (cspMO || typeof CSSStyleSheet !== "function" || !("adoptedStyleSheets" in document)) return;
+    cspMO = new MutationObserver(function (recs) {
+      for (var i = 0; i < recs.length; i++) {
+        var n = recs[i].target, e = n.nodeType === 1 ? n : n.parentNode;
+        if (recs[i].type === "childList") {
+          if (e && e.localName === "style") { cspKick(); return; }
+          var ad = recs[i].addedNodes, rm = recs[i].removedNodes;
+          for (var a = 0; a < ad.length; a++) if (ad[a].localName === "style") { cspKick(); return; }
+          for (var r = 0; r < rm.length; r++) if (rm[r].localName === "style") { cspKick(); return; }
+        } else if (e && e.localName === "style") { cspKick(); return; }
+      }
+    });
+    cspMO.observe(document, { childList: true, subtree: true, characterData: true });
+    cspMirror();
+  }
+  document.addEventListener("securitypolicyviolation", function (ev) {
+    if (ev && /^style-src/.test(ev.effectiveDirective || ev.violatedDirective || "")) cspStart();
+  }, { passive: true });
 
   window.addEventListener("pageshow", function (ev) {
     if (!ev || !ev.persisted) return;

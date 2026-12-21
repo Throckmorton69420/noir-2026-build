@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Nightmare-tier patterns, reproduced (r15)</title>
+<!-- r15: the live Nightmare/Perf URLs are refused by this VM's network policy (HTTP 403 at the proxy for every host), so
+     this page rebuilds the structures those sites are known for, two origins as in the field: shadcn/ui's HSL-triplet
+     tokens and a body portal, a Shoelace-style web component styled through ::part, a Reddit-style post custom element
+     with an open shadow root and slotted title, MediaWiki math fallback SVGs (currentColor ink inside <img>, origin B)
+     and a wikitable, KaTeX's frac-line border and inline currentColor svg, a Mermaid flowchart (inline <svg> with its own
+     <style> and foreignObject labels), Stripe's gradient <canvas> hero under dark copy, and an Airbnb listing card
+     (cross-origin photo, translucent heart over it). These are reproductions, not the sites: tier [WK-REPRO]. -->
+<style>
+:root{--background:0 0% 100%;--foreground:240 10% 3.9%;--card:0 0% 100%;--card-foreground:240 10% 3.9%;--popover:0 0% 100%;
+ --muted-foreground:240 3.8% 46.1%;--border:240 5.9% 90%;--primary:240 5.9% 10%;--primary-foreground:0 0% 98%;--radius:.5rem}
+body{margin:0;font:16px/1.5 -apple-system,system-ui,sans-serif;background:hsl(var(--background));color:hsl(var(--foreground))}
+section{padding:16px;border-bottom:1px solid hsl(var(--border))}
+h2{font-size:13px;letter-spacing:.05em;text-transform:uppercase;color:hsl(var(--muted-foreground));margin:0 0 8px}
+.sc-card{background:hsl(var(--card));color:hsl(var(--card-foreground));border:1px solid hsl(var(--border));border-radius:calc(var(--radius) + 4px);padding:16px;box-shadow:0 1px 3px rgb(0 0 0/.1);max-width:360px}
+.sc-card p{color:hsl(var(--muted-foreground));margin:4px 0 12px}
+.sc-btn{background:hsl(var(--primary));color:hsl(var(--primary-foreground));border:0;border-radius:var(--radius);padding:8px 16px;font:inherit;font-size:14px}
+.sc-pop{position:absolute;z-index:50;background:hsl(var(--popover));border:1px solid hsl(var(--border));border-radius:var(--radius);padding:12px;box-shadow:0 10px 15px -3px rgb(0 0 0/.1);width:220px}
+sl-card::part(base){border-top:3px solid #0284c7}
+.mw-body{font-family:sans-serif;color:#202122}
+.mw-body a{color:#3366cc}
+.mwe-math-fallback-image-display{display:block;margin:8px 0}
+.mwe-math-fallback-image-inline{vertical-align:-6px}
+.wikitable{background:#f8f9fa;border:1px solid #a2a9b1;border-collapse:collapse;margin-top:8px}
+.wikitable th{background:#eaecf0}
+.wikitable td,.wikitable th{border:1px solid #a2a9b1;padding:4px 10px}
+.katex{font:1.21em "Times New Roman",serif;display:inline-block}
+.katex svg{fill:currentColor;stroke:currentColor;display:inline-block}
+.katex .mfrac{display:inline-flex;flex-direction:column;align-items:center;vertical-align:middle;margin:0 4px}
+.katex .frac-line{border-bottom:.08em solid;width:100%;min-height:1px}
+.st-hero{position:relative;height:230px;overflow:hidden}
+.st-hero canvas{position:absolute;inset:0;width:100%;height:100%}
+.st-hero h1{position:relative;color:#0a2540;font-size:38px;line-height:1.1;margin:28px 16px 0;letter-spacing:-.02em}
+.st-hero .lead{position:relative;color:#425466;margin:10px 16px;font-size:17px}
+.ab-card{width:280px}
+.ab-photo{position:relative;border-radius:12px;overflow:hidden;aspect-ratio:20/19}
+.ab-photo img{width:100%;height:100%;object-fit:cover;display:block}
+.ab-heart{position:absolute;top:12px;right:12px;background:none;border:0;padding:0;cursor:pointer}
+.ab-title{font-weight:600;color:#222;margin-top:8px}
+.ab-sub{color:#6a6a6a}
+</style></head>
+<body>
+<section><h2>shadcn/ui: HSL-triplet tokens, body portal</h2>
+ <div class="sc-card" id="sc-card"><b>Create project</b><p>Deploy your new project in one click.</p>
+  <button class="sc-btn" id="sc-btn" aria-haspopup="dialog" aria-expanded="false">Open menu</button></div></section>
+<section><h2>Shoelace-style web components (::part)</h2>
+ <sl-card id="sl1"><b slot="header">Card header</b>This card's panel lives in its shadow root and is styled through ::part(base).<br><sl-button id="sl-btn">Primary</sl-button></sl-card></section>
+<section><h2>Reddit-style post element</h2>
+ <shreddit-post id="rd1"><a slot="title" href="#p">Which dark-mode extension keeps product photos looking right?</a><span slot="meta">r/webdev · 4h</span></shreddit-post></section>
+<section class="mw-body"><h2>MediaWiki math</h2>
+ The roots of <img class="mwe-math-fallback-image-inline" id="m-inl" src="{{XO}}/cdn/assets/xo/math-inline" alt="ax^2+bx+c=0"> are
+ <img class="mwe-math-fallback-image-display" id="m-disp" src="{{XO}}/cdn/assets/xo/math-quad" alt="x=\frac{-b\pm\sqrt{b^2-4ac}}{2a}">
+ <a href="#d">discriminant</a> decides how many.
+ <table class="wikitable" id="wt"><tr><th>Δ</th><th>Roots</th></tr><tr><td>&gt; 0</td><td>two real</td></tr><tr><td>= 0</td><td>one real</td></tr></table></section>
+<section><h2>KaTeX</h2>
+ <span class="katex" id="kx"><span class="mord">x</span> = <span class="mfrac"><span>−b ± <svg width="14" height="18" viewBox="0 0 14 18"><path d="M1 10 L4 9 L7 16 L12 1 L14 1 L14 2 L12.6 2 L7.5 18 L6.5 18 L3.3 11 L1.5 11.5 Z"/></svg>b²−4ac</span><span class="frac-line"></span><span>2a</span></span></span></section>
+<section><h2>Mermaid flowchart</h2>
+ <svg id="mermaid-1" width="320" height="150" viewBox="0 0 320 150" xmlns="http://www.w3.org/2000/svg" aria-roledescription="flowchart-v2">
+  <style>#mermaid-1{font-family:"trebuchet ms",verdana,arial,sans-serif;font-size:16px;fill:#333}#mermaid-1 .node rect{fill:#ECECFF;stroke:#9370DB;stroke-width:1px}
+  #mermaid-1 .flowchart-link{stroke:#333333;fill:none;stroke-width:2px}#mermaid-1 .arrowheadPath{fill:#333333}#mermaid-1 .label{color:#333}
+  #mermaid-1 .edgeLabel{background-color:#e8e8e8;text-align:center}#mermaid-1 .nodeLabel{color:#333}</style>
+  <defs><marker id="mermaid-1_arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path class="arrowheadPath" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+  <g class="node" id="mm-n1"><rect x="10" y="50" width="100" height="44" rx="0"/><foreignObject x="10" y="60" width="100" height="24"><div xmlns="http://www.w3.org/1999/xhtml" class="label" style="text-align:center"><span class="nodeLabel" id="mm-l1">Start</span></div></foreignObject></g>
+  <path class="flowchart-link" id="mm-e" d="M110 72 L206 72" marker-end="url(#mermaid-1_arrow)"/>
+  <g class="node" id="mm-n2"><rect x="210" y="50" width="100" height="44"/><text x="260" y="78" text-anchor="middle" id="mm-t2">Is it ok?</text></g>
+  <foreignObject x="132" y="40" width="56" height="22"><div xmlns="http://www.w3.org/1999/xhtml" class="edgeLabel"><span id="mm-el">yes</span></div></foreignObject>
+ </svg></section>
+<section class="st-hero"><canvas id="gradient-canvas" width="640" height="230"></canvas>
+ <h1 id="st-h">Financial infrastructure to grow your revenue</h1><p class="lead" id="st-l">Accept payments, offer financial services and implement custom revenue models.</p></section>
+<section class="st-hero" id="c2-sec"><canvas id="c2d" width="640" height="230"></canvas>
+ <h1 id="c2-h">Plans for teams of every size</h1><p class="lead" id="c2-l">A 2D canvas banner (chart and generative-art libraries draw these).</p></section>
+<section><h2>Airbnb-style listing card</h2>
+ <div class="ab-card"><div class="ab-photo" id="ab-photo"><img src="{{XO}}/cdn/assets/xo/lifestyle" alt="Cabin by the lake">
+  <button class="ab-heart" id="ab-heart" aria-label="Add to wishlist"><svg viewBox="0 0 32 32" style="display:block;fill:rgba(0,0,0,.5);height:24px;width:24px;stroke:#fff;stroke-width:2;overflow:visible"><path d="M16 28c7-4.73 14-10 14-17a6.98 6.98 0 0 0-7-7c-1.8 0-3.58.68-4.95 2.05L16 8.1l-2.05-2.05a6.98 6.98 0 0 0-9.9 0A6.98 6.98 0 0 0 2 11c0 7 7 12.27 14 17z"/></svg></button></div>
+  <div class="ab-title" id="ab-t">Lakefront cabin, Vermont</div><div class="ab-sub">Mar 3 – 8 · <b style="color:#222">$212</b> night</div></div></section>
+<script>
+customElements.define("sl-card", class extends HTMLElement { constructor(){ super(); this.attachShadow({mode:"open"}).innerHTML =
+ '<style>:host{display:block;max-width:380px;--sl-panel-background-color:#fff;--sl-panel-border-color:#e4e4e7}[part=base]{background:var(--sl-panel-background-color);border:1px solid var(--sl-panel-border-color);border-radius:4px;box-shadow:0 1px 2px rgb(0 0 0/.08);color:#27272a}'
+ + '[part=header]{border-bottom:1px solid var(--sl-panel-border-color);padding:12px 20px}[part=body]{padding:20px}</style><div part="base"><div part="header"><slot name="header"></slot></div><div part="body"><slot></slot></div></div>'; } });
+customElements.define("sl-button", class extends HTMLElement { constructor(){ super(); this.attachShadow({mode:"open"}).innerHTML =
+ '<style>button{background:#0284c7;color:#fff;border:1px solid #0284c7;border-radius:4px;font:inherit;font-size:14px;padding:6px 16px;margin-top:10px}</style><button part="base"><slot></slot></button>'; } });
+customElements.define("shreddit-post", class extends HTMLElement { constructor(){ super(); this.attachShadow({mode:"open"}).innerHTML =
+ '<style>:host{display:block;max-width:560px}article{background:#fff;border:1px solid #edeff1;border-radius:16px;padding:12px 16px;color:#1c1c1c}::slotted([slot=title]){color:#1c1c1c;font-weight:600;font-size:18px;text-decoration:none}'
+ + '::slotted([slot=meta]){color:#576f76;font-size:12px}.bar{display:flex;gap:8px;margin-top:8px}.vote{display:inline-flex;align-items:center;gap:4px;background:#eaedef;border-radius:999px;padding:4px 10px;color:#576f76;font-size:13px}.vote svg{fill:currentColor}</style>'
+ + '<article part="post"><slot name="meta"></slot><div><slot name="title"></slot></div><div class="bar"><span class="vote"><svg width="16" height="16" viewBox="0 0 20 20"><path d="M10 2 2 11h5v7h6v-7h5z"/></svg>128</span><span class="vote">42 comments</span></div></article>'; } });
+// Stripe draws its hero gradient with WebGL (#gradient-canvas); here 64 scissored bands of the same ramp. The second
+// hero is a plain 2D canvas.
+var RAMP = [[0,[255,255,255]],[.45,[255,255,255]],[.62,[255,203,87]],[.8,[255,51,61]],[.92,[169,96,238]],[1,[144,224,255]]];
+function ramp(t){ for (var i = 1; i < RAMP.length; i++) if (t <= RAMP[i][0]) { var a = RAMP[i-1], b = RAMP[i], k = (t - a[0]) / (b[0] - a[0] || 1); return a[1].map(function(v, j){ return v + (b[1][j] - v) * k; }); } return RAMP[RAMP.length-1][1]; }
+(function(){ var c = document.getElementById("gradient-canvas"), gl = c.getContext("webgl", { preserveDrawingBuffer: true });
+ if (!gl) { var g0 = c.getContext("2d"); for (var j = 0; j < 64; j++) { var q = ramp(j / 63); g0.fillStyle = "rgb(" + q.map(Math.round) + ")"; g0.fillRect(j * 10, 0, 10, 230); } return; }
+ gl.enable(gl.SCISSOR_TEST); for (var i = 0; i < 64; i++) { var p = ramp(i / 63); gl.scissor(i * 10, 0, 10, 230); gl.clearColor(p[0] / 255, p[1] / 255, p[2] / 255, 1); gl.clear(gl.COLOR_BUFFER_BIT); } })();
+(function(){ var c = document.getElementById("c2d"), g = c.getContext("2d"), L = g.createLinearGradient(0, 0, 640, 230);
+ RAMP.forEach(function(s){ L.addColorStop(s[0], "rgb(" + s[1] + ")"); }); g.fillStyle = L; g.fillRect(0, 0, 640, 230); })();
+document.getElementById("sc-btn").addEventListener("click", function(e){ var b = e.currentTarget, open = b.getAttribute("aria-expanded") === "true";
+ var old = document.getElementById("sc-pop"); if (old) old.remove(); b.setAttribute("aria-expanded", String(!open)); if (open) return;
+ var p = document.createElement("div"); p.className = "sc-pop"; p.id = "sc-pop"; p.setAttribute("role", "dialog"); p.setAttribute("data-radix-popper-content-wrapper", "");
+ var r = b.getBoundingClientRect(); p.style.left = (r.left + scrollX) + "px"; p.style.top = (r.bottom + scrollY + 6) + "px";
+ p.innerHTML = "<b>Team</b><div style='color:hsl(var(--muted-foreground));font-size:14px'>Invite members to collaborate.</div>"; document.body.appendChild(p); });
+</script>
+</body></html>

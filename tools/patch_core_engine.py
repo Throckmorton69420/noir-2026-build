@@ -39,7 +39,7 @@ Patches:
      the parent's sub-container parsed the frame body's style as EMPTY and cleared the frame Core's inline tags)
  22. Append-only CSSOM sheets (CSS-in-JS insertRule at the end) are themed incrementally: only the new rules are
      translated and appended to the managed sheet instead of re-resolving and re-inserting the whole sheet per burst
- 23. Measured native-dark detection (WNHost.__noirMeasureDark): dark canvas + light default text + mostly dark viewport
+ 23. Measured native-dark detection (WNHost.__noirMeasureDark): dark canvas (L < .05, r11 restores r8; r9's .0035 clobbered dark-grey designs) + light default text + mostly dark viewport (<= 8% light viewport samples). Stand-down publishes the theme so enhance deepens the page's own canvas to OLED (noir-enhance.js deepen pass)
      surfaces, read once with Noir's sheets off; re-checked after mount (DOMContentLoaded, load, OS appearance,
      theme-like html/body class/attribute changes), so a page that is dark without Noir is left alone (and regained
      when it turns light)
@@ -49,6 +49,23 @@ Patches:
      consumer (`var(--noir-M-a, var(--a))`) falls back to --a, the value the old fallback produced.
      WebKit resolves var() fallbacks again on every root restyle: a page script changing one root variable (--vh,
      --header-height) on persol (984 alias variants) cost a median 985 ms → 780 ms of style recalc (paired, 7 sets)
+ 25. Safari 27.3 Adaptive Dark Mode opt-out (r8): Core's dark root rule declares `color-scheme: dark` then
+     `color-scheme: dark only`, author color-scheme declarations map to `dark only`, and the inverted-PDF rule uses
+     `light only`, so ADM never luminance-inverts Noir's output a second time
+ 26. WNHost enable() re-entrancy guard (r8): a disable() that runs inside rootContainer.enable() or while enable()
+     waits for document.head is no longer overwritten by a stale __noirCoreState={active:true}
+ 27. Author subtractive-blend contract (r10): Core rewrites `mix-blend-mode: multiply | darken | color-burn` to
+     `normal` (on a dark backdrop they black the element out). The author's value now rides next to it as
+     --noir-o-mbm (Patch 19's helper; registered non-inheriting by enhance). It is the author's own statement that
+     the element's light pixels are BACKDROP: noir-enhance keys those pixels out of white-backed product photos,
+     cross-origin ones included, without reading a pixel or re-fetching anything.
+ 28. Lifecycle ownership (r13): see PATCH 28 below.
+ 29. Deferred subframe boot (r13, shared.js only): a subframe registers window.__noirBootCore; frame.js boots it.
+ 30. Bounded subframe tab URL (r14, standalone.js only): a macOS frame waits at most 1.2 s for the native tab URL,
+     then uses the top document / top-most http(s) ancestor origin / referrer, so a silent or empty native reply no
+     longer leaves the frame without Core.
+ 31. Resent App Extension config (r14, standalone.js only): getConfig is re-sent at 0.6/1.8/3.6/6 s until a reply
+     arrives, so one lost native reply no longer leaves the page unthemed until a refresh.
 """
 import os
 import re
@@ -189,11 +206,52 @@ ORIG_PROPS_HELPER = (
     "if(c&&c.originalValue)o+='--noir-o-fg: '+c.originalValue+(c.priority?' !'+c.priority:'')+';';"
     "var d=p['border-color']||p['border-top-color']||p.border||p['border-top'];if(d&&d.originalValue&&String(d.originalValue).indexOf('url(')<0)o+='--noir-o-bd: '+d.originalValue+(d.priority?' !'+d.priority:'')+';';"
     "var g=p['background-image'];if(g&&g.originalValue&&String(g.originalValue).indexOf('gradient(')>=0&&String(g.originalValue).indexOf('url(')<0)o+='--noir-o-bi: '+g.originalValue+(g.priority?' !'+g.priority:'')+';';"
+    # Patch 27: the author's subtractive blend (multiply / darken / color-burn), which Core rewrites to `normal`, is
+    # exported as --noir-o-mbm: the author's own statement that the element's light pixels are backdrop, not content.
+    "var x=p['mix-blend-mode'];if(x&&x.originalValue&&/^\\s*(multiply|darken|color-burn)\\b/i.test(String(x.originalValue)))o+='--noir-o-mbm: '+String(x.originalValue).trim().split(/\\s/)[0].toLowerCase()+(x.priority?' !'+x.priority:'')+';';"
     "return o}catch(_){return''}}"
 )
 
 
 # Patch 24: a variant that only aliases another variable keeps no var() fallback (see docstring item 24).
+# Patch 33 (r14): text colours that Core maps keep the author's chroma at the new lightness. A saturated blue or red lifted
+# to oklch L ~0.8 lies far outside sRGB, the engine clips it per channel, and the painted text is much darker than the
+# lightness the mapper chose (UA link blue on the Gray theme: oklch(0.814 0.28 264) painted at 3.4:1). Chroma is now
+# reduced, hue and lightness kept, until the colour is inside sRGB, so the painted contrast is the one Core computed.
+TEXT_GAMUT_HELPER = (
+    # lin(L,a,b) -> linear sRGB (OKLab inverse); inG: inside sRGB (+-0.002); fit(L,C): largest in-gamut chroma at L, same hue.
+    'function __noirTextGamut(c,bg,fl){try{const x=c&&c.LCha;if(!x||!(x.L>=0))return c;const F0=typeof fl==="number"?fl:5;'
+    'const r=(x.h||0)*Math.PI/180,ch=Math.cos(r),sh=Math.sin(r);'
+    'const lin=(L,A,B)=>{const l=(L+.3963377774*A+.2158037573*B)**3,m=(L-.1055613458*A-.0638541728*B)**3,'
+    's=(L-.0894841775*A-1.291485548*B)**3;return[4.0767416621*l-3.3077115913*m+.2309699292*s,'
+    '-1.2684380046*l+2.6097574011*m-.3413193965*s,-.0041960863*l-.7034186147*m+1.707614701*s]};'
+    'const inG=v=>v[0]>=-.002&&v[0]<=1.002&&v[1]>=-.002&&v[1]<=1.002&&v[2]>=-.002&&v[2]<=1.002;'
+    'const fit=(L,C)=>{if(!(C>1e-3)||inG(lin(L,C*ch,C*sh)))return C;let lo=0,hi=C;'
+    'for(let i=0;i<14;i++){const md=(lo+hi)/2;inG(lin(L,md*ch,md*sh))?lo=md:hi=md}return lo};'
+    'const Y=v=>.2126*Math.min(1,Math.max(0,v[0]))+.7152*Math.min(1,Math.max(0,v[1]))+.0722*Math.min(1,Math.max(0,v[2]));'
+    'x.C=fit(x.L,x.C);'
+    # Contrast floor (dark themes only): text that already reads lighter than the theme background is lifted, hue kept,
+    # until it reaches 5:1 against that background (WCAG 4.5:1 plus headroom for surfaces Core lifts above the pole,
+    # e.g. a frame body), alpha blended, never past L 0.98.
+    'const b=bg&&typeof bg.L==="number"?bg:null;if(!b||!(b.L<.5)||!(x.L>b.L))return c;'
+    'const br=(b.h||0)*Math.PI/180,Yb=Y(lin(b.L,(b.C||0)*Math.cos(br),(b.C||0)*Math.sin(br))),al=typeof x.a==="number"?Math.min(1,Math.max(0,x.a)):1;'
+    'const cr=(L,C)=>{const t=al*Y(lin(L,C*ch,C*sh))+(1-al)*Yb;return(t+.05)/(Yb+.05)};'
+    'if(cr(x.L,x.C)>=F0)return c;let lo=x.L,hi=.98;if(cr(hi,fit(hi,x.C))<F0){x.L=hi;x.C=fit(hi,x.C);return c}'
+    'for(let i=0;i<16;i++){const md=(lo+hi)/2;cr(md,fit(md,x.C))>=F0?hi=md:lo=md}x.C=fit(hi,x.C);x.L=hi;return c}catch(_){return c}}'
+    # Patch 34 (r14 final): borders keep the contrast they had. Core maps every author border to the theme's border tone
+    # by its lightness alone, so a navy ring, an input outline or a table rule (14:1 against the light page Core is
+    # mapping) and a #e5e5e5 hairline (1.3:1) both land near 1.5:1 on black: the ring and the outline vanish. The border's
+    # own contrast against white (Core only maps light pages; alpha over white) sets a floor of min(that, 3.2:1) (WCAG 1.4.11 3:1 plus headroom for 8-bit rounding of a 2 px edge),
+    # for graphics and component boundaries, through the same gamut-and-floor path as text (dark themes only, lift only,
+    # hue kept). Hairlines stay quiet (their floor is their own low contrast); no shape or role guess.
+    'function __noirBorderFloor(c,e,bg){try{const o=e&&e.oklch;if(!o||!(o.L>=0))return __noirTextGamut(c,bg,0);'
+    'const r=(o.h||0)*Math.PI/180,A=(o.C||0)*Math.cos(r),B=(o.C||0)*Math.sin(r);'
+    'const l=(o.L+.3963377774*A+.2158037573*B)**3,m=(o.L-.1055613458*A-.0638541728*B)**3,s=(o.L-.0894841775*A-1.291485548*B)**3;'
+    'const k=v=>Math.min(1,Math.max(0,v)),Yo=.2126*k(4.0767416621*l-3.3077115913*m+.2309699292*s)+.7152*k(-1.2684380046*l+2.6097574011*m-.3413193965*s)+.0722*k(-.0041960863*l-.7034186147*m+1.707614701*s);'
+    'const a=typeof e.a==="number"?k(e.a):1,Y0=a*Yo+(1-a);return __noirTextGamut(c,bg,Math.min(3.2,1.05/(Y0+.05)))}catch(_){return c}}'
+)
+
+
 ALIAS_VAR_HELPER = (
     "function __noirAliasVar(v,m,a){if(!v||v.indexOf('var(--noir-')<0)return v;"
     "var re=/var\\(\\s*--noir-([a-z]+)-([\\w-]+)\\s*,\\s*var\\(\\s*--([\\w-]+)\\s*\\)\\s*\\)/g,r,h=null,k=0;"
@@ -205,13 +263,20 @@ ALIAS_VAR_HELPER = (
 )
 
 
+# Patch 28: lifecycle ownership (see PATCH 28 below).
+OWNER_HELPER = "function __noirOwns(h){var o=window.__noirCoreOwner;return!o||o===h||!!o.destroyed}"
+
 # Patch 23: WNHost methods (class-field syntax, inserted before pageHasActiveDarkMode).
 NATIVE_DARK_METHODS = (
     '__noirNDAt=0;__noirNDV=!1;__noirNDW=0;__noirNDLightAt=0;'
     '__noirMeasureDark(mc){const d=document,h=d.documentElement,b=d.body;'
     'if(!h||!b||d.readyState==="loading")return!1;'
     'if(this.__noirNDAt&&performance.now()-this.__noirNDAt<1e3)return this.__noirNDV;'
-    'const off=[],mOff=[];let v=!1,lcv=1;'
+    # r8: `adm` is declared with off/mOff, outside the try. Declared inside it (r7) it was out of scope in `finally`:
+    # `adm&&adm.remove()` threw a ReferenceError there, the loop that re-enables Noir's sheets never ran, and every
+    # page measured after DOMContentLoaded kept Core "active" with all of its sheets and the prepaint shield disabled
+    # (white page until a reload happened to measure while still loading). Reproduced in WebKitGTK 2.52.
+    'const off=[],mOff=[];let v=!1,lcv=1,adm=null;'
     'try{d.querySelectorAll("style.noir,style[data-noir-enhance],#noir-prepaint-shield").forEach(s=>{s.disabled||(s.disabled=!0,off.push(s))});'
     'd.querySelectorAll(\'meta[name="color-scheme"][data-noir-meta],meta[name="color-scheme"][data-noir-orig-content]\').forEach(m=>{'
     'const cur=m.getAttribute("content");'
@@ -225,13 +290,18 @@ NATIVE_DARK_METHODS = (
     'return[p[0],p[1],p[2],p[3]/255]}catch(_){return null}};'
     'const L=c=>{const f=x=>(x/=255)<=.04045?x/12.92:Math.pow((x+.055)/1.055,2.4);return .2126*f(c[0])+.7152*f(c[1])+.0722*f(c[2])};'
     'const hs0=getComputedStyle(h),bs0=getComputedStyle(b),hb0=col(hs0.backgroundColor),bb0=col(bs0.backgroundColor),cs0=(hs0.colorScheme||"normal").toLowerCase();'
-    'let adm=null;if(!(hb0&&hb0[3]>.5)&&!(bb0&&bb0[3]>.5)&&!/dark/.test(cs0)&&!/dark/.test(mc||"")){adm=d.createElement("style");adm.textContent=":root{color-scheme:light only!important}";(d.head||h).appendChild(adm)}'
+    'if(!(hb0&&hb0[3]>.5)&&!(bb0&&bb0[3]>.5)&&!/dark/.test(cs0)&&!/dark/.test(mc||"")){adm=d.createElement("style");adm.textContent=":root{color-scheme:light only!important}";(d.head||h).appendChild(adm)}'
     'const hs=adm?getComputedStyle(h):hs0,bs=adm?getComputedStyle(b):bs0,hb=adm?col(hs.backgroundColor):hb0,bb=adm?col(bs.backgroundColor):bb0;'
     'let cs=cs0;"normal"===cs&&(cs=mc||"");'
     'const sd=/dark/.test(cs)&&(!/light/.test(cs)||matchMedia("(prefers-color-scheme: dark)").matches);'
     'const hasCanv=!!(hb&&hb[3]>.5||bb&&bb[3]>.5);'
     'const cv=hb&&hb[3]>.5?hb:bb&&bb[3]>.5?bb:sd?[18,18,18,1]:[255,255,255,1],fg=col(bs.color);lcv=L(cv);'
     'let ft=(fg&&L(fg)>.35)?2:0;'
+    # r11: back to r8's principled gate (canvas L<.05 ~ #3f3f3f, light text, <=8% light viewport). r9's L<.0035 sent
+    # dark-grey designs (#0d1117, #202124, #1f1f1f) through Core's light->dark mapper, which re-tones what is already
+    # dark: brand buttons dulled, a selected white chip went grey, tinted canvases desaturated (WebKitGTK,
+    # fixtures/native-dark-palettes-nometa.html). OLED black on those pages now comes from enhance's deepen pass,
+    # which only replaces the page's own canvas colour and keeps every card, control and brand colour.
     'if(lcv<.05&&innerWidth>0&&innerHeight>0){const W=innerWidth,H=innerHeight;let k=0,l=0;'
     'for(let i=0;i<5;i++)for(let j=0;j<5;j++){let y=null;'
     'for(const e of d.elementsFromPoint(W*(i+.5)/5,H*(j+.5)/5)){'
@@ -240,8 +310,8 @@ NATIVE_DARK_METHODS = (
     'if(s.backgroundImage&&"none"!==s.backgroundImage){y=-1;break}'
     'const c=col(s.backgroundColor);if(c&&c[3]>.5){y=c[3]>=.98?L(c):c[3]*L(c)+(1-c[3])*lcv;break}}'
     'null===y&&(y=hasCanv?lcv:-1);y<0||(k++,y>.4&&l++)}'
-    'v=ft>=2&&k>=8&&l/k<=.25}'
-    '}catch(_){v=!1}finally{adm&&adm.remove();for(const s of off)s.disabled=!1;for(const[m,cur,rn]of mOff){rn&&m.setAttribute("name","color-scheme");cur===null?m.removeAttribute("content"):m.setAttribute("content",cur)}}'
+    'v=ft>=2&&k>=8&&l/k<=.08}'
+    '}catch(_){v=!1}finally{try{adm&&adm.remove()}catch(_){}for(const s of off){try{s.disabled=!1}catch(_){}}for(const[m,cur,rn]of mOff){try{rn&&m.setAttribute("name","color-scheme");cur===null?m.removeAttribute("content"):m.setAttribute("content",cur)}catch(_){}}}'
     'this.__noirNDAt=performance.now();this.__noirNDV=v;this.__noirNDLightAt=(!v&&lcv>=.25)?this.__noirNDAt:0;return v}'
     '__noirNDRecheck(){try{if(this.destroyed||!this.pageConfig||this.pageConfig.config.ignoreBuiltInDarkMode)return;'
     'const w="activeDarkMode"===this.status.disabledReason||"darkModeNotEnabled"===this.status.disabledReason;'
@@ -261,7 +331,7 @@ NATIVE_DARK_METHODS = (
 )
 
 def patch_core_js(src, label):
-    """Apply all 5 surgical patches to a core Noir JS bundle (standalone.js core or shared.js)."""
+    """Apply all surgical patches (1..34) to a core Noir JS bundle (standalone.js core or shared.js)."""
     if PATCH_MARKER in src:
         raise RuntimeError(f"{label} already contains {PATCH_MARKER}; patch from clean base_core instead")
 
@@ -317,7 +387,9 @@ def patch_core_js(src, label):
         f'if({val_v}){{if(_nc&&{prop_v}.indexOf("background")===0&&{val_v}.indexOf("url(")!==-1)return;'
         f'if({prop_v}.startsWith("--")){{if({prop_v}.startsWith("--noir-"))return;'
         f'const _pr={e_arg}.getPropertyPriority({prop_v});return void this._addVariableProperties({prop_v},{val_v},_pr)}}'
-        f'if("color-scheme"==={prop_v}){out_v}=this.theme.isDarkTheme?"dark":"light only";'
+        # r8: `dark only` — Safari 27.3 Adaptive Dark Mode skips elements whose scheme carries `only`; plain `dark` is not
+        # a documented opt-out, so a late-themed page could be luminance-inverted a second time (white-out, dark text).
+        f'if("color-scheme"==={prop_v}){out_v}=this.theme.isDarkTheme?"dark only":"light only";'
         f'else if({prop_v}.includes("color")&&"-webkit-print-color-adjust"!=={prop_v}||"fill"==={prop_v}||"stroke"==={prop_v}||"stop-color"==={prop_v}){{'
         f'if(("fill"==={prop_v}||"stroke"==={prop_v}||"stop-color"==={prop_v})&&(_nSvgM()||{val_v}.startsWith("url(")||"currentcolor"==={val_v}.toLowerCase()||"none"==={val_v}.toLowerCase()))return;'
         f'let {pol_v};{pol_v}={prop_v}.includes("background")?_nbp:{prop_v}.includes("border")||{prop_v}.includes("outline")||{prop_v}.includes("text-decoration")?"border":"text",'
@@ -422,6 +494,8 @@ def patch_core_js(src, label):
 
     # --- PATCH 7: WNColorMapper3.mapText Low-Alpha Text Rescue on Dark Themes ---
     # Lifts low-alpha (0.15..0.72) text on dark themes (bgColorPole.Lr <= 0.5) so captions/placeholders never collapse on #000000 OLED.
+    # Never darkens text that already reads light on the dark pole (r8: Lr >= min(0.6, bgLr + 0.35); upstream's tent curve
+    # dipped mid-greys such as #8c8c8c from L 0.64 to 0.58 on #000000, the darkest output of the whole grey ramp).
     m_txt = re.search(
         r'static mapText\((\w+),(\w+)\)\{const (\w+)=\2\.textColorPole\.oklch,(\w+)=\2\.bgColorPole\.Lr,(.*?)return (\w+)\(\1,\3,([^)]+)\)\}',
         patched,
@@ -433,8 +507,8 @@ def patch_core_js(src, label):
         f'static mapText({tc_arg},{tt_arg}){{'
         f'const {t_ok}={tt_arg}.textColorPole.oklch,{t_lr}={tt_arg}.bgColorPole.Lr,{t_mid}'
         f'const _isDark={t_lr}<=.5,_ea={tc_arg}.a,_e=(_isDark&&typeof _ea==="number"&&_ea>=.15&&_ea<.72)?{{oklch:{tc_arg}.oklch,Lr:{tc_arg}.Lr,a:.72}}:{tc_arg};'
-        f'const _out={t_fn}(_e,{t_ok},{t_args});'
-        f'if(_isDark&&{tc_arg}.Lr>=.6&&_out?.LCha&&{tc_arg}.oklch&&_out.LCha.L<{tc_arg}.oklch.L){{'
+        f'const _out=__noirTextGamut({t_fn}(_e,{t_ok},{t_args}),{tt_arg}.bgColorPole?.oklch);'
+        f'if(_isDark&&{tc_arg}.Lr>=Math.min(.6,{t_lr}+.35)&&_out?.LCha&&{tc_arg}.oklch&&_out.LCha.L<{tc_arg}.oklch.L){{'
         f'return new _out.constructor({{L:{tc_arg}.oklch.L,C:{tc_arg}.oklch.C,h:{tc_arg}.oklch.h,a:_e.a??1}})}}'
         f'return _out}}'
     )
@@ -776,23 +850,194 @@ def patch_core_js(src, label):
     if patched.count('pageHasActiveDarkMode(){') != 1 or patched.count('registerObservers(){document.addEventListener("DOMContentLoaded",this.handleDOMContentLoaded') != 1:
         raise RuntimeError(f"[{label}] Patch 23 failed: WNHost anchors not found")
     patched = patched.replace('registerObservers(){document.addEventListener("DOMContentLoaded",this.handleDOMContentLoaded',
-        'registerObservers(){this.__noirNDWatch(),window.addEventListener("pageshow",e=>{e.persisted&&(this.__noirNDAt=0,this.__noirNDLightAt=0,this.updateState(),this.rootContainer?.enforce?.())},{passive:!0}),window.addEventListener("popstate",()=>{this.updateTabURLIfNeeded()},{passive:!0}),document.addEventListener("__noir_spa_nav",()=>{this.updateTabURLIfNeeded()},{passive:!0}),document.addEventListener("DOMContentLoaded",this.handleDOMContentLoaded', 1)
+        'registerObservers(){this.__noirNDWatch(),window.addEventListener("pageshow",e=>{e.persisted&&this.pageConfig&&(this.__noirNDAt=0,this.__noirNDLightAt=0,this.updateState()?.catch?.(()=>{}),this.rootContainer?.enforce?.())},{passive:!0}),window.addEventListener("popstate",()=>{this.updateTabURLIfNeeded()},{passive:!0}),document.addEventListener("__noir_spa_nav",()=>{this.updateTabURLIfNeeded()},{passive:!0}),document.addEventListener("DOMContentLoaded",this.handleDOMContentLoaded', 1)
     patched = patched.replace('pageHasActiveDarkMode(){', NATIVE_DARK_METHODS + 'pageHasActiveDarkMode(){', 1)
 
     # --- PATCH 23b: Reset native-dark cache & enforce Noir on SPA URL changes (history.pushState/replaceState/popstate) ---
     _ut = re.compile(r'updateTabURLIfNeeded\(\)\{window\.location\.href!==this\.tabURL\.url&&\(([^}]+)\)\}')
     if len(_ut.findall(patched)) != 1:
         raise RuntimeError(f"[{label}] Patch 23b failed: updateTabURLIfNeeded anchor not found")
-    patched = _ut.sub(lambda m: f"updateTabURLIfNeeded(){{window.location.href!==this.tabURL.url&&({m.group(1)},this.__noirNDAt=0,this.__noirNDLightAt=0,this.updateState(),this.rootContainer?.enforce?.())}}", patched, 1)
+    patched = _ut.sub(lambda m: f"updateTabURLIfNeeded(){{window.location.href!==this.tabURL.url&&({m.group(1)},this.__noirNDAt=0,this.__noirNDLightAt=0,this.pageConfig&&this.updateState()?.catch?.(()=>{{}}),this.rootContainer?.enforce?.())}}", patched, 1)
 
+    # r8: both re-entries above run only once the page config has loaded (a pushState during startup reached
+    # shouldBeEnabled() with no pageConfig and rejected; WebKitGTK repro on fixtures/app-dynamic.html).
     # --- PATCH 24: fallback-free single-alias variable variants ---
     _av = re.compile(r'(_addVariableProperties\((\w),(\w),(\w)\)\{\w\(\w\.darkenModes,(\w)=>\{const \w=\2\.replace\("--",`--noir-\$\{\5\}-`\),\w=)this\._getModifiedDirtyString\(\3,\5\);')
     if len(_av.findall(patched)) != 1:
         raise RuntimeError(f"[{label}] Patch 24 failed: _addVariableProperties anchor not found")
     patched = _av.sub(lambda m: m.group(1) + f"__noirAliasVar(this._getModifiedDirtyString({m.group(3)},{m.group(5)}),{m.group(5)},{m.group(3)});", patched, 1)
 
+    # --- PATCH 25: Safari 27.3 Adaptive Dark Mode opt-out on Core's own root rule and PDF embeds ---
+    # ADM recolours a page it judges light at paint time (luminance inverted, hue kept). It is invisible to script and
+    # skips only schemes carrying `only` (or `light dark`). Core's dark root rule said plain `dark`; on a page Core themed
+    # after first paint ADM could invert Noir's dark output again. `dark` stays first for engines without `only`.
+    _rr = 'color-scheme: ${this.theme.isDarkTheme?"dark":"light only"};'
+    if patched.count(_rr) != 1:
+        raise RuntimeError(f"[{label}] Patch 25 failed: root color-scheme rule not found")
+    patched = patched.replace(_rr, 'color-scheme: ${this.theme.isDarkTheme?"dark;color-scheme: dark only":"light only"};', 1)
+    # The inverted-PDF rule must never be darkened twice: `light` alone is not an ADM opt-out.
+    _pdf = 'embed[type="application/pdf"] { color-scheme: light; filter: invert(100%) hue-rotate(180deg)}'
+    if patched.count(_pdf) != 1:
+        raise RuntimeError(f"[{label}] Patch 25 failed: inverted PDF rule not found")
+    patched = patched.replace(_pdf, 'embed[type="application/pdf"] { color-scheme: light only; filter: invert(100%) hue-rotate(180deg)}', 1)
+
+    # --- PATCH 26: WNHost enable() re-entrancy and stale-await guard ---
+    # r8: WebKitGTK trace on fixtures/native-dark.html with the default "auto" config. rootContainer.enable() creates the
+    # style managers synchronously; a manager's first style resolve re-enters updateState() -> shouldBeEnabled(), which
+    # (correctly) finds native dark and calls disable(). Control then returned to enable(), which wrote
+    # __noirCoreState={active:true} and fired onState("enable") over the disable: Core's sheets were all off while every
+    # consumer (enhance, prepaint release, popup) believed Noir was active. The same lie happened when enable() was parked
+    # on `await <domReady>` (no document.head at document_start) and a disable() ran meanwhile. A generation counter
+    # makes a parked enable() give up, and the state is only published when this host and its container are still on.
+    _en = re.compile(r'async enable\(\)\{if\(!this\.destroyed\)\{if\(!document\.head\)\{await (\w+)\(\)\}if\(this\.enabled=!0,')
+    if len(_en.findall(patched)) != 1:
+        raise RuntimeError(f"[{label}] Patch 26 failed: WNHost.enable anchor not found")
+    patched = _en.sub(lambda m: 'async enable(){if(!this.destroyed){const __ng=this.__noirGen=(this.__noirGen|0)+1;'
+                      f'if(!document.head){{await {m.group(1)}();if(__ng!==this.__noirGen||this.destroyed)return}}'
+                      'if(this.enabled=!0,', patched, 1)
+    _pub_old = ('this.rootContainer.enable(),'
+                'window.__noirCoreState={active:!0,theme:this.pageConfig?.theme?._primitive||null},'
+                'window.__noirCoreLifecycle?.onState?.("enable",window.__noirCoreState.theme)}}')
+    if patched.count(_pub_old) != 1:
+        raise RuntimeError(f"[{label}] Patch 26 failed: WNHost.enable state publish not found")
+    patched = patched.replace(_pub_old,
+                'this.rootContainer.enable(),'
+                '__ng===this.__noirGen&&this.enabled&&this.rootContainer?.enabled&&('
+                'window.__noirCoreState={active:!0,theme:this.pageConfig?.theme?._primitive||null},'
+                'window.__noirCoreLifecycle?.onState?.("enable",window.__noirCoreState.theme))}}', 1)
+    _dis_old = 'disable(){this.enabled=!1,this.rootContainer?.disable(),window.__noirCoreState={active:!1,theme:null},'
+    if patched.count(_dis_old) != 1:
+        raise RuntimeError(f"[{label}] Patch 26 failed: WNHost.disable anchor not found")
+    # r11: a native-dark stand-down (disabledReason activeDarkMode, dark theme) publishes the theme as `nd`, so enhance can
+    # deepen the page's own canvas to the theme's black without Core re-toning anything else.
+    patched = patched.replace(_dis_old, 'disable(){this.__noirGen=(this.__noirGen|0)+1,this.enabled=!1,this.rootContainer?.disable(),window.__noirCoreState={active:!1,theme:null,nd:"activeDarkMode"===this.status?.disabledReason&&this.pageConfig?.theme?.isDarkTheme&&this.pageConfig.theme._primitive||null},', 1)
+
+    # --- PATCH 27 (r11): hand-off destroy keeps the page dark ---
+    # When a second copy of the content scripts runs (background.js's fallback injection, a bfcache restore, an
+    # extension update), the new WNHost broadcasts "noir-initialized" and the old one destroy()s itself. The old
+    # destroy published active:false and released the prepaint shield and veil, so the page painted its own light
+    # surfaces for the 250-450 ms until the new instance had its config (measured: 1.0 of the viewport light in
+    # WebKitGTK dup-injection races). A hand-off destroy instead publishes {handoff:true} and asks prepaint to hold
+    # the shield and veil; the new instance's enable() lifts them, its disable() releases them, and prepaint's own
+    # timer releases them if neither happens. A real destroy is unchanged.
+    _ho_old = '(this.destroy(),this.broadcastEvent("noir-destroyed")'
+    if patched.count(_ho_old) != 1:
+        raise RuntimeError(f"[{label}] Patch 27 failed: handleNoirInitializedEvent destroy anchor not found")
+    patched = patched.replace(_ho_old, '(this.destroy(!0),this.broadcastEvent("noir-destroyed")', 1)
+    _de_old = ('destroy(){this.destroyed=!0,this.colorCache.clear(),this.rootContainer&&(this.rootContainer.destroy(),this.rootContainer=null),this.keyboardShortcutsManager&&this.keyboardShortcutsManager.disable(),'
+               'window.__noirCoreState={active:!1,theme:null},window.__noirPrepaintRelease?.(),window.__noirCoreLifecycle?.onState?.("destroy",null)}')
+    if patched.count(_de_old) != 1:
+        raise RuntimeError(f"[{label}] Patch 27 failed: WNHost.destroy anchor not found")
+    patched = patched.replace(_de_old,
+        'destroy(_h){this.destroyed=!0,this.colorCache.clear(),this.rootContainer&&(this.rootContainer.destroy(),this.rootContainer=null),this.keyboardShortcutsManager&&this.keyboardShortcutsManager.disable(),'
+        '_h&&window.__noirPrepaint?.holdForHandoff?'
+        '(window.__noirCoreState={active:!1,theme:null,handoff:!0},window.__noirPrepaint.holdForHandoff())'
+        ':(window.__noirCoreState={active:!1,theme:null},window.__noirPrepaintRelease?.(),window.__noirCoreLifecycle?.onState?.("destroy",null))}', 1)
+
+    # --- PATCH 28 (r12): one owner for the published lifecycle state ---
+    # A page or frame can hold two WNHost instances for a moment (background.js's fallback injection, a bfcache
+    # restore): the new one broadcasts "noir-initialized" and the old one destroy()s itself. An async step of the OLD
+    # instance (updateState() awaiting the load event, a status or config reply) can still resume after that and call
+    # disable() or reload(), which published {active:false} over the NEW instance's {active:true}: enhance tore down and
+    # the prepaint veil was released while the new instance's sheets stayed, leaving the frame half-themed (WebKitGTK
+    # frame-tracker stress, r12). Only the instance that last published "enable" (or any live instance once that one is
+    # destroyed) may publish; a destroyed instance never publishes again.
+    _own = {
+        'pub_enable': ('(window.__noirCoreState={active:!0,', '(window.__noirCoreOwner=this,window.__noirCoreState={active:!0,'),
+        'disable': ('disable(){this.__noirGen=(this.__noirGen|0)+1,this.enabled=!1,this.rootContainer?.disable(),window.__noirCoreState=',
+                    'disable(){this.__noirGen=(this.__noirGen|0)+1,this.enabled=!1,this.rootContainer?.disable();if(this.destroyed||!__noirOwns(this))return;window.__noirCoreState='),
+        'reload': ('this.rootContainer.reload()),window.__noirCoreState={active:!!this.enabled,',
+                   'this.rootContainer.reload());if(!__noirOwns(this))return;window.__noirCoreState={active:!!this.enabled,'),
+        'destroy': ('this.keyboardShortcutsManager&&this.keyboardShortcutsManager.disable(),_h&&window.__noirPrepaint?.holdForHandoff?',
+                    'this.keyboardShortcutsManager&&this.keyboardShortcutsManager.disable();if(!__noirOwns(this))return;window.__noirCoreOwner=null;_h&&window.__noirPrepaint?.holdForHandoff?'),
+    }
+    for _k, (_o, _n) in _own.items():
+        if patched.count(_o) != 1:
+            raise RuntimeError(f"[{label}] Patch 28 failed: {_k} anchor found {patched.count(_o)}x")
+        patched = patched.replace(_o, _n, 1)
+
+    # --- PATCH 29 (r13): Core in every frame without the background ---
+    # A subframe used to get shared.js (Core) only when frame.js asked the background (injectContentScriptIntoFrame),
+    # so a background that failed or never answered left every embedded frame light under a dark page (WebKitGTK races
+    # bgfail/bgnever, iframes-xo). The manifest now loads shared.js in all frames. In a subframe the bundle only
+    # registers a boot function (no module runs, so a hidden or zero-size frame pays the parse alone); frame.js boots it
+    # when it wants Core, and builds the frame's starter pack locally with parseURL when the background does not answer.
+    # The top frame boots at once, exactly as before. A second copy (the background's executeScript) re-registers the
+    # boot function, and booting runs once per frame (NoirLoaded).
+    if label == "shared.core.js":
+        _t_old = (',window.NoirLoaded=!0;const{WNWebExtDelegate:s}=a(6617),{WNExtension:i}=a(4810);i.shared.load(new s);'
+                  'const{WNHost:n}=a(9105),{WNSiteAssist:o}=a(3707);window.WNHost=n,window.WNSiteAssist=o})();')
+        _t_new = (';const __noirBoot=()=>{window.NoirLoaded=!0;const{WNWebExtDelegate:s}=a(6617),{WNExtension:i}=a(4810);'
+                  'i.shared.load(new s);const{WNHost:n}=a(9105),{WNSiteAssist:o}=a(3707);window.WNHost=n,window.WNSiteAssist=o,'
+                  'window.__noirParseURL=a(3224).parseURL};window!==window.top?window.__noirBootCore=()=>{window.NoirLoaded||__noirBoot()}'
+                  ':__noirBoot()})();')
+        if patched.count(_t_old) != 1:
+            raise RuntimeError(f"[{label}] Patch 29 failed: shared tail found {patched.count(_t_old)}x")
+        patched = patched.replace(_t_old, _t_new, 1)
+
+    # Patch 30 (r14): the macOS App Extension (standalone.js) runs in every frame. A subframe asked the native handler
+    # for the tab URL and awaited it with no bound: a reply without rawURL rejected the promise (unhandled, so Core
+    # never booted in that frame) and a reply that never came left the frame light for good. The wait is now bounded
+    # (1.2 s) and a frame falls back to the same local tab URL frame.js builds: the top document when readable, else
+    # the top-most http(s) ancestor origin, else the referrer, else its own URL.
+    if label == "standalone.core.js":
+        _s_old = 'a=g?await n.shared.delegate.getActiveTabURL():e;'
+        _s_new = ('a=g?await(async()=>{let u;try{u=await Promise.race([n.shared.delegate.getActiveTabURL(),'
+                  'new Promise(r=>setTimeout(r,1200))])}catch(_){}if(u)return u;const h=/^https?:/i;'
+                  'try{const t=window.top.location.href;if(h.test(t))return m(t)}catch(_){}'
+                  'try{const p=window.location.ancestorOrigins;if(p)for(let i=p.length-1;i>=0;i--)if(h.test(p[i]))return m(p[i]+"/")}catch(_){}'
+                  'try{if(h.test(document.referrer))return m(document.referrer)}catch(_){}return e})():e;')
+        if patched.count(_s_old) != 1:
+            raise RuntimeError(f"[{label}] Patch 30 failed: standalone boot found {patched.count(_s_old)}x")
+        patched = patched.replace(_s_old, _s_new, 1)
+
+    # Patch 31 (r14): in the macOS App Extension the page's config comes only from the native handler (getConfig;
+    # no local config, no bound). One reply that never reaches the page (a page committed by a link click while the
+    # handler answered the old one) left the config "loading" for good: Core never enabled, the prepaint shield timed
+    # out and the page stayed white until a refresh (WebKitGTK appext-cfgdrop: Core inactive on every fixture). The
+    # request is now re-sent at 0.6, 1.8, 3.6 and 6 s until a reply arrives (first reply wins; a reply without config
+    # still rejects, as before). No defaults are assumed, so a site the user disabled is never themed by a fallback.
+    if label == "standalone.core.js":
+        _c_old = 'getRemoteConfig(){return new Promise((e,a)=>{this._sendNativeMessage("getConfig",null,o=>{if(o.config){const a=JSON.parse(o.config);e(a)}else a()})})}'
+        _c_new = ('getRemoteConfig(){return new Promise((e,a)=>{let d=!1,k=0;const f=o=>{if(d)return;d=!0;'
+                  'try{o&&o.config?e(JSON.parse(o.config)):a()}catch(_){a()}},q=()=>{if(d)return;'
+                  'this._sendNativeMessage("getConfig",null,f);k++<4&&setTimeout(q,600*k)};q()})}')
+        if patched.count(_c_old) != 1:
+            raise RuntimeError(f"[{label}] Patch 31 failed: getRemoteConfig found {patched.count(_c_old)}x")
+        patched = patched.replace(_c_old, _c_new, 1)
+
+    # Patch 32 (r14): a custom property that is only registered with @property (its value lives in the rule's
+    # initial-value; no declaration sets it) was invisible to Core: parseStyleRule dropped CSSPropertyRule, so no
+    # --noir-bg-/--noir-text- variant existed and `background: var(--brand)` fell back to the raw author colour while the
+    # element's text was still mapped to the theme's text colour (fixtures/modern-css-xo.html: the brand button kept its
+    # blue fill under sepia/paper text, 2.8:1). The rule's initial value is now read as a `:root` declaration of that
+    # property, so it goes through the same variable path as any declared token. The page's own value stays untouched.
+    import re as _re
+    _pm = _re.search(r'case"CSSStyleRule":(\w)=new (\w)\(\{ruleGroup:e,theme:(\w),containerDelegate:(\w)\}\);break;', patched)
+    _cm = _re.search(r'(case"CSSContainerRule":\w=new \w\(\{ruleGroup:e,theme:\w,containerDelegate:\w\}\))\}if\(', patched)
+    if not _pm or not _cm or patched.count('case"CSSContainerRule":') != 1:
+        raise RuntimeError(f"[{label}] Patch 32 failed: parseStyleRule switch not found")
+    _u, _S, _T, _C = _pm.groups()
+    _ins = (';break;case"CSSPropertyRule":{const v=e.initialValue,p=e.name;if(v&&/^--/.test(p||"")){'
+            'const q=document.createElement("div").style;q.setProperty(p,v);'
+            f'q.length&&({_u}=new {_S}({{ruleGroup:{{selectorText:":root",style:q}},theme:{_T},containerDelegate:{_C}}}))}}}}')
+    patched = patched[:_cm.end(1)] + _ins + patched[_cm.end(1):]
+
+    # Patch 33 (r14): see TEXT_GAMUT_HELPER. Applied inside Patch 7's mapText (const _out=__noirTextGamut(...)); only text
+    # passes through it, backgrounds and borders are unchanged.
+    if patched.count('const _out=__noirTextGamut(') != 1:
+        raise RuntimeError(f"[{label}] Patch 33 failed: mapText gamut wrap missing")
+
+    # Patch 34 (r14 final): see __noirBorderFloor in TEXT_GAMUT_HELPER. WNColorMapper3.mapBorder only (the legacy mapper
+    # is used only with forceLegacyMapper).
+    _bm = _re.search(r'static mapBorder\((\w),(\w)\)\{const (\w)=\2\.bgColorPole\.oklch,(\w)=\2\.bgColorPole\.Lr;return (\w\([^{}]*?\))\}', patched)
+    if not _bm or len(_re.findall(r'static mapBorder\(\w,\w\)\{const \w=\w\.bgColorPole\.oklch', patched)) != 1:
+        raise RuntimeError(f"[{label}] Patch 34 failed: WNColorMapper3.mapBorder not found")
+    _be, _bt = _bm.group(1), _bm.group(2)
+    patched = patched[:_bm.start(5)] + f'__noirBorderFloor({_bm.group(5)},{_be},{_bt}.bgColorPole?.oklch)' + patched[_bm.end(5):]
+
     # Prepend the WeakMap-cached multi-color brand SVG helper
-    patched = MULTI_COLOR_SVG_HELPER + "\n" + BG_LONGHAND_HELPER + "\n" + OUT_OF_BODY_HELPER + "\n" + ORIG_PROPS_HELPER + "\n" + ALIAS_VAR_HELPER + "\n" + patched
+    patched = OWNER_HELPER + "\n" + MULTI_COLOR_SVG_HELPER + "\n" + BG_LONGHAND_HELPER + "\n" + OUT_OF_BODY_HELPER + "\n" + ORIG_PROPS_HELPER + "\n" + ALIAS_VAR_HELPER + "\n" + TEXT_GAMUT_HELPER + "\n" + patched
     return patched
 
 

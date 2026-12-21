@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PO3019S Sunglasses | Eyewear PDP fixture</title>
+<meta property="og:type" content="product">
+<style>
+/* Modelled on a luxury-eyewear product page (mobile first): black brand header, light-grey gallery stage with a
+   Swiper carousel of transparent shadowed PNG cutouts (CDN origin), price, colour-variant thumbnails as white
+   swatch buttons, lazy-loaded "complete the look" grid of white-backed JPG photos blended with multiply. */
+*{box-sizing:border-box} body{margin:0;font:15px/1.45 -apple-system,Helvetica,Arial,sans-serif;color:#1a1a1a;background:#fff}
+.hdr{background:#000;color:#fff;height:56px;display:flex;align-items:center;justify-content:space-between;padding:0 16px;position:sticky;top:0;z-index:5}
+.hdr .logo{font:600 20px/1 Georgia,serif;letter-spacing:.28em} .hdr nav a{color:#fff;margin-left:14px;text-decoration:none;font-size:13px}
+.promo{background:#f2efe9;color:#5b4a2f;text-align:center;font-size:12px;padding:6px}
+.gallery{background:#f6f6f6;position:relative}
+.swiper{overflow:hidden;position:relative}
+.swiper-wrapper{display:flex;transition:transform .3s}
+.swiper-slide{flex:0 0 100%;aspect-ratio:1/1;display:flex;align-items:center;justify-content:center}
+.swiper-slide img{width:92%;height:auto;display:block}
+.pagination{position:absolute;left:16px;bottom:12px;font-size:12px;color:#222;background:rgba(255,255,255,.7);padding:2px 8px;border-radius:10px}
+.pdp{padding:16px}
+.pdp .brand{font-size:12px;letter-spacing:.16em;color:#6b6b6b;text-transform:uppercase}
+.pdp h1{font:400 22px/1.2 Georgia,serif;margin:4px 0 6px}
+.price{font-size:18px;font-weight:600;margin:6px 0 14px}
+.colorname{font-size:13px;color:#444;margin-bottom:8px}.colorname b{color:#111}
+.color-swatches{display:flex;gap:8px;list-style:none;padding:0;margin:0 0 18px}
+.color-swatch{width:64px;height:64px;padding:4px;background:#fff;border:1px solid #e3e3e3;border-radius:2px;display:flex;align-items:center;justify-content:center;cursor:pointer}
+.color-swatch.is-selected{border-color:#000}
+.color-swatch img{width:100%;height:auto;display:block}
+.cta{display:block;width:100%;background:#000;color:#fff;border:0;padding:15px;font-size:15px;letter-spacing:.08em;text-transform:uppercase}
+.look{padding:16px;background:#fff}.look h2{font:400 18px Georgia,serif}
+.grid{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
+.card{background:#f7f7f7;padding:10px}.card img{width:100%;display:block;mix-blend-mode:multiply}
+.card .n{font-size:13px;margin-top:6px}.card .p{font-size:13px;font-weight:600}
+.same{padding:16px}.same h2{font:400 18px Georgia,serif}
+.row{display:flex;gap:10px}.row .tile{flex:1;background:#fff;border:1px solid #eee;padding:8px}.row img{width:100%;display:block}
+</style></head><body>
+<header class="hdr"><span class="logo">EYEWEAR</span><nav><a href="#">Men</a><a href="#">Women</a><a href="#">Bag</a></nav></header>
+<div class="promo">Complimentary shipping and returns</div>
+<section class="gallery"><div class="swiper"><div class="swiper-wrapper">
+ <div class="swiper-slide"><img src="{{XO}}/assets/products/main-black.png" alt="PO3019S black front"></div>
+ <div class="swiper-slide"><img src="{{XO}}/assets/products/black.png" alt="PO3019S black side"></div>
+ <div class="swiper-slide"><img loading="lazy" src="{{XO}}/assets/products/black.png" alt="PO3019S black back"></div>
+</div></div><span class="pagination">1/5</span></section>
+<main class="pdp">
+ <div class="brand">Persola</div><h1>PO3019S</h1><div class="price">$333.00</div>
+ <div class="colorname">Color: <b>Black / Green</b></div>
+ <ul class="color-swatches">
+  <li><button class="color-swatch is-selected" aria-label="Black Green"><img src="{{XO}}/assets/products/black.png" alt=""></button></li>
+  <li><button class="color-swatch" aria-label="Havana Green"><img src="{{XO}}/assets/products/tortoise.png" alt=""></button></li>
+  <li><button class="color-swatch" aria-label="Brown"><img src="{{XO}}/assets/products/brown.png" alt=""></button></li>
+  <li><button class="color-swatch" aria-label="Grey"><img src="{{XO}}/assets/products/grey.png" alt=""></button></li>
+  <li><button class="color-swatch" aria-label="Navy"><img src="{{XO}}/assets/products/navy.png" alt=""></button></li>
+ </ul>
+ <button class="cta">Add to bag</button>
+</main>
+<section class="same"><h2>Same-origin cutouts and white-backed photos</h2>
+ <div class="row"><div class="tile"><img src="assets/products/black.png" alt=""></div><div class="tile"><img src="assets/products/navy.png" alt=""></div><div class="tile"><img src="assets/products/black.jpg" alt=""></div><div class="tile"><img src="assets/products/tortoise.jpg" alt=""></div></div>
+ <div class="row"><div class="tile"><img src="assets/products/white-shoe.jpg" alt="white sneaker"></div><div class="tile"><img src="assets/products/doc-shot.png" alt="document screenshot"></div></div>
+</section>
+<section class="look"><h2>Complete the look</h2><div class="grid">
+ <div class="card"><img loading="lazy" src="{{XO}}/assets/products/tortoise.jpg" alt=""><div class="n">PO0649 Havana</div><div class="p">$298.00</div></div>
+ <div class="card"><img loading="lazy" src="{{XO}}/assets/products/navy.jpg" alt=""><div class="n">PO3007V Navy</div><div class="p">$262.00</div></div>
+ <div class="card"><img loading="lazy" src="{{XO}}/assets/products/grey.jpg" alt=""><div class="n">PO2471S Grey</div><div class="p">$315.00</div></div>
+ <div class="card"><img loading="lazy" src="{{XO}}/assets/products/black.jpg" alt=""><div class="n">PO3152S Black</div><div class="p">$298.00</div></div>
+</div></section>
+</body></html>

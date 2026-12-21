@@ -1,0 +1,21 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Page with hidden frames (r13 fixture)</title>
+<!-- r13: what static shared.js in every frame costs. A light article with one visible same-origin frame and eight
+     zero-size frames (four same-origin, four cross-origin), the way tracking and ad frames sit on many pages. Before
+     r13 a zero-size frame never loaded Core; now each parses shared.js and only registers the boot function. -->
+<style>body{margin:0;font:16px/1.6 Georgia,serif;color:#1a1a1a;background:#fff}main{max-width:720px;margin:0 auto;padding:24px}
+h1{font-size:30px;line-height:1.2}iframe.v{width:100%;height:320px;border:1px solid #ddd}iframe.h{width:0;height:0;border:0;position:absolute}</style>
+</head><body><main>
+<h1>Hidden frames</h1>
+<p>An article page that also carries several invisible frames. Only the bordered frame below is visible.</p>
+<iframe class="v" src="search-box.html" title="visible"></iframe>
+<p>Text after the visible frame keeps the page long enough to scroll a little on a phone.</p>
+<iframe class="h" src="search-box.html" title="h1"></iframe><iframe class="h" src="news-article.html" title="h2"></iframe>
+<iframe class="h" src="search-box.html" title="h3"></iframe><iframe class="h" src="news-article.html" title="h4"></iframe>
+<iframe class="h" src="{{XO}}/fx/search-box.html" title="h5"></iframe><iframe class="h" src="{{XO}}/fx/news-article.html" title="h6"></iframe>
+<iframe class="h" src="{{XO}}/fx/search-box.html" title="h7"></iframe><iframe class="h" src="{{XO}}/fx/news-article.html" title="h8"></iframe>
+</main>
+<script>/* r14 (?reveal=1): one hidden same-origin frame and one cross-origin frame become visible after load, the way a
+   modal or a lazily shown widget does; each must boot Core then (frame.js waits for a non-zero viewport). */
+if (/[?&]reveal=1/.test(location.search)) setTimeout(function(){ ["h1","h2","h5"].forEach(function(t){ var f=document.querySelector('iframe[title="'+t+'"]'); f.className="v"; }); }, 1500);
+</script></body></html>

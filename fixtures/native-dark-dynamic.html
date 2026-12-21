@@ -1,0 +1,13 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Native dark, hydrating then switching theme (r11 fixture)</title>
+<style>html,body{margin:0;font:16px/1.5 system-ui,sans-serif}
+html:not(.light) body{background:#121212;color:#e8eaed} html.light body{background:#ffffff;color:#202124}
+.sec{background:#121212;padding:16px 24px;min-height:200px} html.light .sec{background:#fff}
+.card{background:#1e1e1e;border-radius:8px;padding:12px;margin:8px 0} html.light .card{background:#f1f3f4}</style></head><body>
+<main id="m"><div class="sec"><h2>Server-rendered</h2><p>Light text on a #121212 canvas.</p></div>
+<p>Filler paragraph one with enough text to make the viewport read as a dark page in the sampler.</p>
+<p>Filler paragraph two.</p><p>Filler paragraph three.</p></main>
+<script>
+var q=new URLSearchParams(location.search);
+setTimeout(function(){for(var i=0;i<3;i++){var d=document.createElement("div");d.className="sec";d.innerHTML='<h2>Hydrated '+i+'</h2><div class="card">Card on a #121212 section</div>';document.getElementById("m").appendChild(d)}},700);
+if(q.has("toLight"))setTimeout(function(){document.documentElement.classList.add("light")},1600);
+</script></body></html>

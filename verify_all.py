@@ -59,6 +59,10 @@ assert len(_enh) >= 8, f"could not parse enhance img treatments: {sorted(_enh)}"
 assert set(_pre) == set(_enh), f"Stage-0 prepaint img treatments {sorted(_pre)} != enhance {sorted(_enh)}"
 for _k in _enh:
     assert _pre[_k] == _enh[_k], f"Stage-0 prepaint '{_k}' drifted from noir-enhance: {_pre[_k]} vs {_enh[_k]}"
+# r10: product photos are staged (cutout + object-alpha rim) or merged (backdrop keyed by an SVG filter) on OLED black.
+assert "stage" in _enh and "merge" in _enh, "r10 stage/merge image treatments missing from noir-enhance"
+assert "var(--noir-enh-key," in _enh["stage"] and "background-color:transparent!important" in _enh["merge"], "r10 stage/merge rules must read the per-image key filter"
+assert "(doc.documentElement || doc.body)" in _enh_src, "r10 key filters must live in a rendered tree (WebKit drops <filter> under <head>)"
 for gone in ("data-noir-timg-slot", "data-noir-on-light-mat", "data-noir-dark-btn", "data-noir-timg-bg"):
     assert gone not in prep_rel and gone not in enh_rel, f"r15 attribute {gone} must be gone (v4 writes only DATA_ATTRS)"
 bridge_src = open(f"{bdir}/noir-main-bridge.js", encoding="utf-8").read()
@@ -108,10 +112,26 @@ assert "/*__NOIR_OLED_CORE_V3__*/" in shared_rel
 assert "/*__NOIR_OLED_CORE_V3__*/" in standalone_rel
 assert "const _isDark=" in shared_rel, "Patch 7 _modifyTextHSL WCAG floor missing from shared.js!"
 assert "const _isDark=" in standalone_rel, "Patch 7 _modifyTextHSL WCAG floor missing from standalone.js!"
+# r8 (WebKitGTK-found): __noirMeasureDark's `adm` lives outside try{} (r7 threw in finally{} and left every Noir sheet
+# disabled); WNHost.enable() never republishes active:true over a disable() that ran inside it (Patch 26); Core, prepaint
+# and enhance all declare an `only` color-scheme so Safari 27.3 Adaptive Dark Mode cannot invert Noir's output again.
+for _name, _src in (("shared.js", shared_rel), ("standalone.js", standalone_rel)):
+    assert "let v=!1,lcv=1,adm=null;try{" in _src, f"{_name}: __noirMeasureDark adm scope fix (Patch 23) missing!"
+    assert "const __ng=this.__noirGen=(this.__noirGen|0)+1;" in _src and "__ng===this.__noirGen&&this.enabled&&this.rootContainer?.enabled&&(" in _src, f"{_name}: Patch 26 enable() re-entrancy guard missing!"
+    assert "disable(){this.__noirGen=(this.__noirGen|0)+1,this.enabled=!1," in _src, f"{_name}: Patch 26 disable() generation bump missing!"
+    assert 'isDarkTheme?"dark;color-scheme: dark only":"light only"' in _src and 'isDarkTheme?"dark only":"light only"' in _src, f"{_name}: Core ADM opt-out (Patch 2/25) missing!"
+    assert 'embed[type="application/pdf"] { color-scheme: light only;' in _src, f"{_name}: inverted PDF ADM opt-out missing!"
+    assert "e.persisted&&this.pageConfig&&" in _src, f"{_name}: Patch 23b pageshow pageConfig guard missing!"
+    assert "if(lcv<.05&&" in _src, f"{_name}: r11 native-dark stand-down gate (dark canvas, light text, mostly dark viewport) missing!"
+assert "(!isShadow && tv.isTrueBlack) ? \"html, body { background-color: \"" in enh_rel, "noir-enhance.js: true-black canvas pin (r9) missing"
+assert "video, canvas, picture { color-scheme: normal; }" in enh_rel, "noir-enhance.js: media must keep the UA color-scheme (r9 revert of r8 light only)"
+assert prep_rel.count("color-scheme:dark!important;color-scheme:dark only!important") == 2, "noir-prepaint.js shields must declare dark only (ADM opt-out)"
+assert "color-scheme: dark !important; color-scheme: dark only !important;" in enh_rel and 'ensureMeta("color-scheme", "dark only")' in enh_rel, "noir-enhance.js must declare dark only (ADM opt-out)"
 for label, core in (("shared.js", shared_rel), ("standalone.js", standalone_rel)):
     assert "body :where(:not(iframe):not([data-noir-timg]))" in core, f"Patch 6 zero-specificity :where() exclusion missing from {label}"
     assert "img:not([data-noir-timg]):not([data-noir-qr])" in core, f"Patch 4b imageFilter guard missing from {label}"
     assert "--noir-o-bg: " in core and "--noir-o-fg" in core and "--noir-o-bi: " in core and "--noir-o-bd: " in core, f"Patch 19 author-original properties missing from {label}"
+    assert "--noir-o-mbm: " in core, f"Patch 27 author mix-blend-mode original (--noir-o-mbm) missing from {label}"
     assert '"mix-blend-mode"==' in core and "(multiply|darken|color-burn)" in core, f"Patch 20 blend-mode polarity missing from {label}"
     assert 'typeof' in core and '.getPropertyValue==="function"&&typeof' in core and '.nodeType===1&&' in core, f"Patch 21 cross-realm inline scan missing from {label}"
 # 3a. Core Noir patch contracts (both bundles) — Patches 4c, 8, 9, 10, 11, 12 + QR guard
@@ -121,7 +141,7 @@ for label, core in (("shared.js", shared_rel), ("standalone.js", standalone_rel)
     # Patch 8: lifecycle bridge on all four transitions; prepaint release ONLY on disable/destroy (zero-gap handoff)
     for ev in ("enable", "disable", "reload", "destroy"):
         assert f'window.__noirCoreLifecycle?.onState?.("{ev}"' in core, f"Patch 8 onState({ev}) missing from {label}"
-    m_en = re.search(r'this\.rootContainer\.enable\(\),window\.__noirCoreState=\{active:!0.*?\}\}disable\(\)\{', core)
+    m_en = re.search(r'this\.rootContainer\.enable\(\),(?:__ng===this\.__noirGen&&this\.enabled&&this\.rootContainer\?\.enabled&&\()?window\.__noirCoreState=\{active:!0.*?\}\}disable\(\)\{', core)
     assert m_en and "__noirPrepaintRelease" not in m_en.group(0), f"Patch 8: __noirPrepaintRelease must never run in WNHost.enable() ({label})"
     assert core.count("window.__noirPrepaintRelease?.()") == 2, f"Patch 8: prepaint release must be exactly disable+destroy ({label})"
     assert 'static DefaultIgnoredSelectors=["[data-noir-timg]","[data-noir-qr]","[data-noir-qr] *","[data-noir-swatch]",' in core, f"Patch 9 ignored selectors missing from {label}"
@@ -156,6 +176,10 @@ for manifest_path in [
 bg_src = open(f"{app}/Contents/PlugIns/Extension.appex/Contents/Resources/dist/background.js", encoding="utf-8").read()
 assert "removeCSS" in bg_src, "background.js missing removeCSS teardown handler!"
 assert "@import" in bg_src, "background.js missing @import/url CSS validation!"
+# r8: the fallback injection settles each step on its own (one rejected executeScript must not strand the page light)
+assert 'Promise.resolve().then(()=>l({tabId:e,allFrames:a},{file:"dist/content/"+f})).catch(()=>{})' in bg_src, "background.js fallback injection is not per-step settled!"
+mac_popup_js = open(f"{app}/Contents/PlugIns/Extension.appex/Contents/Resources/dist/popup/js/popup.js", encoding="utf-8").read()
+assert '8816:e=>{e.exports={CURRENT_PLATFORM:"macOS"}}' not in mac_popup_js and 'p==="MacIntel"&&t>1' in mac_popup_js, "popup.js must detect its platform at runtime (it ships in the iOS .ipa)"
 mac_popup = open(f"{app}/Contents/PlugIns/Extension.appex/Contents/Resources/dist/popup/popup.html", encoding="utf-8").read()
 assert "./js/noir-diag-bar.js" in mac_popup, "macOS popup.html missing noir-diag-bar.js!"
 
@@ -195,6 +219,8 @@ with zipfile.ZipFile(ipa, "r") as z:
     assert z.testzip() is None, "IPA zip integrity failed"
     ios_popup = z.read("Payload/Noir.app/PlugIns/Extension.appex/dist/popup/popup.html").decode("utf-8")
     assert "./js/noir-diag-bar.js" in ios_popup, "iOS popup.html missing noir-diag-bar.js!"
+    ios_popup_js = z.read("Payload/Noir.app/PlugIns/Extension.appex/dist/popup/js/popup.js").decode("utf-8")
+    assert '8816:e=>{e.exports={CURRENT_PLATFORM:"macOS"}}' not in ios_popup_js, "iOS popup.js still hardcodes CURRENT_PLATFORM macOS!"
     for exe in ("Payload/Noir.app/Noir", "Payload/Noir.app/PlugIns/Extension.appex/Extension"):
         mode = (z.getinfo(exe).external_attr >> 16) & 0o777
         assert mode & 0o111, f"{exe} has no execute bit in the .ipa (mode {oct(mode)})"

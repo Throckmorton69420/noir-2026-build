@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Eyewear catalogue (product grid)</title>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"ItemList","itemListElement":[{"@type":"Product","name":"PO3007VX"},{"@type":"Product","name":"PO3007V"}]}</script>
+<!-- r14: a product listing grid modelled on a premium eyewear catalogue. Every product photo is cross-origin (a CDN),
+     opaque, shot on a #f6f6f6 studio ground (the -f6 files) or white (-w), plus one transparent PNG and one lifestyle
+     photo. A "N colors" label sits over the bottom of the photo in dark grey (designed against the light ground), a
+     heart toggle sits over the top right, and the name / price / badges sit under the photo on the page background.
+     Expected with Noir on a dark theme: all tiles of the grid get the same treatment (no mix of black and grey
+     panels), product colours stay true, the label over each photo stays legible against what the photo now shows. -->
+<style>
+ body{margin:0;font:15px/1.4 -apple-system,"Helvetica Neue",Arial,sans-serif;color:#000;background:#fff}
+ header{display:flex;justify-content:space-between;align-items:center;padding:14px 24px;border-bottom:1px solid #e5e5e5}
+ .sort{border:1px solid #000;border-radius:20px;padding:6px 14px;background:#fff;font-size:13px;letter-spacing:.08em}
+ .grid{display:grid;grid-template-columns:repeat(4,1fr);gap:20px;padding:20px 24px}
+ @media (max-width:700px){.grid{grid-template-columns:repeat(2,1fr);gap:10px;padding:10px}}
+ .card{position:relative}
+ .media{position:relative;background:#f6f6f6;aspect-ratio:1/1;overflow:hidden}
+ .media img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+ .media.fit img{object-fit:contain}
+ /* c-8: a caption on the empty bar under a contained (letterboxed) campaign photo: copy on the box's ground, not on the photo */
+ .colors{position:absolute;z-index:1;left:0;right:0;bottom:18%;text-align:center;font-size:13px;color:#333;letter-spacing:.04em}
+ .heart{position:absolute;top:8px;right:8px;width:30px;height:30px;border:0;background:transparent;padding:0;z-index:2}
+ .heart svg{width:22px;height:22px;fill:none;stroke:#000;stroke-width:1.6}
+ h3{font-weight:400;font-size:17px;letter-spacing:.1em;margin:12px 0 6px}
+ .price{margin:0 0 4px}.was{text-decoration:line-through;color:#666;margin-left:4px}
+ .off{background:#e9e9e9;padding:2px 6px;margin-left:6px;font-size:13px}
+ .meta{color:#666;font-size:14px;margin:0}
+</style></head>
+<body>
+<header><strong>EYEWEAR</strong><button class="sort">SORT &amp; FILTER</button></header>
+<main class="grid">
+ <div class="card"><div class="media"><span class="colors" data-cc="c-1">6 colors</span><img data-cc-grid="product" src="{{XO}}/cdn/assets/xo/havana-f6" alt="Round frame, havana"></div>
+  <button class="heart" aria-label="Save"><svg viewBox="0 0 24 24"><path d="M12 21s-7-4.4-9.3-8.6C1 9 3 5 6.6 5c2 0 3.4 1.1 4.4 2.6C12 6.1 13.4 5 15.4 5 19 5 21 9 21.3 12.4 19 16.6 12 21 12 21z"/></svg></button>
+  <h3 data-cc="n-1">PO3007VX</h3><p class="price" data-cc="p-1">$333.00</p><p class="meta" data-cc="m-1">Clip available · Prescription available</p></div>
+ <div class="card"><div class="media"><span class="colors" data-cc="c-2">6 colors</span><img data-cc-grid="product" src="{{XO}}/cdn/assets/xo/crystal-f6" alt="Square frame, crystal"></div>
+  <button class="heart" aria-label="Save"><svg viewBox="0 0 24 24"><path d="M12 21s-7-4.4-9.3-8.6C1 9 3 5 6.6 5c2 0 3.4 1.1 4.4 2.6C12 6.1 13.4 5 15.4 5 19 5 21 9 21.3 12.4 19 16.6 12 21 12 21z"/></svg></button>
+  <h3 data-cc="n-2">PO3007V</h3><p class="price">$333.00</p><p class="meta">Clip available · Prescription available</p></div>
+ <div class="card"><div class="media"><span class="colors" data-cc="c-3">5 colors</span><img data-cc-grid="product" src="{{XO}}/cdn/assets/xo/grey-f6" alt="Keyhole frame, grey"></div>
+  <button class="heart" aria-label="Save"><svg viewBox="0 0 24 24"><path d="M12 21s-7-4.4-9.3-8.6C1 9 3 5 6.6 5c2 0 3.4 1.1 4.4 2.6C12 6.1 13.4 5 15.4 5 19 5 21 9 21.3 12.4 19 16.6 12 21 12 21z"/></svg></button>
+  <h3>PO3406V - Gianni</h3><p class="price">$393.00</p><p class="meta">New · Prescription available</p></div>
+ <div class="card"><div class="media"><span class="colors" data-cc="c-4">6 colors</span><img data-cc-grid="product" src="{{XO}}/cdn/assets/xo/black-green-f6" alt="Wide frame, black green"></div>
+  <button class="heart" aria-label="Save"><svg viewBox="0 0 24 24"><path d="M12 21s-7-4.4-9.3-8.6C1 9 3 5 6.6 5c2 0 3.4 1.1 4.4 2.6C12 6.1 13.4 5 15.4 5 19 5 21 9 21.3 12.4 19 16.6 12 21 12 21z"/></svg></button>
+  <h3>PO3292V</h3><p class="price" data-cc="p-4">$196.50<span class="was">$393.00</span><span class="off" data-cc="o-4">50% OFF</span></p><p class="meta">Prescription available</p></div>
+ <div class="card"><div class="media"><img data-cc-grid="product" src="{{XO}}/cdn/assets/xo/navy-f6" alt="Panto frame, navy"><span class="colors" data-cc="c-5">4 colors</span></div>
+  <h3>PO3092SM</h3><p class="price">$310.00</p><p class="meta">Polarized</p></div>
+ <div class="card"><div class="media fit"><img data-cc-grid="product" src="{{XO}}/cdn/assets/xo/havana-w" alt="Round frame on white, havana"><span class="colors" data-cc="c-6">3 colors</span></div>
+  <h3>PO2490S</h3><p class="price">$290.00</p><p class="meta">Prescription available</p></div>
+ <div class="card"><div class="media"><img data-cc-grid="product" src="{{XO}}/cdn/assets/xo/crystal" alt="Square frame, crystal, cut out"><span class="colors" data-cc="c-7">2 colors</span></div>
+  <h3>PO0649</h3><p class="price">$350.00</p><p class="meta">Iconic</p></div>
+ <div class="card"><div class="media fit"><img data-cc-grid="editorial" src="{{XO}}/cdn/assets/xo/lifestyle" alt="Worn outdoors"><span class="colors" style="bottom:6%" data-cc="c-8">Summer campaign</span></div>
+  <h3>Campaign</h3><p class="meta">See the collection</p></div>
+ <div class="card"><div class="media"><img data-cc-grid="product" src="{{XO}}/cdn/assets/xo/grey-f6" alt="Keyhole frame, grey, no label"></div>
+  <h3>PO3019S</h3><p class="price">$270.00</p><p class="meta">Polarized</p></div>
+ <div class="card"><div class="media"><img data-cc-grid="product" src="{{XO}}/cdn/assets/xo/navy-w" alt="Panto frame on white, navy, no label"></div>
+  <h3>PO3092V</h3><p class="price">$310.00</p><p class="meta">Prescription available</p></div>
+</main>
+</body></html>

@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Product page colour-variant thumbnails, cross-origin CDN (r15 fixture)</title>
+<meta property="og:type" content="product">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"Product","name":"PO8004V","offers":{"@type":"Offer","price":"570.00","priceCurrency":"USD"}}</script>
+<style>
+/* r15 (user's iPhone, persol.com PDP after r14b): the main photo is keyed onto black but the four colour-variant
+   thumbnails under the price keep their light studio grey (232,233,237). The thumbnails are tight crops: the frame's
+   temples run off the left and right edges and the clear demo lenses show the backdrop through the rims.
+   The thumbnails are the user's own iPhone pixels of those thumbnails at 64 x 64 (tools/linux/swatch_check.py);
+   every picture comes from origin B (no CORS headers), extension-less. Two common swatch markups:
+   row 1  links to the other colours (<a> per variant, visually hidden colour name)
+   row 2  radio inputs in labels */
+*{box-sizing:border-box} body{margin:0;font:15px/1.45 -apple-system,Helvetica,Arial,sans-serif;color:#1a1a1a;background:#fff}
+.promo{background:#262930;color:#fff;padding:12px 44px;font-size:14px;letter-spacing:.04em}
+header{display:flex;align-items:center;justify-content:space-between;padding:10px 16px;border-bottom:1px solid #e5e5e5;background:#fff}
+header img{height:48px;width:auto;display:block}
+.hero{background:#fff;padding:24px 0}.hero img{width:100%;height:auto;display:block}
+.pdp{padding:16px}.pdp h1{font:400 28px/1.2 Georgia,serif;letter-spacing:.08em;margin:4px 0}.price{font-size:20px;margin:16px 0 8px}
+.ship{font-size:12px;color:#444}
+.swatches{display:flex;gap:8px;margin:8px 0}
+.swatch{display:block;width:67px;height:67px;border:1px solid #d8d8d8;border-radius:8px;overflow:hidden;background:#fff}
+.swatch img{width:100%;height:100%;object-fit:cover;display:block}
+.swatch[aria-current]{border-bottom:2px solid #111}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+label.swatch{position:relative;cursor:pointer}label.swatch input{position:absolute;opacity:0}
+.frame{margin-top:8px}
+</style></head><body>
+<div class="promo" id="promo">Enjoy 50% off prescription lenses before your benefits expire</div>
+<header><img id="logo" src="{{XO}}/cdn/assets/xo/pdpsw-logo" alt="Brand"><span>&#9825; &#9906; &#9776;</span></header>
+<section class="hero"><img id="hero" src="{{XO}}/cdn/assets/xo/black-green-f6" alt="PO8004V Grey Striped Green"></section>
+<main class="pdp"><div>New &bull; Handmade in Italy</div><h1>PO8004V</h1><div class="price">$570.00</div><div class="ship">Shipping calculated at checkout.</div>
+<div class="swatches">
+ <a class="swatch" id="s1-0" href="#a" aria-current="true"><img src="{{XO}}/cdn/assets/xo/pdpsw-0" alt=""><span class="sr">Grey Striped Green</span></a>
+ <a class="swatch" id="s1-1" href="#b"><img src="{{XO}}/cdn/assets/xo/pdpsw-1" alt=""><span class="sr">Blue</span></a>
+ <a class="swatch" id="s1-2" href="#c"><img src="{{XO}}/cdn/assets/xo/pdpsw-2" alt=""><span class="sr">Havana</span></a>
+ <a class="swatch" id="s1-3" href="#d"><img src="{{XO}}/cdn/assets/xo/pdpsw-3" alt=""><span class="sr">Black</span></a>
+</div>
+<div class="swatches" role="radiogroup" aria-label="Frame colour">
+ <label class="swatch" id="s2-0"><input type="radio" name="c" checked><img src="{{XO}}/cdn/assets/xo/pdpsw-0" alt="Grey Striped Green"></label>
+ <label class="swatch" id="s2-1"><input type="radio" name="c"><img src="{{XO}}/cdn/assets/xo/pdpsw-1" alt="Blue"></label>
+ <label class="swatch" id="s2-2"><input type="radio" name="c"><img src="{{XO}}/cdn/assets/xo/pdpsw-2" alt="Havana"></label>
+ <label class="swatch" id="s2-3"><input type="radio" name="c"><img src="{{XO}}/cdn/assets/xo/pdpsw-3" alt="Black"></label>
+</div>
+<div class="frame">Frame: Grey Striped Green</div><div>Lenses: Demo Lens</div>
+</main>
+</body></html>

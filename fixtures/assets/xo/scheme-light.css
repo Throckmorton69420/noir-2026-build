@@ -1,0 +1,4 @@
+/* r12 fixture: a third-party stylesheet (origin B, no CORS) that pins the root to a light scheme with more specificity
+   than Core's own ":root" rule. Core cannot read or rewrite a cross-origin sheet (no CORS re-fetches), so only the
+   enhance root pin (an !important declaration) keeps form controls, scrollbars and system colours dark. */
+html:root { color-scheme: light; }

@@ -319,6 +319,27 @@ export async function runInPageOledAudit() {
     return composite;
   }
 
+  // r15 (harness): the computed-style composite cannot see a picture or gradient under the text. Such text is judged
+  // on the rendered pixels by legibility-probe.js (the "legibility" probe), never by this composite.
+  function backdropHasImage(el, rect) {
+    if (el.ownerDocument !== document) return false;   // frame text: its rect is in the frame's viewport
+    let curr = el;
+    while (curr && curr.nodeType === 1) {
+      const cs = window.getComputedStyle(curr);
+      if (cs.backgroundImage && cs.backgroundImage !== 'none') return true;
+      if (parseCssColor(cs.backgroundColor).a >= 0.99) break;
+      curr = curr.parentElement || (curr.getRootNode && curr.getRootNode().host) || null;
+    }
+    const cx = rect.left + rect.width / 2, cy = rect.top + Math.min(rect.height / 2, 12);
+    if (cy < 0 || cy > window.innerHeight || cx < 0 || cx > window.innerWidth) {
+      // out of view: geometry instead of hit testing
+      if (!backdropHasImage.media) backdropHasImage.media = Array.from(document.querySelectorAll('body *')).filter((m) => /^(IMG|VIDEO|CANVAS|PICTURE|svg)$/i.test(m.tagName) || /url\(|gradient\(/.test(window.getComputedStyle(m).backgroundImage)).map((m) => [m, m.getBoundingClientRect()]);
+      return backdropHasImage.media.some(([m, r]) => !m.contains(el) && !el.contains(m) && cx >= r.left && cx <= r.right && cy >= r.top && cy <= r.bottom);
+    }
+    const stack = document.elementsFromPoint ? document.elementsFromPoint(cx, cy) : [];
+    return stack.some((e) => !e.contains(el) && (/^(IMG|VIDEO|CANVAS|PICTURE|svg|IFRAME)$/i.test(e.tagName) || /url\(|gradient\(/.test(window.getComputedStyle(e).backgroundImage)));
+  }
+
   function isVisible(el, cs, rect) {
     if (!rect || rect.width < 2 || rect.height < 2) return false;
     if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) < 0.05) return false;
@@ -441,7 +462,9 @@ export async function runInPageOledAudit() {
           );
         } else {
           const colorMatches = bgImg.match(/rgba?\([^)]+\)|#[0-9a-fA-F]{3,8}/g) || [];
-          if (colorMatches.length > 0) {
+          // r15 (harness): only over a dark ground; a clip-text gradient on a light card or picture is read against that
+          const pg = el.parentElement ? getEffectiveBackground(el.parentElement) : { r: 0, g: 0, b: 0, a: 1 };
+          if (colorMatches.length > 0 && !(el.parentElement && backdropHasImage(el.parentElement, el.parentElement.getBoundingClientRect())) && relLuminance(pg) < 0.2) {
             const maxStopLum = Math.max(...colorMatches.map((c) => relLuminance(parseCssColor(c))));
             if (maxStopLum < 0.18) {
               addRegression(
@@ -455,8 +478,10 @@ export async function runInPageOledAudit() {
           }
         }
       } else {
-        const rawFgStr =
-          webkitFill && webkitFill !== 'rgba(0, 0, 0, 0)' && webkitFill !== 'transparent' ? webkitFill : cs.color;
+        const strokeW = parseFloat(cs.webkitTextStrokeWidth) || 0;
+        const rawFgStr = strokeW >= 0.5 && parseCssColor(cs.webkitTextStrokeColor).a > 0 && parseCssColor(webkitFill || cs.color).a < 0.05
+          ? cs.webkitTextStrokeColor   // r15: outlined text is drawn by its stroke
+          : webkitFill && webkitFill !== 'rgba(0, 0, 0, 0)' && webkitFill !== 'transparent' ? webkitFill : cs.color;
         const fgRaw = parseCssColor(rawFgStr);
         const effBg = getEffectiveBackground(el);
         const effFg = blendColors(fgRaw, effBg);
@@ -468,7 +493,23 @@ export async function runInPageOledAudit() {
         const minWcag = isLarge ? 3.0 : 4.5;
         const minLc = isLarge ? 45 : 60;
 
-        if (ratio < minWcag && lc < minLc) {
+        const overMedia = backdropHasImage(el, rect);
+        if (overMedia) {
+          metrics.pixelJudgedText = (metrics.pixelJudgedText || 0) + 1;
+          if (!metrics.pixelText) metrics.pixelText = [];
+          // the first line box of the first text node (the element's own box carries padding and other children)
+          let lb = null;
+          try {
+            const tn = Array.from(el.childNodes).find((n) => n.nodeType === 3 && n.nodeValue.trim());
+            const rg = document.createRange(); rg.selectNodeContents(tn); lb = rg.getClientRects()[0] || null;
+          } catch (_) {}
+          // judged only where the text is what the viewer sees (not under a fixed banner or another layer)
+          let seen = false;
+          if (lb) { const t = document.elementFromPoint(lb.left + Math.min(lb.width / 2, 8), lb.top + lb.height / 2); seen = !!t && (t === el || el.contains(t)); }
+          if (lb && seen && metrics.pixelText.length < 200 && lb.top >= 0 && lb.bottom <= window.innerHeight && lb.width >= 4)
+            metrics.pixelText.push({ x: Math.round(lb.left), y: Math.round(lb.top), w: Math.round(Math.min(lb.width, window.innerWidth - lb.left)), h: Math.round(lb.height), large: isLarge, text: directTextSample.slice(0, 30).trim() });
+        }
+        if (!overMedia && ratio < minWcag && lc < minLc) {
           addRegression(
             'D14_TEXT_CONTRAST_FAIL',
             'TYPOGRAPHY',
@@ -591,15 +632,18 @@ export async function runInPageOledAudit() {
       const outlineW = cs.outlineStyle !== 'none' ? parseFloat(cs.outlineWidth) || 0 : 0;
 
       // Inputs, selects, textareas, and bordered/filled buttons must not vanish into #000000
-      const requiresVisibleBox =
+      // r15 (harness): a control that paints no box of its own (transparent, borderless: a search field inside a
+      // framed shell) is drawn by its container; it cannot collapse into anything.
+      const ownBox = parseCssColor(cs.backgroundColor).a > 0.05 || maxBorderW >= 0.75 || (cs.boxShadow && cs.boxShadow !== 'none');
+      const requiresVisibleBox = ownBox && (
         tag === 'input' ||
         tag === 'textarea' ||
         tag === 'select' ||
         el.getAttribute('role') === 'combobox' ||
-        (tag === 'button' && parseCssColor(cs.backgroundColor).a > 0);
+        (tag === 'button' && parseCssColor(cs.backgroundColor).a > 0));
 
       // A light box-shadow ring (0 0 0 1px rgba(255,255,255,.1), common dark-mode hairline) is a visible edge too.
-      const ringVisible = (cs.boxShadow.match(/rgba?\([^)]+\)/g) || []).some((c) => {
+      const ringVisible = (cs.boxShadow.match(/(?:rgba?|color|oklch|oklab|lab|lch)\([^)]+\)/g) || []).some((c) => {
         const pc = parseCssColor(c);
         return pc.a >= 0.08 && relLuminance(pc) > 0.2;
       });
@@ -700,7 +744,7 @@ export async function runInPageOledAudit() {
           const cardBg = getEffectiveBackground(card);
           const cardBorderW = parseFloat(cardCs.borderTopWidth) || 0;
           const cardBorderCol = blendColors(parseCssColor(cardCs.borderTopColor), parentEffBg);
-          const cardRing = (cardCs.boxShadow.match(/rgba?\([^)]+\)/g) || []).some((c) => {
+          const cardRing = (cardCs.boxShadow.match(/(?:rgba?|color|oklch|oklab|lab|lch)\([^)]+\)/g) || []).some((c) => {
             const pc = parseCssColor(c);
             return pc.a >= 0.08 && relLuminance(pc) > 0.2;
           });
@@ -898,7 +942,10 @@ export async function runInPageOledAudit() {
             /(logo|brand|wordmark|partner|badge|header)/i.test(idClsAlt) ||
             Boolean(el.closest('header, nav, footer, [class*="logo" i], [class*="brand" i]')));
 
-        if (isLikelyLogo && metrics.candidateLogos.length < 25) {
+        const topEl = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+        const occluded = el.ownerDocument === document && topEl && topEl !== el && !el.contains(topEl) && !topEl.contains(el);
+        // (a frame's rects are in the frame's viewport: the screenshot crop is for the top document's pictures)
+        if (isLikelyLogo && !occluded && el.ownerDocument === document && metrics.candidateLogos.length < 25) {
           metrics.candidateLogos.push({
             src,
             alt: el.getAttribute('alt') || '',
@@ -996,7 +1043,7 @@ export async function runInPageOledAudit() {
       'H40_CSP_VIOLATION_TRIGGERED',
       'ARCHITECTURE',
       'medium',
-      `${tel.securityPolicyViolations.length} CSP violation(s) recorded (${tel.securityPolicyViolations[0].violatedDirective})`,
+      `${tel.securityPolicyViolations.length} CSP violation(s) recorded (${tel.securityPolicyViolations[0].violatedDirective}): ${[...new Set(tel.securityPolicyViolations.map((v) => v.violatedDirective + ' ' + String(v.blockedURI).slice(0, 60) + ' @' + String(v.sourceFile).slice(-60)))].slice(0, 6).join(' | ')}`,
       null
     );
   }

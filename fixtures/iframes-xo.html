@@ -1,0 +1,8 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cross-origin iframes (r11 fixture)</title>
+<style>body{margin:0;font:15px/1.5 -apple-system,Helvetica,Arial,sans-serif;color:#222;background:#fff}main{padding:16px}iframe{width:100%;height:420px;border:1px solid #ddd;display:block;margin:12px 0;background:#fff}</style></head><body>
+<main><h1>Embedded widgets</h1><p>The top page and three iframes: same-origin, cross-origin (origin B, light), and srcdoc.</p>
+<iframe src="news-article.html" title="same-origin"></iframe>
+<iframe src="{{XO}}/fx/ecommerce.html" title="cross-origin"></iframe>
+<iframe srcdoc="<body style='margin:0;font:15px sans-serif;background:#fff;color:#111'><p style='padding:12px'>srcdoc frame text on white.</p><input placeholder='Email' style='margin:12px;padding:8px;border:1px solid #ccc'></body>" title="srcdoc"></iframe>
+</main></body></html>
