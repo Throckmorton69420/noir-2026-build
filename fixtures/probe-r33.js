@@ -23,6 +23,18 @@ mo.disconnect();
 var transBd1 = getComputedStyle(g("trans")).borderTopColor, box4Bd1 = getComputedStyle(g("box4")).borderColor;
 function sideColors(id, ps) { var cs = getComputedStyle(g(id), ps || null); return [cs.borderTopColor, cs.borderRightColor, cs.borderBottomColor, cs.borderLeftColor]; }
 var ti = R("tabicon"), tt = R("tabtext"), b4 = R("box4"), tr = R("trans"), dl = R("dlg");
+// Exact sRGB contrast of the COMPUTED border colours against the computed tab-bar ground (a 2d canvas resolves any CSS
+// colour, oklch included, to sRGB bytes). A snapshot of the window goes through the display's colour conversion, which
+// moves saturated colours such as a blue accent by several percent; these numbers do not.
+var cx = document.createElement("canvas").getContext("2d");
+function rgbOf(c) { cx.clearRect(0, 0, 1, 1); cx.fillStyle = "rgba(0,0,0,0)"; cx.fillStyle = c; cx.fillRect(0, 0, 1, 1); var d = cx.getImageData(0, 0, 1, 1).data; return [d[0], d[1], d[2], d[3] / 255]; }
+function lumOf(c) { var f = function (x) { x /= 255; return x <= 0.04045 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4); }; return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]); }
+function over(c, bg) { var a = c[3]; return [c[0] * a + bg[0] * (1 - a), c[1] * a + bg[1] * (1 - a), c[2] * a + bg[2] * (1 - a), 1]; }
+function cr(a, b) { var x = lumOf(a), y = lumOf(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); }
+var tabsBgC = (function () { for (var e = g("tabicon").parentElement; e; e = e.parentElement) { var c = rgbOf(getComputedStyle(e).backgroundColor); if (c[3] > 0.5) return c; } return rgbOf(getComputedStyle(document.documentElement).backgroundColor); })();
+function sideCr(id, ps, side) { var c = over(rgbOf(getComputedStyle(g(id), ps || null)["border" + side + "Color"]), tabsBgC); return { cr: Math.round(cr(c, tabsBgC) * 100) / 100, rgb: c.slice(0, 3) }; }
+var tabCss = { bg: tabsBgC.slice(0, 3), iconTop: sideCr("tabicon", null, "Top"), iconBottom: sideCr("tabicon", null, "Bottom"),
+  textTop: sideCr("tabtext", "::after", "Top"), textBottom: sideCr("tabtext", "::after", "Bottom") };
 return JSON.stringify({
   taintedReadable: taintedReadable,
   imgreadTag: tags("imgread"), imgtaintTag: tags("imgtaint"), imgtaint2Tag: tags("imgtaint2"),
@@ -32,6 +44,7 @@ return JSON.stringify({
   capdarkreadTag: tags("capdarkread"), capdarktaintTag: tags("capdarktaint"), caplighttaintTag: tags("caplighttaint"),
   capdarkread: txt("capdarkread"), capdarktaint: txt("capdarktaint"), caplighttaint: txt("caplighttaint"),
   tabiconTag: tags("tabicon"), tabtextTag: tags("tabtext"),
+  tabCss: tabCss,
   tabiconSides: sideColors("tabicon"), tabtextAfterSides: sideColors("tabtext", "::after"),
   tabiconTop: [ti[0] + 4, ti[1] + 0.5, ti[2] - 8, 1], tabiconBottom: [ti[0] + 4, ti[1] + ti[3] - 3, ti[2] - 8, 2],
   tabtextTop: [tt[0] + 6, tt[1] + tt[3] - 7.5, tt[2] - 12, 1], tabtextBottom: [tt[0] + 6, tt[1] + tt[3] - 3, tt[2] - 12, 2],

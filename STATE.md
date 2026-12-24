@@ -36,7 +36,8 @@ skipped r8-r32 and now restarts at r33).
   clean with tree-sitter-swift (no Swift compiler in the VM).
 
 ## Open: needs the Mac or a device
-- `swiftc` build + `NOIR_GATES_ONLY=r33 ./.build/test_webkit` (WKWebView), including the ring-stability part.
+- WKWebView r33 gates: first Mac run 8/10 (both tab gates failed; ring stability passed). Tab gates reworked to judge
+  computed colours (see CHANGELOG r33 follow-up); the next run prints r33.tabCss and r33.px from webkit_partial.json.
 - Live Safari 27.3.1 on iPhone/iPad: page loads dark from the first paint (no light-then-dark), headings stable, load
   speed; a fresh diagnostic export from the same pharmacy page to compare with the r32 one (31/32 tabs reporting
   `no-payload` is expected for suspended background tabs).

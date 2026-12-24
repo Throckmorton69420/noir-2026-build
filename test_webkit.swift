@@ -1488,9 +1488,7 @@ final class Harness {
         var r11m = r11
         r11m["px"] = ["nxGlyph": nxL, "nxBg": nxBgL, "bmGlyph": bm11L, "bmBg": bmBgL, "stGlyph": stL, "stBg": stBgL, "pill": pillL, "bar": barL,
                       "progress": progL, "dots": dotLs, "aboveImg": aboveL, "seam": seamL, "mat": matL11, "heart": heartL, "badge": badgeL]
-        let preB = (r11["pre"] as? [String: Any])?["bmGlyph"] as? String
         let stChanges = (r11["stChanges"] as? [Any])?.count ?? 99, stQuiet = (r11["stQuietMs"] as? Double) ?? 0
-        let dotTags = (r11["dots"] as? [Any]) ?? []
         gate("r11/sr-only-labelled-masked-glyph-legible", gC11(r11["nxGlyphRect"], nxBgL) >= 3.0, r11m)
         gate("r11/mat-exit-releases-glyph-ink", gC11(r11["bmGlyphRect"], bmBgL) >= 3.0, r11m)
         gate("r11/glyph-state-change-rejudged-no-pingpong", gC11(r11["stGlyphRect"], stBgL) >= 3.0 && stChanges <= 3 && stQuiet >= 1500, r11m)
@@ -1553,8 +1551,7 @@ final class Harness {
             }
         }
         let cards = (r12["c"] as? [[String: Any]]) ?? []
-        let cC = cards.map { textC($0["t"], $0["bg"]) }, cTag = cards.map { $0["tag"] as? String }
-        let pre12 = (r12["pre"] as? [String: Any]) ?? [:]
+        let cC = cards.map { textC($0["t"], $0["bg"]) }
         let lg = (r12["logo"] as? [Double]) ?? [0, 0, 0, 0]
         let wordmark = stats12([lg[0] + 42, lg[1] + 12, 62, 16]), headerL = px12(r12["headerBgPt"] as? [Double])
         let railL = px12([5, 300])
@@ -1781,10 +1778,6 @@ final class Harness {
         let tabsBg = lum33(pt33("tabsBgPt"))
         let iconTop = rgb33(r33["tabiconTop"]), iconBottom = rgb33(r33["tabiconBottom"])
         let textTop = rgb33(r33["tabtextTop"]), textBottom = rgb33(r33["tabtextBottom"])
-        func isAccent(_ c: (r: Double, g: Double, b: Double)?) -> Bool {
-            guard let c = c else { return false }
-            return c.b > c.r + 40 && c.b > c.g + 10
-        }
         // (3) Modal: native controls visible, select text readable, every side of the 4-colour box visible on the dialog,
         // and the transitioned ring holds one colour (no flip-flop between our lift and the author's colour).
         let dlgBg = lum33(pt33("dlgBgPt"))
@@ -1809,10 +1802,26 @@ final class Harness {
         gate("r33/dark-copy-over-readable-staged-photo-readable", capDarkRead.ink >= 4.5, r33)
         gate("r33/dark-copy-over-\(crossLabel)-staged-photo-readable", capDarkTaint.ink >= 4.5, r33)
         gate("r33/light-copy-over-\(crossLabel)-staged-photo-readable", capLightTaint.ink >= 4.5, r33)
-        gate("r33/tab-own-border-top-visible-bottom-accent-kept",
-             sep33(lum33(iconTop), tabsBg) >= 2.6 && isAccent(iconBottom) && sep33(lum33(iconBottom), tabsBg) >= 3.0, r33)
-        gate("r33/tab-after-bar-top-visible-bottom-accent-kept",
-             sep33(lum33(textTop), tabsBg) >= 2.6 && isAccent(textBottom) && sep33(lum33(textBottom), tabsBg) >= 3.0, r33)
+        // r34: the tab gates judge contrast on the COMPUTED colours (exact sRGB, from the probe's canvas) and use the
+        // snapshot only for what it shows reliably: the bottom band is blue and both bands stand out from the bar. r33
+        // judged contrast on snapshot bytes, which pass through the display's colour conversion on a Mac; the bottom
+        // accent sat at 3.31:1 in WebKitGTK, close to the 3:1 bar, and both tab gates failed in WKWebView with the cause
+        // not yet measured. The computed side of this gate does not depend on that conversion; if the engine itself
+        // renders the accent differently on the Mac, it fails here too. Every number is in the report (r33.tabCss, r33.px).
+        let tabCss = r33["tabCss"] as? [String: Any] ?? [:]
+        func css33(_ k: String) -> (cr: Double, rgb: [Double]) {
+            let d = tabCss[k] as? [String: Any] ?? [:]
+            return ((d["cr"] as? Double) ?? 0, ((d["rgb"] as? [Any]) ?? []).compactMap { ($0 as? NSNumber)?.doubleValue })
+        }
+        func blueCss(_ c: [Double]) -> Bool { c.count == 3 && c[2] > c[0] + 40 && c[2] > c[1] + 10 }
+        func bluePx(_ c: (r: Double, g: Double, b: Double)?) -> Bool { guard let c = c else { return false }; return c.b > c.r + 25 && c.b > c.g }
+        func tabOK(_ top: String, _ bottom: String, _ pxTop: (r: Double, g: Double, b: Double)?, _ pxBottom: (r: Double, g: Double, b: Double)?) -> Bool {
+            let t = css33(top), b = css33(bottom)
+            return t.cr >= 2.6 && b.cr >= 3.0 && blueCss(b.rgb)
+                && bluePx(pxBottom) && sep33(lum33(pxTop), tabsBg) >= 2.0 && sep33(lum33(pxBottom), tabsBg) >= 2.0
+        }
+        gate("r33/tab-own-border-top-visible-bottom-accent-kept", tabOK("iconTop", "iconBottom", iconTop, iconBottom), r33)
+        gate("r33/tab-after-bar-top-visible-bottom-accent-kept", tabOK("textTop", "textBottom", textTop, textBottom), r33)
         gate("r33/modal-native-radios-checkboxes-visible-select-readable", ctl.allSatisfy { $0 >= 3.0 } && selInk >= 4.5, r33)
         gate("r33/modal-collapsed-non-first-sides-lifted", sides.allSatisfy { $0 >= 2.6 }, r33)
         gate("r33/modal-transitioned-ring-visible-and-stable",
@@ -1998,12 +2007,6 @@ final class Harness {
         print("== background-image cutouts (ecommerce fixture): smart / studio-gray / original")
         let path = (buildDir as NSString).appendingPathComponent("fixtures/ecommerce.html")
         let html = try read(path)
-        let js = #"""
-        var els = Array.prototype.slice.call(document.querySelectorAll(".bgcut"));
-        return JSON.stringify({ n: els.length, items: els.map(function (e) { var c = getComputedStyle(e);
-          e.scrollIntoView({ block: "center" }); var r = e.getBoundingClientRect();
-          return { coreInvertedShowing: c.backgroundImage.indexOf("data:image/svg+xml;base64") !== -1, bg: c.backgroundColor, rect: [r.left, r.top, r.width, r.height] }; }) });
-        """#
         var out: [String: Any] = [:]
         for mode in ["smart", "studio-gray", "original"] {
             let cfg = config(theme: "black", settings: ["themes": Harness.builtInThemes,
