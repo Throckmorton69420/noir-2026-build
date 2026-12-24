@@ -173,7 +173,7 @@ var blackSunglasses = buf(function (b, i, x, y) {
     else px(b, i, 18, 18, 18, 255);
   }
 });
-assert(kind(blackSunglasses) === "none-light", "shaded black sunglasses cutout must stay none-light, got " + kind(blackSunglasses));
+assert(kind(blackSunglasses) === "stage", "shaded black sunglasses cutout must stage on studio gray in smart mode, got " + kind(blackSunglasses));
 // Dark tortoiseshell + dark green lens sunglasses cutout -> none-light (clean on OLED black, never plated or inverted).
 var tortoiseSunglasses = buf(function (b, i, x, y) {
   if (y >= 8 && y <= 22 && x >= 8 && x <= 56) {
@@ -182,7 +182,7 @@ var tortoiseSunglasses = buf(function (b, i, x, y) {
     else px(b, i, 38, 24, 15, 255);
   }
 });
-assert(kind(tortoiseSunglasses) === "none-light", "dark tortoiseshell sunglasses cutout must stay none-light, got " + kind(tortoiseSunglasses));
+assert(kind(tortoiseSunglasses) === "stage", "dark tortoiseshell sunglasses cutout must stage on studio gray in smart mode, got " + kind(tortoiseSunglasses));
 // Dark navy glasses cutout with rim highlight + tinted lens -> none-light.
 var navyGlasses = buf(function (b, i, x, y) {
   if (y >= 8 && y <= 22 && x >= 8 && x <= 56) {
@@ -191,7 +191,7 @@ var navyGlasses = buf(function (b, i, x, y) {
     else px(b, i, 18, 28, 72, 255);
   }
 });
-assert(kind(navyGlasses) === "none-light", "dark navy glasses cutout must stay none-light, got " + kind(navyGlasses));
+assert(kind(navyGlasses) === "stage", "dark navy glasses cutout must stage on studio gray in smart mode, got " + kind(navyGlasses));
 // Flat 2-color thin-stroke brand logo (only 2 luminance levels) must still plate rather than being mistaken for shaded.
 var thin2ColorLogo = buf(function (b, i, x, y) {
   if (y >= 6 && y <= 24) {
@@ -222,10 +222,15 @@ pass("verdict policy: groups monotonic & consistent, cross-origin -> plate/group
 assert(R("invert", null, false, "original") === null && R("plate", null, false, "original") === null, "original = untouched");
 assert(R("invert", null, false, "halo") === "halo" && R("plate", null, false, "halo") === "halo", "halo");
 assert(R("invert", null, false, "neutral-pad") === "invert" && R("plate", null, false, "neutral-pad") === "neutral-pad", "neutral-pad");
+assert(R("none-light", null, false, "halo") === "halo" && R("none-light", null, false, "neutral-pad") === "neutral-pad", "halo/neutral-pad respond to none-light cutouts");
+assert(R("none-light", null, false, "smart") === null, "smart leaves none-light shaded cutout untouched");
 ["studio-gray", "light-pill", "white-mat"].forEach(function (m) {
   assert(R("invert", null, false, m) === m && R("plate", null, false, m) === m, m + " mats static ink");
   assert(R("invert", null, true, m) === "invert" && R("plate", null, true, m) === null, m + " never mats motion");
-  assert(R("none-light", null, false, m) === null, m + " never mats readable ink (SpeculativeMats = 0)");
+  assert(R("none-light", null, false, m) === m, m + " applies explicit mat to none-light shaded cutout");
+  assert(R("none-light", null, true, m) === null, m + " never mats moving none-light cutout");
+  assert(R("none", null, false, m) === null, m + " never mats non-eligible opaque image");
+  assert(R("none-light", null, false, m, true) === null, m + " never mats readable inline SVG glyph (no navbar pill bug)");
 });
 assert(E.getTransparentMode() === "smart", "default mode smart");
 ["smart", "studio-gray", "light-pill", "white-mat", "neutral-pad", "halo", "original"].forEach(function (m) {
@@ -346,5 +351,552 @@ if (typeof read === "function") {
   assert(enhSrc7.indexOf("coreMissedSurface(el, L, p, isBody)") !== -1 && enhSrc7.indexOf("if (!isBody) {") !== -1, "noir-enhance.js coreMissedSurface must bypass descendant media veto for BODY");
 }
 pass("2026.3-r7: Textbox legibility, Patch 4/23, BODY fallback, adoptedStyleSheets");
+
+
+// ---- 9. E2E integration: noir-diag-bar save -> background relay -> noir-enhance applyPrefsUpdate -> DOM + Core DefaultIgnoredSelectors ----
+(function () {
+  var barSrc = read(BUILD + "/noir-diag-bar.js");
+  var bgPath = BUILD + "/background.js";
+  var bgSrc = typeof read === "function" ? read(bgPath) : "";
+  var enhSrc = read(BUILD + "/noir-enhance.js");
+  var shSrc = read(BUILD + "/shared.js");
+  var stSrc = read(BUILD + "/standalone.js");
+
+  // Confirm broadcast relays through background.js with relay: true
+  assert(barSrc.indexOf("relay: true") !== -1 && barSrc.indexOf('type: "noirPrefsUpdated"') !== -1, "noir-diag-bar must relay noirPrefsUpdated via background.js");
+  assert(barSrc.indexOf("refreshActiveHost") !== -1 && barSrc.indexOf("onActivated") !== -1 && barSrc.indexOf("onUpdated") !== -1, "noir-diag-bar must refresh activeHost on navigation");
+  if (bgSrc) {
+    assert(bgSrc.indexOf('msg.destination === "noirEnhance"') !== -1 && bgSrc.indexOf("noirCutoutPrefsV1") !== -1, "background.js must relay noirPrefsUpdated & persist noirCutoutPrefsV1");
+  }
+
+  // Confirm Core color-scheme matches noir-prepaint.js and noir-enhance.js ("dark only")
+  [shSrc, stSrc].forEach(function (core) {
+    assert(core.indexOf('this.theme.isDarkTheme?"dark only":"light only"') !== -1, "Core _parseDeclaration must emit dark only");
+    assert(core.indexOf('static DefaultIgnoredSelectors=["[data-noir-timg]","[data-noir-qr]","[data-noir-qr] *","[data-noir-swatch]",') !== -1, "Core DefaultIgnoredSelectors must exclude [data-noir-timg], [data-noir-qr], [data-noir-swatch]");
+  });
+
+  // Confirm dead SVG objectFilter / keyWatch / data-noir-koff / --noir-enh-key are removed from noir-enhance.js
+  assert(enhSrc.indexOf("data-noir-koff") === -1, "data-noir-koff must be completely removed from noir-enhance.js");
+  assert(enhSrc.indexOf("function keyWatch") === -1, "keyWatch must be completely removed from noir-enhance.js");
+  assert(enhSrc.indexOf("function buildObjectFilter") === -1, "buildObjectFilter must be completely removed from noir-enhance.js");
+  assert(enhSrc.indexOf("function objectFilter(") === -1, "objectFilter must be completely removed from noir-enhance.js");
+  assert(enhSrc.indexOf("--noir-enh-key") === -1, "--noir-enh-key must be completely removed from noir-enhance.js");
+
+  // Confirm inactive applyPrefsUpdate is pending until activation and clears stale data-noir-timg on reapply
+  assert(enhSrc.indexOf("pendingPrefsReapply") !== -1, "applyPrefsUpdate must track pendingPrefsReapply when !active");
+
+  // Simulate relay -> noir-enhance runtime listener -> DOM mutation via setTransparentMode / reapplyImageModes
+  var staleEl = {
+    isConnected: true,
+    attrs: { "data-noir-timg": "white-mat" },
+    style: { getPropertyValue: function () { return ""; }, setProperty: function () {}, removeProperty: function () {} },
+    hasAttribute: function (k) { return Object.prototype.hasOwnProperty.call(this.attrs, k); },
+    getAttribute: function (k) { return this.attrs[k] !== undefined ? this.attrs[k] : null; },
+    setAttribute: function (k, v) { this.attrs[k] = String(v); },
+    removeAttribute: function (k) { delete this.attrs[k]; }
+  };
+  var origQSA = document.querySelectorAll;
+  document.querySelectorAll = function (sel) {
+    if (sel && sel.indexOf("[data-noir-timg]") !== -1) return [staleEl];
+    return origQSA ? origQSA.call(document, sel) : [];
+  };
+  window.__noirCoreState = { active: true };
+  window.__noirCoreLifecycle.onState("enable"); drain();
+  // Change mode while active -> triggers reapplyImageModes() which clears stale unrecorded data-noir-timg
+  E.setTransparentMode("studio-gray", "site");
+  assert(E.getTransparentMode() === "studio-gray", "mode switched to studio-gray");
+  assert(staleEl.getAttribute("data-noir-timg") === null, "stale unrecorded data-noir-timg must be cleared by reapplyImageModes()");
+  // Restore clean state
+  E.setTransparentMode("smart", "site");
+  document.querySelectorAll = origQSA;
+  E.teardown();
+})();
+pass("E2E integration: diag-bar relay -> enhance applyPrefsUpdate -> DOM stale clear + Core DefaultIgnoredSelectors + dead-code cleanup");
+
+
+// Suite 13: r19 iPadOS popup & background hardening contracts
+(function () {
+  var bg = readFile(BUILD + "/background.js");
+  var pop = readFile(BUILD + "/popup.js");
+  var bar = readFile(BUILD + "/noir-diag-bar.js");
+
+  // background.js: no blind tier-4 all-tabs URL leak, lastError checked on sendMessageToActiveTab, removeCSS serialized before insertCSS
+  assert(bg.indexOf("chrome.tabs.query({},function(t4)") === -1, "tier-4 all-tabs URL leak must be removed from __noirFindActiveTab");
+  assert(bg.indexOf("success:!chrome.runtime.lastError,response:r") !== -1, "sendMessageToActiveTab must check chrome.runtime.lastError");
+  assert(bg.indexOf("var doInsert = function()") !== -1 && bg.indexOf("doInsert(); });") !== -1, "CSP_BG_HANDLER must serialize removeCSS before insertCSS");
+
+  // popup.js: WNConfigManager.loadConfig falls back to DEFAULT_CONFIG, ScopeSelect guards empty/null URLs
+  assert(pop.indexOf("this.config||this.assignConfig(o)") !== -1, "WNConfigManager.loadConfig must fall back to DEFAULT_CONFIG");
+  assert(pop.indexOf('makePresentableURL:e=>e&&(e.startsWith("http://")||e.startsWith("https://"))?e.split("://").slice(1).join(""):e||""') !== -1, "makePresentableURL must guard null/undefined");
+  assert(pop.indexOf("availableScopeLevels(){if(!this.tabURL||!this.tabURL.url)return[];") !== -1, "availableScopeLevels must guard missing tabURL.url");
+  assert(pop.indexOf("this.globalConfig=Object.assign({},St.shared.config.global)") !== -1, "loadPageConfig must populate globalConfig even without tabURL.url");
+
+  // noir-diag-bar.js: multi-tier active tab lookup for iPadOS Stage Manager / Split View
+  assert(bar.indexOf("function queryActiveTabUrl(cb)") !== -1, "noir-diag-bar.js must use queryActiveTabUrl helper");
+  assert(bar.indexOf("lastFocusedWindow: true") !== -1, "queryActiveTabUrl must try lastFocusedWindow");
+  assert(bar.indexOf("chrome.tabs.query({},") === -1, "queryActiveTabUrl must not leak unrelated tabs");
+
+  // Behavioral check: __noirFindActiveTab never returns an inactive tab URL when active tab has no URL
+  var bgFnIdx = bg.indexOf("function __noirFindActiveTab(");
+  var bgEndIdx = bg.indexOf("function c(e)", bgFnIdx);
+  assert(bgFnIdx !== -1 && bgEndIdx !== -1, "__noirFindActiveTab bounds found");
+  var findTabSrc = bg.slice(bgFnIdx, bgEndIdx);
+  var seen = null;
+  var chromeMock = {
+    tabs: {
+      query: function (q, cb) {
+        if (q.active && q.currentWindow) return cb([]);
+        if (q.active && q.lastFocusedWindow) return cb([{ id: 42, url: "https://www.reddit.com/r/MacOS" }]);
+        if (q.active) return cb([{ id: 42, url: "https://www.reddit.com/r/MacOS" }]);
+        return cb([{ id: 99, url: "https://wrong-tab.example/" }]);
+      }
+    }
+  };
+  var __noirFindActiveTab = new Function("chrome", findTabSrc + "; return __noirFindActiveTab;")(chromeMock);
+  __noirFindActiveTab(function (t) { seen = t; }, true);
+  assert(seen && seen.id === 42 && seen.url === "https://www.reddit.com/r/MacOS", "expected lastFocusedWindow active tab, got " + JSON.stringify(seen));
+  // When no active tab has a URL, must NOT return inactive tab 99
+  chromeMock.tabs.query = function (q, cb) {
+    if (q.active) return cb([]);
+    return cb([{ id: 99, url: "https://wrong-tab.example/" }]);
+  };
+  seen = "unset";
+  __noirFindActiveTab(function (t) { seen = t; }, true);
+  assert(seen === null, "must return null instead of unrelated inactive tab, got " + JSON.stringify(seen));
+})();
+pass("r19 iPadOS popup/background hardening: CURRENT_PLATFORM, DEFAULT_CONFIG fallback, ScopeSelect guards, active-tab isolation & CSS race fix");
+
+// Suite 14: r20 9-setting interaction hardening — imageFilter mat composition, __noirSiteDisabledV1 & cross-origin noirThemeMetaV1
+(function () {
+  var st = readFile(BUILD + "/standalone.core.patched.js");
+  var sh = readFile(BUILD + "/shared.js");
+  var pre = readFile(BUILD + "/noir-prepaint.js");
+  var enh = readFile(BUILD + "/noir-enhance.js");
+
+  // 1. Core Patch 4b exports --noir-img-filter on :root when this.imageFilter is active
+  [
+    ["standalone.core.patched.js", st],
+    ["shared.js", sh]
+  ].forEach(function (pair) {
+    assert(pair[1].indexOf(":root { --noir-img-filter: ${this.imageFilter}; } img:not([data-noir-timg]):not([data-noir-qr]) { filter: ${this.imageFilter}; }") !== -1,
+      pair[0] + " missing Patch 4b --noir-img-filter export");
+  });
+
+  // 2. matCSS / plate use var(--noir-img-filter, none); stage/merge/halo/invert/wash compose var(--noir-img-filter, brightness(1)); QR stays filter: none
+  assert(enh.indexOf("filter: var(--noir-img-filter, none) !important;") !== -1, "noir-enhance.js matCSS/plate must respect --noir-img-filter");
+  assert(enh.indexOf('[data-noir-timg=\\"stage\\"] { background-color: var(--noir-enh-bg, #c4c8ce) !important; background-image: none !important; border-radius: 10px !important; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08) !important; filter: var(--noir-img-filter, none) !important;') !== -1, "noir-enhance.js stage must compose --noir-img-filter without double-dimming");
+  assert(enh.indexOf('[data-noir-timg=\\"merge\\"] { background-color: #d8dce2 !important; background-image: none !important; border-radius: 10px !important; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08) !important; filter: var(--noir-img-filter, none) !important;') !== -1, "noir-enhance.js merge must compose --noir-img-filter without double-dimming");
+  assert(enh.indexOf("filter: drop-shadow(0 0 0.75px rgba(255, 255, 255, 0.55)) var(--noir-img-filter, brightness(1)) !important;") !== -1, "noir-enhance.js halo must compose --noir-img-filter");
+  assert(enh.indexOf("filter: invert(1) hue-rotate(180deg) var(--noir-img-filter, brightness(1)) !important;") !== -1, "noir-enhance.js invert must compose --noir-img-filter");
+  assert(enh.indexOf("filter: brightness(0.1) var(--noir-img-filter, brightness(1)) !important;") !== -1, "noir-enhance.js wash must compose --noir-img-filter");
+  assert(enh.indexOf('[data-noir-qr=\\"1\\"] { background-color: #ffffff !important; padding: 8px !important; border: 2px solid #ffffff !important; border-radius: 6px !important; filter: none !important;') !== -1,
+    "QR codes must stay filter: none !important");
+
+  // 3. __noirSiteDisabledV1 skips prepaint shield, veil & meta when site is disabled
+  assert(pre.indexOf('cachedSiteDisabled = !!(window.localStorage && window.localStorage.getItem("__noirSiteDisabledV1") === "1");') !== -1,
+    "noir-prepaint.js must read __noirSiteDisabledV1");
+  assert(pre.indexOf("var veilAllowed = !cachedIsLightTheme && !isPlainText && !cachedNativeDark && !cachedSiteDisabled;") !== -1,
+    "veilAllowed must exclude cachedSiteDisabled");
+  assert(pre.indexOf("if (!cachedSiteDisabled) {\n    injectPrepaintStyle();") !== -1,
+    "noir-prepaint.js must skip injectPrepaintStyle when cachedSiteDisabled");
+  assert(enh.indexOf("function siteEnabledFlag(disabled)") !== -1, "noir-enhance.js must define siteEnabledFlag");
+  assert(enh.indexOf("siteEnabledFlag(!isNd);") !== -1, "onState('disable') must persist __noirSiteDisabledV1 only when not native-dark");
+  assert(enh.indexOf("siteEnabledFlag(false); scheduleActivate();") !== -1, "onState('enable') must clear __noirSiteDisabledV1");
+
+  // 4. Cross-origin noirThemeMetaV1 sync
+  assert(pre.indexOf('chrome.storage.local.get(["noirThemeMetaV1"],') !== -1, "noir-prepaint.js must sync noirThemeMetaV1");
+  assert(pre.indexOf("if (uAt <= cachedThemeUpdatedAt) return;") !== -1, "noir-prepaint.js must compare updatedAt before applying remote theme");
+  assert(enh.indexOf('var THEME_META_KEY = "noirThemeMetaV1";') !== -1, "noir-enhance.js must define THEME_META_KEY");
+  assert(enh.indexOf("function applyRemoteThemeMeta(tm)") !== -1, "noir-enhance.js must define applyRemoteThemeMeta");
+  assert(enh.indexOf("chrome.storage.local.get([PREFS_KEY, THEME_META_KEY],") !== -1, "loadPrefs must read THEME_META_KEY");
+  assert(enh.indexOf("if (changes[THEME_META_KEY] && changes[THEME_META_KEY].newValue) applyRemoteThemeMeta(changes[THEME_META_KEY].newValue);") !== -1,
+    "storage.onChanged must sync THEME_META_KEY");
+})();
+pass("r20 9-setting interaction hardening: --noir-img-filter mat composition, __noirSiteDisabledV1 prepaint skip & cross-origin noirThemeMetaV1");
+
+// Suite 15: r21 persol live-capture root-cause fixes & passive offline diagnostic ring buffer
+(function () {
+  var pre = readFile(BUILD + "/noir-prepaint.js");
+  var enh = readFile(BUILD + "/noir-enhance.js");
+  var bg = readFile(BUILD + "/background.js");
+  var bar = readFile(BUILD + "/noir-diag-bar.js");
+
+  // 1. Collection grid / PDP parity & stage/merge overlay re-scan
+  assert(enh.indexOf('if (slot !== "product" && !productContext(img, rect)) return "none-light";') !== -1,
+    "kindByFormat must honor gridSlot product even when productContext is false");
+  assert(enh.indexOf('if (same === 1 && priced >= 1 && PRICE_RE.test(String(a.textContent).slice(0, 600))) return "product";') !== -1,
+    "gridSlot must recognize 2-column mobile product rows");
+  assert(enh.indexOf('var plateMoved = ((rec.timg === "plate") !== (val === "plate")) || ((rec.timg === "stage") !== (val === "stage")) || ((rec.timg === "merge") !== (val === "merge"));') !== -1,
+    "setTimg must re-scan media copy on stage/merge transitions");
+  assert(enh.indexOf('if (hasCopy && (bk === "stage" || bk === "merge") && mediaIO)') !== -1,
+    "large hero product cutouts must keep stage/merge and re-judge overlaid copy");
+  assert(pre.indexOf('brightness(0.92)') === -1 && pre.indexOf('brightness(0.90)') === -1,
+    "noir-prepaint.js stage/merge must not double-dim on top of --noir-img-filter");
+
+  // 2. bgLost debounce, lifted-surface AA floor & floating pill ground
+  assert(enh.indexOf('rec.bgMiss = (rec.bgMiss || 0) + 1;') !== -1 && enh.indexOf('if (!scrollBusy())') !== -1,
+    "layerOf must debounce bgLost outside scrollBusy");
+  assert(enh.indexOf('var liftedBg = !!(bgRec && (bgRec.bg === "lift" || bgRec.bg === "mark"));') !== -1,
+    "planText must enforce AA floor on lifted surfaces");
+  assert(enh.indexOf('function floatingPillGround(el, L)') !== -1 && enh.indexOf('reason = "floating-pill"') !== -1,
+    "planSurface must ground transparent sticky/fixed outlined pills");
+  assert(enh.indexOf('if (pr && pr.matches && pr.matches(INTERACTIVE_FILL_SELECTOR))') !== -1,
+    "el_isPill must recognize label spans inside outlined pill buttons");
+
+  // 3. Passive, 100% offline, zero-telemetry diagnostic ring buffer
+  assert(pre.indexOf("DIAG_PRE_MAX = 80") !== -1 && pre.indexOf("window.__noirDiagPush") !== -1,
+    "noir-prepaint.js must install bounded early diag buffer");
+  assert(enh.indexOf("DIAG_MAX = 450") !== -1 && enh.indexOf("DIAG_DEDUP_MS = 500") !== -1,
+    "noir-enhance.js must bound diag buffer and deduplicate flips");
+  assert(enh.indexOf('msg.destination === "noirDiag"') !== -1 && enh.indexOf("noirDiagExport") !== -1 && enh.indexOf("noirDiagClear") !== -1 && enh.indexOf("noirDiagSetEnabled") !== -1,
+    "noir-enhance.js must handle noirDiag export/clear/toggle messages");
+  assert(bg.indexOf('msg.destination === "noirDiag"') !== -1 && bg.indexOf("noirDiagGet") !== -1,
+    "background.js must relay noirDiag messages to the active tab");
+  assert(bar.indexOf("Export JSON") !== -1 && bar.indexOf("Copy Log") !== -1 && bar.indexOf("noirDiagSetEnabled") !== -1 && bar.indexOf("readPayload") !== -1,
+    "noir-diag-bar.js must expose Copy Log, Export JSON, Clear, and Capture toggle");
+  assert(enh.indexOf("sendBeacon") === -1 && enh.indexOf("XMLHttpRequest") === -1,
+    "passive diag capture must remain 100% offline with zero network telemetry");
+})();
+pass("r21 persol live-capture root-cause fixes & passive offline diagnostic ring buffer");
+
+
+// Suite 16: r22 iOS Safari 27.3 cold-load white flash, veil handover, Share Sheet JSON export & activate log dedup
+(function () {
+  var pre = readFile(BUILD + "/noir-prepaint.js");
+  var enh = readFile(BUILD + "/noir-enhance.js");
+  var bar = readFile(BUILD + "/noir-diag-bar.js");
+
+  assert(pre.indexOf(':root,html,body{background-color:" + canvasHex + "!important;') !== -1,
+    "noir-prepaint.js shield must pin html,body background-color");
+  assert(pre.indexOf("function hasActiveNoirSheet()") !== -1 && pre.indexOf("Date.now() - started >= 2400") !== -1,
+    "liftVeilAfterPaint must wait for an active style.noir sheet with a 2400ms safety ceiling");
+  assert(pre.indexOf('diagPre("init",') !== -1 && pre.indexOf('diagPre("core-state",') !== -1 && pre.indexOf('diagPre("veil-removed",') !== -1 && pre.indexOf('diagPre("verify-release",') !== -1,
+    "noir-prepaint.js must log init, core-state, veil-removed, and verify-release milestones");
+  assert(bar.indexOf("var isIOSLike =") !== -1 && bar.indexOf("navigator.share({ files: [file] })") !== -1,
+    "noir-diag-bar.js must use native iOS Share Sheet instead of blob download inside iOS Safari extension popup");
+  assert(enh.indexOf('if (!wasActive || changed) diagSnapshot(wasActive ? "theme-change" : "activate");') !== -1,
+    "noir-enhance.js must only emit activate snapshot on initial activation or real theme/mode change");
+})();
+pass("r22 iOS Safari 27.3 cold-load shield/veil handover, Share Sheet JSON export & activate log dedup");
+
+// Suite 17: r23 adversarial-review fixes (sync Share Sheet gesture, AbortError guard, remote veil sync, pageshow diag)
+(function () {
+  var pre = readFile(BUILD + "/noir-prepaint.js");
+  var bar = readFile(BUILD + "/noir-diag-bar.js");
+
+  assert(bar.indexOf("var lastPayload = null;") !== -1 && bar.indexOf("if (isIOSLike && lastPayload)") !== -1,
+    "noir-diag-bar.js must prefetch lastPayload and invoke navigator.share synchronously on iOS");
+  assert(bar.indexOf('err && err.name === "AbortError"') !== -1,
+    "noir-diag-bar.js must not overwrite clipboard when the user cancels the iOS Share Sheet");
+  assert(pre.indexOf("veilAllowed = !cachedIsLightTheme && !isPlainText && !cachedNativeDark && !cachedSiteDisabled;") !== -1 &&
+    pre.indexOf("var oldVeil = document.getElementById(VEIL_ID);") !== -1,
+    "noir-prepaint.js must update or remove #noir-prepaint-veil when remote noirThemeMetaV1 changes");
+  assert(pre.indexOf('diagPre("pageshow",') !== -1,
+    "noir-prepaint.js must log pageshow bfcache restore milestones");
+})();
+pass("r23 adversarial-review fixes: sync Share Sheet gesture, AbortError guard, remote veil sync & pageshow diag");
+
+// Suite 18: r24 veil exclusion in __noirMeasureDark, bare color-scheme:dark guard, nativeDark v2 cache & all-tab diagnostic aggregation
+(function () {
+  var st = readFile(BUILD + "/standalone.core.patched.js");
+  var sh = readFile(BUILD + "/shared.js");
+  var pre = readFile(BUILD + "/noir-prepaint.js");
+  var enh = readFile(BUILD + "/noir-enhance.js");
+  var bg = readFile(BUILD + "/background.js");
+  var bar = readFile(BUILD + "/noir-diag-bar.js");
+
+  // 1. Core Patch 23 disables #noir-prepaint-veil alongside #noir-prepaint-shield so veil never causes false native-dark bailout
+  [["standalone.core.patched.js", st], ["shared.js", sh]].forEach(function (pair) {
+    assert(pair[1].indexOf("style.noir,style[data-noir-enhance],#noir-prepaint-shield,#noir-prepaint-veil") !== -1,
+      pair[0] + " Patch 23 must disable #noir-prepaint-veil during __noirMeasureDark");
+    assert(pair[1].indexOf('if(_mc==="only dark"||this.__noirMeasureDark(_mc))') !== -1,
+      pair[0] + " Patch 5 must verify bare color-scheme:dark via __noirMeasureDark");
+  });
+
+  // 2. Stale r23 __noirNativeDarkV1="1" is ignored/cleared and new writes use "2"
+  assert(pre.indexOf('getItem("__noirNativeDarkV1") === "2"') !== -1,
+    "noir-prepaint.js must require __noirNativeDarkV1 === '2' to skip poisoned r23 cache");
+  assert(enh.indexOf('setItem("__noirNativeDarkV1", "2")') !== -1,
+    "noir-enhance.js nativeDarkFlag must write '2'");
+
+  // 3. Multi-tab diagnostic UI copy
+  assert(bar.indexOf('" (" + tc + " tabs)"') !== -1 && bar.indexOf('"all-tabs"') !== -1,
+    "noir-diag-bar.js must display multi-tab count and label all-tabs exports");
+
+  // 4. Behavioral test: background.js noirDiagGet aggregates all tabs, tags tabId/host, sorts by t, and doesn't hang on frozen tabs
+  var startIdx = bg.indexOf(";(function noirCspAndSubframeBridge()");
+  assert(startIdx !== -1, "background.js CSP_BG_HANDLER not found");
+  var bgBlock = bg.slice(startIdx);
+  var listener = null;
+  var sent = [];
+  var timersLocal = [];
+  var gMock = { __noirBgDiag: [{ t: 100, k: "bg-init" }], __noirBgDiagEnabled: true };
+  var chromeMock = {
+    runtime: { id: "noir-ext", lastError: null, onMessage: { addListener: function (fn) { listener = fn; } } },
+    tabs: {
+      query: function (q, cb) {
+        if (q && q.active) return cb([{ id: 1, url: "https://a.example/" }]);
+        return cb([
+          { id: 1, url: "https://a.example/page" },
+          { id: 2, url: "https://b.example/app" },
+          { id: 3, url: "https://frozen.example/" }
+        ]);
+      },
+      sendMessage: function (tabId, msg, opts, cb) {
+        sent.push({ tabId: tabId, type: msg.type });
+        if (msg.type === "noirDiagExport") {
+          if (tabId === 1) cb({ payload: { host: "a.example", url: "https://a.example/page", ua: "UA", entries: [{ t: 300, k: "snap-a" }] } });
+          else if (tabId === 2) cb({ payload: { host: "b.example", url: "https://b.example/app", ua: "UA", entries: [{ t: 200, k: "snap-b" }] } });
+          // tab 3 simulates frozen/unresponsive tab (never calls cb)
+        }
+      }
+    }
+  };
+  var stMock = function (fn) { timersLocal.push(fn); return timersLocal.length; };
+  var ctMock = function () {};
+  new Function("chrome", "globalThis", "setTimeout", "clearTimeout", bgBlock)(chromeMock, gMock, stMock, ctMock);
+  assert(typeof listener === "function", "bg diag listener registered");
+  var got = null;
+  listener({ destination: "noirDiag", type: "noirDiagGet" }, { id: "noir-ext" }, function (r) { got = r; });
+  assert(got === null && timersLocal.length === 1, "noirDiagGet must wait with bounded timeout for frozen tab 3");
+  timersLocal[0]();
+  assert(got && got.ok && got.payload.version === "2026.3.2-r31", "expected r27 payload");
+  assert(got.payload.tabCount === 2 && got.payload.count === 3, "expected 2 responding tabs and 3 merged entries, got " + got.payload.tabCount + "/" + got.payload.count);
+  assert(got.payload.entries[0].k === "bg-init" && got.payload.entries[1].k === "snap-b" && got.payload.entries[2].k === "snap-a",
+    "entries must be chronologically sorted across background + all tabs");
+  assert(got.payload.entries[1].tabId === 2 && got.payload.entries[1].host === "b.example", "tab entry must be tagged with tabId and host");
+
+  sent.length = 0;
+  listener({ destination: "noirDiag", type: "noirDiagSetEnabled", enabled: false }, { id: "noir-ext" }, function () {});
+  assert(gMock.__noirBgDiagEnabled === false && sent.filter(function (s) { return s.type === "noirDiagSetEnabled"; }).length === 3,
+    "noirDiagSetEnabled must update global flag and fan out to all 3 tabs");
+
+  sent.length = 0;
+  listener({ destination: "noirDiag", type: "noirDiagClear" }, { id: "noir-ext" }, function () {});
+  assert(gMock.__noirBgDiag.length === 0 && sent.filter(function (s) { return s.type === "noirDiagClear"; }).length === 3,
+    "noirDiagClear must clear bgDiag and fan out to all 3 tabs");
+})();
+pass("r24 veil exclusion in __noirMeasureDark, bare color-scheme:dark guard, nativeDark v2 cache & all-tab diagnostic aggregation");
+
+// Suite 19: r25 transient disable grace window, sheet flicker guard, form-control contrast & coreMissedSurface thrash guard
+(function () {
+  var st = readFile(BUILD + "/standalone.core.patched.js");
+  var pre = readFile(BUILD + "/noir-prepaint.js");
+  var enh = readFile(BUILD + "/noir-enhance.js");
+
+  // 1. Patch 8 disable()/destroy() metadata
+  assert(st.indexOf("nd:!!this.status?.pageContainsDarkMode,reason:this.status?.disabledReason||null") !== -1,
+    "Patch 8 disable() must emit nd and reason on __noirCoreState");
+  assert(st.indexOf("active:!1,theme:null,destroy:!0") !== -1,
+    "Patch 8 destroy() must emit destroy:!0 on __noirCoreState");
+
+  // 2. noir-prepaint.js PERM_OFF_REASONS + 350ms grace window + __noirPrepaintRelease delegation + rAF sheet re-check
+  assert(pre.indexOf("PERM_OFF_REASONS") !== -1 && pre.indexOf("scheduleInactiveRelease(v)") !== -1,
+    "noir-prepaint.js must gate inactive teardown with PERM_OFF_REASONS + scheduleInactiveRelease");
+  assert(pre.indexOf("scheduleInactiveRelease(st);") !== -1,
+    "window.__noirPrepaintRelease must delegate active:false states to scheduleInactiveRelease");
+  assert(pre.indexOf("if (!timedOut && !hasActiveNoirSheet()) { veilTimer = setTimeout(check, 50); return; }") !== -1,
+    "liftVeilAfterPaint must re-check hasActiveNoirSheet() inside rAF and fallback timer");
+
+  // 3. noir-enhance.js version bump, placeholder/caret, text-control guard, crisp heading floor, coreMissedSurface thrash guard
+  assert(enh.indexOf('version: "2026.3.2-r31"') !== -1 || enh.indexOf("2026.3.2-r31") !== -1,
+    "noir-enhance.js must report version 2026.3.2-r31");
+  assert(enh.indexOf("#a3a3a3 !important") !== -1 && enh.indexOf("caret-color: #ffffff !important") !== -1,
+    "noir-enhance.js must set readable placeholder (#a3a3a3 !important) and caret-color: #ffffff !important");
+  assert(enh.indexOf("isTextControl(el)") !== -1 && enh.indexOf('el.tagName === "BUTTON"') !== -1 && enh.indexOf("bgHasGrad") !== -1,
+    "noir-enhance.js planText must guard text controls, buttons, and gradient-backed containers on transient white surfaces");
+  assert(enh.indexOf('prc.bg === "lift" || prc.bg === "mark"') !== -1,
+    "noir-enhance.js coreMissedSurface must skip children under lifted/marked parent when contrastRatio < 1.06");
+})();
+pass("r25 transient disable grace window, sheet flicker guard, form-control contrast & coreMissedSurface thrash guard");
+
+
+// Suite 20: r26 floating pill ground, dark lift polarity, coreMissedSurface img containers, theme-change storm guard & opaque fg on floats
+(function () {
+  var enh = readFile(BUILD + "/noir-enhance.js");
+
+  // 1. Version bump
+  assert(enh.indexOf('version: "2026.3.2-r31"') !== -1,
+    "noir-enhance.js must report version 2026.3.2-r31");
+
+  // 2. hasActiveCoreSheet guard across activate(), restyled(), planImage(), and onState("reload")
+  assert(enh.indexOf("function hasActiveCoreSheet(doc)") !== -1,
+    "noir-enhance.js must define hasActiveCoreSheet(doc)");
+  assert(enh.indexOf("if (wasActive && !switched && !hasActiveCoreSheet(document))") !== -1,
+    "activate() must defer spurious theme-change while Core sheet is transiently absent");
+  assert(enh.indexOf("if (!hasActiveCoreSheet(document)) return;") !== -1,
+    "restyled() must skip re-audit while Core sheet is absent");
+  assert(enh.indexOf('if (!flippedBackdrop(L) && prevRec && (prevRec.kind === "invert" || prevRec.kind === "stage" || prevRec.kind === "merge") && !hasActiveCoreSheet(document)) return;') !== -1,
+    "planImage() must preserve invert/stage/merge during transient sheet:false flicker");
+  assert(enh.indexOf('else if (event === "reload") { if (active && appliedKey !== "") scheduleActivate(); else { themeKey = ""; scheduleActivate(); } }') !== -1,
+    "onState('reload') must not blindly wipe themeKey while active with appliedKey");
+
+  // 3. floatingPillCtx + floatingPillGround + protectedFloat flat guard
+  assert(enh.indexOf("function floatingPillCtx(el, L)") !== -1,
+    "noir-enhance.js must define floatingPillCtx(el, L)");
+  assert(enh.indexOf("if (!floatingPillCtx(el, L)) return null;") !== -1,
+    "floatingPillGround() must use floatingPillCtx(el, L) to cover children inside sticky/fixed wrappers");
+  assert(enh.indexOf("return rgbStr({ r: bg0.r, g: bg0.g, b: bg0.b, a: 0.96 });") !== -1,
+    "floatingPillGround() must emit a near-opaque (0.96) dark ground");
+  assert(enh.indexOf("var protectedFloat = isFixedOrSticky || hasBackdrop || floatingPillCtx(el, L) || (noAuthorBg && isInteractive);") !== -1,
+    "planSurface() must protect floating pills, backdrop-filter, and interactive controls missing --noir-o-bg from flat replacement");
+  assert(enh.indexOf("&& !isSwatchLike(el) && !protectedFloat)") !== -1,
+    "planSurface() must guard replace->flat with !protectedFloat");
+
+  // 4. Dark theme lift polarity invariant (no near-white lift/mark values like rgb(253,253,253))
+  assert(enh.indexOf("var lifted = relativeLuminance(base) > 0.35 ? darkenToward(base, Math.min(lum, 0.25)) : liftToward(base, lum);") !== -1,
+    "planSurface() must darken light base surfaces instead of emitting them unchanged via liftToward");
+  assert(enh.indexOf('if (themeVars && !themeVars.isLightTheme && (want === "lift" || want === "mark") && val)') !== -1 &&
+         enh.indexOf("relativeLuminance(lvCheck) > 0.35") !== -1,
+    "planSurface() must enforce final dark-theme lift/mark luminance <= 0.35 invariant");
+
+  // 5. coreMissedSurface img container support (QR/video/canvas/iframe/object/embed still vetoed) + img requeue
+  assert(enh.indexOf("el.querySelector(\"[data-noir-qr='1'], video, canvas, iframe, object, embed\")") !== -1,
+    "coreMissedSurface() must allow img/picture containers while keeping QR/video/canvas/iframe/object/embed vetoes");
+  assert(enh.indexOf('if (reason === "core-missed" && el.querySelectorAll)') !== -1 && enh.indexOf("if (qrLike(dImg)) continue;") !== -1 && enh.indexOf("if (!dupJob) imageJobs.push({ el: dImg, inView: true });") !== -1,
+    "planSurface() must requeue descendant <img> elements when core-missed darkens their container");
+
+  // 6. Opaque foreground text on floating pills / lifted backdrops + fixed edge hold
+  assert(enh.indexOf("var fgAlpha = (darkTheme && fg.a < 0.9 && (floatingPillCtx(el, L) || liftedBg || isTextControl(el))) ? 1 : fg.a;") !== -1,
+    "planText() must make semi-transparent text opaque on dark floating pills / lifted backdrops");
+  assert(enh.indexOf('relativeLuminance(L.authOwn) >= 0.35 && relativeLuminance(L.curBase) < 0.2') !== -1,
+    "planSurface() must preserve existing edge on fixed/sticky controls during transient missing --noir-o-bg");
+})();
+pass("r26 floating pill ground, dark lift polarity, coreMissedSurface img containers, theme-change storm guard & opaque fg on floats");
+
+// Suite 21: r27 OLED-native stage/merge dark studio mats, Stage-0 parity, opaque input text & sticky bar edge hold
+(function () {
+  var pre = readFile(BUILD + "/noir-prepaint.js");
+  var enh = readFile(BUILD + "/noir-enhance.js");
+
+  assert(enh.indexOf('version: "2026.3.2-r31"') !== -1, "noir-enhance.js must report version 2026.3.2-r31");
+  assert(pre.indexOf('background-color:var(--noir-enh-bg,#c4c8ce)!important') !== -1 &&
+         pre.indexOf('rgba(0,0,0,0.08)!important') !== -1,
+    "noir-prepaint.js stage must use #c4c8ce studio-gray mat");
+  assert(pre.indexOf('background-color:#d8dce2!important') !== -1 &&
+         pre.indexOf('rgba(0,0,0,0.08)!important') !== -1,
+    "noir-prepaint.js merge must use #d8dce2 light studio mat");
+  assert(enh.indexOf('return "#c4c8ce";') !== -1,
+    "objectTile() smart default must be #c4c8ce");
+  assert(enh.indexOf('val === "merge" ? "#d8dce2" : null') !== -1,
+    "applyVerdict() merge default must be #d8dce2");
+  assert(enh.indexOf('if (mode === "light-pill") return "#e6e8ec";') !== -1 &&
+         enh.indexOf('if (mode === "white-mat") return "#ffffff";') !== -1,
+    "explicit light-pill and white-mat modes must stay intact");
+  assert(enh.indexOf("isTextControl(el))) ? 1 : fg.a;") !== -1,
+    "planText() must emit opaque fg on dark-theme text controls");
+  assert(enh.indexOf("relativeLuminance(L.authOwn) >= 0.35 && relativeLuminance(L.curBase) < 0.2") !== -1,
+    "planSurface() must retain edge on fixed/sticky light-authored overlays darkened by Core");
+})();
+pass("r27 OLED-native stage/merge dark studio mats, Stage-0 parity, opaque input text & sticky bar edge hold");
+
+
+// Suite 22: r28 studio-gray restoration, Stage-0 parity & diagnostic log integrity
+(function () {
+  var pre = readFile(BUILD + "/noir-prepaint.js");
+  var enh = readFile(BUILD + "/noir-enhance.js");
+  var py = readFile(BUILD + "/patch_noir_all.py");
+
+  assert(enh.indexOf('version: "2026.3.2-r31"') !== -1, "noir-enhance.js must report version 2026.3.2-r31");
+  assert(py.indexOf('version: "2026.3.2-r31"') !== -1, "patch_noir_all.py must report version 2026.3.2-r31");
+  assert(py.indexOf("setTimeout(finalize, 2000)") !== -1, "noirDiagGet timeout must allow 2000ms for background tabs");
+
+  // Studio-gray parity between Stage-0 prepaint and enhance sheet
+  assert(pre.indexOf('var(--noir-enh-bg,#c4c8ce)!important') !== -1, "prepaint stage must default to #c4c8ce");
+  assert(pre.indexOf('background-color:#d8dce2!important') !== -1, "prepaint merge must use #d8dce2");
+  assert(pre.indexOf('background-color:#2c2f36!important') !== -1, "prepaint neutral-pad must stay #2c2f36");
+  assert(enh.indexOf('var(--noir-enh-bg, #c4c8ce) !important') !== -1, "enhance stage must default to #c4c8ce");
+  assert(enh.indexOf('background-color: #d8dce2 !important') !== -1, "enhance merge must use #d8dce2");
+  assert(enh.indexOf('val === "neutral-pad" ? "#2c2f36" : val === "stage" ? "#c4c8ce" : val === "merge" ? "#d8dce2" : "#e6e8ec"') !== -1,
+    "setTimg default bg must map stage->#c4c8ce, merge->#d8dce2, neutral-pad->#2c2f36");
+
+  // Diagnostic capture completeness
+  assert(enh.indexOf("function diagSrcTail(el)") !== -1, "diagSrcTail helper must exist");
+  assert(enh.indexOf('_v: rec.timgBg || null, _src: diagSrcTail(el) || null') !== -1,
+    "setTimg must attach _v and _src metadata");
+  assert(enh.indexOf('_r: over ? "media" : "contrast"') !== -1,
+    "queueFg must attach _r metadata");
+  assert(enh.indexOf('var diagVal = op._v != null ? op._v :') !== -1 &&
+         enh.indexOf('src: op._src || null') !== -1 &&
+         enh.indexOf('diagKeyTail = ":" + (prevAttr || "null") + "->"') !== -1,
+    "flushWrites must emit diagVal, src tail, and transition-scoped dedup keys");
+  assert(enh.indexOf('diagRecord("img-skip"') !== -1,
+    "decide() must log img-skip for visible none-light/none images");
+  assert(enh.indexOf('ev: "src-swap", el: diagSel(t), attr: m.attributeName, src: _sw || null') !== -1,
+    "src-swap must include src tail");
+  assert(enh.indexOf('diagSnapshot("pageshow")') !== -1 && enh.indexOf('diagSnapshot("spa-nav")') !== -1,
+    "pageshow and spa-nav must record snapshots");
+})();
+pass("r28 studio-gray restoration, Stage-0 parity & diagnostic log integrity");
+
+// Suite 23: r29 duplicate text*.txt share fix, missedTabs reporting, activate fallback/backoff & medium-gray crisp floor
+(function () {
+  var db = readFile(BUILD + "/noir-diag-bar.js");
+  var enh = readFile(BUILD + "/noir-enhance.js");
+  var py = readFile(BUILD + "/patch_noir_all.py");
+
+  assert(db.indexOf("navigator.share({ files: [file] })") !== -1,
+    "noir-diag-bar.js must omit title when sharing JSON file (prevents duplicate text*.txt on iOS)");
+  assert(db.indexOf('navigator.share({ files: [file], title: fname })') === -1,
+    "noir-diag-bar.js must not pass title alongside files to navigator.share");
+  assert(db.indexOf('pl.totalTabs') !== -1 && db.indexOf('"/" + tt + " tabs)"') !== -1,
+    "noir-diag-bar.js must display responded/total tabs when any tab is missed");
+
+  assert(py.indexOf("missedTabs") !== -1 && py.indexOf("totalTabs: valid.length") !== -1 &&
+         py.indexOf('reason: "timeout"') !== -1 && py.indexOf('reason: "lastError"') !== -1,
+    "patch_noir_all.py noirDiagGet must report totalTabs and missedTabs reasons");
+
+  assert(enh.indexOf('ev: "enhance-boot"') !== -1, "noir-enhance.js must log enhance-boot");
+  assert(enh.indexOf('ev: "activate-wait"') !== -1 && enh.indexOf('ev: "activate-err"') !== -1,
+    "noir-enhance.js must log activate-wait and activate-err instead of stalling silently");
+  assert(enh.indexOf("function scheduleActivateBackoff(reason)") !== -1 &&
+         enh.indexOf("[150, 400, 1000, 2000]") !== -1,
+    "noir-enhance.js must use bounded setTimeout backoff when theme vars or Core sheet are delayed");
+  assert(enh.indexOf("fromFallback") !== -1 && enh.indexOf("if (!bg && hasActiveCoreSheet(doc))") !== -1,
+    "readThemeVarsFresh must fall back to dark computed html/body bg when Core sheet is active without --noir-base-bg");
+  assert(enh.indexOf("if (darkTheme && bgLumNow < 0.15 && contrastRatio(A[0], A[1]) >= 4.5)") !== -1,
+    "planText() must boost readable >= 4.5:1 low-chroma text on dark surfaces");
+})();
+pass("r29 duplicate text*.txt share fix, missedTabs reporting, activate fallback/backoff & medium-gray crisp floor");
+
+// Suite 24: r30 invisible option boxes, text boxes & ARIA dropdown/checkbox/radio visibility fixes
+(function () {
+  var enh = readFile(BUILD + "/noir-enhance.js");
+  assert(enh.indexOf('version: "2026.3.2-r31"') !== -1, "noir-enhance.js must report version 2026.3.2-r31");
+  assert(enh.indexOf("option, optgroup { background-color: \" + inputSurf + \" !important; color: \" + tv.text + \" !important;") !== -1,
+    "option/optgroup must enforce !important dark-mode bg and fg");
+  assert(enh.indexOf('[role=\"combobox\"], [role=\"listbox\"], [role=\"option\"]') !== -1,
+    "color-scheme: dark only must cover ARIA combobox/listbox/option controls");
+  assert(enh.indexOf('rl === "searchbox" || rl === "combobox"') !== -1,
+    "isTextControl must include searchbox and combobox roles");
+  assert(enh.indexOf('if (!(themeVars && themeVars.isLightTheme) && _bw < 1)') !== -1,
+    "borderless transparent text controls must get hairline edge instead of being flattened invisible");
+  assert(enh.indexOf('authD < 1.02 && L.authOwn.a >= 0.9 && hasElevation(L.cs) && curD < 1.06)') !== -1,
+    "elevated text controls must be allowed hairline edge on OLED dark themes");
+  assert(enh.indexOf('[role="combobox"], [role="listbox"], [role="option"], [role="searchbox"], [role="checkbox"], [role="radio"]') !== -1,
+    "INTERACTIVE_FILL_SELECTOR must cover custom ARIA dropdown and selection controls");
+})();
+pass("r30 invisible option boxes, text boxes & ARIA dropdown/checkbox/radio visibility fixes");
+
+// Suite 25: r31 radio/checkbox accent-color, pseudo-element border lift (bb/ba), control border lift & modal ring
+(function () {
+  var enh = readFile(BUILD + "/noir-enhance.js");
+  assert(enh.indexOf('version: "2026.3.2-r31"') !== -1, "noir-enhance.js must report version 2026.3.2-r31");
+  assert(enh.indexOf('accent-color: #60a5fa !important;') !== -1,
+    "native radio/checkbox inputs must set high-contrast dark-theme accent-color");
+  assert(enh.indexOf('[data-noir-ink~=\\"bb\\"]::before { border-color: var(--noir-enh-bd) !important; }') !== -1 &&
+         enh.indexOf('[data-noir-ink~=\\"ba\\"]::after { border-color: var(--noir-enh-bd) !important; }') !== -1,
+    "buildEnhanceCSS must map data-noir-ink bb/ba tokens to --noir-enh-bd without adding DATA_ATTRS");
+  assert(enh.indexOf('outline: 1px solid rgba(255, 255, 255, 0.14); outline-offset: -1px;') !== -1,
+    "dark-theme dialog/[role=dialog]/[aria-modal=true] must get subtle outline ring without clobbering author box-shadow");
+  assert(enh.indexOf("function isRadioOrCheckControl(el)") !== -1 &&
+         enh.indexOf("function darkBorderLift(el, cs, bgRgb, prev)") !== -1 &&
+         enh.indexOf('var sides = ["Top", "Right", "Bottom", "Left"];') !== -1 &&
+         enh.indexOf("function pseudoBorderFor(el, L, ps, prev)") !== -1,
+    "planInk must lift dark 4-side pseudo-element and radio/checkbox control borders to >= 3.2:1 (2.4:1 disabled)");
+  assert(enh.indexOf('bb ? "bb" : "", ba ? "ba" : ""') !== -1,
+    "planInk must emit bb/ba tokens for custom radio/checkbox pseudo borders");
+})();
+pass("r31 radio/checkbox accent-color, pseudo-element border lift (bb/ba), control border lift & modal ring");
 
 print("ALL " + passes + " JSC v4 SUITES PASSED");

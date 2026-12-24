@@ -11,6 +11,293 @@ All notable changes to the patched Noir Safari extension (macOS WebExtension, ma
 
 ---
 
+## [2026.3.2-r31] - 2026-12-24
+### Fixed
+- **Invisible radio buttons, checkboxes, and custom `::before`/`::after` rings on modals (`noir-enhance.js`):**
+  - Added `accent-color: #60a5fa !important` on `input[type="radio"]` and `input[type="checkbox"]` on dark themes.
+  - Added `bb` / `ba` tokens reusing existing `data-noir-ink` and `--noir-enh-bd` (zero new `DATA_ATTRS`) to lift collapsed pseudo-element borders (`::before`/`::after`) on small boxes (`<= 64px`) to `>= 3.2:1` (`2.4:1` if disabled) via `pseudoBorderFor()` / `darkBorderLift()`.
+  - Added non-media control border lift for `input[type="radio"]`, `input[type="checkbox"]`, `select`, `[role="radio"]`, `[role="checkbox"]`, `[role="switch"]`, `[role="combobox"]`, and small boxes (`8–40px`).
+  - Added subtle `box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.14)` separation ring on `dialog`, `[popover]`, `[role="dialog"]`, and `[aria-modal="true"]` on dark themes.
+- **Tests:** Added **Suite 25** covering all r31 radio/checkbox/pseudo-border/modal fixes.
+
+## [2026.3.2-r30] - 2026-12-24
+### Fixed
+- **Invisible `<option>` / `<optgroup>` dropdowns (`noir-enhance.js`):** Added `!important` dark-surface `background-color` (`inputSurf`) and `color` (`tv.text`) overrides so author/Core rules cannot render black-on-black or white-on-white dropdown menus.
+- **Invisible text boxes, `<select>`, and custom ARIA controls (`noir-enhance.js`):**
+  - Extended `color-scheme: dark only !important` to `option`, `optgroup`, `[role="searchbox"]`, `[role="combobox"]`, `[role="listbox"]`, `[role="option"]`.
+  - Extended `isTextControl()` to include `searchbox` and `combobox`.
+  - Added a low-specificity dark-theme `color`/`-webkit-text-fill-color` floor on enabled `select`, `textarea`, and text-like `input` controls.
+  - Stopped `planSurface()` from flattening borderless transparent text/select controls on dark themes (assigns a 28% hairline `edge` instead) and removed the `!isTextControl(el)` exclusion on shadow-elevated controls.
+  - Extended `INTERACTIVE_FILL_SELECTOR` to include `[role="combobox"]`, `[role="listbox"]`, `[role="option"]`, `[role="searchbox"]`, `[role="checkbox"]`, `[role="radio"]`.
+- **Tests:** Added **Suite 24** verifying all r30 form/option/ARIA visibility fixes.
+
+## [2026.3.2-r29] - 2026-12-24
+### Fixed
+- **Duplicate `text *.txt` export on iOS Share Sheet (`noir-diag-bar.js`):** Removed `title: fname` from `navigator.share({ files: [file] })` so iOS Safari `27.3.1` Save to Files exports only `noir-diag-*.json` without a companion `.txt` file containing the filename string.
+- **Silent `activate()` stall & missing `enhance` logs (`noir-enhance.js`):**
+  - Logged `enhance-boot` immediately after `diagAbsorbPrepaint()`.
+  - Added `activate-wait` (`not-active`, `veil`, `no-tv`, `no-sheet`) and `activate-err` (`try/catch`) lifecycle/error logs so activation can never die silently.
+  - Added bounded `setTimeout` backoff (`150ms, 400ms, 1000ms, 2000ms`) after the initial 8 rAF retries in `scheduleActivateBackoff()`.
+  - Added `readThemeVarsFresh()` dark-canvas fallback (`html`/`body` computed `backgroundColor`, `lum < 0.25`) when `hasActiveCoreSheet(doc)` is true but `--noir-base-bg` is absent.
+- **Multi-tab diagnostic capture visibility (`patch_noir_all.py`, `noir-diag-bar.js`):** `noirDiagGet` now reports `totalTabs` and `missedTabs` (with `lastError` / `no-payload` / `timeout` reasons), and the diagnostic bar displays `Logs: N (responded/total tabs)` when tabs are unreachable or suspended.
+- **Dark-surface medium-gray legibility (`noir-enhance.js`):** Lowered `planText()`'s low-chroma crispness boost threshold from `>= 7:1` to `>= 4.5:1` on dark surfaces (`lum < 0.15`), lifting readable headings/counts (e.g. `Men's Persol Eyeglasses (65)`) above muddy dark-gray floors while leaving genuinely dim placeholders/disabled copy untouched.
+- **Tests:** Added **Suite 23** covering all r29 fixes.
+
+## [2026.3.2-r28] - 2026-12-23
+### Fixed
+- **Reverted `stage` / `merge` dark mats back to studio gray (regression fix from r27):** Restored `stage` to `#c4c8ce` (border `rgba(0,0,0,0.08)`) and `merge` to `#d8dce2` (border `rgba(0,0,0,0.08)`) across `noir-prepaint.js` (Stage-0 parity) and `noir-enhance.js` (`buildEnhanceCSS`, `applyVerdict`, `objectTile`, `setTimg`), keeping `neutral-pad` as `#2c2f36`. Dark eyewear frames no longer vanish into dark charcoal rectangles.
+- **Diagnostic log capture integrity:**
+  - Added `diagSrcTail(el)` (pathname filename only, no query string or PII, capped at 40 chars).
+  - Fixed `setTimg()` and `flushWrites()` so `data-noir-timg` flips log resolved color value (`v`), `src` tail, author background (`ab`), and computed background (`cb`) instead of `null`.
+  - Fixed `queueFg()` to log reason (`media` vs `contrast`), `ab`, and `cb`.
+  - Scoped `flushWrites()` and `src-swap` dedup keys by transition (`from->to`) and `src` tail so distinct sibling images/elements aren't collapsed inside `DIAG_DEDUP_MS`.
+  - Added deduplicated `img-skip` logging in `decide()` for visible `<img>` elements (`>= 80x80`) that land on `none-light` / `none`.
+  - Added `diagSnapshot("pageshow")` (persisted bfcache restore) and `diagSnapshot("spa-nav")`.
+  - Increased `noirDiagGet` cross-tab aggregation timeout in `patch_noir_all.py` from `1200ms` to `2000ms`.
+- **Tests:** Updated Suite 14 and Suite 21 assertions for studio-gray mats and added **Suite 22** covering r28 studio-gray restoration, Stage-0 parity, and diagnostic log integrity.
+
+## [2026.3.2-r27] - 2026-12-23
+
+### Fixed
+- **Light-gray `#c4c8ce` / `#d8dce2` hero product mats & OLED dark↔light flash on carousel swipe / variant switch** (`noir-enhance.js`, `noir-prepaint.js`): On Persol PDP (`ScreenRecording_12-23-2026 22-11-45_1.mov` + `noir-diag-www.persol.com-1798081939051.json`), `smart` mode painted huge light-gray `#c4c8ce` (`stage`) and `#d8dce2` (`merge`) rectangles over `#010101` OLED black, popping in 1.3–7.7s after init and flashing wildly against dark lifestyle slides (`3/6`) and the OLED-black Color Options modal. Switched `smart` mode `stage` default to OLED-native dark charcoal `#2c2f36` (`rgba(255,255,255,0.12)` inset ring) and `merge` to `#23262c` (`rgba(255,255,255,0.08)` inset ring) with exact Stage-0 parity in `noir-prepaint.js`, leaving explicit `studio-gray` / `light-pill` / `white-mat` / `neutral-pad` modes unchanged.
+- **Sticky bottom bar `edge -> clear` flicker & semi-transparent `<input>` text** (`noir-enhance.js`): Preserved `edge` on `fixed`/`sticky` bars on dark themes while author bg is light (`>= 0.35`) and current bg is dark (`< 0.2`) (stopping `po-sticky-bottom-bar` from clearing `edge` at `t=1798081924866`); extended `planText()` opaque `fgAlpha = 1` guard to `isTextControl(el)` (stopping `<input>` `rgba(255,255,255,0.75)`).
+
+### Tests & Verification
+- Updated Suites 14/18/19/20 and added **Suite 21** to `run_jsc_v4_tests.js`.
+
+---
+
+## [2026.3.2-r26] - 2026-12-23
+
+### Fixed
+- **Transparent floating overlay pills (`SORT & FILTER`) over scrolled content** (`noir-enhance.js`): Added `floatingPillCtx(el, L)` checking `position: fixed`/`sticky` on `el` or up to 3 non-opaque ancestors plus `backdrop-filter`, raised `floatingPillGround()` alpha to `0.96`, and prevented `planSurface()` from replacing floating pills, fixed/sticky controls, `backdrop-filter` elements, or interactive controls lacking `--noir-o-bg` with `flat` (`background-color: transparent !important`).
+- **White `lift`/`mark` polarity bug on dark themes** (`noir-enhance.js`): `planSurface()` no longer calls `liftToward(base, lum)` on light surfaces (`rgb(253, 253, 253)` stayed white when `lum < L(base)`). Skips emitting lifts when parent luminance `>= 0.4`, darkens light bases via `darkenToward(base, Math.min(lum, 0.25))`, and enforces a final polarity guard rejecting any `lift`/`mark` with luminance `> 0.35` on dark themes.
+- **Stark `#ffffff` header bars and product tiles containing `<img>` on OLED black** (`noir-enhance.js`): Removed the blanket `img`/`picture` veto from `coreMissedSurface()` (preserving QR and `video`/`canvas`/`iframe`/`object`/`embed` vetoes) and invalidated/re-queued descendant `<img>` elements into `imageJobs` whenever `core-missed` darkens their container.
+- **Spurious `theme-change` storm & `ab: null` thrash** (`noir-enhance.js`): Added `hasActiveCoreSheet(doc)` and stopped `onState("reload")` from wiping `themeKey = ""` when already active with `appliedKey`. Deferred `activate()`/`restyled()` re-plans during transient `sheet: false` windows, preserved `edge` on fixed/sticky buttons when `--noir-o-bg` is absent, and guarded `planImage()` from downgrading `invert`/`stage`/`merge` to `none-light` during a transient `sheet: false` flicker.
+- **Semi-transparent foreground text on floating pills** (`noir-enhance.js`): `planText()` now emits opaque `alpha = 1` foreground text when `darkTheme` and `fg.a < 0.9` on a floating pill or lifted backdrop so scrolled content never bleeds through labels.
+
+### Adversarial Review & Recursive Fix
+- Hostile review of Pass 1 caught that `core-missed` descendant `<img>` re-queueing lacked a `qrLike()` skip and duplicate-job check (nested `core-missed` containers could enqueue duplicate `imageJobs` for the same `<img>` or disturb QR quiet zones); added both guards and tightened Suite 20.
+
+### Tests & Verification
+- Updated Suite 18/19 version checks to `2026.3.2-r26` and added **Suite 20** to `run_jsc_v4_tests.js`.
+
+---
+
+## [2026.3.2-r25] - 2026-12-23
+
+### Fixed
+- **Transient startup `disable()` tearing down shield & veil before `enable()`** (`tools/patch_core_engine.py` Patch 8, `noir-prepaint.js`): On `www.labcorp.com` and `patient.labcorp.com` (iOS Safari `27.3.1`), Core fired `disable()` with no permanent disabled reason and `nd: false` 8–33ms after init, stripping `#noir-prepaint-shield` and `#noir-prepaint-veil` just 9–35ms before `enable()`. Patch 8 now emits `nd` and `reason` on `disable()` and `destroy: !0` on `destroy()`; `noir-prepaint.js` holds shield/veil for a `350ms` grace window on transient `disable()` (cancelling immediately on `enable()`), releases immediately on permanent reasons (`alwaysOff`, `forceAlwaysDisabled`, `disabledUntilTimestamp`, `activeDarkMode`, `darkModeNotEnabled`, `nd`, `destroy`), delegates `window.__noirPrepaintRelease()` through `scheduleInactiveRelease()`, and re-checks `hasActiveNoirSheet()` inside `liftVeilAfterPaint()`'s second `rAF` and `120ms` timer.
+- **Form-field & action-button dark text on transient white containers, dim headings & placeholder contrast** (`noir-enhance.js`): Guarded `planText()` from pinning `rgb(0, 0, 0) !important` onto form controls (`TEXTAREA`/`SELECT`/`INPUT`/editable), `BUTTON`/`role="button"` action controls, and elements inside gradient-backed containers (`bgHasGrad`) while their surface is still transiently white on dark themes; lifted low-chroma high-contrast (`>= 7`) dark text on OLED backgrounds (`bgLumNow < 0.15`) to `7.0` (normal) / `5.5` (large headings) instead of bare `4.5`/`3.0`; raised `::placeholder` to `#a3a3a3 !important` and added `!important` to `caret-color: #ffffff !important`.
+- **`core-missed` ↔ `flat` ↔ `clear` surface thrash** (`noir-enhance.js`): `coreMissedSurface()` now returns `null` when its parent is already `lift` or `mark` and `contrastRatio(L.auth, P.auth) < 1.06`.
+
+### Adversarial Review & Recursive Fix
+- Hostile review of Pass 1 caught that `isTextControl(el)` alone missed `button.orbi-input__action` mic/history buttons inside `div.orbi-input` on `patient.labcorp.com`; extended the guard to `BUTTON`, `role="button"`, and `bgHasGrad` containers with zero hostname or class-name hacks.
+- Verified `rgbToOklch` returns `{ L, C, H }`, `bgLumNow < 0.15` excludes `mark` backdrops (`~0.24`), and double invocation of `scheduleInactiveRelease()` is idempotent via `if (inactiveTimer) return;`.
+
+### Tests & Verification
+- Updated Suite 18 version check to `2026.3.2-r25` and added **Suite 19** to `run_jsc_v4_tests.js`.
+
+---
+
+## [2026.3.2-r24] - 2026-12-22
+
+### Fixed
+- **False native-dark bailout from `#noir-prepaint-veil` during load** (`tools/patch_core_engine.py`, Patch 23): `__noirMeasureDark` previously disabled `style.noir`, `style[data-noir-enhance]`, and `#noir-prepaint-shield`, but left `#noir-prepaint-veil` active. Measuring the dark veil caused Core to falsely classify light pages as native-dark, disable itself, and drop users onto white pages or Safari 27.3 Adaptive Dark Mode dark gray until refresh. `#noir-prepaint-veil` is now disabled during measurement.
+- **Bare `<meta name="color-scheme" content="dark">` stand-down** (`tools/patch_core_engine.py`, Patch 5): Only explicit `"only dark"` short-circuits without measurement; bare `"dark"` is now verified through `__noirMeasureDark` so misconfigured light/UA-gray pages do not bypass OLED theming.
+- **Stale poisoned `__noirNativeDarkV1` cache & premature `900ms` veil drop** (`noir-prepaint.js`, `noir-enhance.js`): Bumped the native-dark localStorage marker from `"1"` to `"2"` (auto-clearing poisoned `"1"` entries from earlier builds) and raised the `liftVeilAfterPaint()` fallback ceiling from `900ms` to `2400ms` (still lifting in 2 rAFs immediately once `hasActiveNoirSheet()` is true).
+- **All-tab diagnostic log aggregation & fan-out** (`patch_noir_all.py`, `noir-diag-bar.js`): `noirDiagGet` now queries all open tabs (`chrome.tabs.query({}, ...)`) with a bounded `1200ms` timeout so frozen/suspended tabs never hang export, tags every entry with `tabId` and `host`, sorts chronologically (capped at 900 merged entries), and fans out `noirDiagClear` / `noirDiagSetEnabled` to all open tabs.
+
+### Tests & Verification
+- Updated Suite 16 (`2400ms` veil ceiling) and added **Suite 18** to `run_jsc_v4_tests.js`.
+
+---
+
+## [2026.3.2-r23] - 2026-12-21
+
+### Fixed
+- **iOS Share Sheet transient user activation & `AbortError` clipboard clobber** (`noir-diag-bar.js`): Prefetched `lastPayload` inside `refresh()` so tapping **Export JSON** on iOS/iPadOS calls `navigator.share(...)` synchronously inside the click handler (preserving WebKit transient user activation across extension IPC), and ignored `AbortError` in `.catch()` so canceling the Share Sheet no longer overwrites the clipboard.
+- **Stale `#noir-prepaint-veil` on remote `noirThemeMetaV1` update** (`noir-prepaint.js`): Synced `veilAllowed` / `veilWanted` and removed or rebuilt `#noir-prepaint-veil` alongside `#noir-prepaint-shield` when remote theme metadata arrives before Core activates.
+- **bfcache `pageshow` diagnostic visibility** (`noir-prepaint.js`): Emitted `diagPre("pageshow", ...)` on `ev.persisted === true` restores so bfcache flashes can be distinguished from cold loads in exported JSON logs.
+
+### Tests & Verification
+- Added **Suite 17** to `run_jsc_v4_tests.js`.
+
+---
+
+## [2026.3.2-r22] - 2026-12-21
+
+### Fixed
+- **iOS Safari 27.3 `Export JSON` opening blank `safari-web-extension://<uuid>` tab** (`noir-diag-bar.js`): On iOS/iPadOS, triggering `<a download>` on a `blob:` URL inside a WebExtension popup opens a dead tab instead of downloading. Added `isIOSLike` detection to use the native **Share Sheet** (`navigator.share({ files: [new File(...)] })` for **Save to Files** / AirDrop / Copy) with automatic clipboard fallback; desktop macOS keeps Blob downloads.
+- **Cold-load white flash & early veil lift before Core paints** (`noir-prepaint.js`): Pinned `html, body` background-color inside `#noir-prepaint-shield` (previously `:root` only), and updated `liftVeilAfterPaint()` to wait for a real non-empty active `style.noir` sheet (+ 2 rAFs, capped at 900ms) instead of blindly stripping the veil after 2 rAFs while Core's non-persistent iOS background page is waking up.
+- **Prepaint timing visibility & `activate` log spam** (`noir-prepaint.js`, `noir-enhance.js`): Wired `window.__noirDiagPush` calls (`init`, `core-state`, `veil-removed`, `verify-release`) so the next on-device log export captures exact prepaint/Core/ADM handover timing, and gated `diagSnapshot("activate")` on `!wasActive || changed` so repeated `startObservers()` runs (like the 12x burst on `patient.nimblerx.com`) stop flooding the log.
+
+### Tests & Verification
+- Added **Suite 16** to `run_jsc_v4_tests.js`.
+
+---
+
+## [2026.3.2-r21] - 2026-12-20
+
+### Fixed
+- **Collection grid `#ffffff` cards vs. PDP `stage` mismatch** (`noir-enhance.js`): Fixed `kindByFormat()` discarding `gridSlot() === "product"` whenever `productContext()` was `false` (collection pages without `og:type="product"` or `schema.org/Product` microdata), and extended `gridSlot()` to recognize 2-column mobile product rows (`same === 1 && priced >= 1`).
+- **PDP hero tile inconsistency & double-dimmed swatches** (`noir-enhance.js`, `noir-prepaint.js`): Allowed large product heroes (`> 45%` of viewport) classified as `stage`/`merge` to keep their tile consistently even with overlaid badges/counters (`1 / 7`, `2 / 7`, `TRY THEM ON`), triggered media-copy re-scans in `setTimg()` on `stage`/`merge` transitions (not just `plate`), and removed redundant `brightness(0.92)` / `brightness(0.90)` double-dimming when composing `var(--noir-img-filter, none)` (exact Stage-0 parity).
+- **Badge flip & dim text during scroll** (`noir-enhance.js`): Debounced `rec.bgLost` latching in `layerOf()` (requires 2 consecutive non-scrolling mismatches instead of permanently latching on a single transient scroll/restyle frame), and enforced plain AA contrast in `planText()` when text sits on our own lifted surfaces (`coreMissedSurface` / `darkBandTone` / `floatingPillGround`).
+- **Transparent sticky/fixed outlined pill** (`noir-enhance.js`): Added `floatingPillGround()` in `planSurface()` to give transparent/translucent sticky or fixed compact interactive pills (`SORT & FILTER`) an opaque/near-opaque theme-matched ground (`rgba(bg, 0.94)` via `data-noir-surface="lift"` — zero new `DATA_ATTRS`), and extended `el_isPill()` to recognize label spans inside outlined pill buttons.
+
+### Added
+- **Passive, 100% offline, zero-telemetry diagnostic log capture ring buffer** (`noir-prepaint.js`, `noir-enhance.js`, `background.js`, `noir-diag-bar.js`): Bounded ring buffer (`DIAG_PRE_MAX = 80` in prepaint, `DIAG_MAX = 450` in enhance, `60` in background) with 500ms flip deduplication, zero `getComputedStyle` calls during scroll, and safe throwing-storage guards. Captures settings snapshots, lifecycle events (`src-swap`, `restyled`, `prefs-update`, `activate`), and verdict flips (`data-noir-timg`, `data-noir-surface`, `data-noir-scrim`, `data-noir-fg`). Added **Copy Log**, **Export JSON** (Blob download + iOS clipboard fallback), **Clear**, and **Capture** toggle inside `#noir-diag-bar`.
+
+### Notes
+- **Right-edge repeating black-and-white vertical stripe in `.mov` recording:** Verified via `ffprobe` (`884x1920`, HEVC `yuv420p10le`) and `PIL` pixel sampling that the stripe runs through the iOS status bar / Dynamic Island region outside Safari's web content viewport (absent from both `.heic` screenshots). It is an iOS Screen Recording capture artifact, not a Noir CSS issue.
+
+### Tests & Verification
+- Updated **Suite 14** stage/merge filter assertions and added **Suite 15** to `run_jsc_v4_tests.js`.
+
+---
+
+## [2026.3.2-r20] - 2026-12-20
+
+### Fixed
+- **Core `Images` dimming/grayscale inside `data-noir-timg` mats** (`tools/patch_core_engine.py`, `noir-enhance.js`, `noir-prepaint.js`): Exported `--noir-img-filter` on `:root` from Core Patch 4b when `this.imageFilter` is active (keeping `img:not([data-noir-timg]):not([data-noir-qr])` intact). Updated `matCSS()` (`studio-gray`, `light-pill`, `white-mat`, `neutral-pad`) and `plate` to `filter: var(--noir-img-filter, none) !important`, and composed `var(--noir-img-filter, brightness(1))` onto `invert`, `wash`, `stage`, `merge`, and `halo` with exact Stage-0 parity. QR codes (`[data-noir-qr="1"]`) remain `filter: none !important`.
+- **Disabled-site prepaint flash** (`noir-enhance.js`, `noir-prepaint.js`): Added per-origin `__noirSiteDisabledV1` flag (written only when `onState("disable")` fires without `data-noir-native-dark="1"`, cleared on `onState("enable")` / `activate()`). When set, `noir-prepaint.js` skips `#noir-prepaint-shield`, `#noir-prepaint-veil`, and `color-scheme` meta injection while still installing the bridge/accessor so re-enabling works immediately.
+- **Cross-origin `themeBg` cache invalidation** (`noir-enhance.js`, `noir-prepaint.js`): Added `chrome.storage.local.noirThemeMetaV1` (`{ themeBg, themeText, isLightTheme, updatedAt }`) synced on theme changes and via `storage.onChanged`, plus an `updatedAt`-gated read in `noir-prepaint.js` so switching themes globally updates stale per-origin `localStorage.__noirPrefsCacheV1` and `#noir-prepaint-shield` immediately.
+
+### Tests & Verification
+- Added **Suite 14** to `run_jsc_v4_tests.js` and updated `verify_all.py` Stage-0 `matCSS` parity expectation and `r20` targets.
+- `python3 patch_noir_all.py && python3 verify_all.py` exited `0`: **ALL 14 JSC v4 SUITES PASSED**, fault injection OK, 9/9 JS syntax checks OK, Stage-0 parity OK, Core Patch contracts OK, 3-way SHA-256 parity OK, archive integrity OK, `codesign --verify --deep --strict` OK.
+
+---
+
+## [2026.3.2-r19] — 2026-12-20 (iPadOS Popup Platform Fix, DEFAULT_CONFIG Fallback, Active-Tab Isolation & CSP CSS Race Fix)
+
+Triggered by live iPadOS Safari screenshot on `reddit.com` (popup showed only `<h1>Noir</h1>` on warm dark `#292825` macOS chrome with blank body below; Reddit stayed in its own built-in dark mode `#1a1a1b`). Audited by two independent fresh-context adversarial reviewers (`Saboteur` and `Blast-Radius Auditor`), and all confirmed CRITICAL/WARNING items were fixed in one pass.
+
+### Fixed
+- **iOS/iPadOS `CURRENT_PLATFORM` mismatch (`patch_noir_all.py`):**
+  - `build_popup_js(existing_js_path, ios_target=False)` now patches module `8816` (`CURRENT_PLATFORM:"macOS"` → `CURRENT_PLATFORM:"iOS"`) **exclusively for the iOS `.ipa` bundle** while preserving `"macOS"` on macOS `Patched-Noir.app`.
+  - Stops iPadOS/iPhone popups from receiving `#container.Mac.webExtension` (`width: 370px; height: 540px; overflow: hidden;` + `#292825` macOS background), Mac-only `showMultipleExtensionEnvironmentsWarning`, Mac-only keyboard-shortcut defaults, and skipped 800ms touch highlight delays.
+- **Blank-popup resilience & null guards (`patch_noir_all.py`):**
+  - Wrapped `WNConfigManager.loadConfig()` in `try/catch` and added `this.config||this.assignConfig(o)` (`DEFAULT_CONFIG` fallback) so failed native/storage config reads never leave `St.shared.config === undefined` (which previously caused `loadPageConfig()` to return early after `awaitConfig()` timed out while `finally` flipped `isReady = true`).
+  - Guarded `ScopeSelect.methods.makePresentableURL` against `null`/`undefined`, guarded `ScopeSelect.computed.availableScopeLevels()` with `if(!this.tabURL||!this.tabURL.url)return[]`, and populated `globalConfig`/`resolvedConfig`/`themes` inside `loadPageConfig()` even when `!this.tabURL?.url`.
+  - Updated `build_popup_html()` to use case-insensitive `re.subn(r'</body>', ..., flags=re.I)` with explicit failure if `</body>` is missing.
+- **Active-tab URL leak & `CSP_BG_HANDLER` race (`patch_noir_all.py`, `noir-diag-bar.js`):**
+  - Removed the blind tier-4 `chrome.tabs.query({}, ...)` fallback from `__noirFindActiveTab()` in `background.js` (which could leak an unrelated inactive tab's URL into the popup on iPadOS Stage Manager / Split View) and wrapped every nested async callback in `try/catch`.
+  - Updated `sendMessageToActiveTab` in `background.js` to check `chrome.runtime.lastError` and guard `typeof a.id === "number"`.
+  - Serialized `removeCSS` → `insertCSS` inside `CSP_BG_HANDLER` (waiting for `removeCSS`'s callback before calling `insertCSS`) so concurrent removal can no longer wipe the newly inserted sheet.
+  - Added multi-tier `queryActiveTabUrl(cb)` (`active+currentWindow` → `active+lastFocusedWindow` → `active`, no blind all-tabs leak) in `noir-diag-bar.js` for both `refreshActiveHost()` and `loadAll()`.
+- **Manifest version & permission hardening (`patch_noir_all.py`):**
+  - `build_manifest()` now guarantees `"scripting"` in `permissions`, and iOS `manifest.json` version is updated from `"2026.3"` to `"2026.3.2"`.
+
+### Added
+- **Suite 13 in `run_jsc_v4_tests.js`:** verifies `background.js` active-tab isolation (never returns an unrelated inactive tab), `lastError` handling, serialized `removeCSS`→`insertCSS`, `popup.js` `DEFAULT_CONFIG` fallback + `ScopeSelect` guards + `loadPageConfig` fallback, and `noir-diag-bar.js` `queryActiveTabUrl`.
+- **Expanded `verify_all.py`:** added `popup.js` and `background.js` to JSC syntax checks (now 9 files), added iOS IPA `manifest.json` order/`web_accessible_resources`/`"scripting"`/`version == "2026.3.2"` checks, and enforced `CURRENT_PLATFORM:"iOS"` in iOS `popup.js` vs `CURRENT_PLATFORM:"macOS"` in macOS `popup.js`.
+
+### Verification
+- `python3 patch_noir_all.py && python3 verify_all.py` → exit 0:
+  - `13/13` JSC v4 suites + throwing `localStorage`/`sessionStorage` fault injection + 9-file JSC syntax OK.
+  - Static contracts, `DATA_ATTRS <= 8`, Stage-0 parity, Core patch contracts, archive integrity (`iOS .ipa + macOS .zip`), `codesign --verify --deep --strict`, and `Patched-Noir.app` identity/dylib/entitlements OK.
+  - 3-way SHA-256 parity across `Extension.appex`, `Mac Extension.appex`, and `Noir-2026.3.2-r19-Fixed-iOS.ipa`:
+    - `noir-prepaint.built.js`: `2199e7f80fe7`
+    - `noir-main-bridge.js`: `184d4936243d`
+    - `noir-enhance.release.js`: `7b398d7b46fa`
+    - `shared.js`: `050695194f5c`
+    - `standalone.js`: `60280ce677dc`
+    - `noir-diag-bar.js`: `faddc9b7de76`
+  - Built deliverables: `/Applications/Patched-Noir.app` (`2026.3.2` build `379`), `Noir-2026.3.2-r19-Fixed-macOS.zip` (`12,999,578` B), `Noir-2026.3.2-r19-Fixed-iOS.ipa` (`15,475,969` B, copied to `~/Library/Mobile Documents/com~apple~CloudDocs/Downloads/Latest IPAs/`).
+  - Verified all 8 `popup.js` `./assets/*.svg` references exist in the iOS IPA (`missing: []`).
+
+### Known Gaps & Notes
+- **Why `reddit.com` showed `#1a1a1b` instead of OLED black:** Reddit's native dark mode paints a dark canvas with light text, so Noir intentionally stands down when `ignoreBuiltInDarkMode` is `false` (default). Turn on **Ignore Dark Mode** per-site on `reddit.com` to force OLED black.
+- **Live on-device check pending:** Reinstall `Noir-2026.3.2-r19-Fixed-iOS.ipa` on iPad via Feather and confirm the popup renders with full iPad width/layout and settings controls.
+- Remaining architectural follow-up items from `r18` remain open (`Images` filter bypass on `[data-noir-timg]`, `enabled: false` prepaint veil caching, and cross-origin `__noirPrefsCacheV1` invalidation).
+
+## [2026.3.2-r18] — 2026-12-19 (Shaded Cutout Auto-Adapt Studio Gray, Inline SVG Pill Guard, Zero-Flash Restyle & 9-Layer Matrix)
+
+### Fixed
+- **Shaded product cutouts in `Smart Auto-Adapt` (`noir-enhance.js`, `noir-prepaint.js`, `run_jsc_v4_tests.js`):**
+  - `classify()` now returns `"stage"` instead of `"none-light"` for shaded product cutouts (e.g., Persol eyewear, watches, apparel, and swatches), so `Smart Auto-Adapt` no longer drops dark or tortoiseshell frames onto bare OLED black where contrast and color accuracy degrade.
+  - Updated the `stage` CSS rule identically in both `noir-enhance.js` and `noir-prepaint.js` (Stage-0 parity) from near-black `#16181d` / `rgba(255,255,255,0.06)` / `filter: none` to muted studio gray `#c4c8ce` / `rgba(0,0,0,0.08)` / `filter: brightness(0.92)`.
+  - Updated `objectTile(mode)` so `"smart"` returns `#c4c8ce`, `"light-pill"` `#e6e8ec`, `"white-mat"` `#ffffff`, `"neutral-pad"` `#2c2f36`, and `"halo"` `null` (no longer deriving near-black `#16181d` from `themeVars.bg`).
+  - Updated `run_jsc_v4_tests.js` Suite 3 (`blackSunglasses`, `tortoiseSunglasses`, `navyGlasses` -> `"stage"`).
+- **Inline `<svg>` navbar tall-pill regression (`noir-enhance.js`, `run_jsc_v4_tests.js`):**
+  - Caught live on `apple.com/shop/buy-iphone` during `r17` Safari popup testing: explicit mat modes turned inline navbar `<svg>` glyphs (Apple logo, Search, Bag) into tall vertical gray/white rounded pills.
+  - Updated `resolveTimg(kind, g, motion, mode, isSvg)` to reject opaque explicit mats when `eff === "none" && (kind !== "none-light" || isSvg)`. `applyVerdict(el)` now passes `isSvg` (`el.localName.toLowerCase() === "svg"`), and `__noirEnhance.resolveTimg` exposes the 5th argument.
+  - Added `assert(R("none-light", null, false, m, true) === null, ...)` in `run_jsc_v4_tests.js` Suite 5.
+- **Zero-flash same-theme restyle (`noir-enhance.js`):**
+  - Changed `resetVerdicts(clearAttrs)` to strip `data-noir-timg` only when `clearAttrs === true` (`dropThemeState()` passes `true`); same-theme Core restyles (e.g., changing Background Images) keep existing attributes until re-planned regions update them.
+
+### Changed
+- Bumped release nomenclature from `2026.3.2-r17` to `2026.3.2-r18` across `patch_noir_all.py`, `verify_all.py`, `noir-enhance.js`, and packaged targets (`/Applications/Patched-Noir.app`, `Noir-2026.3.2-r18-Fixed-macOS.zip`, `Noir-2026.3.2-r18-Fixed-iOS.ipa`).
+
+### 9-Setting Interaction & Conflict Matrix (Audit Snapshot)
+- **Safari 27.3 Adaptive Dark Mode (ADM):** Core, prepaint, and enhance align on `color-scheme: "dark only"`. *Known gap:* `noir-prepaint.js` writes `meta[name="color-scheme"]` before Core confirms `Enabled Mode = Off` or `Auto` + light OS.
+- **Enabled Mode (`Auto`/`On`/`Off`):** *Known gap:* `noir-prepaint.js` caches `__noirPrefsCacheV1` and `__noirNativeDarkV1` but not `enabled: false`, so disabled sites can briefly flash the dark veil before Core replies.
+- **Theme (`Black`/`Dark`/`Sepia`/custom):** `antiSmear` pins `#010101` when `bgLum < 0.005`. *Known gap:* switching Theme does not invalidate per-origin `localStorage.__noirPrefsCacheV1` across other origins (1-frame old `themeBg` flash).
+- **Theme Colors (`Dynamic`/`Default`/custom):** Fixed in `r18` so shaded cutouts stage on `#c4c8ce` instead of dropping onto OLED black.
+- **Background Images (`Show`/`Hide`/`Dim`):** Fixed in `r18` (`resetVerdicts(false)` preserves existing `data-noir-timg` during same-theme restyles).
+- **Images (`this.imageFilter`):** *Known architectural conflict:* Core Patch 4b emits `img:not([data-noir-timg]):not([data-noir-qr]) { filter: ${this.imageFilter}; }`, so matted images (`studio-gray`, `light-pill`, `white-mat`, `stage`, `merge`, `halo`) bypass Core's dimming/grayscale filter.
+- **Default Mode (`smart` + 6 explicit modes):** Fixed in `r18` (shaded cutouts -> `stage` `#c4c8ce` in `smart`; inline `<svg>` UI glyphs protected from opaque mat pills).
+- **Anti-Smear OLED (`#010101`):** Active for main document and Shadow DOM `:host` when `bgLum < 0.005`; `objectTile()` no longer derives `#16181d` from `themeVars.bg`.
+- **Limit Blinding HDR Media (`hdrLimit`):** Emits `dynamic-range-limit: standard !important` on `img, video, picture, canvas` in `common` (applies on light/Sepia themes as well as dark).
+
+### Tests & Verification
+- `python3 patch_noir_all.py && python3 verify_all.py` -> exit 0:
+  - `12/12` JSC v4 suites + throwing `localStorage`/`sessionStorage` fault injection + 7-file JSC syntax OK.
+  - Static contracts, `DATA_ATTRS <= 8`, Stage-0 parity, Core patch contracts (`4b/4c/6/7/8/9/10/11/12/13/15/16/19/20 + QR`), archive integrity (`iOS .ipa + macOS .zip`), `codesign --verify --deep --strict`, and `Patched-Noir.app` identity/dylib/entitlements OK.
+  - 3-way SHA-256 parity across `Extension.appex`, `Mac Extension.appex`, and `Noir-2026.3.2-r18-Fixed-iOS.ipa`:
+    - `noir-prepaint.built.js`: `2199e7f80fe7`
+    - `noir-main-bridge.js`: `184d4936243d`
+    - `noir-enhance.release.js`: `7b398d7b46fa`
+    - `shared.js`: `050695194f5c`
+    - `standalone.js`: `60280ce677dc`
+    - `noir-diag-bar.js`: `80306ef9fa66`
+  - Built deliverables: `standalone.core.patched.js` (`1,358,978` B), `shared.js` (`265,669` B), `/Applications/Patched-Noir.app` (`2026.3.2` build `379`), `Noir-2026.3.2-r18-Fixed-macOS.zip` (`12,998,834` B), `Noir-2026.3.2-r18-Fixed-iOS.ipa` (`15,475,589` B, copied to `~/Library/Mobile Documents/com~apple~CloudDocs/Downloads/Latest IPAs/`).
+
+### Known Gaps
+- `r18` has not yet been live-verified in Safari (restarting Safari resets `Developer -> Allow unsigned extensions` and unchecks ad-hoc signed extensions). After re-enabling **Noir**, visually confirm `persol.com` eyeglasses on `#c4c8ce` studio gray under `Smart Auto-Adapt` and `apple.com/shop/buy-iphone` navbar `<svg>` icons without tall pills.
+- Follow-up engineering backlog: apply `Images` dimming/brightness inside `data-noir-timg` mats (or separate mat fill from image filter), cache `enabled: false` to prevent prepaint dark-veil flashes on disabled sites, and invalidate cross-origin `__noirPrefsCacheV1` on theme changes.
+
+## [2026.3.2-r17] — 2026-12-19 (Explicit Transparent-Image Mode Routing, Reliable Pref Relay, ADM Alignment & Dead-Code Removal)
+
+### Fixed
+- **Explicit user modes vs. `smart` auto-adapt (`noir-enhance.js`, `run_jsc_v4_tests.js`):**
+  - Updated `resolveTimg()` so `eff !== "none"` gating applies only when `mode === "smart"`.
+  - Explicit modes (`studio-gray`, `light-pill`, `white-mat`, `neutral-pad`, `halo`) now evaluate directly from transparent/cutout eligibility so static `none-light` shaded cutouts respond to user toggles while moving elements remain unboxed and non-eligible opaque images (`none`) stay untouched.
+  - Updated `run_jsc_v4_tests.js` Suite 5 accordingly (replacing the old `R("none-light", ..., m) === null` lock-in).
+- **Reliable pref delivery & re-application (`patch_noir_all.py`, `noir-diag-bar.js`, `noir-enhance.js`):**
+  - Added a `noirEnhance` / `noirPrefsUpdated` (`relay: true`) relay in `background.js` (via `patch_noir_all.py`) that persists `noirCutoutPrefsV1` to `chrome.storage.local` and fans out updates to all tabs so changes never drop when the popup closes.
+  - Updated `applyPrefsUpdate()` to track `pendingPrefsReapply` when `!active` and flush it on activation.
+  - Updated `reapplyImageModes()` and `resetVerdicts()` to clear stale `data-noir-timg` attributes (resetting `rec.timg`/`rec.timgBg`) and trigger a fresh re-scan (`gen++; requeueNear(); schedule();`).
+  - Synced per-origin `__noirPrefsCacheV1` on `applyPrefsUpdate()` and on empty `chrome.storage.local` loads to prevent stale cache drift.
+  - Updated `noir-diag-bar.js` to display `This site (<host>)` and refresh `activeHost` live via `chrome.tabs.onActivated`, `chrome.tabs.onUpdated`, `focus`, and `visibilitychange`.
+- **Core / Enhance / Safari 27.3 Adaptive Dark Mode alignment (`tools/patch_core_engine.py`, `noir-enhance.js`):**
+  - Updated Core `_parseDeclaration` rewrites (`shared.js` / `standalone.js`) to emit `color-scheme: "dark only"` (matching `noir-prepaint.js` and `noir-enhance.js`).
+  - Enabled `antiSmear` (`#010101`) for Shadow DOM `:host` variables alongside the main document while keeping the `html, body` pin scoped to `!isShadow`.
+
+### Removed
+- Removed all remaining dead SVG object filter and keying code from `noir-enhance.js`: `data-noir-koff` CSS/comments, `keyIO`/`keyedEls`/`keyWatch`/`onKeyScroll`/`onKeyEngage`, `buildObjectFilter`/`objectFilter`/`objectFilterGraph`/`objectLumRamp`, and `--noir-enh-key` (`INLINE_PROPS` now 7 entries; `DATA_ATTRS` remains 8).
+
+### Changed
+- Bumped release nomenclature from `2026.3.2-r16` to `2026.3.2-r17` across `patch_noir_all.py`, `verify_all.py`, `noir-enhance.js`, and packaged targets (`/Applications/Patched-Noir.app`, `Noir-2026.3.2-r17-Fixed-macOS.zip`, `Noir-2026.3.2-r17-Fixed-iOS.ipa`).
+
+### Tests & Verification
+- Added Suite 12 to `run_jsc_v4_tests.js`: E2E integration covering `noir-diag-bar.js` relay + host refresh, `background.js` relay & persistence, Core `dark only` + `DefaultIgnoredSelectors` exclusion, dead-code removal, and live `reapplyImageModes()` stale `data-noir-timg` clearing.
+- `python3 patch_noir_all.py && python3 verify_all.py` -> exit 0:
+  - `12/12` JSC v4 suites + throwing `localStorage`/`sessionStorage` fault injection + 7-file JSC syntax OK.
+  - Static contracts, `DATA_ATTRS <= 8`, Stage-0 parity, Core patch contracts (`4b/4c/6/7/8/9/10/11/12/13/15/16/19/20 + QR`), and `codesign --verify --deep --strict` OK.
+  - 3-way SHA-256 parity across `Extension.appex`, `Mac Extension.appex`, and `Noir-2026.3.2-r17-Fixed-iOS.ipa`:
+    - `noir-prepaint.built.js`: `2abe0445d99a`
+    - `noir-main-bridge.js`: `184d4936243d`
+    - `noir-enhance.release.js`: `0eadadc93d4e`
+    - `shared.js`: `050695194f5c`
+    - `standalone.js`: `52f12570bc9c`
+    - `noir-diag-bar.js`: `80306ef9fa66`
+  - Built deliverables: `/Applications/Patched-Noir.app` (2026.3.2 build 379), `Noir-2026.3.2-r17-Fixed-macOS.zip` (`12,998,402` bytes), `Noir-2026.3.2-r17-Fixed-iOS.ipa` (`15,475,370` bytes, copied to `~/Library/Mobile Documents/com~apple~CloudDocs/Downloads/Latest IPAs/`).
+
+### Known Gaps
+- Live Safari toolbar popup toggle verification and the full 21-URL live sweep require Safari to reload the rebuilt `Extension.appex` (`Cmd+Q` -> reopen Safari).
+
 ## [2026.3-r7] — 2026-12-16 (Multi-Engine & Adaptive Dark Mode Race Elimination, Textbox Legibility & BODY Surface Fix)
 
 ### Fixed

@@ -18,8 +18,8 @@ UPSTREAM_RES = os.path.join(UPSTREAM_APP if os.path.exists(UPSTREAM_APP) else AP
 EXT_RES = os.path.join(APP_PATH, "Contents/PlugIns/Extension.appex/Contents/Resources")
 MAC_EXT_RES = os.path.join(APP_PATH, "Contents/PlugIns/Mac Extension.appex/Contents/Resources")
 IOS_IPA_SRC = os.path.join(BUILD_DIR, "Noir-iOS-base.ipa")
-IOS_IPA_OUT = os.path.join(BUILD_DIR, "Noir-2026.3-Fixed-iOS.ipa")
-MAC_ZIP_OUT = os.path.join(BUILD_DIR, "Noir-2026.3-Fixed-macOS.zip")
+IOS_IPA_OUT = os.path.join(BUILD_DIR, "Noir-2026.3.2-r31-Fixed-iOS.ipa")
+MAC_ZIP_OUT = os.path.join(BUILD_DIR, "Noir-2026.3.2-r31-Fixed-macOS.zip")
 
 CSP_BG_HANDLER = r"""
 ;(function noirCspAndSubframeBridge(){
@@ -28,8 +28,209 @@ CSP_BG_HANDLER = r"""
   var MAX_CSS_CHARS = 65536;
   var injectedByFrame = new Map();
   chrome.runtime.onMessage.addListener(function(msg, sender, sendResponse) {
-    if (!msg || typeof msg !== "object" || msg.destination !== "noirCsp") return;
+    if (!msg || typeof msg !== "object") return;
     if (!sender || sender.id !== chrome.runtime.id) return;
+    if (msg.destination === "noirEnhance" && msg.type === "noirPrefsUpdated" && msg.prefs && msg.relay) {
+      try {
+        if (chrome.storage && chrome.storage.local && typeof chrome.storage.local.set === "function") {
+          var payload = {};
+          payload["noirCutoutPrefsV1"] = msg.prefs;
+          chrome.storage.local.set(payload, function() { void chrome.runtime.lastError; });
+        }
+      } catch (_) {}
+      try {
+        if (chrome.tabs && typeof chrome.tabs.query === "function") {
+          chrome.tabs.query({}, function(tabs) {
+            if (!tabs || !tabs.length) return;
+            for (var i = 0; i < tabs.length; i++) {
+              try {
+                chrome.tabs.sendMessage(tabs[i].id, {
+                  destination: "noirEnhance",
+                  type: "noirPrefsUpdated",
+                  prefs: msg.prefs
+                }, function() { void chrome.runtime.lastError; });
+              } catch (_) {}
+            }
+          });
+        }
+      } catch (_) {}
+      try { sendResponse({ ok: true }); } catch (_) {}
+      return true;
+    }
+    if (msg.destination === "noirDiag") {
+      try {
+        if (!Array.isArray(globalThis.__noirBgDiag)) globalThis.__noirBgDiag = [];
+        if (typeof globalThis.__noirBgDiagEnabled !== "boolean") globalThis.__noirBgDiagEnabled = true;
+        var bgDiag = globalThis.__noirBgDiag;
+        var diagEnabledNow = globalThis.__noirBgDiagEnabled !== false;
+        if (msg.type === "noirDiagPush" && msg.entry) {
+          if (diagEnabledNow) {
+            bgDiag.push(msg.entry);
+            if (bgDiag.length > 60) bgDiag.splice(0, bgDiag.length - 60);
+          }
+          sendResponse({ ok: true, count: bgDiag.length });
+          return true;
+        }
+        var withActiveTab = function(cb) {
+          if (typeof __noirFindActiveTab === "function") {
+            __noirFindActiveTab(function(t) { cb(t && typeof t.id === "number" ? t.id : null); }, false);
+            return;
+          }
+          if (!chrome.tabs || typeof chrome.tabs.query !== "function") { cb(null); return; }
+          chrome.tabs.query({ active: true, currentWindow: true }, function(tabs) {
+            if (chrome.runtime && chrome.runtime.lastError) { cb(null); return; }
+            var t = tabs && tabs[0];
+            cb(t && typeof t.id === "number" ? t.id : null);
+          });
+        };
+        var withAllTabs = function(cb) {
+          if (!chrome.tabs || typeof chrome.tabs.query !== "function") { cb([]); return; }
+          try {
+            chrome.tabs.query({}, function(tabs) {
+              if (chrome.runtime && chrome.runtime.lastError) { cb([]); return; }
+              cb(Array.isArray(tabs) ? tabs : []);
+            });
+          } catch (_) { cb([]); }
+        };
+        if (msg.type === "noirDiagGet") {
+          withActiveTab(function(activeTabId) {
+            withAllTabs(function(tabs) {
+              var valid = [];
+              for (var ti = 0; ti < tabs.length; ti++) {
+                if (tabs[ti] && typeof tabs[ti].id === "number") valid.push(tabs[ti]);
+              }
+              var responded = false;
+              var pending = valid.length;
+              var tabMeta = [];
+              var missedTabs = [];
+              var doneMap = {};
+              var merged = [];
+              for (var bi = 0; bi < bgDiag.length; bi++) {
+                var be = bgDiag[bi];
+                if (be && typeof be === "object") {
+                  merged.push(Object.assign({ src: "background" }, be));
+                }
+              }
+              var activeHost = "";
+              var activeUrl = "";
+              var activeUa = "";
+              var timeoutId = 0;
+              var finalize = function() {
+                if (responded) return;
+                responded = true;
+                if (timeoutId) { clearTimeout(timeoutId); timeoutId = 0; }
+                for (var mi = 0; mi < valid.length; mi++) {
+                  var mtid = valid[mi].id;
+                  if (!doneMap[mtid]) {
+                    var mhost = "";
+                    try { if (valid[mi].url) mhost = new URL(valid[mi].url).hostname || ""; } catch (_) {}
+                    missedTabs.push({ tabId: mtid, host: mhost, reason: "timeout" });
+                  }
+                }
+                merged.sort(function(a, b) { return (a && a.t || 0) - (b && b.t || 0); });
+                var MAX_MERGED = 900;
+                if (merged.length > MAX_MERGED) merged = merged.slice(merged.length - MAX_MERGED);
+                tabMeta.sort(function(a, b) { return (b.active ? 1 : 0) - (a.active ? 1 : 0) || (b.count - a.count); });
+                sendResponse({
+                  ok: true,
+                  payload: {
+                    version: "2026.3.2-r31",
+                    exportedAt: new Date().toISOString(),
+                    enabled: diagEnabledNow,
+                    activeTabId: activeTabId,
+                    host: activeHost,
+                    url: activeUrl,
+                    ua: activeUa,
+                    totalTabs: valid.length,
+                    tabCount: tabMeta.length,
+                    tabs: tabMeta,
+                    missedTabs: missedTabs,
+                    bgCount: bgDiag.length,
+                    count: merged.length,
+                    max: MAX_MERGED,
+                    entries: merged
+                  }
+                });
+              };
+              if (!pending) { finalize(); return; }
+              timeoutId = setTimeout(finalize, 2000);
+              valid.forEach(function(tab) {
+                var tid = tab.id;
+                var isAct = tid === activeTabId;
+                var fallbackHost = "";
+                try { if (tab.url) fallbackHost = new URL(tab.url).hostname || ""; } catch (_) {}
+                if (isAct && !activeHost && fallbackHost) activeHost = fallbackHost;
+                if (isAct && !activeUrl && tab.url) activeUrl = String(tab.url).split("?")[0];
+                var doneOne = false;
+                var finishOne = function(resp) {
+                  if (doneOne || responded) return;
+                  doneOne = true;
+                  doneMap[tid] = true;
+                  var lastErr = chrome.runtime && chrome.runtime.lastError;
+                  if (lastErr) {
+                    missedTabs.push({ tabId: tid, host: fallbackHost, reason: "lastError", err: String(lastErr.message || lastErr).slice(0, 60) });
+                  } else if (!resp || !resp.payload) {
+                    missedTabs.push({ tabId: tid, host: fallbackHost, reason: "no-payload" });
+                  } else {
+                    var pl = resp.payload;
+                    var thost = pl.host || fallbackHost || "";
+                    var turl = pl.url || (tab.url ? String(tab.url).split("?")[0] : "");
+                    if (isAct) {
+                      if (thost) activeHost = thost;
+                      if (turl) activeUrl = turl;
+                      if (pl.ua) activeUa = pl.ua;
+                    }
+                    var ents = Array.isArray(pl.entries) ? pl.entries : [];
+                    tabMeta.push({ tabId: tid, host: thost, url: turl, active: isAct, count: ents.length });
+                    for (var ei = 0; ei < ents.length; ei++) {
+                      var e = ents[ei];
+                      if (e && typeof e === "object") {
+                        merged.push(Object.assign({ tabId: tid, host: thost }, e));
+                      }
+                    }
+                  }
+                  pending--;
+                  if (pending <= 0) finalize();
+                };
+                try {
+                  chrome.tabs.sendMessage(tid, { destination: "noirDiag", type: "noirDiagExport" }, { frameId: 0 }, finishOne);
+                } catch (_) {
+                  finishOne(null);
+                }
+              });
+            });
+          });
+          return true;
+        }
+        if (msg.type === "noirDiagClear") {
+          bgDiag.length = 0;
+          withAllTabs(function(tabs) {
+            for (var ci = 0; ci < tabs.length; ci++) {
+              if (tabs[ci] && typeof tabs[ci].id === "number") {
+                try { chrome.tabs.sendMessage(tabs[ci].id, { destination: "noirDiag", type: "noirDiagClear" }, { frameId: 0 }, function() { void chrome.runtime.lastError; }); } catch (_) {}
+              }
+            }
+            sendResponse({ ok: true, count: 0 });
+          });
+          return true;
+        }
+        if (msg.type === "noirDiagSetEnabled") {
+          globalThis.__noirBgDiagEnabled = !!msg.enabled;
+          withAllTabs(function(tabs) {
+            for (var si = 0; si < tabs.length; si++) {
+              if (tabs[si] && typeof tabs[si].id === "number") {
+                try { chrome.tabs.sendMessage(tabs[si].id, { destination: "noirDiag", type: "noirDiagSetEnabled", enabled: !!msg.enabled }, { frameId: 0 }, function() { void chrome.runtime.lastError; }); } catch (_) {}
+              }
+            }
+            sendResponse({ ok: true, enabled: !!msg.enabled });
+          });
+          return true;
+        }
+      } catch (_) {}
+      sendResponse({ ok: false });
+      return true;
+    }
+    if (msg.destination !== "noirCsp") return;
     if (msg.type === "removeCSS") {
       if (!sender.tab || typeof sender.tab.id !== "number" || typeof sender.frameId !== "number") {
         sendResponse({ ok: false });
@@ -60,15 +261,21 @@ CSP_BG_HANDLER = r"""
       var oldCss = injectedByFrame.get(fKey);
       if (oldCss === css) { sendResponse({ ok: true }); return true; }
       if (chrome.scripting && typeof chrome.scripting.insertCSS === "function") {
+        var doInsert = function() {
+          try {
+            chrome.scripting.insertCSS({ target: target, css: css }, function() {
+              var ok = !chrome.runtime.lastError;
+              if (ok) injectedByFrame.set(fKey, css);
+              sendResponse({ ok: ok });
+            });
+          } catch (_) { sendResponse({ ok: false }); }
+        };
         try {
           if (oldCss && typeof chrome.scripting.removeCSS === "function") {
-            chrome.scripting.removeCSS({ target: target, css: oldCss }, function() { void chrome.runtime.lastError; });
+            chrome.scripting.removeCSS({ target: target, css: oldCss }, function() { void chrome.runtime.lastError; doInsert(); });
+          } else {
+            doInsert();
           }
-          chrome.scripting.insertCSS({ target: target, css: css }, function() {
-            var ok = !chrome.runtime.lastError;
-            if (ok) injectedByFrame.set(fKey, css);
-            sendResponse({ ok: ok });
-          });
         } catch (_) {
           sendResponse({ ok: false });
         }
@@ -162,6 +369,10 @@ def build_manifest(existing_manifest_path):
     if "dist/content/noir-main-bridge.js" not in war:
         war.append("dist/content/noir-main-bridge.js")
     m["web_accessible_resources"] = war
+    perms = m.get("permissions", [])
+    if "scripting" not in perms:
+        perms.append("scripting")
+    m["permissions"] = perms
     return json.dumps(m, indent=4) + "\n"
 
 def build_background(existing_bg_path):
@@ -173,17 +384,17 @@ def build_background(existing_bg_path):
     # 1. Multi-tier active-tab lookup for iPadOS (Stage Manager / Split View / multi-window / popover focus)
     find_tab_helper = (
         'function __noirFindActiveTab(cb,needUrl){'
+        'var done=!1;var fin=function(t){if(!done){done=!0;try{cb(t)}catch(_){}}};'
         'var pick=function(ts){if(!ts||!ts.length)return null;'
         'if(needUrl){for(var i=0;i<ts.length;i++){if(ts[i]&&(ts[i].url||ts[i].pendingUrl))return ts[i]}}'
         'return ts[0]||null};'
-        'try{chrome.tabs.query({active:!0,currentWindow:!0},function(t1){'
-        'var x=pick(t1);if(x&&(!needUrl||x.url||x.pendingUrl))return cb(x);'
-        'chrome.tabs.query({active:!0,lastFocusedWindow:!0},function(t2){'
-        'var y=pick(t2);if(y&&(!needUrl||y.url||y.pendingUrl))return cb(y);'
-        'chrome.tabs.query({active:!0},function(t3){'
-        'var z=pick(t3);if(z&&(!needUrl||z.url||z.pendingUrl))return cb(z);'
-        'if(needUrl)chrome.tabs.query({},function(t4){cb(pick(t4)||x||y||z||null)});'
-        'else cb(x||y||z||null)})})})}catch(_){cb(null)}}'
+        'try{chrome.tabs.query({active:!0,currentWindow:!0},function(t1){try{'
+        'var x=pick(t1);if(x&&(!needUrl||x.url||x.pendingUrl))return fin(x);'
+        'chrome.tabs.query({active:!0,lastFocusedWindow:!0},function(t2){try{'
+        'var y=pick(t2);if(y&&(!needUrl||y.url||y.pendingUrl))return fin(y);'
+        'chrome.tabs.query({active:!0},function(t3){try{'
+        'var z=pick(t3);fin(z||x||y||null)}catch(_){fin(x||y||null)}})'
+        '}catch(_){fin(x||null)}})}catch(_){fin(null)}})}catch(_){fin(null)}}'
     )
     c_old = 'function c(e){return new Promise((a,o)=>{e&&e.tab&&e.tab.active&&e.tab.url?a(e.tab.url):chrome.tabs.query({active:!0,currentWindow:!0},function(e){e&&e.length>0?a(e[0].url):o()})})}'
     c_new = find_tab_helper + 'function c(e){return new Promise((a,o)=>{if(e&&e.tab&&e.tab.active&&(e.tab.url||e.tab.pendingUrl))return a(e.tab.url||e.tab.pendingUrl);__noirFindActiveTab(function(t){var u=t&&(t.url||t.pendingUrl);u?a(u):o()},!0)})}'
@@ -192,7 +403,7 @@ def build_background(existing_bg_path):
     bg = bg.replace(c_old, c_new, 1)
 
     send_old = 'else if("sendMessageToActiveTab"===o.type)chrome.tabs.query({active:!0,currentWindow:!0},a=>{a&&a.length>0?chrome.tabs.sendMessage(a[0].id,o.payload,a=>{e.postMessage({success:!0,response:a})}):e.postMessage({success:!1})});'
-    send_new = 'else if("sendMessageToActiveTab"===o.type)__noirFindActiveTab(a=>{a?chrome.tabs.sendMessage(a.id,o.payload,r=>{e.postMessage({success:!0,response:r})}):e.postMessage({success:!1})},!1);'
+    send_new = 'else if("sendMessageToActiveTab"===o.type)__noirFindActiveTab(a=>{a&&typeof a.id==="number"?chrome.tabs.sendMessage(a.id,o.payload,r=>{e.postMessage({success:!chrome.runtime.lastError,response:r})}):e.postMessage({success:!1})},!1);'
     if send_old not in bg:
         raise RuntimeError("background.js sendMessageToActiveTab anchor not found")
     bg = bg.replace(send_old, send_new, 1)
@@ -234,13 +445,37 @@ def build_popup_css(existing_css_path):
         css = css[:idx].rstrip()
     return css + "\n" + POPUP_CUTOUT_CSS.strip() + "\n"
 
-def build_popup_js(existing_js_path):
+def build_popup_js(existing_js_path, ios_target=False):
     js = read_text(existing_js_path)
+    if ios_target:
+        plat_old = '8816:e=>{e.exports={CURRENT_PLATFORM:"macOS"}}'
+        plat_new = '8816:e=>{e.exports={CURRENT_PLATFORM:"iOS"}}'
+        if plat_old not in js:
+            raise RuntimeError("popup.js CURRENT_PLATFORM anchor not found")
+        js = js.replace(plat_old, plat_new, 1)
     lcfg_old = 'getLocalConfig(){return new Promise(e=>{chrome.storage.local.get("config",t=>{e(t?.config?t.config:n)})})}'
     lcfg_new = 'getLocalConfig(){return new Promise(e=>{try{chrome.storage.local.get("config",t=>{e(!chrome.runtime?.lastError&&t?.config?t.config:n)})}catch{e(n)}})}'
     if lcfg_old not in js:
         raise RuntimeError("popup.js getLocalConfig anchor not found")
     js = js.replace(lcfg_old, lcfg_new, 1)
+
+    wnc_old = 'async loadConfig(){await this.loadLocalConfigIfAvailable(),await this.loadRemoteConfigIfNeeded()}'
+    wnc_new = 'async loadConfig(){try{await this.loadLocalConfigIfAvailable()}catch{}try{await this.loadRemoteConfigIfNeeded()}catch{}this.config||this.assignConfig(o)}'
+    if wnc_old not in js:
+        raise RuntimeError("popup.js WNConfigManager.loadConfig anchor not found")
+    js = js.replace(wnc_old, wnc_new, 1)
+
+    url_old = 'makePresentableURL:e=>e.startsWith("http://")||e.startsWith("https://")?e.split("://").slice(1).join(""):e'
+    url_new = 'makePresentableURL:e=>e&&(e.startsWith("http://")||e.startsWith("https://"))?e.split("://").slice(1).join(""):e||""'
+    if url_old not in js:
+        raise RuntimeError("popup.js makePresentableURL anchor not found")
+    js = js.replace(url_old, url_new, 1)
+
+    asl_old = 'availableScopeLevels(){if(!this.tabURL)return[];let e=qe(this.tabURL);'
+    asl_new = 'availableScopeLevels(){if(!this.tabURL||!this.tabURL.url)return[];let e=qe(this.tabURL);'
+    if asl_old not in js:
+        raise RuntimeError("popup.js availableScopeLevels anchor not found")
+    js = js.replace(asl_old, asl_new, 1)
 
     acfg_old = 'awaitConfig(){return new Promise(e=>{"ready"==this.state?e():this.configReadyRelay.push(()=>e())})}'
     acfg_new = 'awaitConfig(){return new Promise(e=>{if("ready"==this.state)return e();let t=!1;const a=()=>{t||(t=!0,e())};this.configReadyRelay.push(a),setTimeout(a,1200)})}'
@@ -248,14 +483,15 @@ def build_popup_js(existing_js_path):
         raise RuntimeError("popup.js awaitConfig anchor not found")
     js = js.replace(acfg_old, acfg_new, 1)
 
-    prep_old = 'setTimeout(()=>{this.loadTimedOut=!0},400),document.dispatchEvent(new CustomEvent("closeAllCovers")),e)this.tabURL=Lt(e);else{const e=await _t.shared.delegate.getActiveTabURL();e&&(this.tabURL=e)}this.showOnboardingSheet=this.tabURL?.url?.includes("getnoir.app/install"),_t.shared.delegate.sendMessageToActiveTab({type:"requestStatus"}),this.browserPrivateModeActive=await _t.shared.delegate.getBrowserPrivateModeActive()}'
-    prep_new = 'setTimeout(()=>{this.loadTimedOut=!0},400),setTimeout(()=>{this.isReady||(this.isReady=!0)},800),document.dispatchEvent(new CustomEvent("closeAllCovers")),e)this.tabURL=Lt(e);else{try{const e=await _t.shared.delegate.getActiveTabURL();e&&(this.tabURL=e)}catch{}}this.showOnboardingSheet=this.tabURL?.url?.includes("getnoir.app/install"),_t.shared.delegate.sendMessageToActiveTab({type:"requestStatus"});try{this.browserPrivateModeActive=await _t.shared.delegate.getBrowserPrivateModeActive()}catch{this.browserPrivateModeActive=!1}this.tabURL?.url||this.loadPageConfig()}'
-    if prep_old not in js:
+    prep_m = re.search(r'setTimeout\(\(\)=>\{this\.loadTimedOut=!0\},400\),document\.dispatchEvent\(new CustomEvent\("closeAllCovers"\)\),e\)this\.tabURL=(\w+)\(e\);else\{const e=await _t\.shared\.delegate\.getActiveTabURL\(\);e&&\(this\.tabURL=e\)\}this\.showOnboardingSheet=this\.tabURL\?\.url\?\.includes\("getnoir\.app/install"\),_t\.shared\.delegate\.sendMessageToActiveTab\(\{type:"requestStatus"\}\),this\.browserPrivateModeActive=await _t\.shared\.delegate\.getBrowserPrivateModeActive\(\)\}', js)
+    if not prep_m:
         raise RuntimeError("popup.js prepareForDisplay anchor not found")
-    js = js.replace(prep_old, prep_new, 1)
+    tab_fn = prep_m.group(1)
+    prep_new = f'setTimeout(()=>{{this.loadTimedOut=!0}},400),setTimeout(()=>{{this.isReady||(this.isReady=!0)}},800),document.dispatchEvent(new CustomEvent("closeAllCovers")),e)this.tabURL={tab_fn}(e);else{{try{{const e=await _t.shared.delegate.getActiveTabURL();e&&(this.tabURL=e)}}catch{{}}}}this.showOnboardingSheet=this.tabURL?.url?.includes("getnoir.app/install"),_t.shared.delegate.sendMessageToActiveTab({{type:"requestStatus"}});try{{this.browserPrivateModeActive=await _t.shared.delegate.getBrowserPrivateModeActive()}}catch{{this.browserPrivateModeActive=!1}}this.tabURL?.url||this.loadPageConfig()}}'
+    js = js[:prep_m.start()] + prep_new + js[prep_m.end():]
 
     lpc_old = 'async loadPageConfig(){if(!this.tabURL.url)return;await St.shared.awaitConfig();'
-    lpc_new = 'async loadPageConfig(){try{await St.shared.awaitConfig();if(!this.tabURL?.url||!St.shared.config?.global)return;'
+    lpc_new = 'async loadPageConfig(){try{await St.shared.awaitConfig();if(!St.shared.config?.global)return;if(!this.tabURL?.url){this.globalConfig=Object.assign({},St.shared.config.global),this.resolvedConfig=Object.assign({},this.globalConfig,this.pageConfig),this.themes=St.shared.themes||[];return}'
     if lpc_old not in js:
         raise RuntimeError("popup.js loadPageConfig head anchor not found")
     js = js.replace(lpc_old, lpc_new, 1)
@@ -271,7 +507,9 @@ def build_popup_html(existing_html_path):
     html = read_text(existing_html_path)
     tag = '<script src="./js/noir-diag-bar.js"></script>'
     if tag not in html:
-        html = html.replace('</body>', f'\t\t{tag}\n\t</body>')
+        html, n = re.subn(r'</body>', f'\t\t{tag}\n\t</body>', html, count=1, flags=re.I)
+        if n == 0:
+            raise RuntimeError("popup.html missing </body> tag for noir-diag-bar.js injection")
     return html
 
 
@@ -404,7 +642,8 @@ def main():
     bg_str = build_background(os.path.join(UPSTREAM_RES, "dist/background.js"))
     standalone_str = build_standalone(patched_standalone_core, prepaint_js, enhance_js)
     popup_css_str = build_popup_css(os.path.join(UPSTREAM_RES, "dist/popup/style/popup.css"))
-    popup_js_str = build_popup_js(os.path.join(UPSTREAM_RES, "dist/popup/js/popup.js"))
+    popup_js_str = build_popup_js(os.path.join(UPSTREAM_RES, "dist/popup/js/popup.js"), ios_target=False)
+    popup_js_ios_str = build_popup_js(os.path.join(UPSTREAM_RES, "dist/popup/js/popup.js"), ios_target=True)
     popup_html_str = build_popup_html(os.path.join(UPSTREAM_RES, "dist/popup/popup.html"))
 
     # Save staged release copies in BUILD_DIR
@@ -466,10 +705,10 @@ def main():
         zf.extractall(ios_work)
 
     ios_ext = os.path.join(ios_work, "Payload/Noir.app/PlugIns/Extension.appex")
-    for rel in ["dist/content/main.js", "dist/content/frame.js", "dist/popup/js/popup.js"]:
+    for rel in ["dist/content/main.js", "dist/content/frame.js"]:
         shutil.copy2(os.path.join(EXT_RES, rel), os.path.join(ios_ext, rel))
     ios_mf = json.loads(build_manifest(os.path.join(ios_ext, "manifest.json")))
-    ios_mf["version"] = "2026.3"
+    ios_mf["version"] = "2026.3.2"
     ios_manifest_str = json.dumps(ios_mf, indent=4) + "\n"
 
     write_text(os.path.join(ios_ext, "manifest.json"), ios_manifest_str)
@@ -479,7 +718,7 @@ def main():
     write_text(os.path.join(ios_ext, "dist/content/shared.js"), patched_shared_js)
     write_text(os.path.join(ios_ext, "dist/content/standalone.js"), standalone_str)
     write_text(os.path.join(ios_ext, "dist/popup/js/noir-diag-bar.js"), diag_bar_js)
-    write_text(os.path.join(ios_ext, "dist/popup/js/popup.js"), popup_js_str)
+    write_text(os.path.join(ios_ext, "dist/popup/js/popup.js"), popup_js_ios_str)
     write_text(os.path.join(ios_ext, "dist/popup/style/popup.css"), popup_css_str)
     write_text(os.path.join(ios_ext, "dist/popup/popup.html"), popup_html_str)
     write_text(os.path.join(ios_ext, "dist/background.js"), bg_str)

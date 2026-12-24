@@ -212,7 +212,7 @@ NATIVE_DARK_METHODS = (
     'if(!h||!b||d.readyState==="loading")return!1;'
     'if(this.__noirNDAt&&performance.now()-this.__noirNDAt<1e3)return this.__noirNDV;'
     'const off=[],mOff=[];let v=!1,lcv=1;'
-    'try{d.querySelectorAll("style.noir,style[data-noir-enhance],#noir-prepaint-shield").forEach(s=>{s.disabled||(s.disabled=!0,off.push(s))});'
+    'try{d.querySelectorAll("style.noir,style[data-noir-enhance],#noir-prepaint-shield,#noir-prepaint-veil").forEach(s=>{s.disabled||(s.disabled=!0,off.push(s))});'
     'd.querySelectorAll(\'meta[name="color-scheme"][data-noir-meta],meta[name="color-scheme"][data-noir-orig-content]\').forEach(m=>{'
     'const cur=m.getAttribute("content");'
     'if(m.hasAttribute("data-noir-orig-content")){mOff.push([m,cur,!1]);m.setAttribute("content",m.getAttribute("data-noir-orig-content")||"")}'
@@ -275,28 +275,50 @@ def patch_core_js(src, label):
 
     # --- PATCH 2: WNStyleDeclaration._parseDeclaration ---
     # background-clip: text & -webkit-mask-image foreground polarity + currentColor & multi-color SVG exemption
+    # Supports both 2026.3 and 2026.3.2 (where --* moved above if(val) and color props use _getModifiedDirtyString).
     m_decl = re.search(
         r'_parseDeclaration\((\w+)\)\{var (\w+)=0,(\w+)=0,(\w+)=0;'
         r'if\((\w+)\(\1,(\w+)=>\{const (\w+)=\1\.getPropertyValue\(\6\)\.trim\(\);var (\w+);'
-        r'if\(\7\)\{if\(\6\.startsWith\("--"\)\)\{if\(\6\.startsWith\("--noir-"\)\)return;'
+        r'if\(\6\.startsWith\("--"\)\)\{if\(\6\.startsWith\("--noir-"\)\)return;'
         r'const \w+=\1\.getPropertyPriority\(\6\);return void this\._addVariableProperties\(\6,\7,\w+\)\}'
-        r'if\("color-scheme"===\6\)\8=this\.theme\.isDarkTheme\?"dark":"light only";'
+        r'if\(\7\)(?:if|\{if)\("color-scheme"===\6\)\8=this\.theme\.isDarkTheme\?"dark(?: only)?":"light only";'
         r'else if\(\6\.includes\("color"\)&&"-webkit-print-color-adjust"!==\6\|\|"fill"===\6\|\|"stroke"===\6\|\|"stop-color"===\6\)\{'
         r'if\(\("fill"===\6\|\|"stroke"===\6\)&&\7\.startsWith\("url\("\)\)return;'
         r'let (\w+);\9=\6\.includes\("background"\)\?"bg":\6\.includes\("border"\)\|\|\6\.includes\("outline"\)\|\|\6\.includes\("text-decoration"\)\?"border":"text",'
-        r'\8=this\._getModifiedColorString\(\7,\9\)\}'
+        r'\8=this\.(_getModified(?:Dirty|Color)String)\(\7,\9\)\}'
         r'else if\(\6\.includes\("shadow"\)\)\8=this\._getModifiedDirtyString\(\7,"bg"\);'
         r'else if\("background-image"===\6\|\|"list-style-image"===\6\)'
         r'if\(\7\.includes\("gradient\("\)\|\|\7\.includes\("url\("\)\)\8=this\._getModifiedDirtyString\(\7,"bg"\);'
         r'else\{if\(!(\w+)\.unparsableColors\.has\(\7\.toLowerCase\(\)\)\)return;\8=\7\}'
         r'else if\("mix-blend-mode"==\6\)\8="normal";'
         r'else if\(\6\.includes\("border"\)&&"inline"!=this\.context\.origin\)\8=\7;'
-        r'else\{if\("background"!==\6\)return;\8=this\._getModifiedDirtyString\(\7,"bg"\)\}\}',
+        r'else\{if\("background"!==\6\)return;\8=this\._getModifiedDirtyString\(\7,"bg"\)\}',
         patched,
     )
+    is_32_decl = m_decl is not None
+    if not m_decl:
+        m_decl = re.search(
+            r'_parseDeclaration\((\w+)\)\{var (\w+)=0,(\w+)=0,(\w+)=0;'
+            r'if\((\w+)\(\1,(\w+)=>\{const (\w+)=\1\.getPropertyValue\(\6\)\.trim\(\);var (\w+);'
+            r'if\(\7\)\{if\(\6\.startsWith\("--"\)\)\{if\(\6\.startsWith\("--noir-"\)\)return;'
+            r'const \w+=\1\.getPropertyPriority\(\6\);return void this\._addVariableProperties\(\6,\7,\w+\)\}'
+            r'if\("color-scheme"===\6\)\8=this\.theme\.isDarkTheme\?"dark(?: only)?":"light only";'
+            r'else if\(\6\.includes\("color"\)&&"-webkit-print-color-adjust"!==\6\|\|"fill"===\6\|\|"stroke"===\6\|\|"stop-color"===\6\)\{'
+            r'if\(\("fill"===\6\|\|"stroke"===\6\)&&\7\.startsWith\("url\("\)\)return;'
+            r'let (\w+);\9=\6\.includes\("background"\)\?"bg":\6\.includes\("border"\)\|\|\6\.includes\("outline"\)\|\|\6\.includes\("text-decoration"\)\?"border":"text",'
+            r'\8=this\.(_getModified(?:Dirty|Color)String)\(\7,\9\)\}'
+            r'else if\(\6\.includes\("shadow"\)\)\8=this\._getModifiedDirtyString\(\7,"bg"\);'
+            r'else if\("background-image"===\6\|\|"list-style-image"===\6\)'
+            r'if\(\7\.includes\("gradient\("\)\|\|\7\.includes\("url\("\)\)\8=this\._getModifiedDirtyString\(\7,"bg"\);'
+            r'else\{if\(!(\w+)\.unparsableColors\.has\(\7\.toLowerCase\(\)\)\)return;\8=\7\}'
+            r'else if\("mix-blend-mode"==\6\)\8="normal";'
+            r'else if\(\6\.includes\("border"\)&&"inline"!=this\.context\.origin\)\8=\7;'
+            r'else\{if\("background"!==\6\)return;\8=this\._getModifiedDirtyString\(\7,"bg"\)\}\}',
+            patched,
+        )
     if not m_decl:
         raise RuntimeError(f"[{label}] Patch 2 failed: _parseDeclaration pattern not found")
-    e_arg, a_cnt, o_cnt, i_cnt, iter_fn, prop_v, val_v, out_v, pol_v, color_cls = m_decl.groups()
+    e_arg, a_cnt, o_cnt, i_cnt, iter_fn, prop_v, val_v, out_v, pol_v, color_fn, color_cls = m_decl.groups()
     new_decl = (
         f'_parseDeclaration({e_arg}){{var {a_cnt}=0,{o_cnt}=0,{i_cnt}=0;'
         f'const _nc=(({e_arg}.getPropertyValue("-webkit-background-clip")||{e_arg}.getPropertyValue("background-clip")||"").trim().toLowerCase()==="text")'
@@ -314,14 +336,14 @@ def patch_core_js(src, label):
         # Lazy: __noirIsProtectedSvg reads layout (getBoundingClientRect); only fill/stroke/stop-color declarations need it.
         f'let _nSvgMv;const _nSvgM=()=>(_nSvgMv===undefined?(_nSvgMv=!!(this.context&&this.context.origin==="inline"&&this.context.element&&typeof window!=="undefined"&&window.__noirIsProtectedSvg&&window.__noirIsProtectedSvg(this.context.element))):_nSvgMv);'
         f'if({iter_fn}({e_arg},{prop_v}=>{{const {val_v}={e_arg}.getPropertyValue({prop_v}).trim();var {out_v};'
-        f'if({val_v}){{if(_nc&&{prop_v}.indexOf("background")===0&&{val_v}.indexOf("url(")!==-1)return;'
         f'if({prop_v}.startsWith("--")){{if({prop_v}.startsWith("--noir-"))return;'
         f'const _pr={e_arg}.getPropertyPriority({prop_v});return void this._addVariableProperties({prop_v},{val_v},_pr)}}'
-        f'if("color-scheme"==={prop_v}){out_v}=this.theme.isDarkTheme?"dark":"light only";'
+        f'if({val_v}){{if(_nc&&{prop_v}.indexOf("background")===0&&{val_v}.indexOf("url(")!==-1)return;'
+        f'if("color-scheme"==={prop_v}){out_v}=this.theme.isDarkTheme?"dark only":"light only";'
         f'else if({prop_v}.includes("color")&&"-webkit-print-color-adjust"!=={prop_v}||"fill"==={prop_v}||"stroke"==={prop_v}||"stop-color"==={prop_v}){{'
         f'if(("fill"==={prop_v}||"stroke"==={prop_v}||"stop-color"==={prop_v})&&(_nSvgM()||{val_v}.startsWith("url(")||"currentcolor"==={val_v}.toLowerCase()||"none"==={val_v}.toLowerCase()))return;'
         f'let {pol_v};{pol_v}={prop_v}.includes("background")?_nbp:{prop_v}.includes("border")||{prop_v}.includes("outline")||{prop_v}.includes("text-decoration")?"border":"text",'
-        f'{out_v}=this._getModifiedColorString({val_v},{pol_v})}}'
+        f'{out_v}=this.{color_fn}({val_v},{pol_v})}}'
         f'else if({prop_v}.includes("shadow")){out_v}=this._getModifiedDirtyString({val_v},"bg");'
         f'else if("background-image"==={prop_v}||"list-style-image"==={prop_v})'
         f'if({val_v}.includes("gradient(")||{val_v}.includes("url(")){out_v}=this._getModifiedDirtyString({val_v},_nbp);'
@@ -392,7 +414,7 @@ def patch_core_js(src, label):
         raise RuntimeError(f"[{label}] Patch 4b failed: WNRootStyleManager imageFilter rule not found")
     patched = (
         patched[:m_imgf.start()]
-        + '${this.imageFilter?`img:not([data-noir-timg]):not([data-noir-qr]) { filter: ${this.imageFilter}; }`:""}'
+        + '${this.imageFilter?`:root { --noir-img-filter: ${this.imageFilter}; } img:not([data-noir-timg]):not([data-noir-qr]) { filter: ${this.imageFilter}; }`:""}'
         + patched[m_imgf.end():]
     )
 
@@ -466,7 +488,7 @@ def patch_core_js(src, label):
         f'else{{try{{'
         f'const _m=document.querySelector(\'meta[name="color-scheme"]:not([data-noir-meta])\');'
         f'const _mc=(_m?(_m.getAttribute("data-noir-orig-content")||_m.getAttribute("content")||""):"").toLowerCase().trim();'
-        f'if(_mc==="dark"||_mc==="only dark"||this.__noirMeasureDark(_mc)){stat_v}=!0;'
+        f'if(_mc==="only dark"||this.__noirMeasureDark(_mc)){stat_v}=!0;'
         f'}}catch(_){{}}}}'
         f'if({stat_v}){{try{{document.documentElement&&document.documentElement.setAttribute("data-noir-native-dark","1");}}catch(_){{}}return this.status.pageContainsDarkMode=!0,!0;}}'
         f'if({dyn_v}){{const {mm_v}=window.matchMedia("(prefers-color-scheme: dark)").matches;'
@@ -491,14 +513,14 @@ def patch_core_js(src, label):
         'window.__noirCoreState={active:!0,theme:this.pageConfig?.theme?._primitive||null},'
         'window.__noirCoreLifecycle?.onState?.("enable",window.__noirCoreState.theme)}}'
         'disable(){this.enabled=!1,this.rootContainer?.disable(),'
-        'window.__noirCoreState={active:!1,theme:null},'
+        'window.__noirCoreState={active:!1,theme:null,nd:!!this.status?.pageContainsDarkMode,reason:this.status?.disabledReason||null},'
         'window.__noirPrepaintRelease?.(),'
         'window.__noirCoreLifecycle?.onState?.("disable",null)}'
         'reload(){if(this.destroyed)return!1;this.colorCache.clear(),this.rootContainer&&(this.rootContainer.theme=this.pageConfig.theme,this.rootContainer.reload()),'
         'window.__noirCoreState={active:!!this.enabled,theme:this.pageConfig?.theme?._primitive||null},'
         'window.__noirCoreLifecycle?.onState?.("reload",window.__noirCoreState.theme)}'
         'destroy(){this.destroyed=!0,this.colorCache.clear(),this.rootContainer&&(this.rootContainer.destroy(),this.rootContainer=null),this.keyboardShortcutsManager&&this.keyboardShortcutsManager.disable(),'
-        'window.__noirCoreState={active:!1,theme:null},'
+        'window.__noirCoreState={active:!1,theme:null,destroy:!0},'
         'window.__noirPrepaintRelease?.(),'
         'window.__noirCoreLifecycle?.onState?.("destroy",null)}'
     )
@@ -786,7 +808,8 @@ def patch_core_js(src, label):
     patched = _ut.sub(lambda m: f"updateTabURLIfNeeded(){{window.location.href!==this.tabURL.url&&({m.group(1)},this.__noirNDAt=0,this.__noirNDLightAt=0,this.updateState(),this.rootContainer?.enforce?.())}}", patched, 1)
 
     # --- PATCH 24: fallback-free single-alias variable variants ---
-    _av = re.compile(r'(_addVariableProperties\((\w),(\w),(\w)\)\{\w\(\w\.darkenModes,(\w)=>\{const \w=\2\.replace\("--",`--noir-\$\{\5\}-`\),\w=)this\._getModifiedDirtyString\(\3,\5\);')
+    # Supports both 2026.3 and 2026.3.2 (which preserves empty custom properties via if(!a)return void(...)).
+    _av = re.compile(r'(_addVariableProperties\((\w),(\w),(\w)\)\{\w\(\w\.darkenModes,(\w)=>\{const \w=\2\.replace\("--",`--noir-\$\{\5\}-`\);(?:if\(!\3\)return void\(this\.properties\[\w\]=\{originalValue:\3,updatedValue:"",priority:\4\}\);)?(?:const |,)\w=)this\._getModifiedDirtyString\(\3,\5\);')
     if len(_av.findall(patched)) != 1:
         raise RuntimeError(f"[{label}] Patch 24 failed: _addVariableProperties anchor not found")
     patched = _av.sub(lambda m: m.group(1) + f"__noirAliasVar(this._getModifiedDirtyString({m.group(3)},{m.group(5)}),{m.group(5)},{m.group(3)});", patched, 1)

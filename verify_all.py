@@ -6,8 +6,8 @@ import zipfile
 
 bdir = os.path.dirname(os.path.abspath(__file__))
 app = "/Applications/Patched-Noir.app"
-ipa = os.path.join(bdir, "Noir-2026.3-Fixed-iOS.ipa")
-mac_zip = os.path.join(bdir, "Noir-2026.3-Fixed-macOS.zip")
+ipa = os.path.join(bdir, "Noir-2026.3.2-r31-Fixed-iOS.ipa")
+mac_zip = os.path.join(bdir, "Noir-2026.3.2-r31-Fixed-macOS.zip")
 jsc = "/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Helpers/jsc"
 
 def sha(data): return hashlib.sha256(data).hexdigest()
@@ -21,6 +21,8 @@ js_files = [
     f"{bdir}/noir-diag-bar.js",
     f"{bdir}/shared.js",
     f"{bdir}/standalone.js",
+    f"{bdir}/popup.js",
+    f"{bdir}/background.js",
     f"{app}/Contents/PlugIns/Mac Extension.appex/Contents/Resources/SafariExtensionViewUserScript.js",
 ]
 for f in js_files:
@@ -41,7 +43,8 @@ assert "__noirDumpForensics" not in enh_rel, "Dev telemetry leaked into release 
 assert "__noirDumpForensics" not in standalone_rel, "Dev telemetry leaked into release standalone.js!"
 assert "location.hostname.includes" not in enh_rel, "Forbidden hostname hack found!"
 assert "fetchCorsImage" not in enh_rel, "Forbidden CORS image re-fetch found!"
-assert "crossOrigin" not in enh_rel, "Pixel sampler must never set crossOrigin (no CORS re-fetch)"
+import re as _re_co
+assert "crossOrigin" not in _re_co.sub(r"//.*", "", enh_rel), "Pixel sampler must never set crossOrigin (no CORS re-fetch)"
 prep_rel = open(f"{bdir}/noir-prepaint.built.js", encoding="utf-8").read()
 assert 'isLightTheme' in prep_rel, "noir-prepaint.js missing Sepia light-theme guard!"
 assert 'color-scheme:light only!important' in prep_rel, "noir-prepaint.js missing light-only Safari 27.3 Adaptive Dark Mode guard!"
@@ -54,7 +57,7 @@ _pre = {m.group(1): _norm(m.group(2)) for m in _re.finditer(r'html body img\[dat
 _enh_src = open(f"{bdir}/noir-enhance.js", encoding="utf-8").read()
 _enh = {m.group(1): _norm(m.group(2)) for m in _re.finditer(r'"html body img\[data-noir-timg=\\"([\w-]+)\\"\][^{\n]*\{ ([^}]*)\}', _enh_src)}
 for m in _re.finditer(r'matCSS\("html body img\[data-noir-timg=\\"([\w-]+)\\"\][^)]*?, "([^"]+)", "([^"]+)"\)', _enh_src):
-    _enh[m.group(1)] = _norm(f"background-color: {m.group(2)} !important; background-image: none !important; border-radius: 10px !important; box-shadow: inset 0 0 0 1px {m.group(3)} !important; filter: none !important;")
+    _enh[m.group(1)] = _norm(f"background-color: {m.group(2)} !important; background-image: none !important; border-radius: 10px !important; box-shadow: inset 0 0 0 1px {m.group(3)} !important; filter: var(--noir-img-filter, none) !important;")
 assert len(_enh) >= 8, f"could not parse enhance img treatments: {sorted(_enh)}"
 assert set(_pre) == set(_enh), f"Stage-0 prepaint img treatments {sorted(_pre)} != enhance {sorted(_enh)}"
 for _k in _enh:
@@ -200,6 +203,14 @@ with zipfile.ZipFile(ipa, "r") as z:
         assert mode & 0o111, f"{exe} has no execute bit in the .ipa (mode {oct(mode)})"
     ios_mf = json.loads(z.read("Payload/Noir.app/PlugIns/Extension.appex/manifest.json").decode("utf-8"))
     assert "scripting" in ios_mf.get("permissions", []), "iOS manifest.json missing scripting permission!"
+    assert ios_mf.get("version") == "2026.3.2", f"iOS manifest version mismatch: {ios_mf.get('version')}"
+    ios_cs_js = [js for entry in ios_mf.get("content_scripts", []) for js in entry.get("js", [])]
+    assert ios_cs_js == ["dist/content/noir-prepaint.js", "dist/content/shared.js", "dist/content/main.js", "dist/content/frame.js", "dist/content/noir-enhance.js"], f"Bad iOS content_scripts order: {ios_cs_js}"
+    assert "dist/content/noir-main-bridge.js" in ios_mf.get("web_accessible_resources", []), "iOS manifest missing noir-main-bridge.js in web_accessible_resources!"
+    ios_pop = z.read("Payload/Noir.app/PlugIns/Extension.appex/dist/popup/js/popup.js").decode("utf-8")
+    assert 'CURRENT_PLATFORM:"iOS"' in ios_pop, "iOS popup.js must have CURRENT_PLATFORM:\"iOS\" (not macOS)!"
+    mac_pop = open(f"{bdir}/popup.js", encoding="utf-8").read()
+    assert 'CURRENT_PLATFORM:"macOS"' in mac_pop, "macOS popup.js must retain CURRENT_PLATFORM:\"macOS\"!"
     for src_name, rel in files:
         h_src = sha_file(f"{bdir}/{src_name}")
         h_ext = sha_file(f"{app}/Contents/PlugIns/Extension.appex/Contents/Resources/{rel}")

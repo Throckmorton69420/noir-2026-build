@@ -111,7 +111,7 @@
   }
 
   var MODE_OPTIONS = [
-    ["smart", "Smart Auto-Adapt (Studio Gray + Logos)"],
+    ["smart", "Smart Auto-Adapt"],
     ["studio-gray", "Soft Muted Gray Studio Tile"],
     ["light-pill", "Google Shopping Soft Light Mat"],
     ["white-mat", "Pure White Mat (Max Color Accuracy)"],
@@ -231,19 +231,15 @@
           prefs: prefs
         });
       }
-      if (hasWebExtMsg && typeof chrome !== "undefined" && chrome.tabs && chrome.tabs.query) {
-        chrome.tabs.query({}, function(tabs) {
-          if (!tabs || !tabs.length) return;
-          for (var i = 0; i < tabs.length; i++) {
-            try {
-              chrome.tabs.sendMessage(tabs[i].id, {
-                destination: "noirEnhance",
-                type: "noirPrefsUpdated",
-                prefs: prefs
-              }, function() { void chrome.runtime.lastError; });
-            } catch (_) {}
-          }
-        });
+      if (hasWebExtMsg && typeof chrome !== "undefined" && chrome.runtime && typeof chrome.runtime.sendMessage === "function") {
+        try {
+          chrome.runtime.sendMessage({
+            destination: "noirEnhance",
+            type: "noirPrefsUpdated",
+            prefs: prefs,
+            relay: true
+          }, function() { void chrome.runtime.lastError; });
+        } catch (_) {}
       }
     }
 
@@ -280,11 +276,69 @@
     }
 
     function syncUI() {
+      lblSite.textContent = activeHost ? ("This site (" + activeHost + ")") : "This site";
       selDef.value = prefs.defaultMode || "smart";
       selSite.value = (activeHost && prefs.perSite[activeHost]) ? prefs.perSite[activeHost] : "inherit";
       rowSite.style.display = activeHost ? "flex" : "none";
       chkSmear.checked = !!prefs.antiSmear;
       chkHdr.checked = prefs.hdrLimit !== false;
+    }
+
+    function queryActiveTabUrl(cb) {
+      if (typeof chrome === "undefined" || !chrome.tabs || typeof chrome.tabs.query !== "function") {
+        cb("");
+        return;
+      }
+      var done = false;
+      function finish(tabs) {
+        if (done) return;
+        done = true;
+        var u = "";
+        if (tabs && tabs[0]) u = tabs[0].url || tabs[0].pendingUrl || "";
+        cb(u);
+      }
+      function hasUrl(tabs) { return !!(tabs && tabs[0] && (tabs[0].url || tabs[0].pendingUrl)); }
+      try {
+        chrome.tabs.query({ active: true, currentWindow: true }, function(t1) {
+          if (hasUrl(t1)) return finish(t1);
+          try {
+            chrome.tabs.query({ active: true, lastFocusedWindow: true }, function(t2) {
+              if (hasUrl(t2)) return finish(t2);
+              try {
+                chrome.tabs.query({ active: true }, function(t3) {
+                  finish(hasUrl(t3) ? t3 : (t1 || t2 || t3 || []));
+                });
+              } catch (_) { finish(t2 || t1 || []); }
+            });
+          } catch (_) { finish(t1 || []); }
+        });
+      } catch (_) { cb(""); }
+    }
+
+    function refreshActiveHost() {
+      if (hasWebExtMsg && typeof chrome !== "undefined" && chrome.tabs && chrome.tabs.query) {
+        queryActiveTabUrl(function(url) {
+          var nextHost = "";
+          if (url) {
+            try { nextHost = normalizeHost(new URL(url).hostname); } catch (_) {}
+          }
+          if (nextHost !== activeHost) {
+            activeHost = nextHost;
+            syncUI();
+          }
+        });
+      } else if (hasAppExt) {
+        sendNative("getActiveTabURL", null, function(resp) {
+          var nextHost = "";
+          try {
+            if (resp && resp.rawURL) nextHost = normalizeHost(new URL(resp.rawURL).hostname);
+          } catch (_) {}
+          if (nextHost !== activeHost) {
+            activeHost = nextHost;
+            syncUI();
+          }
+        });
+      }
     }
 
     function loadAll() {
@@ -301,9 +355,9 @@
           }
           prefsLoaded = true;
           if (chrome.tabs && chrome.tabs.query) {
-            chrome.tabs.query({ active: true, currentWindow: true }, function(tabs) {
-              if (tabs && tabs[0] && tabs[0].url) {
-                try { activeHost = normalizeHost(new URL(tabs[0].url).hostname); } catch (_) {}
+            queryActiveTabUrl(function(url) {
+              if (url) {
+                try { activeHost = normalizeHost(new URL(url).hostname); } catch (_) {}
               }
               syncUI();
             });
@@ -366,29 +420,68 @@
       savePrefs();
     });
 
-    if (prefsLoaded) syncUI();
+    if (prefsLoaded) { syncUI(); refreshActiveHost(); }
     else loadAll();
+
+    if (!window.__noirHostWatchHooked) {
+      window.__noirHostWatchHooked = true;
+      try {
+        if (typeof chrome !== "undefined" && chrome.tabs) {
+          if (chrome.tabs.onActivated && chrome.tabs.onActivated.addListener) {
+            chrome.tabs.onActivated.addListener(refreshActiveHost);
+          }
+          if (chrome.tabs.onUpdated && chrome.tabs.onUpdated.addListener) {
+            chrome.tabs.onUpdated.addListener(function(_id, info) {
+              if (info && (info.url || info.status === "complete")) refreshActiveHost();
+            });
+          }
+        }
+        window.addEventListener("focus", refreshActiveHost, { passive: true });
+        document.addEventListener("visibilitychange", function() {
+          if (document.visibilityState === "visible") refreshActiveHost();
+        }, { passive: true });
+      } catch (_) {}
+    }
 
     if (hasWebExtMsg && !document.getElementById("noir-diag-bar")) {
       var bar = document.createElement("div");
       bar.id = "noir-diag-bar";
       bar.setAttribute("role", "region");
       bar.setAttribute("aria-label", "Noir Diagnostics");
+      bar.style.cssText = "display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:8px 10px;font-size:12px;";
 
       var status = document.createElement("span");
       status.id = "noir-diag-count";
       status.textContent = "Logs: 0";
+      status.style.marginRight = "auto";
+
+      var capLabel = document.createElement("label");
+      capLabel.style.cssText = "display:inline-flex;align-items:center;gap:4px;cursor:pointer;";
+      var capChk = document.createElement("input");
+      capChk.type = "checkbox";
+      capChk.checked = true;
+      capChk.setAttribute("aria-label", "Capture diagnostic logs");
+      var capText = document.createElement("span");
+      capText.textContent = "Capture";
+      capLabel.appendChild(capChk);
+      capLabel.appendChild(capText);
 
       var copyBtn = document.createElement("button");
       copyBtn.type = "button";
-      copyBtn.textContent = "Copy Logs";
+      copyBtn.textContent = "Copy Log";
+
+      var exportBtn = document.createElement("button");
+      exportBtn.type = "button";
+      exportBtn.textContent = "Export JSON";
 
       var clearBtn = document.createElement("button");
       clearBtn.type = "button";
       clearBtn.textContent = "Clear";
 
       bar.appendChild(status);
+      bar.appendChild(capLabel);
       bar.appendChild(copyBtn);
+      bar.appendChild(exportBtn);
       bar.appendChild(clearBtn);
       target.main.appendChild(bar);
 
@@ -400,7 +493,9 @@
           ta.setAttribute("readonly", "");
           ta.style.cssText = "position:fixed;left:-9999px;top:0;opacity:0;";
           document.body.appendChild(ta);
+          ta.focus();
           ta.select();
+          try { ta.setSelectionRange(0, text.length); } catch (_) {}
           return document.execCommand("copy");
         } catch (_) {
           return false;
@@ -409,36 +504,153 @@
         }
       }
 
-      function flashCopied() {
-        copyBtn.textContent = "Copied";
-        setTimeout(function() { copyBtn.textContent = "Copy Logs"; }, 1200);
+      function copyText(text, onDone) {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(onDone).catch(function() {
+            if (fallbackCopy(text)) onDone();
+          });
+        } else if (fallbackCopy(text)) {
+          onDone();
+        }
       }
 
-      function refresh() {
-        chrome.runtime.sendMessage({ destination: "noirDiag", type: "noirDiagGet" }, function(res) {
-          if (chrome.runtime.lastError || !res || !res.ok) return;
-          status.textContent = "Logs: " + (res.entries ? res.entries.length : 0);
-        });
+      function flashBtn(btn, label, restore) {
+        btn.textContent = label;
+        setTimeout(function() { btn.textContent = restore; }, 1200);
       }
+
+      function readPayload(res) {
+        if (!res || !res.ok) return null;
+        if (res.payload && typeof res.payload === "object") return res.payload;
+        if (Array.isArray(res.entries)) return { entries: res.entries, count: res.entries.length };
+        return null;
+      }
+
+      var lastPayload = null;
+      function refresh() {
+        try {
+          chrome.runtime.sendMessage({ destination: "noirDiag", type: "noirDiagGet" }, function(res) {
+            if (chrome.runtime.lastError) return;
+            var pl = readPayload(res);
+            if (!pl) return;
+            lastPayload = pl;
+            var n = Array.isArray(pl.entries) ? pl.entries.length : (pl.count || 0);
+            var tc = typeof pl.tabCount === "number" ? pl.tabCount : 0;
+            var tt = typeof pl.totalTabs === "number" ? pl.totalTabs : tc;
+            status.textContent = (tt > tc && tc > 0) ? ("Logs: " + n + " (" + tc + "/" + tt + " tabs)") : (tc > 1 ? ("Logs: " + n + " (" + tc + " tabs)") : ("Logs: " + n));
+            if (typeof pl.enabled === "boolean") capChk.checked = pl.enabled;
+          });
+        } catch (_) {}
+      }
+
+      function shareOrCopyPayload(pl, allowShare) {
+        var text = JSON.stringify(pl, null, 2);
+        var tc = typeof pl.tabCount === "number" ? pl.tabCount : 0;
+        var safeHost = tc > 1 ? "all-tabs" : String(pl.host || activeHost || "page").replace(/[^a-z0-9.-]+/gi, "_");
+        var fname = "noir-diag-" + safeHost + "-" + Date.now() + ".json";
+        var ua = "";
+        try { ua = String(navigator.userAgent || ""); } catch (_) {}
+        var isIOSLike = /iPhone|iPad|iPod/i.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+        if (isIOSLike) {
+          // iOS Safari opens a blank safari-web-extension://<uuid> tab on blob: <a download> inside a popup.
+          // Call navigator.share synchronously from prefetched payload to preserve transient user activation,
+          // and never clobber the clipboard when the user cancels (AbortError).
+          if (allowShare) {
+            try {
+              if (typeof File === "function" && navigator.share) {
+                var file = new File([text], fname, { type: "application/json" });
+                var canFile = !navigator.canShare || navigator.canShare({ files: [file] });
+                if (canFile) {
+                  navigator.share({ files: [file] }).then(function() {
+                    flashBtn(exportBtn, "Shared", "Export JSON");
+                  }).catch(function(err) {
+                    if (err && err.name === "AbortError") return;
+                    copyText(text, function() { flashBtn(exportBtn, "Copied", "Export JSON"); });
+                  });
+                  return;
+                }
+                navigator.share({ text: text, title: fname }).then(function() {
+                  flashBtn(exportBtn, "Shared", "Export JSON");
+                }).catch(function(err) {
+                  if (err && err.name === "AbortError") return;
+                  copyText(text, function() { flashBtn(exportBtn, "Copied", "Export JSON"); });
+                });
+                return;
+              }
+            } catch (_) {}
+          }
+          copyText(text, function() { flashBtn(exportBtn, "Copied", "Export JSON"); });
+          return;
+        }
+        try {
+          var blob = new Blob([text], { type: "application/json" });
+          var url = URL.createObjectURL(blob);
+          var a = document.createElement("a");
+          a.href = url;
+          a.download = fname;
+          a.style.display = "none";
+          document.body.appendChild(a);
+          a.click();
+          setTimeout(function() {
+            if (a.parentNode) a.parentNode.removeChild(a);
+            try { URL.revokeObjectURL(url); } catch (_) {}
+          }, 1500);
+          flashBtn(exportBtn, "Exported", "Export JSON");
+        } catch (_) {
+          copyText(text, function() { flashBtn(exportBtn, "Copied", "Export JSON"); });
+        }
+      }
+
+      capChk.addEventListener("change", function() {
+        try {
+          chrome.runtime.sendMessage({ destination: "noirDiag", type: "noirDiagSetEnabled", enabled: !!capChk.checked }, function() {
+            void chrome.runtime.lastError;
+            refresh();
+          });
+        } catch (_) {}
+      });
 
       copyBtn.addEventListener("click", function() {
-        chrome.runtime.sendMessage({ destination: "noirDiag", type: "noirDiagGet" }, function(res) {
-          if (chrome.runtime.lastError || !res || !res.ok) return;
-          var text = JSON.stringify(res.entries || [], null, 2);
-          if (navigator.clipboard && navigator.clipboard.writeText) {
-            navigator.clipboard.writeText(text).then(flashCopied).catch(function() {
-              if (fallbackCopy(text)) flashCopied();
-            });
-          } else if (fallbackCopy(text)) {
-            flashCopied();
-          }
-        });
+        try {
+          chrome.runtime.sendMessage({ destination: "noirDiag", type: "noirDiagGet" }, function(res) {
+            if (chrome.runtime.lastError) return;
+            var pl = readPayload(res);
+            if (!pl) return;
+            lastPayload = pl;
+            var text = JSON.stringify(pl, null, 2);
+            copyText(text, function() { flashBtn(copyBtn, "Copied", "Copy Log"); });
+          });
+        } catch (_) {}
+      });
+
+      exportBtn.addEventListener("click", function() {
+        var ua = "";
+        try { ua = String(navigator.userAgent || ""); } catch (_) {}
+        var isIOSLike = /iPhone|iPad|iPod/i.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+        if (isIOSLike && lastPayload) {
+          shareOrCopyPayload(lastPayload, true);
+          refresh();
+          return;
+        }
+        try {
+          chrome.runtime.sendMessage({ destination: "noirDiag", type: "noirDiagGet" }, function(res) {
+            if (chrome.runtime.lastError) return;
+            var pl = readPayload(res);
+            if (!pl) return;
+            lastPayload = pl;
+            shareOrCopyPayload(pl, true);
+          });
+        } catch (_) {}
       });
 
       clearBtn.addEventListener("click", function() {
-        chrome.runtime.sendMessage({ destination: "noirDiag", type: "noirDiagClear" }, function() {
-          refresh();
-        });
+        try {
+          chrome.runtime.sendMessage({ destination: "noirDiag", type: "noirDiagClear" }, function() {
+            void chrome.runtime.lastError;
+            lastPayload = null;
+            refresh();
+          });
+        } catch (_) {}
       });
 
       refresh();

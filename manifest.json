@@ -3,7 +3,7 @@
     "default_locale": "en",
     "name": "__MSG_extension_name__",
     "description": "__MSG_extension_description__",
-    "version": "2026.3",
+    "version": "2026.3.2",
     "icons": {
         "48": "dist/images/icon-docked-48.png",
         "64": "dist/images/icon-docked-64.png",
