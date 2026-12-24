@@ -660,7 +660,7 @@ pass("r23 adversarial-review fixes: sync Share Sheet gesture, AbortError guard, 
   listener({ destination: "noirDiag", type: "noirDiagGet" }, { id: "noir-ext" }, function (r) { got = r; });
   assert(got === null && timersLocal.length === 1, "noirDiagGet must wait with bounded timeout for frozen tab 3");
   timersLocal[0]();
-  assert(got && got.ok && got.payload.version === "2026.3.2-r31", "expected r27 payload");
+  assert(got && got.ok && got.payload.version === "2026.3.2-r32", "expected r27 payload");
   assert(got.payload.tabCount === 2 && got.payload.count === 3, "expected 2 responding tabs and 3 merged entries, got " + got.payload.tabCount + "/" + got.payload.count);
   assert(got.payload.entries[0].k === "bg-init" && got.payload.entries[1].k === "snap-b" && got.payload.entries[2].k === "snap-a",
     "entries must be chronologically sorted across background + all tabs");
@@ -699,8 +699,8 @@ pass("r24 veil exclusion in __noirMeasureDark, bare color-scheme:dark guard, nat
     "liftVeilAfterPaint must re-check hasActiveNoirSheet() inside rAF and fallback timer");
 
   // 3. noir-enhance.js version bump, placeholder/caret, text-control guard, crisp heading floor, coreMissedSurface thrash guard
-  assert(enh.indexOf('version: "2026.3.2-r31"') !== -1 || enh.indexOf("2026.3.2-r31") !== -1,
-    "noir-enhance.js must report version 2026.3.2-r31");
+  assert(enh.indexOf('version: "2026.3.2-r32"') !== -1 || enh.indexOf("2026.3.2-r32") !== -1,
+    "noir-enhance.js must report version 2026.3.2-r32");
   assert(enh.indexOf("#a3a3a3 !important") !== -1 && enh.indexOf("caret-color: #ffffff !important") !== -1,
     "noir-enhance.js must set readable placeholder (#a3a3a3 !important) and caret-color: #ffffff !important");
   assert(enh.indexOf("isTextControl(el)") !== -1 && enh.indexOf('el.tagName === "BUTTON"') !== -1 && enh.indexOf("bgHasGrad") !== -1,
@@ -716,8 +716,8 @@ pass("r25 transient disable grace window, sheet flicker guard, form-control cont
   var enh = readFile(BUILD + "/noir-enhance.js");
 
   // 1. Version bump
-  assert(enh.indexOf('version: "2026.3.2-r31"') !== -1,
-    "noir-enhance.js must report version 2026.3.2-r31");
+  assert(enh.indexOf('version: "2026.3.2-r32"') !== -1,
+    "noir-enhance.js must report version 2026.3.2-r32");
 
   // 2. hasActiveCoreSheet guard across activate(), restyled(), planImage(), and onState("reload")
   assert(enh.indexOf("function hasActiveCoreSheet(doc)") !== -1,
@@ -764,12 +764,12 @@ pass("r25 transient disable grace window, sheet flicker guard, form-control cont
 })();
 pass("r26 floating pill ground, dark lift polarity, coreMissedSurface img containers, theme-change storm guard & opaque fg on floats");
 
-// Suite 21: r27 OLED-native stage/merge dark studio mats, Stage-0 parity, opaque input text & sticky bar edge hold
+// Suite 21: r28 studio-gray stage (#c4c8ce) / merge (#d8dce2) mats (r27 dark mats reverted), Stage-0 parity, opaque input text & sticky bar edge hold
 (function () {
   var pre = readFile(BUILD + "/noir-prepaint.js");
   var enh = readFile(BUILD + "/noir-enhance.js");
 
-  assert(enh.indexOf('version: "2026.3.2-r31"') !== -1, "noir-enhance.js must report version 2026.3.2-r31");
+  assert(enh.indexOf('version: "2026.3.2-r32"') !== -1, "noir-enhance.js must report version 2026.3.2-r32");
   assert(pre.indexOf('background-color:var(--noir-enh-bg,#c4c8ce)!important') !== -1 &&
          pre.indexOf('rgba(0,0,0,0.08)!important') !== -1,
     "noir-prepaint.js stage must use #c4c8ce studio-gray mat");
@@ -788,7 +788,7 @@ pass("r26 floating pill ground, dark lift polarity, coreMissedSurface img contai
   assert(enh.indexOf("relativeLuminance(L.authOwn) >= 0.35 && relativeLuminance(L.curBase) < 0.2") !== -1,
     "planSurface() must retain edge on fixed/sticky light-authored overlays darkened by Core");
 })();
-pass("r27 OLED-native stage/merge dark studio mats, Stage-0 parity, opaque input text & sticky bar edge hold");
+pass("r28 studio-gray stage #c4c8ce / merge #d8dce2 mats (r27 dark mats reverted), Stage-0 parity, opaque input text & sticky bar edge hold");
 
 
 // Suite 22: r28 studio-gray restoration, Stage-0 parity & diagnostic log integrity
@@ -797,8 +797,8 @@ pass("r27 OLED-native stage/merge dark studio mats, Stage-0 parity, opaque input
   var enh = readFile(BUILD + "/noir-enhance.js");
   var py = readFile(BUILD + "/patch_noir_all.py");
 
-  assert(enh.indexOf('version: "2026.3.2-r31"') !== -1, "noir-enhance.js must report version 2026.3.2-r31");
-  assert(py.indexOf('version: "2026.3.2-r31"') !== -1, "patch_noir_all.py must report version 2026.3.2-r31");
+  assert(enh.indexOf('version: "2026.3.2-r32"') !== -1, "noir-enhance.js must report version 2026.3.2-r32");
+  assert(py.indexOf('version: "2026.3.2-r32"') !== -1, "patch_noir_all.py must report version 2026.3.2-r32");
   assert(py.indexOf("setTimeout(finalize, 2000)") !== -1, "noirDiagGet timeout must allow 2000ms for background tabs");
 
   // Studio-gray parity between Stage-0 prepaint and enhance sheet
@@ -862,7 +862,7 @@ pass("r29 duplicate text*.txt share fix, missedTabs reporting, activate fallback
 // Suite 24: r30 invisible option boxes, text boxes & ARIA dropdown/checkbox/radio visibility fixes
 (function () {
   var enh = readFile(BUILD + "/noir-enhance.js");
-  assert(enh.indexOf('version: "2026.3.2-r31"') !== -1, "noir-enhance.js must report version 2026.3.2-r31");
+  assert(enh.indexOf('version: "2026.3.2-r32"') !== -1, "noir-enhance.js must report version 2026.3.2-r32");
   assert(enh.indexOf("option, optgroup { background-color: \" + inputSurf + \" !important; color: \" + tv.text + \" !important;") !== -1,
     "option/optgroup must enforce !important dark-mode bg and fg");
   assert(enh.indexOf('[role=\"combobox\"], [role=\"listbox\"], [role=\"option\"]') !== -1,
@@ -881,7 +881,7 @@ pass("r30 invisible option boxes, text boxes & ARIA dropdown/checkbox/radio visi
 // Suite 25: r31 radio/checkbox accent-color, pseudo-element border lift (bb/ba), control border lift & modal ring
 (function () {
   var enh = readFile(BUILD + "/noir-enhance.js");
-  assert(enh.indexOf('version: "2026.3.2-r31"') !== -1, "noir-enhance.js must report version 2026.3.2-r31");
+  assert(enh.indexOf('version: "2026.3.2-r32"') !== -1, "noir-enhance.js must report version 2026.3.2-r32");
   assert(enh.indexOf('accent-color: #60a5fa !important;') !== -1,
     "native radio/checkbox inputs must set high-contrast dark-theme accent-color");
   assert(enh.indexOf('[data-noir-ink~=\\"bb\\"]::before { border-color: var(--noir-enh-bd) !important; }') !== -1 &&
@@ -898,5 +898,80 @@ pass("r30 invisible option boxes, text boxes & ARIA dropdown/checkbox/radio visi
     "planInk must emit bb/ba tokens for custom radio/checkbox pseudo borders");
 })();
 pass("r31 radio/checkbox accent-color, pseudo-element border lift (bb/ba), control border lift & modal ring");
+
+// Suite 26: r32 copy judge models the real stage/merge CSS tile, Share fallback has no title, per-side border lift
+(function () {
+  var enh = readFile(BUILD + "/noir-enhance.js");
+  var db = readFile(BUILD + "/noir-diag-bar.js");
+  drain();
+  assert(enh.indexOf('version: "2026.3.2-r32"') !== -1, "noir-enhance.js must report version 2026.3.2-r32");
+
+  // 1. No phantom SVG key: the removed r14 filter model must not come back, and the copy judge must see the file's own
+  //    pixels over the #c4c8ce tile (stage is a CSS background since r16).
+  assert(enh.indexOf("function objKeyAlpha") === -1 && enh.indexOf("function keyOut") === -1 && enh.indexOf("function keyBackdrop") === -1,
+    "dead r14 SVG keying helpers (objKeyAlpha/keyOut/keyBackdrop) must stay removed");
+  assert(/lumRange\(d\.data, inv, under, k\), was = lumRange\(d\.data, false, aUnder, kA\)/.test(enh),
+    "mediaRange must call lumRange without a key backdrop");
+  assert(enh.indexOf("in-document SVG filter (the photo's white was the page") === -1, "stale r10 SVG-filter comment must be gone from buildEnhanceCSS");
+  var TILE = E.parseColor("#c4c8ce"), tileLum = 0.2126 * Math.pow((196 / 255 + 0.055) / 1.055, 2.4) + 0.7152 * Math.pow((200 / 255 + 0.055) / 1.055, 2.4) + 0.0722 * Math.pow((206 / 255 + 0.055) / 1.055, 2.4);
+  // A white studio-ground pixel of a staged photo is painted white (the r14 model keyed it to the tile, 0.57).
+  var whitePx = new Uint8ClampedArray([255, 255, 255, 255]);
+  var rw = E.lumRange(whitePx, false, TILE, 1);
+  assert(rw && rw.lo > 0.99 && rw.hi > 0.99, "opaque white pixel over a stage tile must read white (no phantom key), got " + JSON.stringify(rw));
+  // A transparent pixel shows the tile itself.
+  var rt = E.lumRange(new Uint8ClampedArray([0, 0, 0, 0]), false, TILE, 1);
+  assert(rt && Math.abs(rt.lo - tileLum) < 0.01, "transparent pixel must read the #c4c8ce tile (" + tileLum.toFixed(3) + "), got " + JSON.stringify(rt));
+  // A dark frame pixel stays dark (the r14 key never touched it either); an extra 5th argument is ignored.
+  var rd = E.lumRange(new Uint8ClampedArray([20, 20, 20, 255]), false, TILE, 1, TILE);
+  assert(rd && rd.hi < 0.02, "dark frame pixel must stay dark, got " + JSON.stringify(rd));
+  // Unreadable staged pixels report both bounds (tile .. white): the planner must satisfy both.
+  assert(enh.indexOf("return { lo: kl, hi: Math.max(kl, kk), alo: null, ahi: null, alt: true };") !== -1,
+    "tainted staged media must report the tile..white range, not a single keyed ground");
+
+  // 2. Share Sheet: neither the file share nor the text fallback may pass a title (iOS writes it as an extra .txt item).
+  var shares = db.match(/navigator\.share\(\{[^}]*\}\)/g) || [];
+  assert(shares.length >= 2, "expected the file share and the text fallback share, found " + shares.length);
+  shares.forEach(function (c) { assert(c.indexOf("title") === -1, "navigator.share call must not pass title: " + c); });
+  assert(db.indexOf("navigator.share({ text: text })") !== -1, "text fallback must share text only");
+
+  // 3. darkBorderLift judges every side: a bright accent side is kept, collapsed sides are lifted, a readable first side
+  //    no longer hides collapsed later sides, and our own write is stable (no flip-flop).
+  var BG = { r: 0, g: 0, b: 0, a: 1 };
+  function cs(t, r, b, l) {
+    var o = {}, sides = ["Top", "Right", "Bottom", "Left"], v = [t, r, b, l];
+    for (var i = 0; i < 4; i++) { o["border" + sides[i] + "Style"] = v[i] ? "solid" : "none"; o["border" + sides[i] + "Width"] = v[i] ? "1px" : "0px"; o["border" + sides[i] + "Color"] = v[i] || "rgb(0, 0, 0)"; }
+    return o;
+  }
+  var ctl = mkEl("input"); ctl.attrs.type = "checkbox";
+  var uniform = E.darkBorderLift(ctl, cs("rgb(30, 30, 30)", "rgb(30, 30, 30)", "rgb(30, 30, 30)", "rgb(30, 30, 30)"), BG, null);
+  assert(uniform && uniform.indexOf(" rgb") === -1 && uniform.split("(").length === 2, "uniform collapsed border must lift to ONE colour, got " + uniform);
+  assert(E.contrastRatio(E.parseColor(uniform), BG) >= 3.0, "uniform lift must reach ~3.2:1, got " + uniform);
+  var accent = "rgb(96, 165, 250)";
+  var mixed = E.darkBorderLift(ctl, cs("rgb(30, 30, 30)", "rgb(30, 30, 30)", accent, "rgb(30, 30, 30)"), BG, null);
+  var parts = mixed ? mixed.match(/rgba?\([^)]*\)/g) : null;
+  assert(parts && parts.length === 4, "mixed border must emit a 4-colour top/right/bottom/left list, got " + mixed);
+  assert(parts[2] === accent, "bright bottom accent must be kept as authored, got " + parts[2]);
+  assert(E.contrastRatio(E.parseColor(parts[0]), BG) >= 3.0 && parts[0] === parts[1] && parts[1] === parts[3], "collapsed sides must all be lifted, got " + mixed);
+  var lateDark = E.darkBorderLift(ctl, cs(accent, "rgb(30, 30, 30)", "rgb(30, 30, 30)", "rgb(30, 30, 30)"), BG, null);
+  assert(lateDark && lateDark.match(/rgba?\([^)]*\)/g)[0] === accent, "a readable first side must not hide collapsed later sides (r31 returned null), got " + lateDark);
+  assert(E.darkBorderLift(ctl, cs(accent, accent, accent, accent), BG, null) === null, "fully readable border must not be touched");
+  var divider = E.darkBorderLift(ctl, cs(null, null, "rgb(30, 30, 30)", null), BG, null);
+  var dParts = divider ? divider.match(/rgba?\([^)]*\)/g) : null;
+  assert(dParts && dParts.length === 4 && E.contrastRatio(E.parseColor(dParts[2]), BG) >= 3.0, "single collapsed bottom divider must still be lifted on its side, got " + divider);
+  // Stability: feeding the written colours back as the computed style returns the same value.
+  var p2 = mixed.match(/rgba?\([^)]*\)/g);
+  assert(E.darkBorderLift(ctl, cs(p2[0], p2[1], p2[2], p2[3]), BG, mixed) === mixed, "own per-side write must be kept (no flip-flop)");
+  assert(E.darkBorderLift(ctl, cs(uniform, uniform, uniform, uniform), BG, uniform) === uniform, "own uniform write must be kept (no flip-flop)");
+  var dis = mkEl("input"); dis.attrs.type = "checkbox"; dis.disabled = true;
+  var dl = E.darkBorderLift(dis, cs("rgb(30, 30, 30)", "rgb(30, 30, 30)", "rgb(30, 30, 30)", "rgb(30, 30, 30)"), BG, null);
+  var dc = E.parseColor(dl);
+  assert(dc && Math.abs(dc.a - 0.55) < 0.01, "disabled control lift stays at 0.55 alpha (2.4:1 target), got " + dl);
+
+  // 4. Doc/comment accuracy.
+  assert(enh.indexOf("author contrast was high (>= 7:1)") === -1, "stale >= 7:1 comment must match the live >= 4.5 threshold");
+  var cl = readFile(BUILD + "/CHANGELOG.md");
+  assert(cl.indexOf("box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.14)") === -1, "CHANGELOG must not claim the modal ring is a box-shadow");
+})();
+pass("r32 stage/merge copy judge on the real CSS tile, title-free Share fallback, per-side border lift & doc accuracy");
 
 print("ALL " + passes + " JSC v4 SUITES PASSED");

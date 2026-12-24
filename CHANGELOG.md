@@ -17,7 +17,7 @@ All notable changes to the patched Noir Safari extension (macOS WebExtension, ma
   - Added `accent-color: #60a5fa !important` on `input[type="radio"]` and `input[type="checkbox"]` on dark themes.
   - Added `bb` / `ba` tokens reusing existing `data-noir-ink` and `--noir-enh-bd` (zero new `DATA_ATTRS`) to lift collapsed pseudo-element borders (`::before`/`::after`) on small boxes (`<= 64px`) to `>= 3.2:1` (`2.4:1` if disabled) via `pseudoBorderFor()` / `darkBorderLift()`.
   - Added non-media control border lift for `input[type="radio"]`, `input[type="checkbox"]`, `select`, `[role="radio"]`, `[role="checkbox"]`, `[role="switch"]`, `[role="combobox"]`, and small boxes (`8–40px`).
-  - Added subtle `box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.14)` separation ring on `dialog`, `[popover]`, `[role="dialog"]`, and `[aria-modal="true"]` on dark themes.
+  - Added a subtle `outline: 1px solid rgba(255, 255, 255, 0.14); outline-offset: -1px;` separation ring on `dialog`, `[popover]`, `[role="dialog"]`, and `[aria-modal="true"]` on dark themes (an outline, so author `box-shadow` elevation is untouched).
 - **Tests:** Added **Suite 25** covering all r31 radio/checkbox/pseudo-border/modal fixes.
 
 ## [2026.3.2-r30] - 2026-12-24

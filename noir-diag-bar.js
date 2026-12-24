@@ -569,7 +569,8 @@
                   });
                   return;
                 }
-                navigator.share({ text: text, title: fname }).then(function() {
+                // r32: no title here either; iOS Save to Files writes a title as its own extra text item.
+                navigator.share({ text: text }).then(function() {
                   flashBtn(exportBtn, "Shared", "Export JSON");
                 }).catch(function(err) {
                   if (err && err.name === "AbortError") return;

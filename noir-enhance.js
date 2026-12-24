@@ -1,4 +1,4 @@
-/* Noir Enhance v4 — lazy geometry / pixel / motion engine (2026.3.2-r31).
+/* Noir Enhance v4 — lazy geometry / pixel / motion engine (2026.3.2-r32).
  * Core Noir owns every colour (and, Patch 19, exposes the author's originals as --noir-o-bg / --noir-o-fg).
  * This layer decides only what CSS cannot: text that Core left below min(author contrast, WCAG AA), transparent
  * images whose backdrop flipped light -> dark (pixels decide invert vs. author plate, one verdict per visual group),
@@ -112,7 +112,7 @@
     var host = "";
     try { host = String(location.hostname || ""); } catch (_) {}
     return {
-      version: "2026.3.2-r31",
+      version: "2026.3.2-r32",
       exportedAt: new Date().toISOString(),
       enabled: diagEnabled,
       host: host,
@@ -743,10 +743,10 @@
       pre + "[data-noir-ink~=\"ib\"]::before, " + pre + "[data-noir-ink~=\"ia\"]::after { filter: invert(1) hue-rotate(180deg) !important; }\n" +
       "html body img[data-noir-timg=\"wash\"] { filter: brightness(0.1) var(--noir-img-filter, brightness(1)) !important; }\n" +
       pre + "[data-noir-timg=\"uninvert\"] { filter: none !important; }\n" +
-      // r10 product imagery on OLED black (see "Model 2+3"): STAGE = a cutout left on the page's black with a soft
-      // rim light so a black frame keeps its silhouette; MERGE = a white-backed photo whose backdrop pixels are keyed
-      // out by an in-document SVG filter (the photo's white was the page; the page is now black), then the same rim.
-      // r16: pure GPU-native CSS for stage/merge/halo (eliminates WebKit objectBoundingBox+userSpaceOnUse SVG filter zoom/crop, white halo, and 8-bit un-matte color shift).
+      // Product imagery (r16+, r28 colours): STAGE = a cutout object on a #c4c8ce studio-gray tile; MERGE = a white-
+      // backed photo on a #d8dce2 tile. Both are plain CSS backgrounds under the unfiltered picture: no SVG filter, no
+      // key, no rim (r16 dropped the r10-r15 in-document key filter: its zoom/crop on composited tiles, white halo and
+      // 8-bit un-matte colour shift). The copy judge models exactly this: the file's pixels over the tile.
       "html body img[data-noir-timg=\"stage\"], " + pre + "[data-noir-timg=\"stage\"] { background-color: var(--noir-enh-bg, #c4c8ce) !important; background-image: none !important; border-radius: 10px !important; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08) !important; filter: var(--noir-img-filter, none) !important; mix-blend-mode: normal !important; }\n" +
       "html body img[data-noir-timg=\"merge\"], " + pre + "img[data-noir-timg=\"merge\"] { background-color: #d8dce2 !important; background-image: none !important; border-radius: 10px !important; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08) !important; filter: var(--noir-img-filter, none) !important; mix-blend-mode: normal !important; }\n" +
       pre + "[data-noir-timg=\"ink\"] { filter: brightness(0) invert(0.85) !important; }\n" +
@@ -1648,7 +1648,7 @@
     var bgHasGrad = !!(bgL && bgL.cs && bgL.cs.backgroundImage && bgL.cs.backgroundImage.indexOf("gradient") !== -1);
     var isCtrlOrBtn = isTextControl(el) || el.tagName === "BUTTON" || (el.getAttribute && el.getAttribute("role") === "button");
     if (darkTheme && bgLumNow >= 0.4 && (isCtrlOrBtn || bgHasGrad)) { if (rec && rec.fg && !rec.over) queueFg(el, null); return; }
-    // When lifting low-chroma dark text/headings on an OLED-dark surface whose author contrast was high (>= 7:1),
+    // When lifting low-chroma dark text/headings on an OLED-dark surface whose author contrast was readable (>= 4.5:1, r29),
     // lift past bare AA/large-text floors (4.5/3.0 -> 7.0/5.5) so headings aren't dimmer than body copy.
     if (darkTheme && bgLumNow < 0.15 && contrastRatio(A[0], A[1]) >= 4.5) {
       var fgOk = rgbToOklch(fg.r, fg.g, fg.b);
@@ -2043,28 +2043,36 @@
     var rl = el.getAttribute ? (el.getAttribute("role") || "").toLowerCase() : "";
     return rl === "radio" || rl === "checkbox" || rl === "switch" || rl === "combobox";
   }
+  // r32: every visible side is judged on its own. r31 stopped at the first visible side and wrote that side's lift to
+  // all four (border-color is one value), so a dark top side overwrote a bright bottom accent (tab indicator, focus
+  // bar) and a readable top side left collapsed sides dark. The value is now a 1-4 colour border-color list in
+  // top/right/bottom/left order: collapsed sides lifted, readable or invisible sides keep their computed colour.
+  // It still rides on one --noir-enh-bd property (border-color accepts 1-4 values from a var()), so no new attributes.
   function darkBorderLift(el, cs, bgRgb, prev) {
     if (!themeVars || themeVars.isLightTheme || !cs || !bgRgb) return null;
     var sides = ["Top", "Right", "Bottom", "Left"];
-    var cur = null;
+    var cols = [], cur = [], anyCollapsed = false, isDisabled = null, liftMemo = {};
     for (var i = 0; i < sides.length; i++) {
       var s = sides[i];
       var st = cs["border" + s + "Style"];
-      if (!st || st === "none" || st === "hidden") continue;
-      var bw = parseFloat(cs["border" + s + "Width"]) || 0;
-      if (bw < 0.75) continue;
       var c = parseColor(cs["border" + s + "Color"]);
-      if (c && c.a >= 0.08) { cur = c; break; }
+      cur.push(c ? rgbStr(c) : "transparent");
+      var visible = !!(c && st && st !== "none" && st !== "hidden" && (parseFloat(cs["border" + s + "Width"]) || 0) >= 0.75 && c.a >= 0.08);
+      if (!visible || contrastRatio(blendOver(c, c.a, bgRgb), bgRgb) >= 2.6) { cols.push(c ? rgbStr(c) : "transparent"); continue; }
+      anyCollapsed = true;
+      var k = rgbStr(c);
+      if (!liftMemo[k]) {
+        if (isDisabled === null) isDisabled = !!(el && (el.disabled || (el.getAttribute && el.getAttribute("aria-disabled") === "true")));
+        var baseAlpha = isDisabled ? 0.55 : Math.max(c.a, 0.85);
+        var lifted = adaptiveContrastColor(c, baseAlpha, [bgRgb], isDisabled ? 2.4 : 3.2, true);
+        liftMemo[k] = rgbStr({ r: lifted.r, g: lifted.g, b: lifted.b, a: baseAlpha });
+      }
+      cols.push(liftMemo[k]);
     }
-    if (!cur) return null;
-    if (prev && rgbStr(cur) === prev) return prev;
-    var shown = blendOver(cur, cur.a, bgRgb);
-    if (contrastRatio(shown, bgRgb) >= 2.6) return null;
-    var isDisabled = !!(el && (el.disabled || (el.getAttribute && el.getAttribute("aria-disabled") === "true")));
-    var target = isDisabled ? 2.4 : 3.2;
-    var baseAlpha = isDisabled ? 0.55 : Math.max(cur.a, 0.85);
-    var lifted = adaptiveContrastColor(cur, baseAlpha, [bgRgb], target, true);
-    return rgbStr({ r: lifted.r, g: lifted.g, b: lifted.b, a: baseAlpha });
+    function sideList(a) { return a[0] === a[1] && a[1] === a[2] && a[2] === a[3] ? a[0] : a.join(" "); }
+    // Our own write is what the computed style now reports: keep it (no flip-flop between lifted and unlifted).
+    if (prev && sideList(cur) === prev) return prev;
+    return anyCollapsed ? sideList(cols) : null;
   }
   function pseudoBorderFor(el, L, ps, prev) {
     if (!ps || (ps.content !== '""' && ps.content !== "''")) return null;
@@ -3546,42 +3554,16 @@
       }
     }
   }
-  // The object filter's key alpha for one pixel (sRGB 0-255), legacy lab luminance-ramp helper without zone and
-  // opening steps: Kh = whiteness ramp, Ks = light low-chroma ramp, K = Kh + Ks - Kh*Ks.
-  function objKeyAlpha(r, g, b) {
-    var y = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
-    var kh = clamp01((y - 0.90) / 0.065), s0 = clamp01((y - 0.5) / 0.42);
-    var c = clamp01(clamp01(6 * (r - g) / 255) + clamp01(6 * (g - r) / 255) + clamp01(6 * (b - g) / 255) + clamp01(6 * (g - b) / 255));
-    var ks = s0 * (1 - c);
-    return clamp01(kh + ks - kh * ks);
-  }
-  // One channel painted by the filter: U = src - K*white (premultiplied, clamped), then U over the key backdrop t.
-  function keyOut(v, a, K, t) {
-    var u = Math.max(0, v / 255 * a - K), ua = Math.max(0, a - K);
-    return clamp01(u + t / 255 * (1 - ua)) * 255;
-  }
   // Luminance range of sampled pixels as the user sees them: optionally inverted (Noir's flip), composited over
   // `under` through their transparency, scaled by the sRGB dimming factor k.
-  function lumRange(d, inv, under, k, key) {
+  // r32: stage/merge are plain CSS tiles since r16 (background-color under an unfiltered picture), so the file's
+  // pixels are painted as they are and only their transparency shows the tile; `under` already carries the tile.
+  // The r14 model of the removed SVG key (objKeyAlpha/keyOut) judged copy against pixels nobody paints.
+  function lumRange(d, inv, under, k) {
     var lo = 1, hi = 0;
     for (var i = 0; i < d.length; i += 4) {
       var a = d[i + 3] / 255, pr = d[i], pg = d[i + 1], pb = d[i + 2];
       if (inv) { var fp = flipRGB({ r: pr, g: pg, b: pb, a: 1 }); pr = fp.r; pg = fp.g; pb = fp.b; }
-      // r14: a keyed object (stage) is painted through the object filter, modelled here pixel for pixel so the copy
-      // judge sees what is painted, not the file: K = Kh + Ks - Kh*Ks with Kh the whiteness ramp (.90 -> .965) and Ks
-      // the low-chroma light ramp (.50 -> .92, chroma 6x channel differences), both on sRGB-space luma as the filter
-      // computes them (color-interpolation-filters sRGB); the filter un-mattes against white (U = src - K*white) and
-      // lays U over the key backdrop. r14 [WK, NOIR_PIXELS=extension]: the old model keyed only lum >= .8 (linear), so
-      // a studio ground at .48-.64 read light while the filter painted it ~73/255 grey: "5 colors" labels stayed #333.
-      // Ks is applied everywhere on the picture (the filter grows it only from the keyed zone); a keyed picture is one
-      // whose ground reaches the zone, so copy laid over it sits there.
-      if (key) {
-        if (a < 0.5) { pr = key.r; pg = key.g; pb = key.b; a = 1; }
-        else {
-          var kh = objKeyAlpha(pr, pg, pb), ka = a;
-          pr = keyOut(pr, ka, kh, key.r); pg = keyOut(pg, ka, kh, key.g); pb = keyOut(pb, ka, kh, key.b); a = 1;
-        }
-      }
       pr = (pr * a + under.r * (1 - a)) * k; pg = (pg * a + under.g * (1 - a)) * k; pb = (pb * a + under.b * (1 - a)) * k;
       var lum = 0.2126 * srgbToLinear(pr / 255) + 0.7152 * srgbToLinear(pg / 255) + 0.0722 * srgbToLinear(pb / 255);
       lo = Math.min(lo, lum); hi = Math.max(hi, lum);
@@ -3641,16 +3623,18 @@
     if (tag === "VIDEO") return null;
     var r = M.getBoundingClientRect();
     if (r.width < 1 || r.height < 1) return null;
-    var img, P, krec = record.get(M), key = krec && krec.timg === "stage" ? keyBackdrop(M) : null;
+    var img, P, krec = record.get(M), tile = krec && krec.timg === "stage" && krec.timgBg ? parseColor(krec.timgBg) : null;
     if (tag === "IMG") {
       if (!M.complete || !M.naturalWidth) return null;
       var src = M.currentSrc || M.src || "";
-      // r14: unreadable pixels of a keyed object: copy over it sits on its studio ground, which the key turned into
-      // the key backdrop (the label of a product tile). The author's pairing was made for the light ground: changed.
+      // r32: unreadable pixels of a staged object: copy over it sits either on the studio tile (through the file's
+      // transparency) or on the file's own ground, which for a staged product photo is a light studio ground. Both
+      // bounds are reported, so the planner needs copy that reads on the tile AND on white, not on a phantom keyed
+      // ground (r14 reported the key backdrop alone; there is no key since r16).
       if (urlTainted(src)) {
-        if (!key) return null;
-        var kk = Math.pow(mediaDim(M, T, false), 2.2), kl = relativeLuminance(key) * kk;
-        return { lo: kl, hi: kl, alo: null, ahi: null, alt: true };
+        if (!tile) return null;
+        var kk = Math.pow(mediaDim(M, T, false), 2.2), kl = relativeLuminance(tile) * kk;
+        return { lo: kl, hi: Math.max(kl, kk), alo: null, ahi: null, alt: true };
       }
       // object-fit: fill / cover / contain placement of the file in the box (object-position centre).
       var nw = M.naturalWidth, nh = M.naturalHeight, fit = getComputedStyle(M).objectFit;
@@ -3679,9 +3663,9 @@
     // the author's (Noir's Dim Images and wash are brightness filters).
     var k = mediaDim(M, T, false), kA = mediaDim(M, T, true);
     if (mrec && mrec.kind === "wash" && !/brightness/.test(getComputedStyle(M).filter || "")) k *= 0.1;   // verdict not flushed yet
-    var now = lumRange(d.data, inv, under, k, key), was = lumRange(d.data, false, aUnder, kA);
+    var now = lumRange(d.data, inv, under, k), was = lumRange(d.data, false, aUnder, kA);
     if (!now) return null;
-    var alt = inv || !!key || !!(mrec && mrec.timgBg) || k < kA * 0.97 || (was && Math.abs(was.lo - now.lo) + Math.abs(was.hi - now.hi) > 0.04);
+    var alt = inv || !!(mrec && mrec.timgBg) || k < kA * 0.97 || (was && Math.abs(was.lo - now.lo) + Math.abs(was.hi - now.hi) > 0.04);
     return { lo: now.lo, hi: now.hi, alo: was ? was.lo : null, ahi: was ? was.hi : null, alt: alt };
   }
   // Brightness filters and opacity on the media and its own wrappers (up to the copy's ancestor), sRGB factor.
@@ -3764,12 +3748,6 @@
     } catch (_) {}
     if (r <= l) return T.getBoundingClientRect();
     return { left: l, top: t, right: r, bottom: b, width: r - l, height: b - t };
-  }
-  // What a keyed object's ground turns into: the object filter's tile, or (no tile) whatever paints under the picture.
-  function keyBackdrop(M) {
-    var t = objectTile(getActiveTransparentMode());
-    var c = t ? parseColor(t) : null;
-    return c || layerOf(M).cur || BLACK;
   }
   // r14: an <img> with object-fit contain / scale-down / none paints its file inside its box (letterbox): copy on the
   // bars is on the box's own backdrop, not on the picture.
@@ -4692,6 +4670,8 @@
     liftTextGradientOklch: liftTextGradientOklch,
     classifyImagePixels: classifyImagePixels,
     classifyImage: classify,
+    lumRange: lumRange,                 // r32: pure copy-over-media luminance model (stage/merge are plain CSS tiles)
+    darkBorderLift: darkBorderLift,     // r32: per-side collapsed-border lift (1-4 colour border-color list)
     kindByFormat: kindByFormat,
     resolveTimg: function (kind, group, motion, mode, isSvg) {
       return resolveTimg(kind, group ? { level: group.level || 0, readable: !!group.readable, members: { size: group.size || 0 } } : null, !!motion, mode || getActiveTransparentMode(), !!isSvg);
