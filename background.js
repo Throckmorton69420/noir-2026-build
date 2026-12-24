@@ -90,10 +90,16 @@
               }
               // r32: a tab URL in the export keeps no query, fragment (OAuth tokens ride in #access_token=...) or
               // user:password@ part; r31's split("?") kept the fragment for tabs that did not answer.
+              // r33: non-http(s) tab addresses (file:, data:, blob:, javascript:, about:) keep only their scheme: r32's
+              // fallback kept a file: tab's local path and a data: tab's whole payload, and garbled blob: addresses.
               var bareUrl = function(u) {
                 if (!u) return "";
-                try { var x = new URL(String(u)); if (x.origin && x.origin !== "null") return x.origin + x.pathname; } catch (_) {}
-                return String(u).split(/[?#]/)[0].replace(/^([a-z][a-z0-9+.-]*:\/\/)[^\/@]*@/i, "$1");
+                var s = String(u), m = /^([a-z][a-z0-9+.-]*):/i.exec(s);
+                if (!m) return "";
+                var sch = m[1].toLowerCase();
+                if (sch !== "http" && sch !== "https") return sch + ":";
+                try { var x = new URL(s); return x.origin + x.pathname; } catch (_) {}
+                return s.split(/[?#]/)[0].replace(/^(https?:\/\/)[^\/@]*@/i, "$1");
               };
               var activeHost = "";
               var activeUrl = "";
@@ -118,7 +124,7 @@
                 sendResponse({
                   ok: true,
                   payload: {
-                    version: "2026.3.2-r32",
+                    version: "2026.3.2-r33",
                     exportedAt: new Date().toISOString(),
                     enabled: diagEnabledNow,
                     activeTabId: activeTabId,

@@ -1,4 +1,4 @@
-/* Noir Enhance v4 — lazy geometry / pixel / motion engine (2026.3.2-r32).
+/* Noir Enhance v4 — lazy geometry / pixel / motion engine (2026.3.2-r33).
  * Core Noir owns every colour (and, Patch 19, exposes the author's originals as --noir-o-bg / --noir-o-fg).
  * This layer decides only what CSS cannot: text that Core left below min(author contrast, WCAG AA), transparent
  * images whose backdrop flipped light -> dark (pixels decide invert vs. author plate, one verdict per visual group),
@@ -107,16 +107,28 @@
       }, "snap:" + (reason || "init"));
     } catch (_) {}
   }
+  // r33: a page address in a diagnostic export is origin + path for http(s) pages and the scheme alone for anything else.
+  // r31/r32 exported location.origin + pathname, which for file: pages is "null" + the local path (with the user's home
+  // folder) and for data: / blob: pages the payload itself.
+  function diagBareUrl(u) {
+    if (!u) return "";
+    var s = String(u), m = /^([a-z][a-z0-9+.-]*):/i.exec(s);
+    if (!m) return "";
+    var sch = m[1].toLowerCase();
+    if (sch !== "http" && sch !== "https") return sch + ":";
+    try { var x = new URL(s); return x.origin + x.pathname; } catch (_) {}
+    return s.split(/[?#]/)[0].replace(/^(https?:\/\/)[^\/@]*@/i, "$1");
+  }
   function diagExportPayload() {
     diagAbsorbPrepaint();
     var host = "";
     try { host = String(location.hostname || ""); } catch (_) {}
     return {
-      version: "2026.3.2-r32",
+      version: "2026.3.2-r33",
       exportedAt: new Date().toISOString(),
       enabled: diagEnabled,
       host: host,
-      url: (function () { try { return String(location.origin + location.pathname); } catch (_) { return ""; } })(),
+      url: diagBareUrl((function () { try { return String(location.href); } catch (_) { return ""; } })()),
       ua: (function () { try { return String(navigator.userAgent || "").slice(0, 140); } catch (_) { return ""; } })(),
       count: diagBuf.length,
       max: DIAG_MAX,
@@ -129,7 +141,7 @@
   // Every attribute this engine writes (teardown removes exactly these). Bridge-owned tags (data-noir-surface="card",
   // data-noir-text="base" in closed roots, data-noir-canvas-*) are cleaned by the bridge itself.
   var DATA_ATTRS = ["data-noir-fg", "data-noir-timg", "data-noir-deep-css", "data-noir-qr", "data-noir-swatch", "data-noir-surface", "data-noir-scrim", "data-noir-ink"];
-  var INLINE_PROPS = ["--noir-enh-fg", "--noir-enh-bg", "--noir-enh-ink-b", "--noir-enh-ink-a", "--noir-enh-bd", "--noir-enh-bi", "--noir-enh-fill"];
+  var INLINE_PROPS = ["--noir-enh-fg", "--noir-enh-bg", "--noir-enh-ink-b", "--noir-enh-ink-a", "--noir-enh-bd", "--noir-enh-bd-b", "--noir-enh-bd-a", "--noir-enh-bi", "--noir-enh-fill"];
 
   var VALID_MODES = ["smart", "studio-gray", "light-pill", "white-mat", "neutral-pad", "halo", "original"];
   var LEGACY_MAP = { muted: "studio-gray", light: "light-pill", off: "original" };
@@ -738,8 +750,10 @@
       "html body img[data-noir-timg=\"plate\"], " + pre + "[data-noir-timg=\"plate\"] { background-color: var(--noir-enh-bg, #ffffff) !important; filter: var(--noir-img-filter, none) !important; }\n" +
       pre + "[data-noir-timg][data-noir-inline-background-image] { background-image: var(--noir-enh-bi, var(--noir-inline-background-image)) !important; }\n" +
       pre + "[data-noir-ink~=\"bd\"] { border-color: var(--noir-enh-bd) !important; }\n" +
-      pre + "[data-noir-ink~=\"bb\"]::before { border-color: var(--noir-enh-bd) !important; }\n" +
-      pre + "[data-noir-ink~=\"ba\"]::after { border-color: var(--noir-enh-bd) !important; }\n" +
+      // r33: each pseudo border has its own property; r31/r32 shared --noir-enh-bd with the element's own border, so
+      // ::after took ::before's lift and the element's own collapsed border was never lifted when a pseudo was.
+      pre + "[data-noir-ink~=\"bb\"]::before { border-color: var(--noir-enh-bd-b) !important; }\n" +
+      pre + "[data-noir-ink~=\"ba\"]::after { border-color: var(--noir-enh-bd-a) !important; }\n" +
       pre + "[data-noir-ink~=\"ib\"]::before, " + pre + "[data-noir-ink~=\"ia\"]::after { filter: invert(1) hue-rotate(180deg) !important; }\n" +
       "html body img[data-noir-timg=\"wash\"] { filter: brightness(0.1) var(--noir-img-filter, brightness(1)) !important; }\n" +
       pre + "[data-noir-timg=\"uninvert\"] { filter: none !important; }\n" +
@@ -2049,7 +2063,8 @@
   // all four (border-color is one value), so a dark top side overwrote a bright bottom accent (tab indicator, focus
   // bar) and a readable top side left collapsed sides dark. The value is now a 1-4 colour border-color list in
   // top/right/bottom/left order: collapsed sides lifted, readable or invisible sides keep their computed colour.
-  // It still rides on one --noir-enh-bd property (border-color accepts 1-4 values from a var()), so no new attributes.
+  // The element's own border rides on --noir-enh-bd, ::before on --noir-enh-bd-b and ::after on --noir-enh-bd-a (r33);
+  // border-color accepts 1-4 values from a var(), so no new attributes.
   function darkBorderLift(el, cs, bgRgb, prev) {
     if (!themeVars || themeVars.isLightTheme || !cs || !bgRgb) return null;
     var sides = ["Top", "Right", "Bottom", "Left"];
@@ -2086,8 +2101,8 @@
     var vb = null, va = null, ob = {}, oa = {};
     var pb = rec ? rec.inkB || null : null, pa = rec ? rec.inkA || null : null;
     var gb = false, ga = false, pgb = !!(rec && rec.glyphB), pga = !!(rec && rec.glyphA);
-    var bb = false, ba = false, pbb = !!(rec && rec.bdB), pba = !!(rec && rec.bdA), pbdVal = rec ? rec.inkBd || null : null;
-    var vbd = null;
+    var pbdB = rec ? rec.inkBdB || null : null, pbdA = rec ? rec.inkBdA || null : null, pbdVal = rec ? rec.inkBd || null : null;
+    var vbdB = null, vbdA = null, vbd = null;
     if (Math.min(r.width, r.height) <= 64) {   // pseudo marks live on small boxes and thin bars (rails, dividers)
       var psb = getComputedStyle(el, "::before"), psa = getComputedStyle(el, "::after");
       if (Math.max(r.width, r.height) <= 640) {
@@ -2096,23 +2111,23 @@
       }
       if (!vb) gb = pseudoGlyphInverts(el, L, psb, pgb);
       if (!va) ga = pseudoGlyphInverts(el, L, psa, pga);
-      var bdb = pseudoBorderFor(el, L, psb, pbb ? pbdVal : null);
-      var bda = pseudoBorderFor(el, L, psa, pba ? pbdVal : null);
-      if (bdb) { bb = true; vbd = bdb; }
-      if (bda) { ba = true; if (!vbd) vbd = bda; }
+      vbdB = pseudoBorderFor(el, L, psb, pbdB);
+      vbdA = pseudoBorderFor(el, L, psa, pbdA);
     }
     var pbd = pbdVal;
-    if (!vbd) vbd = borderOverMedia(el, L);
+    vbd = borderOverMedia(el, L);
     if (!vbd && (isRadioOrCheckControl(el) || (r.width >= 8 && r.height >= 8 && Math.max(r.width, r.height) <= 40))) {
       vbd = darkBorderLift(el, L.cs, L.curBase, pbd);
     }
-    if (vb === pb && va === pa && gb === pgb && ga === pga && bb === pbb && ba === pba && vbd === pbd) return;
+    if (vb === pb && va === pa && gb === pgb && ga === pga && vbdB === pbdB && vbdA === pbdA && vbd === pbd) return;
     var r2 = rec || {};
     if (vb && !pb) r2.inkBaseB = ob.base;
     if (va && !pa) r2.inkBaseA = oa.base;
-    r2.inkB = vb; r2.inkA = va; r2.glyphB = gb; r2.glyphA = ga; r2.bdB = bb; r2.bdA = ba; r2.inkBd = vbd; record.set(el, r2);
-    var tok = [vb ? "b" : "", va ? "a" : "", gb ? "ib" : "", ga ? "ia" : "", bb ? "bb" : "", ba ? "ba" : "", (vbd && !bb && !ba) ? "bd" : ""].filter(Boolean).join(" ");
+    r2.inkB = vb; r2.inkA = va; r2.glyphB = gb; r2.glyphA = ga; r2.inkBdB = vbdB; r2.inkBdA = vbdA; r2.inkBd = vbd; record.set(el, r2);
+    var tok = [vb ? "b" : "", va ? "a" : "", gb ? "ib" : "", ga ? "ia" : "", vbdB ? "bb" : "", vbdA ? "ba" : "", vbd ? "bd" : ""].filter(Boolean).join(" ");
     writes.push({ el: el, attr: "data-noir-ink", val: tok || null, prop: "--noir-enh-bd", pval: vbd });
+    writes.push({ el: el, attr: "data-noir-ink", val: tok || null, prop: "--noir-enh-bd-b", pval: vbdB });
+    writes.push({ el: el, attr: "data-noir-ink", val: tok || null, prop: "--noir-enh-bd-a", pval: vbdA });
     writes.push({ el: el, attr: "data-noir-ink", val: tok || null, prop: "--noir-enh-ink-b", pval: vb });
     writes.push({ el: el, attr: "data-noir-ink", val: tok || null, prop: "--noir-enh-ink-a", pval: va });
   }
@@ -3127,10 +3142,13 @@
   // global statistic tried in a filter banded in 8-bit (r11a, STATE.md). Product pages say what they are: schema.org
   // Product (JSON-LD or microdata) or og:type product, which shops ship for search engines; swatches sit in controls.
   var DOC_WORDS = /(^|[^a-z])(size[ -]?(guide|chart)|chart|diagram|table|spec(s|ification)?|infographic|measure|dimension|instruction|manual|nutrition|label|graph|map|text|screenshot|document|receipt|guide)([^a-z]|$)/i;
-  var productPage = { doc: null, val: false, at: -1e9 };
+  var productPage = { doc: null, val: false, at: -1e9, url: "" };
+  // r33: the answer belongs to one page. r31/r32 kept a positive answer for the document's lifetime, so after a single-
+  // page app moved from a product page to an article or a gallery, every photo there was still staged as a product.
+  function pageUrlKey(doc) { try { var l = (doc.defaultView || window).location; return String(l.pathname) + String(l.search); } catch (_) { return ""; } }
   function pageIsProduct(doc) {
-    var now = Date.now();
-    if (productPage.doc === doc && (productPage.val || now - productPage.at < 1500)) return productPage.val;
+    var now = Date.now(), uk = pageUrlKey(doc);
+    if (productPage.doc === doc && productPage.url === uk && (productPage.val || now - productPage.at < 1500)) return productPage.val;
     var v = false;
     try {
       var og = doc.querySelector('meta[property="og:type"]');
@@ -3141,7 +3159,7 @@
         for (var i = 0; i < ld.length && i < 12 && !v; i++) v = /"@type"\s*:\s*(\[[^\]]*)?"(Individual)?Product(Group)?"/.test(String(ld[i].textContent).slice(0, 20000));
       }
     } catch (_) {}
-    productPage.doc = doc; productPage.val = v; productPage.at = now;
+    productPage.doc = doc; productPage.val = v; productPage.at = now; productPage.url = uk;
     return v;
   }
   function docLike(img, src) {
@@ -4125,7 +4143,7 @@
           setTimeout(function () { if (active && p.isConnected) { patchNode(p); schedule(); } }, 0);
         }, { capture: true, passive: true });
       });
-      window.addEventListener("pageshow", function (ev) { if (ev && ev.persisted) { themeKey = ""; diagSnapshot("pageshow"); scheduleActivate(); } }, { passive: true });
+      window.addEventListener("pageshow", function (ev) { if (ev && ev.persisted) { themeKey = ""; activateRetryCount = 0; diagSnapshot("pageshow"); scheduleActivate(); } }, { passive: true });
       window.addEventListener("pagehide", freeSampler, { passive: true });
     }
     if (!pruneIntervalId) {
@@ -4154,7 +4172,9 @@
     if (!window.__noirHistoryHooked) {
       window.__noirHistoryHooked = true;
       // SPA navigation replaces content through childList mutations or delayed core hydration; unconditionally re-check activation.
-      var onNav = function () { diagSnapshot("spa-nav"); scheduleActivate(); };
+      // r33: a navigation starts a fresh activation retry budget (r32 keeps the budget until an activation succeeds, so a
+      // budget spent on the previous page's missing Core sheet left the next page with no retries at all).
+      var onNav = function () { activateRetryCount = 0; diagSnapshot("spa-nav"); scheduleActivate(); };
       window.addEventListener("popstate", onNav, { passive: true });
       document.addEventListener("__noir_spa_nav", onNav, { passive: true });
     }
@@ -4673,6 +4693,7 @@
     classifyImagePixels: classifyImagePixels,
     classifyImage: classify,
     lumRange: lumRange,                 // r32: pure copy-over-media luminance model (stage/merge are plain CSS tiles)
+    diagBareUrl: diagBareUrl,           // r33: diagnostic export address scrubber (same rule as the background handler)
     darkBorderLift: darkBorderLift,     // r32: per-side collapsed-border lift (1-4 colour border-color list)
     kindByFormat: kindByFormat,
     resolveTimg: function (kind, group, motion, mode, isSvg) {

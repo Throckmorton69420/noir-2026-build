@@ -1,8 +1,49 @@
-# STATE — Noir 2026.3 patched build   (updated 2026-12-16, 2026.3-r7)
+# STATE — Noir 2026.3.2 patched build   (updated 2026-12-24, 2026.3.2-r33)
 
 ## Goal
 Zero-lag, zero-pop-in OLED dark mode across macOS Extension.appex, Mac Extension.appex and the unsigned iOS .ipa,
-never less legible than without Noir. Invariants: CLAUDE.md. History: CHANGELOG.md.
+never less legible than without Noir. Invariants: CLAUDE.md. History: CHANGELOG.md (r8-r32 entries are there; this file
+skipped r8-r32 and now restarts at r33).
+
+## Current build: 2026.3.2-r33 (branch `duet/2026.3.2-r31`, on top of `aa1ba78`)
+- Version string `2026.3.2-r33` in `noir-enhance.js`, `patch_noir_all.py` (payload, `IOS_IPA_OUT`, `MAC_ZIP_OUT`),
+  `verify_all.py` and `run_jsc_v4_tests.js` (`NOIR_VERSION`). Outputs: `Noir-2026.3.2-r33-Fixed-iOS.ipa`,
+  `Noir-2026.3.2-r33-Fixed-macOS.zip`.
+- Upstream base: Noir 2026.3.2 (`base_core/shared.core.js`, `base_core/standalone.core.js`), patched by
+  `tools/patch_core_engine.py`. Lineage: `main` (r7) -> r8..r31 (`d248472`) -> r32 (`563fa99`, `aa1ba78`) -> r33.
+  The paused `duet/2026.3-r8` branch (r8-r15b, PR #1) is a separate lineage; its Core Patches 25-34 are NOT in this
+  build. r33 ports only its Patch 23 `adm` scope fix (the cause of the light-then-dark loads on r32).
+
+## Invariants (checked by verify_all.py unless noted)
+- Stage-0 parity prepaint <-> enhance: `stage` #c4c8ce, `merge` #d8dce2, `neutral-pad` #2c2f36 (never the r27 charcoal).
+- `DATA_ATTRS` <= 8: data-noir-fg, timg, deep-css, qr, swatch, surface, scrim, ink. The deep engine's data-noir-deep /
+  data-noir-ndfg are removed by `deepStop()` (ledger check resolves `setAttribute(CONST, ...)` since r33).
+- Inline custom properties are all in `INLINE_PROPS` (teardown): r33 adds `--noir-enh-bd-b`, `--noir-enh-bd-a`.
+- No hostname / class / site special cases; no CORS re-fetch (`crossOrigin` never set, checked case-insensitively);
+  no network telemetry; diagnostics stay on the device (ring buffer, export only on a user tap). Exported addresses are
+  origin + path for http(s), the scheme alone otherwise (content side `diagBareUrl`, background `bareUrl`).
+- Core patch contracts 4b/4c/6/7/8/9/10/11/12/13/15/16/19/20 + QR guard; Patch 23 `__noirMeasureDark` re-enables every
+  sheet it disabled (Suite 27 F8 runs it from the built `shared.js` and `standalone.js`).
+- 3-way SHA-256 parity of the shipped JS across Extension.appex / Mac Extension.appex / .ipa; codesign deep strict.
+
+## r33 results
+- Headless JSC (Node shim in the cloud VM): 27/27 suites. Suite 27's eight checks fail on `aa1ba78`, pass on r33.
+- WebKitGTK (real WebKit engine, not Safari; harness outside the repo): `fixtures/gates/r33.html` 5/10 gates on r32
+  (page light, all `style.noir` sheets disabled), 10/10 on r33; 25-fixture sweep: viewport >20% light on 23/25 (r32),
+  0/25 (r33).
+- Static/build: `node --check` on every shipped JS file; verify_all sections 1-3a (contracts, ledger, telemetry strip,
+  Core contracts); cloud rebuild reproduces patch_noir_all's derived files; `test_webkit.swift` `runR33Gates()` parses
+  clean with tree-sitter-swift (no Swift compiler in the VM).
+
+## Open: needs the Mac or a device
+- `swiftc` build + `NOIR_GATES_ONLY=r33 ./.build/test_webkit` (WKWebView), including the ring-stability part.
+- Live Safari 27.3.1 on iPhone/iPad: page loads dark from the first paint (no light-then-dark), headings stable, load
+  speed; a fresh diagnostic export from the same pharmacy page to compare with the r32 one (31/32 tabs reporting
+  `no-payload` is expected for suspended background tabs).
+- Leads from the r32 export to re-check on r33 (likely the same sheet toggling, not yet proven): a modal wrapper whose
+  `edge` surface toggles every 0.2-1 s, and a solid button / status badge set and cleared in the same flush.
+
+## History before r33 (kept for reference)
 
 ## 2026.3-r7 (2026-12-16) — Multi-Engine & Adaptive Dark Mode Race Elimination, Textbox Legibility & BODY Surface Fix
 - **Fixed Core `WNRootStyleManager` & `noir-enhance.js` textbox illegibility (`tools/patch_core_engine.py` Patch 4, `noir-enhance.js`)**:
@@ -87,6 +128,7 @@ never less legible than without Noir. Invariants: CLAUDE.md. History: CHANGELOG.
 ## Key commands
 - Build & verify: `python3 patch_noir_all.py && python3 verify_all.py`
 - Real-WebKit gate (run in host Terminal): `mkdir -p .build && swiftc -O test_webkit.swift -o .build/test_webkit && ./.build/test_webkit "$PWD"`
+- r33 gates only (partial run, exit code 3 by design): `NOIR_GATES_ONLY=r33 ./.build/test_webkit "$PWD"`
 - Bundles: `python3 tools/bench/devbuild.py [--no-core]` → `.build/dev.js` (forensics) + `.build/rel.js`.
 - Partial gates: `NOIR_STANDALONE=.build/rel.js NOIR_GATES_ONLY=pixelGates,gemini,nativeDark ./.build/test_webkit "$PWD"`
 - Paired captures: `python3 tools/bench/capsweep.py LIST OUTDIR --bundle .build/rel.js --workers 3 --timeout 280`

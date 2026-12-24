@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>r33 gates</title>
+<meta property="og:type" content="product">
+<!-- r33 gates. What this page can and cannot show:
+     - It is a same-origin fixture loaded in a WKWebView test harness (origin http://noir-torture.test), not a live site.
+     - "tainted" images come from the harness's noir-ext:// scheme with no CORS header, so canvas reads of them throw,
+       the same way a CDN photo without CORS does on a real store. That is the only cross-origin case here; it says
+       nothing about a particular site or about Safari 27.3.1 itself.
+     - The "readable" image is a data: URL (pixels readable) of the same studio shot (fixtures/assets/r33/studio.jpg:
+       a dark frame on a white ground, drawn for this fixture). Captions sit over the white ground. -->
+<style>
+  body { margin: 0; font: 15px/1.4 -apple-system, Helvetica, sans-serif; background: #ffffff; color: #111111; height: 1400px; }
+  /* (1) product grid: three priced tiles, photos letterboxed (object-fit: contain) so the stage tile shows at the sides. */
+  .grid { position: absolute; left: 20px; top: 20px; width: 1240px; height: 330px; }
+  .tile { position: absolute; top: 0; width: 380px; height: 330px; background: #ffffff; }
+  .tile img { position: absolute; left: 10px; top: 10px; width: 360px; height: 240px; object-fit: contain; }
+  .tile .cap { position: absolute; left: 150px; top: 60px; margin: 0; font-size: 17px; font-weight: 600; }   /* normal-size text: the 4.5:1 rule */
+  .tile .cap.dark { color: #1d1d1f; }
+  .tile .cap.light { color: #ffffff; }
+  .tile .price { position: absolute; left: 14px; top: 270px; margin: 0; font-size: 17px; }
+  /* (2) tab bar: a compact icon tab with its own borders (dark top side, bright bottom accent), and a text tab whose
+     ::after bar carries the same pair (dark top side, bright bottom accent). */
+  .tabs { position: absolute; left: 20px; top: 400px; width: 600px; height: 60px; background: #ffffff; }
+  #tabicon { position: absolute; left: 10px; top: 10px; width: 40px; height: 36px; box-sizing: border-box; background: transparent;
+             border-style: solid; border-width: 2px 0 4px 0; border-color: #2a2a2a transparent #0a84ff transparent; padding: 0; font-size: 18px; color: #333; }
+  #tabtext { position: absolute; left: 80px; top: 10px; width: 140px; height: 40px; background: transparent; border: 0; font-size: 16px; color: #333; }
+  #tabtext::after { content: ""; position: absolute; left: 0; bottom: 0; width: 140px; height: 8px; box-sizing: border-box;
+                    border-style: solid; border-width: 2px 0 4px 0; border-color: #2a2a2a transparent #0a84ff transparent; }
+  /* (3) modal: native radios, checkboxes and a select, a custom check box whose RIGHT/BOTTOM/LEFT sides are dark on the
+     dark dialog (top side already light), and a custom radio with a border-color transition. */
+  dialog#dlg { position: absolute; left: 660px; top: 400px; width: 520px; height: 330px; margin: 0; padding: 20px; border: 1px solid #d0d0d0; background: #ffffff; color: #111; }
+  .row { display: block; margin: 0 0 12px 0; }
+  #box4 { display: inline-block; vertical-align: middle; width: 22px; height: 22px; box-sizing: border-box; border-style: solid; border-width: 3px;
+          border-color: #b8bcc4 #262626 #262626 #262626; }
+  #trans { display: inline-block; vertical-align: middle; width: 22px; height: 22px; box-sizing: border-box; border: 3px solid #262626; border-radius: 50%;
+           transition: border-color 0.25s ease; }
+  select { font-size: 16px; }
+</style>
+</head>
+<body>
+<div class="grid">
+  <div class="tile" style="left:0"><img id="imgread" alt="Frame 01" src="data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAYEBAUEBAYFBQUGBgYHCQ4JCQgICRINDQoOFRIWFhUSFBQXGiEcFxgfGRQUHScdHyIjJSUlFhwpLCgkKyEkJST/2wBDAQYGBgkICREJCREkGBQYJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCT/wAARCADwAPADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD6jooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiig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AwCO4APY5+eNJ1qIxeTeSlHX7rsOCMdCfXp2+pFfoMWxXknxK/Z18MeOZZdR04jQtXkbc80EeYZj3Lx5A3H+8CD65qWhpnzb2B7MAwPqCMg0VreIf2ffiP4Vd3t9NOp265PnaZL5mQPVDhvwwfxrkrqx8XaXOba80nVYJgAxSaycMAenBWpsM16QkKjOThVG5iegHrWVaad4v1WbyLLSNWuJQC+yCyctgd+F6c12Hh39nf4i+KJEkvLFdJtzgmbUpcMAcdEGW6HoQOhHFFgOK1XWFkVbaxdpHc4ZlU85AwF7k5JB47cZzX0p+zf8HbnwfA/ivxBBJBq91G0NvZyphrWInlm/2mwOOw+prf8Ahr8AfDHw/ki1Ccf2zrCHK3dwgCRHOQY4+QpHHzEk+hFen7qtITZNvo31Duo3UxHkv7Q/wjl+IGkRa3o0bPrumRlVgVQTeRE58v8A3gclfqR3FfK+m6i9hNJp+piSB4mMf7xCDEwOCrjqMc9ie30/QLdXnfxK+CHhj4jiS8ljOm6yVwuoWyjLn/pqnAk+pwfek0NM+WkdZY0lQ7kcZVh0Izj+Yp1dD4k/Zt+IHhud5NLgi1q33YWWxlCyY/2o2II/An61xN5pXjLR3WO+0bV7d3Xcqz2TgkeoytRyjNWgAscAEmse3tfFeoTJa2ul6nLNIcKkVm5Zu/GFrqdB+BHxJ8WOjPo81hA3PnanJ5Kjr/Cct26be47c0WA5jU9bhig2WsweVurKPlQc55Pfgeo569q9u/Zq+DN2uoQ+OvEVvNbiE7tNtZkw0pZf9ec9gG+X1PPYZ674c/sz+HPCU0eoa/IviDUUO5Fkj220Rx/zzOd5Bzy3twDXs4aqSE2Sg06owaeKoQtFFFABRRRQAUUUUAFFFFADTTGqQ00igCIimEVMVppSgCLFAZhwGI/GpClJsoAjLMerE/jTcVLso2UARYoxUuyjZQBFRUmyjZQBHijFS7KNlAEWKcCw6MR9Kfso2UANLOerH86TFSbKUJQAwCnAU4JTgtAAtPFIBThQAtFFFABRRRQAUUUUAFFFFABSYpaKAExSYp1FADMUbafRQAzbSbafijFADNtG2n4oxQBHto21JijFADNtG2n4oxQAzbS7adijFADdtGKfRQA3FLilooATFLRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFAH//Z"><p id="capdarkread" class="cap dark">New</p><p class="price">$48.00</p></div>
+  <div class="tile" style="left:420px"><img id="imgtaint" alt="Frame 02" src="noir-ext://fixtures/r33/studio.jpg"><p id="capdarktaint" class="cap dark">New</p><p class="price">$52.00</p></div>
+  <div class="tile" style="left:840px"><img id="imgtaint2" alt="Frame 03" src="noir-ext://fixtures/r33/studio.jpg"><p id="caplighttaint" class="cap light">Sale</p><p class="price">$39.00</p></div>
+</div>
+<div class="tabs" role="tablist">
+  <button id="tabicon" role="tab" aria-selected="true">&#9733;</button>
+  <button id="tabtext" role="tab" aria-selected="true">Overview</button>
+</div>
+<dialog id="dlg" open aria-modal="true">
+  <div class="row"><label><input id="rad1" type="radio" name="ship" checked> Standard</label> <label><input id="rad2" type="radio" name="ship"> Express</label></div>
+  <div class="row"><label><input id="chk1" type="checkbox" checked> Gift wrap</label> <label><input id="chk2" type="checkbox"> Add a note</label></div>
+  <div class="row"><select id="sel"><option>Black / Large</option><option selected>Tortoise / Medium</option><option>Clear / Small</option></select></div>
+  <div class="row"><span id="box4" role="checkbox" aria-checked="false"></span> <span>Remember this choice</span></div>
+  <div class="row"><span id="trans" role="radio" aria-checked="false"></span> <span>Pick up in store</span></div>
+</dialog>
+</body></html>

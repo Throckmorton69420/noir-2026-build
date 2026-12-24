@@ -7,6 +7,7 @@
 //         --capture list.txt outDir : per page, viewport PNGs without/with Noir + regressions + console + internals
 //         --perf list.txt : scroll frame timing without/with Noir + enhance slices + idle self-mutations → perf_report.json
 //         NOIR_GATES_ONLY=auditRound : run only the audit-round gates (fast mutation checks); =svgLogo: logo gates
+//         NOIR_GATES_ONLY=r33 : run only the r33 gates (staged product photo copy, tab accents, modal controls)
 //         --audit list.txt : oled-audit-suite auditor without vs with Noir (new findings + light islands) → audit_report.json
 //
 // What it does (mirrors how Safari's Mac App Extension injects Noir):
@@ -1730,6 +1731,95 @@ final class Harness {
         return out
     }
 
+    /// r33 gates (fixtures/gates/r33.html + fixtures/probe-r33.js), judged on rendered pixels in this WKWebView harness.
+    /// Same-origin fixture page; the "tainted" photos come from the harness's noir-ext:// scheme without CORS (canvas reads
+    /// throw, as for a CDN photo without CORS). The probe reports whether that photo really was unreadable here
+    /// ("taintedReadable"), so the cross-origin gates are labelled with what this WebKit actually did. None of this is a
+    /// live-site or Safari 27.3.1 result.
+    func runR33Gates() async throws -> [String: Any] {
+        print("== r33 gates (copy over staged product photos, tab border accents, modal controls and collapsed sides)")
+        _ = try newWebView(noir: true, config: config(theme: "black"), width: 1280, height: 900)
+        try await load(html: try read((buildDir as NSString).appendingPathComponent("fixtures/gates/r33.html")), base: "http://\(siteHost)/r33.html")
+        await sleep(600)
+        var r33 = try await call(try read((buildDir as NSString).appendingPathComponent("fixtures/probe-r33.js")), world: .page)
+        let s33 = try await snapRGBA()
+        let v33 = Vis(buf: s33.buf, w: s33.w, h: s33.h, scale: s33.scale)
+        /// Mean sRGB of a CSS-px rect (0...255 per channel); nil when the rect is empty or off screen.
+        func rgb33(_ any: Any?) -> (r: Double, g: Double, b: Double)? {
+            guard let rc = any as? [Double], rc.count >= 4 else { return nil }
+            let x0 = max(0, Int(rc[0] * s33.scale)), y0 = max(0, Int(rc[1] * s33.scale))
+            let x1 = min(s33.w, Int((rc[0] + rc[2]) * s33.scale)), y1 = min(s33.h, Int((rc[1] + rc[3]) * s33.scale))
+            if x1 <= x0 || y1 <= y0 { return nil }
+            var sr = 0.0, sg = 0.0, sb = 0.0, n = 0.0
+            for y in y0..<y1 {
+                for x in x0..<x1 {
+                    let i = (y * s33.w + x) * 4
+                    sr += Double(s33.buf[i]); sg += Double(s33.buf[i + 1]); sb += Double(s33.buf[i + 2]); n += 1
+                }
+            }
+            return (sr / n, sg / n, sb / n)
+        }
+        func lum33(_ c: (r: Double, g: Double, b: Double)?) -> Double { guard let c = c else { return -1 }; return Harness.lumOf((c.r, c.g, c.b)) }
+        func sep33(_ a: Double, _ b: Double) -> Double { (a < 0 || b < 0) ? 0 : Harness.wcag(a, b) }
+        func str33(_ k: String) -> String { (r33[k] as? String) ?? "" }
+        func pt33(_ k: String) -> (r: Double, g: Double, b: Double)? {
+            guard let p = r33[k] as? [Double], p.count >= 2 else { return nil }
+            return rgb33([p[0] - 1, p[1] - 1, 3, 3])
+        }
+        let tainted = (r33["taintedReadable"] as? Bool) == false
+        let crossLabel = tainted ? "harness-tainted" : "NOT-tainted-in-this-WebKit"
+        // (1) The studio tile (#c4c8ce) shows in the letterbox of both staged photos.
+        let readTile = pt33("readTilePt"), taintTile = pt33("taintTilePt")
+        /// The studio tile of the photo's treatment: stage #c4c8ce or merge #d8dce2 (merge: a readable white ground).
+        func isTile(_ c: (r: Double, g: Double, b: Double)?, _ tag: String) -> Bool {
+            guard let c = c else { return false }
+            let t: (Double, Double, Double) = tag.contains("timg=merge") ? (216, 220, 226) : (196, 200, 206)
+            return (tag.contains("timg=stage") || tag.contains("timg=merge")) && abs(c.r - t.0) <= 12 && abs(c.g - t.1) <= 12 && abs(c.b - t.2) <= 12
+        }
+        let capDarkRead = v33.box(r33["capdarkread"]), capDarkTaint = v33.box(r33["capdarktaint"]), capLightTaint = v33.box(r33["caplighttaint"])
+        // (2) Tab borders: the dark top side becomes visible, the bright bottom accent keeps its hue and stays visible.
+        let tabsBg = lum33(pt33("tabsBgPt"))
+        let iconTop = rgb33(r33["tabiconTop"]), iconBottom = rgb33(r33["tabiconBottom"])
+        let textTop = rgb33(r33["tabtextTop"]), textBottom = rgb33(r33["tabtextBottom"])
+        func isAccent(_ c: (r: Double, g: Double, b: Double)?) -> Bool {
+            guard let c = c else { return false }
+            return c.b > c.r + 40 && c.b > c.g + 10
+        }
+        // (3) Modal: native controls visible, select text readable, every side of the 4-colour box visible on the dialog,
+        // and the transitioned ring holds one colour (no flip-flop between our lift and the author's colour).
+        let dlgBg = lum33(pt33("dlgBgPt"))
+        let ctl = ["rad1", "rad2", "chk1", "chk2"].map { v33.box(r33[$0]).ink }
+        let selInk = v33.box(r33["selText"]).ink
+        let sides = ["box4Top", "box4Right", "box4Bottom", "box4Left"].map { sep33(lum33(rgb33(r33[$0])), dlgBg) }
+        let transInk = v33.box(r33["transRect"]).ink
+        let muts = r33["muts"] as? [String: Any] ?? [:]
+        let mT = muts["trans"] as? Int ?? 99, mB = muts["box4"] as? Int ?? 99
+        // Built key by key: one big mixed-type dictionary literal is slow for the Swift type checker.
+        func arr33(_ c: (r: Double, g: Double, b: Double)?) -> [Double] { guard let c = c else { return [] }; return [c.r, c.g, c.b] }
+        var px: [String: Any] = [:]
+        px["readTile"] = arr33(readTile); px["taintTile"] = arr33(taintTile)
+        px["capDarkReadInk"] = capDarkRead.ink; px["capDarkTaintInk"] = capDarkTaint.ink; px["capLightTaintInk"] = capLightTaint.ink
+        px["tabsBg"] = tabsBg
+        px["iconTop"] = arr33(iconTop); px["iconBottom"] = arr33(iconBottom); px["textTop"] = arr33(textTop); px["textBottom"] = arr33(textBottom)
+        px["dlgBg"] = dlgBg; px["controlsInk"] = ctl; px["selectInk"] = selInk; px["box4SideSep"] = sides; px["transInk"] = transInk
+        px["crossOrigin"] = crossLabel
+        r33["px"] = px
+        gate("r33/studio-tile-under-readable-product-photo", isTile(readTile, str33("imgreadTag")), r33)
+        gate("r33/studio-tile-under-\(crossLabel)-product-photo", isTile(taintTile, str33("imgtaintTag")), r33)
+        gate("r33/dark-copy-over-readable-staged-photo-readable", capDarkRead.ink >= 4.5, r33)
+        gate("r33/dark-copy-over-\(crossLabel)-staged-photo-readable", capDarkTaint.ink >= 4.5, r33)
+        gate("r33/light-copy-over-\(crossLabel)-staged-photo-readable", capLightTaint.ink >= 4.5, r33)
+        gate("r33/tab-own-border-top-visible-bottom-accent-kept",
+             sep33(lum33(iconTop), tabsBg) >= 2.6 && isAccent(iconBottom) && sep33(lum33(iconBottom), tabsBg) >= 3.0, r33)
+        gate("r33/tab-after-bar-top-visible-bottom-accent-kept",
+             sep33(lum33(textTop), tabsBg) >= 2.6 && isAccent(textBottom) && sep33(lum33(textBottom), tabsBg) >= 3.0, r33)
+        gate("r33/modal-native-radios-checkboxes-visible-select-readable", ctl.allSatisfy { $0 >= 3.0 } && selInk >= 4.5, r33)
+        gate("r33/modal-collapsed-non-first-sides-lifted", sides.allSatisfy { $0 >= 2.6 }, r33)
+        gate("r33/modal-transitioned-ring-visible-and-stable",
+             transInk >= 2.6 && str33("transBd0") == str33("transBd1") && str33("box4Bd0") == str33("box4Bd1") && mT <= 1 && mB <= 1, r33)
+        return r33
+    }
+
     /// Viewport snapshot as RGBA bytes + scale (device px per CSS px).
     func snapRGBA() async throws -> (buf: [UInt8], w: Int, h: Int, scale: Double, cg: CGImage) {
         guard let wv = webView else { throw HarnessError.badResult("no webview") }
@@ -2096,6 +2186,7 @@ final class Harness {
                 if want.contains("pixelGates") { report["pixelGates"] = try await runPixelGates() }
                 if want.contains("nativeDark") { report["nativeDark"] = try await runNativeDark() }
                 if want.contains("auditRound") { report["auditRound"] = try await runAuditRoundGates() }
+                if want.contains("r33") { report["r33"] = try await runR33Gates() }
                 if want.contains("gemini") { report["gemini"] = try await runGeminiGates() }
                 if want.contains("lifecycle") { report["lifecycle"] = try await runLifecycle() }
                 if want.contains("closedShadow") { try await runClosedShadowSepia() }
@@ -2148,6 +2239,7 @@ final class Harness {
             report["generalProbe"] = try await runGeneralProbe()
             report["pixelGates"] = try await runPixelGates()
             report["auditRound"] = try await runAuditRoundGates()
+            report["r33"] = try await runR33Gates()
             report["gemini"] = try await runGeminiGates()
             report["legibilityQuick"] = try await runLegibility(full: false, filter: nil, gate: true)
             report["lifecycle"] = try await runLifecycle()

@@ -6,6 +6,7 @@
  * Usage: jsc run_jsc_v4_tests.js -- <build dir>   (loads the UNSTRIPPED noir-enhance.js)
  */
 var BUILD = arguments[0];
+var NOIR_VERSION = "2026.3.2-r33";   // the one version every suite checks (r33: was repeated literally in each suite)
 var passes = 0;
 function assert(cond, msg) { if (!cond) throw new Error("ASSERT FAILED: " + msg); }
 function pass(msg) { passes++; print("PASS " + passes + ": " + msg); }
@@ -660,7 +661,7 @@ pass("r23 adversarial-review fixes: sync Share Sheet gesture, AbortError guard, 
   listener({ destination: "noirDiag", type: "noirDiagGet" }, { id: "noir-ext" }, function (r) { got = r; });
   assert(got === null && timersLocal.length === 1, "noirDiagGet must wait with bounded timeout for frozen tab 3");
   timersLocal[0]();
-  assert(got && got.ok && got.payload.version === "2026.3.2-r32", "expected r27 payload");
+  assert(got && got.ok && got.payload.version === NOIR_VERSION, "expected the current version in the payload");
   assert(got.payload.tabCount === 2 && got.payload.count === 3, "expected 2 responding tabs and 3 merged entries, got " + got.payload.tabCount + "/" + got.payload.count);
   assert(got.payload.entries[0].k === "bg-init" && got.payload.entries[1].k === "snap-b" && got.payload.entries[2].k === "snap-a",
     "entries must be chronologically sorted across background + all tabs");
@@ -699,8 +700,8 @@ pass("r24 veil exclusion in __noirMeasureDark, bare color-scheme:dark guard, nat
     "liftVeilAfterPaint must re-check hasActiveNoirSheet() inside rAF and fallback timer");
 
   // 3. noir-enhance.js version bump, placeholder/caret, text-control guard, crisp heading floor, coreMissedSurface thrash guard
-  assert(enh.indexOf('version: "2026.3.2-r32"') !== -1 || enh.indexOf("2026.3.2-r32") !== -1,
-    "noir-enhance.js must report version 2026.3.2-r32");
+  assert(enh.indexOf('version: "' + NOIR_VERSION + '"') !== -1 || enh.indexOf(NOIR_VERSION) !== -1,
+    "noir-enhance.js must report version " + NOIR_VERSION);
   assert(enh.indexOf("#a3a3a3 !important") !== -1 && enh.indexOf("caret-color: #ffffff !important") !== -1,
     "noir-enhance.js must set readable placeholder (#a3a3a3 !important) and caret-color: #ffffff !important");
   assert(enh.indexOf("isTextControl(el)") !== -1 && enh.indexOf('el.tagName === "BUTTON"') !== -1 && enh.indexOf("bgHasGrad") !== -1,
@@ -716,8 +717,8 @@ pass("r25 transient disable grace window, sheet flicker guard, form-control cont
   var enh = readFile(BUILD + "/noir-enhance.js");
 
   // 1. Version bump
-  assert(enh.indexOf('version: "2026.3.2-r32"') !== -1,
-    "noir-enhance.js must report version 2026.3.2-r32");
+  assert(enh.indexOf('version: "' + NOIR_VERSION + '"') !== -1,
+    "noir-enhance.js must report version " + NOIR_VERSION);
 
   // 2. hasActiveCoreSheet guard across activate(), restyled(), planImage(), and onState("reload")
   assert(enh.indexOf("function hasActiveCoreSheet(doc)") !== -1,
@@ -769,7 +770,7 @@ pass("r26 floating pill ground, dark lift polarity, coreMissedSurface img contai
   var pre = readFile(BUILD + "/noir-prepaint.js");
   var enh = readFile(BUILD + "/noir-enhance.js");
 
-  assert(enh.indexOf('version: "2026.3.2-r32"') !== -1, "noir-enhance.js must report version 2026.3.2-r32");
+  assert(enh.indexOf('version: "' + NOIR_VERSION + '"') !== -1, "noir-enhance.js must report version " + NOIR_VERSION);
   assert(pre.indexOf('background-color:var(--noir-enh-bg,#c4c8ce)!important') !== -1 &&
          pre.indexOf('rgba(0,0,0,0.08)!important') !== -1,
     "noir-prepaint.js stage must use #c4c8ce studio-gray mat");
@@ -797,8 +798,8 @@ pass("r28 studio-gray stage #c4c8ce / merge #d8dce2 mats (r27 dark mats reverted
   var enh = readFile(BUILD + "/noir-enhance.js");
   var py = readFile(BUILD + "/patch_noir_all.py");
 
-  assert(enh.indexOf('version: "2026.3.2-r32"') !== -1, "noir-enhance.js must report version 2026.3.2-r32");
-  assert(py.indexOf('version: "2026.3.2-r32"') !== -1, "patch_noir_all.py must report version 2026.3.2-r32");
+  assert(enh.indexOf('version: "' + NOIR_VERSION + '"') !== -1, "noir-enhance.js must report version " + NOIR_VERSION);
+  assert(py.indexOf('version: "' + NOIR_VERSION + '"') !== -1, "patch_noir_all.py must report version " + NOIR_VERSION);
   assert(py.indexOf("setTimeout(finalize, 2000)") !== -1, "noirDiagGet timeout must allow 2000ms for background tabs");
 
   // Studio-gray parity between Stage-0 prepaint and enhance sheet
@@ -862,7 +863,7 @@ pass("r29 duplicate text*.txt share fix, missedTabs reporting, activate fallback
 // Suite 24: r30 invisible option boxes, text boxes & ARIA dropdown/checkbox/radio visibility fixes
 (function () {
   var enh = readFile(BUILD + "/noir-enhance.js");
-  assert(enh.indexOf('version: "2026.3.2-r32"') !== -1, "noir-enhance.js must report version 2026.3.2-r32");
+  assert(enh.indexOf('version: "' + NOIR_VERSION + '"') !== -1, "noir-enhance.js must report version " + NOIR_VERSION);
   assert(enh.indexOf("option, optgroup { background-color: \" + inputSurf + \" !important; color: \" + tv.text + \" !important;") !== -1,
     "option/optgroup must enforce !important dark-mode bg and fg");
   assert(enh.indexOf('[role=\"combobox\"], [role=\"listbox\"], [role=\"option\"]') !== -1,
@@ -881,12 +882,12 @@ pass("r30 invisible option boxes, text boxes & ARIA dropdown/checkbox/radio visi
 // Suite 25: r31 radio/checkbox accent-color, pseudo-element border lift (bb/ba), control border lift & modal ring
 (function () {
   var enh = readFile(BUILD + "/noir-enhance.js");
-  assert(enh.indexOf('version: "2026.3.2-r32"') !== -1, "noir-enhance.js must report version 2026.3.2-r32");
+  assert(enh.indexOf('version: "' + NOIR_VERSION + '"') !== -1, "noir-enhance.js must report version " + NOIR_VERSION);
   assert(enh.indexOf('accent-color: #60a5fa !important;') !== -1,
     "native radio/checkbox inputs must set high-contrast dark-theme accent-color");
-  assert(enh.indexOf('[data-noir-ink~=\\"bb\\"]::before { border-color: var(--noir-enh-bd) !important; }') !== -1 &&
-         enh.indexOf('[data-noir-ink~=\\"ba\\"]::after { border-color: var(--noir-enh-bd) !important; }') !== -1,
-    "buildEnhanceCSS must map data-noir-ink bb/ba tokens to --noir-enh-bd without adding DATA_ATTRS");
+  assert(enh.indexOf('[data-noir-ink~=\\"bb\\"]::before { border-color: var(--noir-enh-bd-b) !important; }') !== -1 &&
+         enh.indexOf('[data-noir-ink~=\\"ba\\"]::after { border-color: var(--noir-enh-bd-a) !important; }') !== -1,
+    "buildEnhanceCSS must map data-noir-ink bb/ba tokens to their own --noir-enh-bd-b / --noir-enh-bd-a (r33) without adding DATA_ATTRS");
   assert(enh.indexOf('outline: 1px solid rgba(255, 255, 255, 0.14); outline-offset: -1px;') !== -1,
     "dark-theme dialog/[role=dialog]/[aria-modal=true] must get subtle outline ring without clobbering author box-shadow");
   assert(enh.indexOf("function isRadioOrCheckControl(el)") !== -1 &&
@@ -894,7 +895,7 @@ pass("r30 invisible option boxes, text boxes & ARIA dropdown/checkbox/radio visi
          enh.indexOf('var sides = ["Top", "Right", "Bottom", "Left"];') !== -1 &&
          enh.indexOf("function pseudoBorderFor(el, L, ps, prev)") !== -1,
     "planInk must lift dark 4-side pseudo-element and radio/checkbox control borders to >= 3.2:1 (2.4:1 disabled)");
-  assert(enh.indexOf('bb ? "bb" : "", ba ? "ba" : ""') !== -1,
+  assert(enh.indexOf('vbdB ? "bb" : "", vbdA ? "ba" : ""') !== -1,
     "planInk must emit bb/ba tokens for custom radio/checkbox pseudo borders");
 })();
 pass("r31 radio/checkbox accent-color, pseudo-element border lift (bb/ba), control border lift & modal ring");
@@ -904,7 +905,7 @@ pass("r31 radio/checkbox accent-color, pseudo-element border lift (bb/ba), contr
   var enh = readFile(BUILD + "/noir-enhance.js");
   var db = readFile(BUILD + "/noir-diag-bar.js");
   drain();
-  assert(enh.indexOf('version: "2026.3.2-r32"') !== -1, "noir-enhance.js must report version 2026.3.2-r32");
+  assert(enh.indexOf('version: "' + NOIR_VERSION + '"') !== -1, "noir-enhance.js must report version " + NOIR_VERSION);
 
   // 1. No phantom SVG key: the removed r14 filter model must not come back, and the copy judge must see the file's own
   //    pixels over the #c4c8ce tile (stage is a CSS background since r16).
@@ -1014,5 +1015,180 @@ pass("r31 radio/checkbox accent-color, pseudo-element border lift (bb/ba), contr
   assert(cl.indexOf("box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.14)") === -1, "CHANGELOG must not claim the modal ring is a box-shadow");
 })();
 pass("r32 stage/merge copy judge on the real CSS tile, title-free Share fallback, per-side border lift & doc accuracy");
+
+// Suite 27: r33 audit fixes. Each check runs on its own so a run against older code reports every failure.
+(function () {
+  var failures = [];
+  function check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) { failures.push(name + ": " + (e && e.message || e)); print("  FAIL " + name + ": " + (e && e.message || e)); } }
+  var enh = readFile(BUILD + "/noir-enhance.js");
+  var bar = readFile(BUILD + "/noir-diag-bar.js");
+  var BG = { r: 0, g: 0, b: 0, a: 1 };
+
+  // F1. An element's own collapsed border, its ::before ring and its ::after ring each get their own lift.
+  check("F1 planInk lifts element, ::before and ::after borders independently", function () {
+    window.__noirCoreLifecycle.onState("destroy"); drain();
+    var box = mkEl("span"); box.className = "r33-radio";
+    box.getBoundingClientRect = function () { return { left: 10, top: 10, right: 30, bottom: 30, width: 20, height: 20 }; };
+    var savedLast = bodyEl.lastElementChild;
+    bodyEl.appendChild(box); bodyEl.lastElementChild = box; box.previousElementSibling = null;
+    var gcs0 = window.getComputedStyle;
+    function sides(o, c, w) { ["Top", "Right", "Bottom", "Left"].forEach(function (sd) { o["border" + sd + "Style"] = "solid"; o["border" + sd + "Width"] = w; o["border" + sd + "Color"] = c; }); return o; }
+    window.getComputedStyle = function (el, ps) {
+      var base = gcs0(el), o = {};
+      for (var k in base) o[k] = base[k];
+      o.getPropertyValue = function (k) { return k === "--noir-base-text" ? "#e9e9e9" : base.getPropertyValue(k); };
+      if (el !== box) { if (ps) o.content = "none"; return o; }
+      if (ps === "::before") { o.content = '""'; return sides(o, "rgb(40, 40, 40)", "2px"); }
+      if (ps === "::after") { o.content = '""'; return sides(o, "rgb(60, 20, 20)", "2px"); }
+      return sides(o, "rgb(25, 25, 25)", "1px");
+    };
+    try {
+      window.__noirCoreState = { active: true };
+      window.__noirCoreLifecycle.onState("enable"); drain();
+      E.repairNow(); drain();
+      var tok = (box.attrs["data-noir-ink"] || "").split(" ").sort().join(" ");
+      var bd = box.style._p["--noir-enh-bd"], bdb = box.style._p["--noir-enh-bd-b"], bda = box.style._p["--noir-enh-bd-a"];
+      assert(tok === "ba bb bd", "data-noir-ink must carry bd, bb and ba, got '" + box.attrs["data-noir-ink"] + "'");
+      assert(bd && bdb && bda, "each border needs its own property, got bd=" + bd + " bd-b=" + bdb + " bd-a=" + bda);
+      [bd, bdb, bda].forEach(function (v) { assert(E.contrastRatio(E.parseColor(v), BG) >= 3.0, "lift " + v + " must reach ~3.2:1"); });
+      var ca = E.parseColor(bda);
+      assert(ca.r > ca.g + 10 && bda !== bdb, "::after keeps its own red hue, not ::before's grey (got " + bda + " vs " + bdb + ")");
+    } finally {
+      window.getComputedStyle = gcs0;
+      bodyEl.removeChild(box); bodyEl.lastElementChild = savedLast;
+      window.__noirCoreLifecycle.onState("destroy"); drain();
+      window.__noirCoreState = { active: true };
+      window.__noirCoreLifecycle.onState("enable"); drain();
+    }
+  });
+
+  // F2. "Is this a product page?" is answered per page, not once per document (single-page apps).
+  check("F2 product-page answer is per URL after SPA navigation", function () {
+    var q0 = document.querySelector, path0 = window.location.pathname, ogOn = true;
+    document.querySelector = function (sel) {
+      if (sel.indexOf("og:type") !== -1) return ogOn ? { getAttribute: function () { return "product"; } } : null;
+      return q0.call(document, sel);
+    };
+    try {
+      var img = mkEl("img"), rect = { left: 0, top: 0, right: 300, bottom: 300, width: 300, height: 300 };
+      window.location.pathname = "/products/frame-01";
+      var k1 = E.kindByFormat("https://cdn.example/p/frame-01.jpg", rect, img);
+      ogOn = false; window.location.pathname = "/journal/summer-story";
+      var k2 = E.kindByFormat("https://cdn.example/j/beach.jpg", rect, img);
+      assert(k1 === "stage" && k2 === "none-light", "each page must get its own answer: product page -> " + k1 + " (want stage), next non-product page -> " + k2 + " (want none-light)");
+      // The positive answer must not stick either: product page -> article -> product page again.
+      ogOn = true; window.location.pathname = "/products/frame-02";
+      var k3 = E.kindByFormat("https://cdn.example/p/frame-02.jpg", rect, img);
+      ogOn = false; window.location.pathname = "/journal/autumn-story";
+      var k4 = E.kindByFormat("https://cdn.example/j/forest.jpg", rect, img);
+      assert(k3 === "stage" && k4 === "none-light", "second round: product page -> " + k3 + ", next non-product page -> " + k4);
+    } finally { document.querySelector = q0; window.location.pathname = path0; }
+  });
+
+  // F3. Diagnostic export addresses: http(s) -> origin + path; any other scheme -> the scheme alone.
+  check("F3 content diagBareUrl scrubs every scheme", function () {
+    assert(typeof E.diagBareUrl === "function", "E.diagBareUrl missing");
+    var cases = [
+      ["https://user:pw@shop.example/p/1?code=9#access_token=T", "https://shop.example/p/1"],
+      ["http://[::1]:8080/a/b?x=1", "http://[::1]:8080/a/b"],
+      ["file:///Users/someone/Desktop/secret.html", "file:"],
+      ["data:text/html,<p>SECRET</p>", "data:"],
+      ["blob:https://shop.example/8c1f-uuid", "blob:"],
+      ["javascript:alert(document.cookie)", "javascript:"],
+      ["about:blank", "about:"],
+      ["not a url", ""]
+    ];
+    cases.forEach(function (c) { var got = E.diagBareUrl(c[0]); assert(got === c[1], c[0] + " -> " + JSON.stringify(got) + ", want " + JSON.stringify(c[1])); });
+  });
+  check("F3 background noirDiagGet scrubs non-http(s) tab addresses", function () {
+    var bg = readFile(BUILD + "/background.js"), blk = bg.slice(bg.indexOf(";(function noirCspAndSubframeBridge()"));
+    var lis = null, tl = [];
+    var cm = {
+      runtime: { id: "noir-ext", lastError: null, onMessage: { addListener: function (fn) { lis = fn; } } },
+      tabs: {
+        query: function (q, cb) {
+          var act = { id: 3, url: "file:///Users/someone/Documents/bank-statement.html" };
+          if (q && q.active) return cb([act]);
+          return cb([act, { id: 4, url: "data:text/html,<b>SECRET-PAYLOAD</b>" }, { id: 5, url: "blob:https://shop.example/uuid-1" }]);
+        },
+        sendMessage: function (tid, msg, o, cb) { if (msg.type === "noirDiagExport" && tid !== 3) cb({ payload: { host: "", url: "", entries: [] } }); }
+      }
+    };
+    new Function("chrome", "globalThis", "setTimeout", "clearTimeout", blk)(cm, { __noirBgDiag: [], __noirBgDiagEnabled: true }, function (f) { tl.push(f); return 1; }, function () {});
+    var res = null;
+    lis({ destination: "noirDiag", type: "noirDiagGet" }, { id: "noir-ext" }, function (r) { res = r; });
+    tl[0]();
+    var flat = JSON.stringify(res.payload);
+    assert(res.payload.url === "file:", "unanswered file: tab must export only 'file:', got " + res.payload.url);
+    assert(flat.indexOf("Users") === -1 && flat.indexOf("SECRET-PAYLOAD") === -1 && flat.indexOf("uuid-1") === -1, "export must not carry local paths or data:/blob: payloads: " + flat);
+  });
+
+  // F4. A failed copy says so (r31/r32: no feedback when the Share Sheet was refused and both copy paths failed).
+  check("F4 diag bar copyText reports failure", function () {
+    var i0 = bar.indexOf("function copyText(");
+    assert(i0 !== -1, "copyText not found");
+    var depth = 0, i1 = bar.indexOf("{", i0);
+    for (var j = i1; j < bar.length; j++) { if (bar[j] === "{") depth++; else if (bar[j] === "}" && --depth === 0) { i1 = j + 1; break; } }
+    var copyText = new Function("navigator", "fallbackCopy", bar.slice(i0, i1) + "; return copyText;")({}, function () { return false; });
+    var done = 0, failed = 0;
+    copyText("x", function () { done++; }, function () { failed++; });
+    assert(done === 0 && failed === 1, "with no clipboard and a failed execCommand the failure callback must run (done=" + done + ", failed=" + failed + ")");
+    assert(bar.indexOf('flashBtn(exportBtn, "Copy failed", "Export JSON")') !== -1 && bar.indexOf('flashBtn(copyBtn, "Copy failed", "Copy Log")') !== -1, "both buttons must show a failed copy");
+  });
+
+  // F7. A navigation gets a fresh activation retry budget (r32 kept a spent budget across SPA routes).
+  check("F7 SPA navigation restores the activation retry budget", function () {
+    window.__noirCoreState = { active: true };
+    window.__noirCoreLifecycle.onState("enable"); drain();
+    var qsa = document.querySelectorAll;
+    document.querySelectorAll = function (sel) { return sel === "style.noir" ? [] : qsa.call(document, sel); };
+    try {
+      rafQueue.length = 0; timers.length = 0;
+      window.__noirCoreLifecycle.onState("reload"); drain();          // spends the whole budget on the missing sheet
+      rafQueue.length = 0; timers.length = 0;
+      (docListeners["__noir_spa_nav"] || []).forEach(function (f) { f({}); });
+      var first = rafQueue.splice(0); first.forEach(function (f) { f(window.performance.now()); });
+      var retried = rafQueue.length + timers.length;
+      assert(retried > 0, "after a route change activate() must retry the missing Core sheet again (queued retries: " + retried + ")");
+    } finally {
+      document.querySelectorAll = qsa; rafQueue.length = 0; timers.length = 0;
+      window.__noirCoreLifecycle.onStylesUpdated(); drain();
+    }
+  });
+
+  // F8. Core's native-dark measurement (Patch 23 __noirMeasureDark, run from the BUILT shared.js and standalone.js)
+  // turns Noir's sheets, the prepaint shield and the veil off while it measures and must turn every one back on.
+  // r32 declared `adm` inside the try and used it in `finally`: a ReferenceError there skipped the re-enable loop.
+  ["shared.js", "standalone.js"].forEach(function (bundle) {
+    check("F8 " + bundle + " __noirMeasureDark re-enables every sheet it disabled", function () {
+      var src = readFile(BUILD + "/" + bundle), i0 = src.indexOf("__noirMeasureDark(mc){");
+      assert(i0 !== -1, "__noirMeasureDark not found in " + bundle);
+      var depth = 0, i1 = src.indexOf("{", i0);
+      for (var j = i1; j < src.length; j++) { if (src[j] === "{") depth++; else if (src[j] === "}" && --depth === 0) { i1 = j + 1; break; } }
+      var sheets = ["noir", "noir", "noir-prepaint-shield", "noir-prepaint-veil"].map(function (id) { var e = mkEl("style"); e.id = id; e.disabled = false; return e; });
+      var metas = [];
+      var h = mkEl("html"), b = mkEl("body"), hd = mkEl("head"); h.appendChild(hd); h.appendChild(b);
+      var doc = {
+        readyState: "complete", documentElement: h, body: b, head: hd,
+        querySelectorAll: function (sel) { return sel.indexOf("style.noir") !== -1 ? sheets : metas; },
+        createElement: function (t) { return mkEl(t); }, elementsFromPoint: function () { return []; }
+      };
+      // A light page with transparent html/body and no scheme: the measurement also adds (and must remove) its ADM probe.
+      var gcs = function (el) { return { backgroundColor: "rgba(0, 0, 0, 0)", color: "rgb(20, 20, 20)", colorScheme: "normal", backgroundImage: "none" }; };
+      var host = new Function("document", "getComputedStyle", "matchMedia", "innerWidth", "innerHeight", "performance",
+        "return ({" + src.slice(i0, i1) + "});")(doc, gcs, function () { return { matches: false }; }, 400, 700, { now: function () { return 1000; } });
+      var threw = null, v;
+      try { v = host.__noirMeasureDark(""); } catch (e) { threw = e; }
+      var still = sheets.filter(function (e) { return e.disabled; }).map(function (e) { return e.id; });
+      assert(!threw, "measurement threw " + threw);
+      assert(still.length === 0, "sheets left disabled after the measurement: " + still.join(", "));
+      assert(hd.children.length === 0, "the ADM probe style must be removed after measuring (" + hd.children.length + " left)");
+      assert(v === false && host.__noirNDAt === 1000, "a light page measures light and the 1 s cache is set (v=" + v + ", __noirNDAt=" + host.__noirNDAt + ")");
+    });
+  });
+
+  assert(failures.length === 0, failures.length + " r33 check(s) failed:\n    " + failures.join("\n    "));
+})();
+pass("r33 audit fixes: independent pseudo/element border lifts, per-URL product page, scheme-safe diagnostic URLs, failed-copy feedback, retry budget per navigation, Core native-dark measurement re-enables Noir's sheets");
 
 print("ALL " + passes + " JSC v4 SUITES PASSED");

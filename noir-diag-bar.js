@@ -504,13 +504,18 @@
         }
       }
 
-      function copyText(text, onDone) {
+      // r33: a copy that fails says so. r31/r32 called onDone only on success, so when the Share Sheet was refused and
+      // both the clipboard API and execCommand failed (no user activation left), the button showed nothing at all.
+      function copyText(text, onDone, onFail) {
+        var fail = typeof onFail === "function" ? onFail : function() {};
         if (navigator.clipboard && navigator.clipboard.writeText) {
           navigator.clipboard.writeText(text).then(onDone).catch(function() {
-            if (fallbackCopy(text)) onDone();
+            if (fallbackCopy(text)) onDone(); else fail();
           });
         } else if (fallbackCopy(text)) {
           onDone();
+        } else {
+          fail();
         }
       }
 
@@ -565,7 +570,7 @@
                     flashBtn(exportBtn, "Shared", "Export JSON");
                   }).catch(function(err) {
                     if (err && err.name === "AbortError") return;
-                    copyText(text, function() { flashBtn(exportBtn, "Copied", "Export JSON"); });
+                    copyText(text, function() { flashBtn(exportBtn, "Copied", "Export JSON"); }, function() { flashBtn(exportBtn, "Copy failed", "Export JSON"); });
                   });
                   return;
                 }
@@ -574,13 +579,13 @@
                   flashBtn(exportBtn, "Shared", "Export JSON");
                 }).catch(function(err) {
                   if (err && err.name === "AbortError") return;
-                  copyText(text, function() { flashBtn(exportBtn, "Copied", "Export JSON"); });
+                  copyText(text, function() { flashBtn(exportBtn, "Copied", "Export JSON"); }, function() { flashBtn(exportBtn, "Copy failed", "Export JSON"); });
                 });
                 return;
               }
             } catch (_) {}
           }
-          copyText(text, function() { flashBtn(exportBtn, "Copied", "Export JSON"); });
+          copyText(text, function() { flashBtn(exportBtn, "Copied", "Export JSON"); }, function() { flashBtn(exportBtn, "Copy failed", "Export JSON"); });
           return;
         }
         try {
@@ -598,7 +603,7 @@
           }, 1500);
           flashBtn(exportBtn, "Exported", "Export JSON");
         } catch (_) {
-          copyText(text, function() { flashBtn(exportBtn, "Copied", "Export JSON"); });
+          copyText(text, function() { flashBtn(exportBtn, "Copied", "Export JSON"); }, function() { flashBtn(exportBtn, "Copy failed", "Export JSON"); });
         }
       }
 
@@ -619,7 +624,7 @@
             if (!pl) return;
             lastPayload = pl;
             var text = JSON.stringify(pl, null, 2);
-            copyText(text, function() { flashBtn(copyBtn, "Copied", "Copy Log"); });
+            copyText(text, function() { flashBtn(copyBtn, "Copied", "Copy Log"); }, function() { flashBtn(copyBtn, "Copy failed", "Copy Log"); });
           });
         } catch (_) {}
       });

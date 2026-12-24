@@ -211,7 +211,14 @@ NATIVE_DARK_METHODS = (
     '__noirMeasureDark(mc){const d=document,h=d.documentElement,b=d.body;'
     'if(!h||!b||d.readyState==="loading")return!1;'
     'if(this.__noirNDAt&&performance.now()-this.__noirNDAt<1e3)return this.__noirNDV;'
-    'const off=[],mOff=[];let v=!1,lcv=1;'
+    # r33: `adm` is declared with off/mOff, outside the try. Declared inside it (as since r3), it is out of scope in
+    # `finally`: `adm&&adm.remove()` threw a ReferenceError there, the loop that re-enables Noir's sheets never ran, and
+    # every page measured after DOMContentLoaded kept Core "active" with all of its sheets, the prepaint shield and (since
+    # r31) the veil disabled: a light page until a later Core reload re-enabled them, and __noirNDAt was never set, so
+    # every recheck measured (and disabled everything) again. The throw escaped into Patch 5's try and was silent.
+    # Reproduced in WebKitGTK 2.5x on fixtures/gates/r15.html (all style.noir sheets disabled, body white, enhance
+    # inactive); the iOS r32 export from a pharmacy page shows the same light-then-dark sequence.
+    'const off=[],mOff=[];let v=!1,lcv=1,adm=null;'
     'try{d.querySelectorAll("style.noir,style[data-noir-enhance],#noir-prepaint-shield,#noir-prepaint-veil").forEach(s=>{s.disabled||(s.disabled=!0,off.push(s))});'
     'd.querySelectorAll(\'meta[name="color-scheme"][data-noir-meta],meta[name="color-scheme"][data-noir-orig-content]\').forEach(m=>{'
     'const cur=m.getAttribute("content");'
@@ -225,7 +232,7 @@ NATIVE_DARK_METHODS = (
     'return[p[0],p[1],p[2],p[3]/255]}catch(_){return null}};'
     'const L=c=>{const f=x=>(x/=255)<=.04045?x/12.92:Math.pow((x+.055)/1.055,2.4);return .2126*f(c[0])+.7152*f(c[1])+.0722*f(c[2])};'
     'const hs0=getComputedStyle(h),bs0=getComputedStyle(b),hb0=col(hs0.backgroundColor),bb0=col(bs0.backgroundColor),cs0=(hs0.colorScheme||"normal").toLowerCase();'
-    'let adm=null;if(!(hb0&&hb0[3]>.5)&&!(bb0&&bb0[3]>.5)&&!/dark/.test(cs0)&&!/dark/.test(mc||"")){adm=d.createElement("style");adm.textContent=":root{color-scheme:light only!important}";(d.head||h).appendChild(adm)}'
+    'if(!(hb0&&hb0[3]>.5)&&!(bb0&&bb0[3]>.5)&&!/dark/.test(cs0)&&!/dark/.test(mc||"")){adm=d.createElement("style");adm.textContent=":root{color-scheme:light only!important}";(d.head||h).appendChild(adm)}'
     'const hs=adm?getComputedStyle(h):hs0,bs=adm?getComputedStyle(b):bs0,hb=adm?col(hs.backgroundColor):hb0,bb=adm?col(bs.backgroundColor):bb0;'
     'let cs=cs0;"normal"===cs&&(cs=mc||"");'
     'const sd=/dark/.test(cs)&&(!/light/.test(cs)||matchMedia("(prefers-color-scheme: dark)").matches);'

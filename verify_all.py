@@ -6,8 +6,8 @@ import zipfile
 
 bdir = os.path.dirname(os.path.abspath(__file__))
 app = "/Applications/Patched-Noir.app"
-ipa = os.path.join(bdir, "Noir-2026.3.2-r32-Fixed-iOS.ipa")
-mac_zip = os.path.join(bdir, "Noir-2026.3.2-r32-Fixed-macOS.zip")
+ipa = os.path.join(bdir, "Noir-2026.3.2-r33-Fixed-iOS.ipa")
+mac_zip = os.path.join(bdir, "Noir-2026.3.2-r33-Fixed-macOS.zip")
 jsc = "/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Helpers/jsc"
 
 def sha(data): return hashlib.sha256(data).hexdigest()
@@ -44,7 +44,9 @@ assert "__noirDumpForensics" not in standalone_rel, "Dev telemetry leaked into r
 assert "location.hostname.includes" not in enh_rel, "Forbidden hostname hack found!"
 assert "fetchCorsImage" not in enh_rel, "Forbidden CORS image re-fetch found!"
 import re as _re_co
-assert "crossOrigin" not in _re_co.sub(r"//.*", "", enh_rel), "Pixel sampler must never set crossOrigin (no CORS re-fetch)"
+# r33: only whole-line comments are dropped. r31's r"//.*" also cut every line after any "//" inside a string (the SVG
+# namespace "http://www.w3.org/2000/svg" is on several lines), so a crossOrigin set later on such a line passed unseen.
+assert not _re_co.search(r"crossorigin", _re_co.sub(r"(?m)^\s*//.*$", "", enh_rel), _re_co.I), "Pixel sampler must never set crossOrigin (no CORS re-fetch)"
 prep_rel = open(f"{bdir}/noir-prepaint.built.js", encoding="utf-8").read()
 assert 'isLightTheme' in prep_rel, "noir-prepaint.js missing Sepia light-theme guard!"
 assert 'color-scheme:light only!important' in prep_rel, "noir-prepaint.js missing light-only Safari 27.3 Adaptive Dark Mode guard!"
@@ -77,7 +79,20 @@ assert m_attrs, "DATA_ATTRS ledger missing"
 owned = re.findall(r'"([^"]+)"', m_attrs.group(1))
 assert len(owned) <= 8, f"noir-enhance writes {len(owned)} attributes; the v4 contract is <= 8 (r15 had 75)"
 written = set(re.findall(r'attr: "(data-noir-[a-z-]+)"', enh_rel)) | set(re.findall(r'setAttribute\("(data-noir-[a-z-]+)"', enh_rel))
+# r33: attributes written through a named constant (setAttribute(DEEP_ATTR, ...)) count too; r31/r32 only matched string
+# literals, so the native-dark "deep" engine's data-noir-deep / data-noir-ndfg were invisible to this ledger check.
+_consts = dict(re.findall(r'var ([A-Z][A-Z0-9_]*) = "(data-noir-[a-z-]+)";', enh_rel))
+_deep_m = re.search(r'function deepStop\(\) \{(.*?)\n  \}', enh_rel, re.S)
+_deep_body = _deep_m.group(1) if _deep_m else ""
+for _nm in set(re.findall(r'setAttribute\(([A-Z][A-Z0-9_]*),', enh_rel)):
+    assert _nm in _consts, f"setAttribute({_nm}, ...) uses a name that is not a data-noir-* constant"
+    _a = _consts[_nm]
+    if _a in owned or _a == "data-noir-enhance": continue   # data-noir-enhance marks Noir's own <style> element
+    # Not in the ledger: only allowed for the deep engine, whose own teardown (deepStop) must remove it.
+    assert f"removeAttribute({_nm})" in _deep_body, f"noir-enhance writes {_a} via {_nm} outside DATA_ATTRS and deepStop() does not remove it"
+    written.add(_a + "@deep")
 for a in written:
+    if a.endswith("@deep"): continue
     assert a in owned or a == "data-noir-enhance", f"noir-enhance writes {a} outside its DATA_ATTRS ledger (teardown would leak it)"
 for needle, why in (
     ("CHUNK_BUDGET_MS = 2.8", "120Hz slice budget"),
