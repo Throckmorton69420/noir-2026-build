@@ -11,6 +11,16 @@ All notable changes to the patched Noir Safari extension (macOS WebExtension, ma
 
 ---
 
+## [2026.3.2-r32] - 2026-12-24
+### Fixed
+- **Copy over product photos judged against phantom keyed pixels (`noir-enhance.js`):** `lumRange()` / `mediaRange()` still ran the r14 model of the removed SVG key filter (`objKeyAlpha()`, `keyOut()`, `keyBackdrop()`) on every `stage` picture, so text over a staged photo was planned as if its white studio ground were the `#c4c8ce` tile. Since r16 `stage` / `merge` are plain CSS backgrounds under the unfiltered picture; the dead model is removed and copy is judged on the file's own pixels over the tile. Unreadable (cross-origin) staged pictures now report the tile-to-white range, so planned copy must read on both. The stale r10 SVG-filter comment in `buildEnhanceCSS()` is rewritten.
+- **Share Sheet text fallback could still add a duplicate title item on iOS (`noir-diag-bar.js`):** the `navigator.share({ text })` fallback no longer passes `title: fname` (r29 fixed only the file share).
+- **Border lift judged only the first visible side (`noir-enhance.js` `darkBorderLift()`):** r31 stopped at the first visible side and wrote that side's lift to all four, so a dark top side overwrote a bright bottom accent (tab indicator, focus bar), and a readable first side left collapsed later sides invisible. Every side is now judged on its own and `--noir-enh-bd` carries a 1-4 colour `border-color` list (collapsed sides lifted to `>= 3.2:1`, `2.4:1` disabled; readable sides keep their colour). Uniform borders still get one colour; zero new `DATA_ATTRS`.
+- **Unbounded activation loop while Core's sheet is briefly absent (`noir-enhance.js` `activate()`):** the retry counter was reset at the top of every `activate()`, so the r26 `no-sheet` wait never reached the `150/400/1000/2000ms` ladder and re-armed a frame callback every frame (fresh theme reads at up to 120Hz) for as long as the sheet was gone. The counter now resets only after activation passes every wait.
+- **Diagnostic export could carry URL fragments and credentials (`patch_noir_all.py` `noirDiagGet`, built into `background.js`):** tab URLs for tabs that did not answer were cut with `split("?")` only, keeping `#access_token=...` fragments and `user:password@`. They are now origin + path only (with a parser-free fallback for JSC).
+- **Docs/tests:** the r31 entry below now says the modal ring is an `outline` (it never was a `box-shadow`); the `planText()` crispness comment says `>= 4.5:1`; Suite 21's label names the r28 studio-gray mats it asserts.
+- **Tests:** Added **Suite 26** (behavioural): copy-over-tile luminance, tainted stage range, title-free share calls, per-side border lift (uniform, accent kept, late collapsed sides, divider, disabled, no flip-flop), diagnostic URL scrubbing, and bounded activation backoff. Each check fails on the r31 code.
+
 ## [2026.3.2-r31] - 2026-12-24
 ### Fixed
 - **Invisible radio buttons, checkboxes, and custom `::before`/`::after` rings on modals (`noir-enhance.js`):**

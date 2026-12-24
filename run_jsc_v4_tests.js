@@ -967,6 +967,47 @@ pass("r31 radio/checkbox accent-color, pseudo-element border lift (bb/ba), contr
   var dc = E.parseColor(dl);
   assert(dc && Math.abs(dc.a - 0.55) < 0.01, "disabled control lift stays at 0.55 alpha (2.4:1 target), got " + dl);
 
+  // 5. Diagnostic export privacy: a tab URL that did not answer keeps no query, fragment or user:password@ part.
+  var bg = readFile(BUILD + "/background.js"), bgBlock = bg.slice(bg.indexOf(";(function noirCspAndSubframeBridge()"));
+  var lis = null, tl = [];
+  var chromeM = {
+    runtime: { id: "noir-ext", lastError: null, onMessage: { addListener: function (fn) { lis = fn; } } },
+    tabs: {
+      query: function (q, cb) {
+        var act = { id: 7, url: "https://user:pw@auth.example/cb?code=1#access_token=SECRET" };
+        if (q && q.active) return cb([act]);
+        return cb([act, { id: 8, url: "https://b.example/app#state=SECRET2" }]);
+      },
+      sendMessage: function (tid, msg, opts, cb) { if (msg.type === "noirDiagExport" && tid === 8) cb({ payload: { host: "b.example", url: "", entries: [] } }); }
+    }
+  };
+  new Function("chrome", "globalThis", "setTimeout", "clearTimeout", bgBlock)(chromeM, { __noirBgDiag: [], __noirBgDiagEnabled: true }, function (f) { tl.push(f); return 1; }, function () {});
+  var res = null;
+  lis({ destination: "noirDiag", type: "noirDiagGet" }, { id: "noir-ext" }, function (r) { res = r; });
+  tl[0]();
+  var flat = JSON.stringify(res && res.payload);
+  assert(res && res.payload.url === "https://auth.example/cb", "unanswered active tab URL must be origin+path only, got " + (res && res.payload.url));
+  assert(flat.indexOf("SECRET") === -1 && flat.indexOf("pw@") === -1 && flat.indexOf("code=1") === -1, "diagnostic export must not carry query, fragment or credentials: " + flat);
+  assert(res.payload.tabs[0].url === "https://b.example/app", "tab fallback URL must drop the fragment, got " + res.payload.tabs[0].url);
+
+  // 6. Activation backoff is bounded while Core's sheet is transiently absent: r31 reset the retry count at the top of
+  //    every activate(), so the "no-sheet" path re-armed a requestAnimationFrame every frame for as long as the sheet
+  //    was gone (a 120Hz loop of fresh theme reads). Now it walks 8 frames + the 150/400/1000/2000 ms ladder and stops.
+  window.__noirCoreState = { active: true };
+  window.__noirCoreLifecycle.onState("enable"); drain();
+  assert(E.isActive() === true, "enable activates before the no-sheet check");
+  var qsa = document.querySelectorAll;
+  document.querySelectorAll = function (sel) { return sel === "style.noir" ? [] : qsa.call(document, sel); };
+  rafQueue.length = 0; timers.length = 0;
+  window.__noirCoreLifecycle.onState("reload"); drain();
+  var stillLooping = rafQueue.length + timers.length;
+  document.querySelectorAll = qsa;
+  rafQueue.length = 0; timers.length = 0;
+  assert(stillLooping === 0, "activate() must stop retrying while Core's sheet is absent (still " + stillLooping + " callbacks queued after 400 drains)");
+  assert(E.isActive() === true, "a transient missing Core sheet must not tear down the active state");
+  window.__noirCoreLifecycle.onStylesUpdated(); drain();
+  assert(E.isActive() === true, "sheet back: still active");
+
   // 4. Doc/comment accuracy.
   assert(enh.indexOf("author contrast was high (>= 7:1)") === -1, "stale >= 7:1 comment must match the live >= 4.5 threshold");
   var cl = readFile(BUILD + "/CHANGELOG.md");

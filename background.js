@@ -88,6 +88,13 @@
                   merged.push(Object.assign({ src: "background" }, be));
                 }
               }
+              // r32: a tab URL in the export keeps no query, fragment (OAuth tokens ride in #access_token=...) or
+              // user:password@ part; r31's split("?") kept the fragment for tabs that did not answer.
+              var bareUrl = function(u) {
+                if (!u) return "";
+                try { var x = new URL(String(u)); if (x.origin && x.origin !== "null") return x.origin + x.pathname; } catch (_) {}
+                return String(u).split(/[?#]/)[0].replace(/^([a-z][a-z0-9+.-]*:\/\/)[^\/@]*@/i, "$1");
+              };
               var activeHost = "";
               var activeUrl = "";
               var activeUa = "";
@@ -137,7 +144,7 @@
                 var fallbackHost = "";
                 try { if (tab.url) fallbackHost = new URL(tab.url).hostname || ""; } catch (_) {}
                 if (isAct && !activeHost && fallbackHost) activeHost = fallbackHost;
-                if (isAct && !activeUrl && tab.url) activeUrl = String(tab.url).split("?")[0];
+                if (isAct && !activeUrl && tab.url) activeUrl = bareUrl(tab.url);
                 var doneOne = false;
                 var finishOne = function(resp) {
                   if (doneOne || responded) return;
@@ -151,7 +158,7 @@
                   } else {
                     var pl = resp.payload;
                     var thost = pl.host || fallbackHost || "";
-                    var turl = pl.url || (tab.url ? String(tab.url).split("?")[0] : "");
+                    var turl = bareUrl(pl.url || tab.url);
                     if (isAct) {
                       if (thost) activeHost = thost;
                       if (turl) activeUrl = turl;

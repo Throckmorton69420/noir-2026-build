@@ -890,8 +890,6 @@
       scheduleActivateBackoff("no-tv");
       return;
     }
-    activateRetryCount = 0;
-    if (activateTimeoutId) { clearTimeout(activateTimeoutId); activateTimeoutId = null; }
     persistPrefsCache(tv);
     var key = tv.bg + "|" + tv.text + "|" + tv.isLightTheme + "|" + prefs.antiSmear + "|" + prefs.hdrLimit + "|" + getActiveTransparentMode();
     var changed = key !== themeKey;
@@ -907,6 +905,10 @@
       scheduleActivateBackoff("no-sheet");
       return;
     }
+    // r32: the retry budget resets only once activation gets past every wait. r31 reset it before the no-sheet gate,
+    // so that path never reached the timeout ladder and re-armed a frame callback every frame until the sheet returned.
+    activateRetryCount = 0;
+    if (activateTimeoutId) { clearTimeout(activateTimeoutId); activateTimeoutId = null; }
     themeVars = tv;
     if (switched) dropThemeState(); else if (changed && active) resetVerdicts();
     themeKey = key; appliedKey = key;
