@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 import json
-import os
+import os, time
 import plistlib
 import re
 import shutil
@@ -18,8 +18,8 @@ UPSTREAM_RES = os.path.join(UPSTREAM_APP if os.path.exists(UPSTREAM_APP) else AP
 EXT_RES = os.path.join(APP_PATH, "Contents/PlugIns/Extension.appex/Contents/Resources")
 MAC_EXT_RES = os.path.join(APP_PATH, "Contents/PlugIns/Mac Extension.appex/Contents/Resources")
 IOS_IPA_SRC = os.path.join(BUILD_DIR, "Noir-iOS-base.ipa")
-IOS_IPA_OUT = os.path.join(BUILD_DIR, "Noir-2026.3.2-r33-Fixed-iOS.ipa")
-MAC_ZIP_OUT = os.path.join(BUILD_DIR, "Noir-2026.3.2-r33-Fixed-macOS.zip")
+IOS_IPA_OUT = os.path.join(BUILD_DIR, "Noir-2026.3.2-r34-Fixed-iOS.ipa")
+MAC_ZIP_OUT = os.path.join(BUILD_DIR, "Noir-2026.3.2-r34-Fixed-macOS.zip")
 
 CSP_BG_HANDLER = r"""
 ;(function noirCspAndSubframeBridge(){
@@ -147,7 +147,7 @@ CSP_BG_HANDLER = r"""
                 sendResponse({
                   ok: true,
                   payload: {
-                    version: "2026.3.2-r33",
+                    version: "2026.3.2-r34",
                     exportedAt: new Date().toISOString(),
                     enabled: diagEnabledNow,
                     activeTabId: activeTabId,
@@ -748,7 +748,18 @@ def main():
 
     if os.path.exists(IOS_IPA_OUT):
         os.remove(IOS_IPA_OUT)
-    subprocess.run(["zip", "-qr", IOS_IPA_OUT, "Payload"], cwd=ios_work, check=True)
+    # r34: reproducible .ipa. `zip -qr` stored each file's mtime (extraction or write time) and extra time/uid fields, so
+    # two builds from the same inputs got different SHA-256s while every file inside was identical. Every entry now
+    # gets one fixed timestamp, no extra fields (-X), and a sorted entry order.
+    fixed_t = time.mktime((2026, 1, 1, 12, 0, 0, 0, 0, -1))
+    entries = []
+    for dp, dns, fns in os.walk(os.path.join(ios_work, "Payload")):
+        dns.sort()
+        for n in [dp] + [os.path.join(dp, f) for f in fns]:
+            os.utime(n, (fixed_t, fixed_t))
+            entries.append(os.path.relpath(n, ios_work))
+    entries = sorted(set(entries))
+    subprocess.run(["zip", "-qX", "-@", IOS_IPA_OUT], cwd=ios_work, check=True, input="\n".join(entries) + "\n", text=True)
     subprocess.run(["unzip", "-tq", IOS_IPA_OUT], check=True)
     shutil.rmtree(ios_work)
     print(f"OK: Packaged & verified {IOS_IPA_OUT} ({os.path.getsize(IOS_IPA_OUT)} bytes)")

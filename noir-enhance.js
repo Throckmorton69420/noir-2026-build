@@ -1,4 +1,4 @@
-/* Noir Enhance v4 — lazy geometry / pixel / motion engine (2026.3.2-r33).
+/* Noir Enhance v4 — lazy geometry / pixel / motion engine (2026.3.2-r34).
  * Core Noir owns every colour (and, Patch 19, exposes the author's originals as --noir-o-bg / --noir-o-fg).
  * This layer decides only what CSS cannot: text that Core left below min(author contrast, WCAG AA), transparent
  * images whose backdrop flipped light -> dark (pixels decide invert vs. author plate, one verdict per visual group),
@@ -124,7 +124,7 @@
     var host = "";
     try { host = String(location.hostname || ""); } catch (_) {}
     return {
-      version: "2026.3.2-r33",
+      version: "2026.3.2-r34",
       exportedAt: new Date().toISOString(),
       enabled: diagEnabled,
       host: host,
@@ -2065,21 +2065,26 @@
   // top/right/bottom/left order: collapsed sides lifted, readable or invisible sides keep their computed colour.
   // The element's own border rides on --noir-enh-bd, ::before on --noir-enh-bd-b and ::after on --noir-enh-bd-a (r33);
   // border-color accepts 1-4 values from a var(), so no new attributes.
+  // r34: a side is collapsed below WCAG 1.4.11's 3:1 (2.4:1 for a disabled control, its own lift target). r31-r33 used
+  // 2.6:1, so a side between 2.6 and 3:1 was left as it was. Core maps the same author colour differently on Apple
+  // WebKit and WebKitGTK: a #0a84ff tab underline came out at 3.31:1 in WebKitGTK and at 2.99:1 in WKWebView on macOS,
+  // where it was kept under 3:1. Such a side is now lifted to 3.2:1, hue kept.
   function darkBorderLift(el, cs, bgRgb, prev) {
     if (!themeVars || themeVars.isLightTheme || !cs || !bgRgb) return null;
     var sides = ["Top", "Right", "Bottom", "Left"];
-    var cols = [], cur = [], anyCollapsed = false, isDisabled = null, liftMemo = {};
+    var isDisabled = !!(el && (el.disabled || (el.getAttribute && el.getAttribute("aria-disabled") === "true")));
+    var floor = isDisabled ? 2.4 : 3.0;
+    var cols = [], cur = [], anyCollapsed = false, liftMemo = {};
     for (var i = 0; i < sides.length; i++) {
       var s = sides[i];
       var st = cs["border" + s + "Style"];
       var c = parseColor(cs["border" + s + "Color"]);
       cur.push(c ? rgbStr(c) : "transparent");
       var visible = !!(c && st && st !== "none" && st !== "hidden" && (parseFloat(cs["border" + s + "Width"]) || 0) >= 0.75 && c.a >= 0.08);
-      if (!visible || contrastRatio(blendOver(c, c.a, bgRgb), bgRgb) >= 2.6) { cols.push(c ? rgbStr(c) : "transparent"); continue; }
+      if (!visible || contrastRatio(blendOver(c, c.a, bgRgb), bgRgb) >= floor) { cols.push(c ? rgbStr(c) : "transparent"); continue; }
       anyCollapsed = true;
       var k = rgbStr(c);
       if (!liftMemo[k]) {
-        if (isDisabled === null) isDisabled = !!(el && (el.disabled || (el.getAttribute && el.getAttribute("aria-disabled") === "true")));
         var baseAlpha = isDisabled ? 0.55 : Math.max(c.a, 0.85);
         var lifted = adaptiveContrastColor(c, baseAlpha, [bgRgb], isDisabled ? 2.4 : 3.2, true);
         liftMemo[k] = rgbStr({ r: lifted.r, g: lifted.g, b: lifted.b, a: baseAlpha });

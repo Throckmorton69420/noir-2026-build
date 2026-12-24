@@ -6,7 +6,7 @@
  * Usage: jsc run_jsc_v4_tests.js -- <build dir>   (loads the UNSTRIPPED noir-enhance.js)
  */
 var BUILD = arguments[0];
-var NOIR_VERSION = "2026.3.2-r33";   // the one version every suite checks (r33: was repeated literally in each suite)
+var NOIR_VERSION = "2026.3.2-r34";   // the one version every suite checks (r33: was repeated literally in each suite)
 var passes = 0;
 function assert(cond, msg) { if (!cond) throw new Error("ASSERT FAILED: " + msg); }
 function pass(msg) { passes++; print("PASS " + passes + ": " + msg); }
@@ -1190,5 +1190,41 @@ pass("r32 stage/merge copy judge on the real CSS tile, title-free Share fallback
   assert(failures.length === 0, failures.length + " r33 check(s) failed:\n    " + failures.join("\n    "));
 })();
 pass("r33 audit fixes: independent pseudo/element border lifts, per-URL product page, scheme-safe diagnostic URLs, failed-copy feedback, retry budget per navigation, Core native-dark measurement re-enables Noir's sheets");
+
+// Suite 28: r34 border floor at WCAG 3:1, fed the exact computed colours of the r33 tab fixture in WKWebView on macOS
+// (top side rgb(115, 115, 115), bottom accent rgb(0, 87, 176) = 2.99:1 on black, left/right transparent).
+(function () {
+  window.__noirCoreState = { active: true };
+  window.__noirCoreLifecycle.onState("enable"); drain();   // a dark theme is active (darkBorderLift is dark-theme only)
+  var BG = { r: 0, g: 0, b: 0, a: 1 };
+  function cs(t, r, b, l, w) {
+    var o = {}, sides = ["Top", "Right", "Bottom", "Left"], v = [t, r, b, l], ws = w || ["2px", "0px", "4px", "0px"];
+    for (var i = 0; i < 4; i++) { o["border" + sides[i] + "Style"] = "solid"; o["border" + sides[i] + "Width"] = v[i] ? ws[i] : "0px"; o["border" + sides[i] + "Color"] = v[i] || "rgba(0, 0, 0, 0)"; }
+    return o;
+  }
+  var tab = mkEl("button"), cr = function (c) { return E.contrastRatio(E.parseColor(c), BG); };
+  var out = E.darkBorderLift(tab, cs("rgb(115, 115, 115)", null, "rgb(0, 87, 176)", null), BG, null);
+  var parts = out ? out.match(/rgba?\([^)]*\)/g) : null;
+  assert(parts && parts.length === 4, "Mac tab input: the 2.99:1 accent must be lifted (r33 returned " + out + ")");
+  var acc = E.parseColor(parts[2]);
+  assert(cr(parts[2]) >= 3.0, "accent must end at or above 3:1, got " + parts[2] + " (" + cr(parts[2]).toFixed(2) + ":1)");
+  assert(acc.b > acc.r + 40 && acc.b > acc.g + 10, "the lifted accent keeps its blue hue, got " + parts[2]);
+  assert(parts[0] === "rgb(115, 115, 115)", "the readable top side (4.43:1) keeps its colour, got " + parts[0]);
+  assert(parts[1] === "rgba(0, 0, 0, 0)" && parts[3] === "rgba(0, 0, 0, 0)", "zero-width transparent sides stay transparent, got " + out);
+  // Stable: our own write fed back is kept (no flip-flop on the next pass).
+  var p2 = parts;
+  assert(E.darkBorderLift(tab, cs(p2[0], null, p2[2], null), BG, out) === out, "own write must be kept on the next pass");
+  // The WebKitGTK computed accent (3.31:1) is above the floor and stays as Core made it.
+  assert(E.darkBorderLift(tab, cs("rgb(115, 115, 115)", null, "rgb(0, 88, 208)", null), BG, null) === null, "a 3.31:1 accent with a readable top side needs no write");
+  // An intentional single-side divider stays a single side (only its own side changes, the others stay absent).
+  var dv = E.darkBorderLift(tab, cs(null, null, "rgb(60, 60, 60)", null, ["0px", "0px", "1px", "0px"]), BG, null);
+  var dp = dv ? dv.match(/rgba?\([^)]*\)/g) : null;
+  assert(dp && dp.length === 4 && dp[0] === "rgba(0, 0, 0, 0)" && dp[1] === dp[0] && dp[3] === dp[0] && cr(dp[2]) >= 3.0, "single bottom divider: lifted on its side only, got " + dv);
+  // A disabled control keeps its 2.4:1 floor: a 2.6:1 side is left alone (r34 must not raise disabled controls to 3:1).
+  var dis = mkEl("button"); dis.disabled = true;
+  assert(E.darkBorderLift(dis, cs("rgb(84, 84, 84)", "rgb(84, 84, 84)", "rgb(84, 84, 84)", "rgb(84, 84, 84)", ["1px", "1px", "1px", "1px"]), BG, null) === null,
+    "disabled control at about 2.6:1 must stay as it is (" + cr("rgb(84, 84, 84)").toFixed(2) + ":1)");
+})();
+pass("r34 border floor: a side under 3:1 (the Mac tab underline at 2.99:1) is lifted with its hue, readable sides, dividers and disabled controls unchanged");
 
 print("ALL " + passes + " JSC v4 SUITES PASSED");

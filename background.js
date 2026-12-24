@@ -124,7 +124,7 @@
                 sendResponse({
                   ok: true,
                   payload: {
-                    version: "2026.3.2-r33",
+                    version: "2026.3.2-r34",
                     exportedAt: new Date().toISOString(),
                     enabled: diagEnabledNow,
                     activeTabId: activeTabId,
