@@ -5,7 +5,7 @@ Zero-lag, zero-pop-in OLED dark mode across macOS Extension.appex, Mac Extension
 never less legible than without Noir. Invariants: CLAUDE.md. History: CHANGELOG.md (r8-r32 entries are there; this file
 skipped r8-r32 and now restarts at r33).
 
-## Current build: 2026.3.2-r33 (branch `duet/2026.3.2-r31`, on top of `aa1ba78`)
+## Current build: 2026.3.2-r33 (branch `duet/2026.3.2-r31`, code commit `b194073` on top of `aa1ba78`)
 - Version string `2026.3.2-r33` in `noir-enhance.js`, `patch_noir_all.py` (payload, `IOS_IPA_OUT`, `MAC_ZIP_OUT`),
   `verify_all.py` and `run_jsc_v4_tests.js` (`NOIR_VERSION`). Outputs: `Noir-2026.3.2-r33-Fixed-iOS.ipa`,
   `Noir-2026.3.2-r33-Fixed-macOS.zip`.
