@@ -810,6 +810,7 @@
       "html body img[data-noir-timg=\"stage\"], " + pre + "[data-noir-timg=\"stage\"] { background-color: var(--noir-enh-bg, #c4c8ce) !important; background-image: none !important; border-radius: 10px !important; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08) !important; filter: var(--noir-img-filter, none) !important; mix-blend-mode: normal !important; }\n" +
       "html body img[data-noir-timg=\"merge\"], " + pre + "img[data-noir-timg=\"merge\"] { background-color: #d8dce2 !important; background-image: none !important; border-radius: 10px !important; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08) !important; filter: var(--noir-img-filter, none) !important; mix-blend-mode: normal !important; }\n" +
       pre + "[data-noir-timg=\"ink\"] { filter: brightness(0) invert(0.85) !important; }\n" +
+      "html body img[data-noir-timg=\"outline\"], " + pre + "[data-noir-timg=\"outline\"] { filter: drop-shadow(0 0 0.5px #fff) drop-shadow(0 0 0.5px #fff) drop-shadow(0 0 1px rgba(255, 255, 255, 0.8)) var(--noir-img-filter, brightness(1)) !important; background-color: transparent !important; }\n" +
       "html body img[data-noir-timg=\"halo\"], " + pre + "[data-noir-timg=\"halo\"] { filter: drop-shadow(0 0 0.75px rgba(255, 255, 255, 0.55)) var(--noir-img-filter, brightness(1)) !important; background-color: transparent !important; }\n" +
       matCSS("html body img[data-noir-timg=\"studio-gray\"], " + pre + "[data-noir-timg=\"studio-gray\"]", "#c4c8ce", "rgba(0, 0, 0, 0.08)") +
       matCSS("html body img[data-noir-timg=\"light-pill\"], " + pre + "[data-noir-timg=\"light-pill\"]", "#e6e8ec", "rgba(0, 0, 0, 0.08)") +
@@ -2670,6 +2671,11 @@
     if (stats && !stats.tainted) { var orc = record.get(img) || {}; orc.opaqueShare = stats.opaqueShare; record.set(img, orc); }
     var kind = (stats && !stats.tainted) ? classify(stats, L.motion, rect) : structuralKind(img, src, rect, L.motion, L);
     if (over && kind !== "stage" && kind !== "merge") kind = (stats && stats.tainted && darkCopyOverUnreadable(img, src, rect, copyOver(img, rect))) ? "plate" : "none";
+    // r37: a logo or icon whose pixels this world cannot read (cross-origin, no CORS: every third-party logo in the
+    // macOS Safari App Extension) was plated: a white tile behind each mark (the user's 61-site Mac run: stripe, wegmans,
+    // usps, espn, amazon, walmart, chase, ...). It now gets a light outline instead: dark ink reads on black through
+    // its edge, colour and light marks keep their look, and no tile is drawn. A readable peer still decides for a row.
+    else if (kind === "unknown" && stats && stats.tainted && !L.motion && (logoSized(rect) || iconSized(rect))) kind = "unread-mark";
     decide(img, kind, L, rect);
     if (over && mediaIO) { mediaScanned.delete(img); try { mediaIO.unobserve(img); mediaIO.observe(img); } catch (_) {} }
   }
@@ -3480,6 +3486,7 @@
     if (own === "invert") return gl >= 2 ? "plate" : "invert";
     if (own === "none") return gl >= 1 && g.members.size > 1 ? (gl >= 2 ? "plate" : "invert") : "none";
     if (own === "unknown") return g && g.readable ? (gl >= 2 ? "plate" : gl >= 1 ? "invert" : "none") : "plate";
+    if (own === "unread-mark") return g && g.readable ? (gl >= 2 ? "plate" : gl >= 1 ? "invert" : "none") : "outline";
     return "none";
   }
   function decide(el, own, L, rect) {
@@ -3497,7 +3504,7 @@
       rec.group = g; g.members.add(el);
       // Only a member judged on the same flipped backdrop vouches for unreadable siblings (a self-backed ghost logo
       // on its own dark tile says nothing about the dark ink next to it).
-      if (own !== "unknown" && own !== "pending" && flippedBackdrop(L)) g.readable = true;
+      if (own !== "unknown" && own !== "unread-mark" && own !== "pending" && flippedBackdrop(L)) g.readable = true;
       if ((own === "stage" || own === "merge") && !g.stage && flippedBackdrop(L)) {
         g.stage = true;
         g.members.forEach(function (m) { if (m !== el && m.isConnected) applyVerdict(m); });
@@ -3522,7 +3529,7 @@
     if (kind === "ink") return "ink";             // small external-sprite icon: light ink by coverage (all modes)
     if (mode === "original") return null;
     var eff = effective(kind, g);
-    if (motion && eff === "plate") eff = "none";
+    if (motion && (eff === "plate" || eff === "outline")) eff = "none";
     if (mode === "smart") {
       if (eff === "none") return null;
       if (eff === "merge") return motion ? null : "merge";

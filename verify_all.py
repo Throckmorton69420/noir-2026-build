@@ -104,7 +104,7 @@ for needle, why in (
     ("function classifyImagePixels", "continuous pixel evidence (no ink-share cliff)"),
     ("function groupFor", "one verdict per visual group (sibling consistency)"),
     ("function resolveTimg", "pure verdict policy (groups, motion, 7 modes)"),
-    ("if (motion && eff === \"plate\") eff = \"none\"", "nothing boxed behind anything that moves"),
+    ("if (motion && (eff === \"plate\" || eff === \"outline\")) eff = \"none\"", "nothing boxed or outlined behind anything that moves"),
     ("document.getAnimations", "JS/WAAPI-driven rotation detected (not only CSS animation names)"),
     ("function paintedBackdrop", "painted backdrop verified by hit-testing, not inferred from the DOM"),
     ("function adaptiveContrastColor", "hue-preserving WCAG text floor"),

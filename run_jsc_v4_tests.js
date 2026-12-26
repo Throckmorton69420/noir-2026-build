@@ -1609,6 +1609,15 @@ function r37check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) {
     ["noirDiagPushBatch", "noirDiagStats", "noirDiagGet", "noirDiagExport", "noirDiagClear", "noirDiagSetEnabled", "group.NoirApp.data.patched/NoirDiag", "noir-diag-all-tabs-", "NoirDiagHandleJSON"].forEach(function (k) { assert(nat.indexOf(k) >= 0, k + " missing from NoirDiagStore.m"); });
     assert(pna.indexOf('"xcrun", "clang", "-dynamiclib"') >= 0 && pna.indexOf('libNoirDiagStore.dylib")') >= 0 && pna.indexOf("<string>/Downloads/</string>") >= 0, "build/inject/entitlement missing in patch_noir_all.py");
   });
+  r37check("M5 an unreadable logo or icon gets a light outline, not a white tile; a readable peer still decides for its row; nothing moving is outlined", function () {
+    var E = window.__noirEnhance;
+    assert(E.resolveTimg("unread-mark", null, false, "smart", false) === "outline", "an unreadable mark alone must be outlined");
+    assert(E.resolveTimg("unread-mark", { level: 2, readable: true, members: new Set([1, 2]) }, false, "smart", false) === "plate", "a row whose readable peer was plated stays consistent");
+    assert(E.resolveTimg("unread-mark", null, true, "smart", false) === null, "a moving mark is left alone");
+    assert(E.resolveTimg("unknown", null, false, "smart", false) === "plate", "a large unreadable picture keeps the plate");
+    assert(src.indexOf('else if (kind === "unknown" && stats && stats.tainted && !L.motion && (logoSized(rect) || iconSized(rect))) kind = "unread-mark";') >= 0, "the unread-mark verdict is not given");
+    assert(readFile(BUILD + "/noir-prepaint.js").indexOf('img[data-noir-timg=\\"outline\\"]') >= 0, "Stage-0 prepaint lacks the outline rule");
+  });
   r37check("M4 background-clip:text gradients Core darkened get the author gradient back, stop by stop", function () {
     assert(src.indexOf("function clipTextGradient(el, L, p, rec)") >= 0 && src.indexOf('[data-noir-surface=\\"gtext\\"] { background-image: var(--noir-enh-fill) !important; }') >= 0, "gtext path or rule missing");
     assert(src.indexOf('.replace(/\\/\\*[^*]*\\*\\//g, " ")') >= 0, "a CSS comment between a colour and its stop must become a space (#71717a/**/25% is not #71717a25)");

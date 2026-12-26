@@ -1,0 +1,19 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>r37 gates: unreadable (cross-origin) logos and icons</title>
+<!-- Same-origin harness page; its logos are served from the other origin (noir-ext:// -> origin B in the WebKitGTK
+     harness, the tainted path in test_webkit.swift), as third-party logos reach a page. It copies no site's markup. -->
+<style>
+body{margin:0;font:16px -apple-system,Helvetica,Arial,sans-serif;background:#fff;color:#1d1d1f}
+header{display:flex;align-items:center;gap:28px;padding:14px 32px;border-bottom:1px solid #e5e5e5}
+header img.wm{height:32px;width:160px}
+header img.ic{width:24px;height:24px}
+.row{display:flex;gap:40px;padding:30px 32px}
+.row img{height:28px;width:140px}
+.big img{width:120px;height:120px}
+</style></head><body>
+<header><img id="wm1" class="wm" alt="Northwind" src="noir-ext://fixtures/r37/wordmark-black.png"><a href="#">Stays</a><a href="#">Flights</a><span style="flex:1"></span><img id="ic1" class="ic" alt="" src="noir-ext://fixtures/r37/icon-black.png"></header>
+<div class="row" id="row">
+ <img id="r1" alt="Fabrikam" src="noir-ext://fixtures/r37/wordmark-navy.png"><img id="r2" alt="Northwind" src="noir-ext://fixtures/r37/wordmark-black.png"><img id="r3" alt="Fabrikam" src="noir-ext://fixtures/r37/wordmark-navy.png">
+</div>
+<div class="row big"><img id="mc" alt="" src="noir-ext://fixtures/r37/mark-color.png"></div>
+</body></html>
