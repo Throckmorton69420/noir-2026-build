@@ -1455,6 +1455,31 @@ function r35check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) {
     assert(src.indexOf("if (bgu && urlTainted(bgu) && !NO_ALPHA.test(bgu) && relativeLuminance(ML0.curBase || ML0.cur) < 0.2 && relativeLuminance(blend(ML0.authOwn, ML0.auth)) > 0.5) { pillGround(T, rec); return; }") !== -1, "the CSS-background ground rule is missing");
     assert(src.indexOf("TL.authOwn.a < 0.05 && (TL.curOwn.a < 0.05 || ownPillGround(T)) && relativeLuminance(fgAuth) < 0.18") !== -1, "the rule must be limited to dark copy with no fill of its own");
   });
+  // P1. Core Patch 25, run from the BUILT bundles: an in-app navigation retires the old page config, so the config
+  // manager's next update no longer reloads the host once per earlier navigation (r34: 50 reloads within 2 ms).
+  ["shared.js", "standalone.js"].forEach(function (bundle) {
+    r35check("P1 " + bundle + " an in-app navigation retires the old page config (one reload per config update)", function () {
+      var src = readFile(BUILD + "/" + bundle);
+      var m = src.match(/updateTabURLIfNeeded\(\)\{window\.location\.href!==this\.tabURL\.url&&\(this\.tabURL=(\w+)\(window\.location\.href\),this\.pageConfig&&\(this\.pageConfig\.__noirDead=!0,this\.pageConfig\.updateHandler=null\),this\.pageConfig=new (\w+)\(/);
+      assert(m, "updateTabURLIfNeeded must retire the old page config");
+      var rm = src.match(/(\w)\.shared\.registerUpdateHandler\(\(\)=>\{this\.__noirDead\|\|this\.handleConfigManagerUpdate\(\)\}\)/);
+      assert(rm, "a retired page config's handler must return at once");
+      var i0 = src.indexOf("updateTabURLIfNeeded(){"), depth = 0, i1 = src.indexOf("{", i0);
+      for (var j = i1; j < src.length; j++) { if (src[j] === "{") depth++; else if (src[j] === "}" && --depth === 0) { i1 = j + 1; break; } }
+      // The config manager and the page config, reduced to what the patch touches.
+      var handlers = [], reloads = 0;
+      function PageConfig(u, h) { var self = this; this.updateHandler = h; handlers.push(function () { self.__noirDead || (self.updateHandler && self.updateHandler(true, false)); }); }
+      var loc = { href: "https://app.example/1" };
+      var C = new Function(m[1], m[2], "c", "window", "return (class{" + src.slice(i0, i1) + "});")(function (u) { return { url: u }; }, PageConfig, function () {}, { location: loc });
+      var host = Object.create(C.prototype);
+      host.tabURL = { url: "https://app.example/0" }; host.handlePageConfigChange = function (cfg) { if (cfg) reloads++; };
+      host.pageConfig = new PageConfig(host.tabURL, host.handlePageConfigChange.bind(host));
+      host.updateState = function () {}; host.rootContainer = null; host.keyboardShortcutsManager = null;
+      for (var n = 1; n <= 20; n++) { loc.href = "https://app.example/" + n; host.updateTabURLIfNeeded(); }
+      reloads = 0; handlers.forEach(function (f) { f(); });   // one config update from the background
+      assert(reloads === 1, "one config update after 20 in-app navigations must reload the host once, reloaded " + reloads);
+    });
+  });
   // H4. Prepaint stores repeated identical Core states without redoing (or re-logging) the work.
   r35check("H4 prepaint ignores repeated identical active states", function () {
     var logged = [], push0 = window.__noirDiagPush;

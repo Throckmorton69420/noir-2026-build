@@ -23,7 +23,7 @@ skipped r8-r32 and now restarts at r33).
 - No hostname / class / site special cases; no CORS re-fetch (`crossOrigin` never set, checked case-insensitively);
   no network telemetry; diagnostics stay on the device (ring buffer, export only on a user tap). Exported addresses are
   origin + path for http(s), the scheme alone otherwise (content side `diagBareUrl`, background `bareUrl`).
-- Core patch contracts 4b/4c/6/7/8/8b/9/10/11/12/13/15/16/19/20 + QR guard; Patch 23 `__noirMeasureDark` re-enables every
+- Core patch contracts 4b/4c/6/7/8/8b/9/25/10/11/12/13/15/16/19/20 + QR guard; Patch 23 `__noirMeasureDark` re-enables every
   sheet it disabled (Suite 27 F8 runs it from the built `shared.js` and `standalone.js`).
 - 3-way SHA-256 parity of the shipped JS across Extension.appex / Mac Extension.appex / .ipa; codesign deep strict.
 
@@ -46,7 +46,8 @@ skipped r8-r32 and now restarts at r33).
   `chrome.storage.local` `__noirDiagStoreV1` only as fallback, since storage writes are broadcast to every tab);
   pages push batches with entry ids; every tab exports the same store; closed tabs kept. Popup shows open/closed tabs.
 - Core Patch 8b: hand-off destroy publishes `{handoff:true}` and calls prepaint `holdForHandoff()`; only `__noirCoreOwner`
-  publishes (`__noirOwns`). Prepaint skips repeated identical states.
+  publishes (`__noirOwns`). Prepaint skips repeated identical states. Core Patch 25 retires the old page config on an
+  in-app navigation (r34: N navigations -> N host reloads per config update).
 - `__noirSiteDisabledV1` is set only by a disable with a Core reason (not `blockedByCSP`); native dark and enable clear it.
 - Dark copy over unreadable see-through media (not JPEG/BMP, not page-wide): `plate` with the author ground under the
   picture (`darkCopyOverUnreadable`). Shadow-only card edge: elevation read before our edge stands (`authorElevated`).

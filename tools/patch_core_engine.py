@@ -52,6 +52,9 @@ Patches:
      consumer (`var(--noir-M-a, var(--a))`) falls back to --a, the value the old fallback produced.
      WebKit resolves var() fallbacks again on every root restyle: a page script changing one root variable (--vh,
      --header-height) on persol (984 alias variants) cost a median 985 ms → 780 ms of style recalc (paired, 7 sets)
+ 25. Retired page configs (r35): WNHost.updateTabURLIfNeeded marks the old WNPageConfig dead and clears its
+     updateHandler before making a new one; a dead config's WNConfigManager handler returns at once (r34: N in-app
+     navigations -> N host.reload() calls per config update)
 """
 import os
 import re
@@ -844,6 +847,22 @@ def patch_core_js(src, label):
     if len(_av.findall(patched)) != 1:
         raise RuntimeError(f"[{label}] Patch 24 failed: _addVariableProperties anchor not found")
     patched = _av.sub(lambda m: m.group(1) + f"__noirAliasVar(this._getModifiedDirtyString({m.group(3)},{m.group(5)}),{m.group(5)},{m.group(3)});", patched, 1)
+
+    # --- PATCH 25 (r35): retired page configs stop driving the host ---
+    # Every WNPageConfig registers an update handler on the shared WNConfigManager and never removes it; WNHost makes a
+    # new WNPageConfig on every single-page-app URL change (updateTabURLIfNeeded). Each retired config kept its handler,
+    # still bound to the host's handlePageConfigChange, so after N in-app navigations one config update ran N handlers
+    # and host.reload() (a full re-theme of every style manager) N times in a row: the r34 export shows 50 identical
+    # Core states within 2 ms on google.com and gemini.google.com. The host now retires the old config (its handler
+    # returns at once and its updateHandler is cleared) before making the new one.
+    _ru = re.compile(r'(\w)\.shared\.registerUpdateHandler\(\(\)=>\{this\.handleConfigManagerUpdate\(\)\}\)')
+    if len(_ru.findall(patched)) != 1:
+        raise RuntimeError(f"[{label}] Patch 25 failed: WNPageConfig update-handler anchor found {len(_ru.findall(patched))}x")
+    patched = _ru.sub(lambda m: f"{m.group(1)}.shared.registerUpdateHandler(()=>{{this.__noirDead||this.handleConfigManagerUpdate()}})", patched, 1)
+    _np = re.compile(r'(updateTabURLIfNeeded\(\)\{window\.location\.href!==this\.tabURL\.url&&\(this\.tabURL=\w+\(window\.location\.href\),)(this\.pageConfig=new )')
+    if len(_np.findall(patched)) != 1:
+        raise RuntimeError(f"[{label}] Patch 25 failed: updateTabURLIfNeeded page-config anchor not found")
+    patched = _np.sub(lambda m: m.group(1) + "this.pageConfig&&(this.pageConfig.__noirDead=!0,this.pageConfig.updateHandler=null)," + m.group(2), patched, 1)
 
     # Prepend the WeakMap-cached multi-color brand SVG helper
     patched = OWNER_HELPER + "\n" + MULTI_COLOR_SVG_HELPER + "\n" + BG_LONGHAND_HELPER + "\n" + OUT_OF_BODY_HELPER + "\n" + ORIG_PROPS_HELPER + "\n" + ALIAS_VAR_HELPER + "\n" + patched

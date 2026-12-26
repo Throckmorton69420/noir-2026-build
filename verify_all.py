@@ -147,6 +147,9 @@ for label, core in (("shared.js", shared_rel), ("standalone.js", standalone_rel)
     assert "_h&&window.__noirPrepaint?.holdForHandoff?(window.__noirCoreState={active:!1,theme:null,handoff:!0},window.__noirPrepaint.holdForHandoff())" in core, f"Patch 8b hand-off hold missing from {label}"
     assert core.startswith("function __noirOwns(h){") or "\nfunction __noirOwns(h){" in core or "function __noirOwns(h){var o=window.__noirCoreOwner;" in core, f"Patch 8b owner helper missing from {label}"
     assert core.count("__noirOwns(this)") == 3, f"Patch 8b: disable, reload and destroy must each check ownership ({label})"
+    # Patch 25 (r35): an in-app navigation retires the old page config; a retired config's handler returns at once.
+    assert "this.pageConfig&&(this.pageConfig.__noirDead=!0,this.pageConfig.updateHandler=null),this.pageConfig=new " in core, f"Patch 25 page-config retirement missing from {label}"
+    assert re.search(r'\w\.shared\.registerUpdateHandler\(\(\)=>\{this\.__noirDead\|\|this\.handleConfigManagerUpdate\(\)\}\)', core), f"Patch 25 dead-config guard missing from {label}"
     assert 'static DefaultIgnoredSelectors=["[data-noir-timg]","[data-noir-qr]","[data-noir-qr] *","[data-noir-swatch]",' in core, f"Patch 9 ignored selectors missing from {label}"
     assert "window.__noirCoreLifecycle?.onSubContainer?.(" in core, f"Patch 10 sub-container hand-off missing from {label}"
     assert re.search(r'_makeCanvasIfNeeded\(\)\{if\(this\.canvasElement\)return;const \w+=256,\w+=256,', core), f"Patch 11 256x256 canvas cap missing from {label}"
@@ -163,7 +166,7 @@ for leak in ("__noirDevHooks", "devPassLog", "data-noir-dev-watch"):
 assert "queueMicrotask(applyLater)" in bridge_src, "Bridge must defer closed-root sheet past root.innerHTML templates"
 assert 'if (currentShadowCss && !sr.querySelector("style[data-noir-enhance]"))' in bridge_src, "Bridge must re-ensure closed-root sheet after re-renders"
 print("STATIC CONTRACT (v4 engine), ATTRIBUTE LEDGER & TELEMETRY STRIP OK")
-print("CORE PATCH CONTRACTS 4b/4c/6/7/8/8b/9/10/11/12/13/15/16/19/20 + QR GUARD OK")
+print("CORE PATCH CONTRACTS 4b/4c/6/7/8/8b/9/25/10/11/12/13/15/16/19/20 + QR GUARD OK")
 
 # 3b. Manifest, background.js CSP handler, popup.html wiring & standalone.js fault-injection checks
 import json
