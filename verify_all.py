@@ -6,8 +6,8 @@ import zipfile
 
 bdir = os.path.dirname(os.path.abspath(__file__))
 app = "/Applications/Patched-Noir.app"
-ipa = os.path.join(bdir, "Noir-2026.3.2-r37-Fixed-iOS.ipa")
-mac_zip = os.path.join(bdir, "Noir-2026.3.2-r37-Fixed-macOS.zip")
+ipa = os.path.join(bdir, "Noir-2026.3.2-r38-Fixed-iOS.ipa")
+mac_zip = os.path.join(bdir, "Noir-2026.3.2-r38-Fixed-macOS.zip")
 jsc = "/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Helpers/jsc"
 
 def sha(data): return hashlib.sha256(data).hexdigest()
@@ -270,12 +270,20 @@ for sub, expected_bid in [
 for bin_rel in [
     "Contents/MacOS/Noir",
     "Contents/PlugIns/Extension.appex/Contents/MacOS/Extension",
-    "Contents/PlugIns/Mac Extension.appex/Contents/MacOS/Mac Extension",
     "Contents/PlugIns/Intents Handler.appex/Contents/MacOS/Intents Handler",
     "Contents/PlugIns/WidgetsExtension.appex/Contents/MacOS/WidgetsExtension",
 ]:
     ot = subprocess.check_output(["otool", "-L", os.path.join(app, bin_rel)], text=True)
     assert "libNoirMacGroupBridge.dylib" in ot, f"Missing libNoirMacGroupBridge.dylib in {bin_rel}!"
+# r38: Mac Extension loads libNoirDiagStore.dylib (in the slot the bridge used), and the store loads the bridge.
+import sys
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "tools"))
+import macho_check
+_mx = os.path.join(app, "Contents/PlugIns/Mac Extension.appex/Contents/MacOS/Mac Extension")
+_probs = macho_check.check_mac_extension_links(app)
+assert not _probs, "Mac Extension link chain: " + "; ".join(_probs)
+_ots = subprocess.check_output(["otool", "-L", os.path.join(app, "Contents/Frameworks/libNoirDiagStore.dylib")], text=True)
+assert "libNoirMacGroupBridge.dylib" in _ots, "libNoirDiagStore.dylib does not load libNoirMacGroupBridge.dylib (otool)"
 # r37: the Safari App Extension's diagnostic store is built, signed, loaded by Mac Extension.appex only, and may write ~/Downloads.
 _ds = os.path.join(app, "Contents/Frameworks/libNoirDiagStore.dylib")
 assert os.path.exists(_ds), "libNoirDiagStore.dylib missing (xcrun clang failed in patch_noir_all.py): macOS Export JSON has no native store"
@@ -287,6 +295,26 @@ _ent = subprocess.check_output(["codesign", "-d", "--entitlements", ":-", os.pat
 assert "/Downloads/" in _ent, "Mac Extension.appex may not write ~/Downloads (Export JSON)"
 _sym = subprocess.check_output(["nm", "-gU", _ds], text=True) + subprocess.check_output(["strings", _ds], text=True)
 assert "noirDiagPushBatch" in _sym and "noir-diag-all-tabs-" in _sym, "libNoirDiagStore.dylib lacks its message names"
+# r38: an actual load. Start the Mac Extension binary itself for a few seconds with dyld printing every image it loads:
+# the store and the group bridge must both be loaded from the app's Frameworks folder, with no "Library not loaded".
+# (Started outside Safari it has nothing to do and is stopped; it changes no files.)
+_env = dict(os.environ, DYLD_PRINT_LIBRARIES="1")
+try:
+    _pr = subprocess.run([_mx], env=_env, capture_output=True, text=True, timeout=6)
+    _dy = (_pr.stdout or "") + (_pr.stderr or "")
+except subprocess.TimeoutExpired as _te:
+    _dy = ((_te.stdout or b"") if isinstance(_te.stdout, bytes) else (_te.stdout or "").encode()).decode("utf-8", "replace") + \
+          ((_te.stderr or b"") if isinstance(_te.stderr, bytes) else (_te.stderr or "").encode()).decode("utf-8", "replace")
+assert "Library not loaded" not in _dy, "dyld could not load a library into Mac Extension:\n" + "\n".join(l for l in _dy.splitlines() if "not loaded" in l or "Reason" in l)[:800]
+_fw = os.path.join(app, "Contents/Frameworks")
+_loaded = [l for l in _dy.splitlines() if l.startswith("dyld[")]
+if _loaded:
+    assert any(l.rstrip().endswith("/libNoirDiagStore.dylib") and "Patched-Noir.app" in l for l in _loaded), "dyld did not load libNoirDiagStore.dylib into Mac Extension"
+    assert any(l.rstrip().endswith("/libNoirMacGroupBridge.dylib") and "Patched-Noir.app" in l for l in _loaded), "dyld did not load libNoirMacGroupBridge.dylib into Mac Extension"
+    _inst = [l for l in _dy.splitlines() if "NoirDiagStore: installed" in l]
+    print("MAC EXTENSION LOAD TEST: dyld loaded libNoirDiagStore.dylib and libNoirMacGroupBridge.dylib" + ((" | " + _inst[-1].split("NoirDiagStore: ", 1)[1]) if _inst else ""))
+else:
+    print("MAC EXTENSION LOAD TEST: dyld printed nothing (environment ignored); link chain checked statically above")
 # r37: drive the native store itself (the same NDHandle the extension runs) in a temporary folder: two tabs' batches
 # with a repeated entry, the same count from either side, export writes the file, capture off ignores pushes, clear.
 import ctypes, tempfile, json as _json, time as _time

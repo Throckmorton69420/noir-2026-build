@@ -18,8 +18,8 @@ UPSTREAM_RES = os.path.join(UPSTREAM_APP if os.path.exists(UPSTREAM_APP) else AP
 EXT_RES = os.path.join(APP_PATH, "Contents/PlugIns/Extension.appex/Contents/Resources")
 MAC_EXT_RES = os.path.join(APP_PATH, "Contents/PlugIns/Mac Extension.appex/Contents/Resources")
 IOS_IPA_SRC = os.path.join(BUILD_DIR, "Noir-iOS-base.ipa")
-IOS_IPA_OUT = os.path.join(BUILD_DIR, "Noir-2026.3.2-r37-Fixed-iOS.ipa")
-MAC_ZIP_OUT = os.path.join(BUILD_DIR, "Noir-2026.3.2-r37-Fixed-macOS.zip")
+IOS_IPA_OUT = os.path.join(BUILD_DIR, "Noir-2026.3.2-r38-Fixed-iOS.ipa")
+MAC_ZIP_OUT = os.path.join(BUILD_DIR, "Noir-2026.3.2-r38-Fixed-macOS.zip")
 
 CSP_BG_HANDLER = r"""
 ;(function noirCspAndSubframeBridge(){
@@ -301,7 +301,7 @@ CSP_BG_HANDLER = r"""
                 sendResponse({
                   ok: true,
                   payload: {
-                    version: "2026.3.2-r37",
+                    version: "2026.3.2-r38",
                     exportedAt: new Date().toISOString(),
                     enabled: globalThis.__noirBgDiagEnabled !== false,
                     store: "shared",
@@ -704,81 +704,44 @@ PATCHED_ENTITLEMENTS = """<?xml version="1.0" encoding="UTF-8"?>
 </plist>
 """
 
-def inject_load_dylib(macho_path, dylib_install_name):
-    """Idempotently inject LC_LOAD_DYLIB into every 64-bit Mach-O slice (fat or thin)."""
-    out_check = subprocess.check_output(["otool", "-L", macho_path], text=True)
-    if dylib_install_name in out_check:
-        return
-    data = bytearray(open(macho_path, "rb").read())
-    magic, = struct.unpack(">I", data[:4])
-    if magic == 0xcafebabe:
-        nfat, = struct.unpack(">I", data[4:8])
-        slices = [struct.unpack(">IIIII", data[8 + i * 20:28 + i * 20])[2] for i in range(nfat)]
-    else:
-        slices = [0]
-
-    name_bytes = dylib_install_name.encode("utf-8") + b"\x00"
-    cmdsize = (24 + len(name_bytes) + 7) & ~7
-    cmd_payload = struct.pack("<IIIIII", 0xC, cmdsize, 24, 2, 0x10000, 0x10000) + name_bytes
-    cmd_payload += b"\x00" * (cmdsize - len(cmd_payload))
-
-    for off in slices:
-        m, = struct.unpack("<I", data[off:off + 4])
-        if m != 0xfeedfacf:
-            raise RuntimeError(f"Unsupported Mach-O magic {hex(m)} in {macho_path}")
-        ncmds, sizeofcmds = struct.unpack("<II", data[off + 16:off + 24])
-        hdr_end = off + 32 + sizeofcmds
-        min_sec = len(data)
-        pos = off + 32
-        for _ in range(ncmds):
-            cmd, csz = struct.unpack("<II", data[pos:pos + 8])
-            if cmd == 0x19:  # LC_SEGMENT_64
-                nsects, = struct.unpack("<I", data[pos + 64:pos + 68])
-                spos = pos + 72
-                for _ in range(nsects):
-                    sec_off, = struct.unpack("<I", data[spos + 48:spos + 52])
-                    sec_size, = struct.unpack("<Q", data[spos + 40:spos + 48])
-                    if sec_size > 0 and sec_off > 0:
-                        min_sec = min(min_sec, off + sec_off)
-                    spos += 80
-            pos += csz
-        if min_sec - hdr_end < cmdsize:
-            raise RuntimeError(f"Insufficient Mach-O header padding ({min_sec - hdr_end} < {cmdsize}) in {macho_path}")
-        data[hdr_end:hdr_end + cmdsize] = cmd_payload
-        struct.pack_into("<II", data, off + 16, ncmds + 1, sizeofcmds + cmdsize)
-
-    with open(macho_path, "wb") as f:
-        f.write(data)
-
 def prepare_patched_mac_app():
-    """Clone clean /Applications/Noir.app -> /Applications/Patched-Noir.app and apply Mac Patched-Noir identity + group bridge."""
-    if os.path.exists(UPSTREAM_APP):
-        tmp_app = APP_PATH + ".staging"
-        if os.path.exists(tmp_app):
-            shutil.rmtree(tmp_app)
-        subprocess.run(["ditto", UPSTREAM_APP, tmp_app], check=True)
-        if os.path.exists(APP_PATH):
-            shutil.rmtree(APP_PATH)
-        os.rename(tmp_app, APP_PATH)
+    """Build the patched app in a staging copy and replace /Applications/Patched-Noir.app only when its native parts link.
+
+    Source: clean /Applications/Noir.app when present (else the installed Patched-Noir.app). r38: everything native is
+    done on APP_PATH + ".staging" first; if the diagnostic store cannot be built or linked into Mac Extension.appex the
+    build stops here and the installed app is left exactly as it was (r37 installed an app whose store never loaded).
+    """
+    sys.path.insert(0, os.path.join(BUILD_DIR, "tools"))
+    import macho_check
+    stage = APP_PATH + ".staging"
+    if os.path.exists(stage):
+        shutil.rmtree(stage)
+    src = UPSTREAM_APP if os.path.exists(UPSTREAM_APP) else APP_PATH
+    if not os.path.exists(src):
+        raise SystemExit(f"BUILD FAILED: neither {UPSTREAM_APP} nor {APP_PATH} exists")
+    subprocess.run(["ditto", src, stage], check=True)
 
     # 1. Install libNoirMacGroupBridge.dylib
-    fw_dir = os.path.join(APP_PATH, "Contents/Frameworks")
+    fw_dir = os.path.join(stage, "Contents/Frameworks")
     os.makedirs(fw_dir, exist_ok=True)
     shutil.copy2(os.path.join(BUILD_DIR, "tools/libNoirMacGroupBridge.dylib"), os.path.join(fw_dir, "libNoirMacGroupBridge.dylib"))
 
-    # 1b. r37: the Safari App Extension's diagnostic store (tools/mac/NoirDiagStore.m), built with this Mac's own clang.
+    # 1b. The Safari App Extension's diagnostic store (tools/mac/NoirDiagStore.m), built with this Mac's own clang.
     # macOS Safari runs Mac Extension.appex (no background page): this library keeps one log for every tab in the app
-    # group container and writes Export JSON to ~/Downloads. A build failure is reported, not fatal: the popup then says
-    # the native store is not loaded, and verify_all.py fails its diag-store check.
+    # group container and writes Export JSON to ~/Downloads. r38: it links the group bridge itself (-needed_library),
+    # so Mac Extension needs one load command for both, in the slot the bridge used (r37: no header room for a second).
     diag_out = os.path.join(fw_dir, "libNoirDiagStore.dylib")
     try:
         subprocess.run(["xcrun", "clang", "-dynamiclib", "-fobjc-arc", "-O2", "-arch", "arm64", "-arch", "x86_64",
                         "-mmacosx-version-min=12.0", "-framework", "Foundation", "-framework", "SafariServices", "-framework", "WebKit",
-                        "-install_name", "@executable_path/../../../../Frameworks/libNoirDiagStore.dylib",
+                        "-install_name", macho_check.STORE_LOAD,
+                        "-Wl,-needed_library," + os.path.join(fw_dir, "libNoirMacGroupBridge.dylib"),
+                        "-Wl,-rpath,@loader_path", "-Wl,-headerpad_max_install_names",
                         "-o", diag_out, os.path.join(BUILD_DIR, "tools/mac/NoirDiagStore.m")], check=True)
-        print(f"OK: built libNoirDiagStore.dylib ({os.path.getsize(diag_out)} bytes)")
     except Exception as e:
-        print(f"WARNING: libNoirDiagStore.dylib was not built ({e}); Export JSON on macOS will report the native store as unavailable")
+        shutil.rmtree(stage, ignore_errors=True)
+        raise SystemExit(f"BUILD FAILED: libNoirDiagStore.dylib was not built ({e}). The installed Patched-Noir.app was not changed.")
+    print(f"OK: built libNoirDiagStore.dylib ({os.path.getsize(diag_out)} bytes, links libNoirMacGroupBridge.dylib)")
 
     # 2. Patch Info.plist bundle IDs & display names across app + all 4 plugins
     plist_updates = [
@@ -789,7 +752,7 @@ def prepare_patched_mac_app():
         ("Contents/PlugIns/WidgetsExtension.appex/Contents/Info.plist", "nl.jeffreykuiken.NoirApp.mac.patched.WidgetsExtension", None),
     ]
     for rel, bid, dname in plist_updates:
-        p = os.path.join(APP_PATH, rel)
+        p = os.path.join(stage, rel)
         with open(p, "rb") as f:
             pl = plistlib.load(f)
         pl["CFBundleIdentifier"] = bid
@@ -798,21 +761,31 @@ def prepare_patched_mac_app():
         with open(p, "wb") as f:
             plistlib.dump(pl, f)
 
-    # 3. Inject LC_LOAD_DYLIB into main app & all 4 plugins
-    inject_load_dylib(os.path.join(APP_PATH, "Contents/MacOS/Noir"), "@executable_path/../Frameworks/libNoirMacGroupBridge.dylib")
+    # 3. Load commands. The app and three plugins load the group bridge; Mac Extension loads the store (which loads the
+    # bridge). A Mac Extension that already loads the bridge has that command rewritten in place to the store.
+    macho_check.link_dylib(os.path.join(stage, "Contents/MacOS/Noir"), "@executable_path/../Frameworks/libNoirMacGroupBridge.dylib")
     for bin_rel in [
         "Contents/PlugIns/Extension.appex/Contents/MacOS/Extension",
-        "Contents/PlugIns/Mac Extension.appex/Contents/MacOS/Mac Extension",
         "Contents/PlugIns/Intents Handler.appex/Contents/MacOS/Intents Handler",
         "Contents/PlugIns/WidgetsExtension.appex/Contents/MacOS/WidgetsExtension",
     ]:
-        inject_load_dylib(os.path.join(APP_PATH, bin_rel), "@executable_path/../../../../Frameworks/libNoirMacGroupBridge.dylib")
-    if os.path.exists(os.path.join(fw_dir, "libNoirDiagStore.dylib")):
-        try:
-            inject_load_dylib(os.path.join(APP_PATH, "Contents/PlugIns/Mac Extension.appex/Contents/MacOS/Mac Extension"), "@executable_path/../../../../Frameworks/libNoirDiagStore.dylib")
-        except Exception as e:
-            # Never fatal: the extension works without it (the popup then reports the native store as not loaded).
-            print(f"WARNING: libNoirDiagStore.dylib not linked into Mac Extension ({e})")
+        macho_check.link_dylib(os.path.join(stage, bin_rel), macho_check.BRIDGE_LOAD)
+    mac_ext = os.path.join(stage, "Contents/PlugIns/Mac Extension.appex/Contents/MacOS/Mac Extension")
+    try:
+        macho_check.link_dylib(mac_ext, macho_check.STORE_LOAD, replace_name=macho_check.BRIDGE_LOAD)
+    except Exception as e:
+        shutil.rmtree(stage, ignore_errors=True)
+        raise SystemExit(f"BUILD FAILED: Mac Extension cannot load libNoirDiagStore.dylib ({e}). The installed Patched-Noir.app was not changed.")
+    problems = macho_check.check_mac_extension_links(stage)
+    if problems:
+        shutil.rmtree(stage, ignore_errors=True)
+        raise SystemExit("BUILD FAILED: " + "; ".join(problems) + ". The installed Patched-Noir.app was not changed.")
+    print("OK: Mac Extension -> libNoirDiagStore.dylib -> libNoirMacGroupBridge.dylib resolve in every slice")
+
+    # 4. Native parts link: only now replace the installed app.
+    if os.path.exists(APP_PATH):
+        shutil.rmtree(APP_PATH)
+    os.rename(stage, APP_PATH)
 
 def main():
     prepare_patched_mac_app()

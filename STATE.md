@@ -1,14 +1,14 @@
-# STATE — Noir 2026.3.2 patched build   (updated 2026-12-26, 2026.3.2-r37)
+# STATE — Noir 2026.3.2 patched build   (updated 2026-12-26, 2026.3.2-r38)
 
 ## Goal
 Zero-lag, zero-pop-in OLED dark mode across macOS Extension.appex, Mac Extension.appex and the unsigned iOS .ipa,
 never less legible than without Noir. Invariants: CLAUDE.md. History: CHANGELOG.md (r8-r32 entries are there; this file
 skipped r8-r32 and now restarts at r33).
 
-## Current build: 2026.3.2-r37 (branch `duet/2026.3.2-r31`; r37 on top of r36; r33 code commit `b194073` on top of `aa1ba78`, r34 `c3cdc12`, r35 `f435df1`, r36 `da0fbb9` + `08aa925` and docs)
-- Version string `2026.3.2-r37` in `noir-enhance.js`, `patch_noir_all.py` (payload, `IOS_IPA_OUT`, `MAC_ZIP_OUT`),
-  `verify_all.py` and `run_jsc_v4_tests.js` (`NOIR_VERSION`). Outputs: `Noir-2026.3.2-r37-Fixed-iOS.ipa` (reproducible since r34),
-  `Noir-2026.3.2-r37-Fixed-macOS.zip` (ditto; carries file times, not byte-reproducible).
+## Current build: 2026.3.2-r38 (branch `duet/2026.3.2-r31`; r38 on top of r37; r33 code commit `b194073` on top of `aa1ba78`, r34 `c3cdc12`, r35 `f435df1`, r36 `da0fbb9` + `08aa925` and docs)
+- Version string `2026.3.2-r38` in `noir-enhance.js`, `patch_noir_all.py` (payload, `IOS_IPA_OUT`, `MAC_ZIP_OUT`),
+  `verify_all.py` and `run_jsc_v4_tests.js` (`NOIR_VERSION`). Outputs: `Noir-2026.3.2-r38-Fixed-iOS.ipa` (reproducible since r34),
+  `Noir-2026.3.2-r38-Fixed-macOS.zip` (ditto; carries file times, not byte-reproducible).
 - Upstream base: Noir 2026.3.2 (`base_core/shared.core.js`, `base_core/standalone.core.js`), patched by
   `tools/patch_core_engine.py`. Lineage: `main` (r7) -> r8..r31 (`d248472`) -> r32 (`563fa99`, `aa1ba78`) -> r33.
   The paused `duet/2026.3-r8` branch (r8-r15b, PR #1) is a separate lineage; its Core Patches 25-34 are NOT in this
@@ -40,6 +40,13 @@ skipped r8-r32 and now restarts at r33).
 - `darkBorderLift()` floor 3:1 (2.4:1 disabled), up from 2.6:1: the Mac WKWebView tab underline sat at 2.99:1. Suite 28
   uses the Mac's computed values. Open: why Core maps `#0a84ff` (border) to 2.99:1 on Apple WebKit and 3.31:1 on
   WebKitGTK, and `#2a2a2a` to a lighter grey on the Mac; the Mac command prints the tags and raw computed sides.
+
+## r38
+- Mac Extension has ONE injected load command: libNoirDiagStore.dylib (in the group bridge's slot); the store links the
+  bridge (-needed_library). Header room after the bridge was 56 bytes, a second command needs 88 (r37 failure).
+  `tools/macho_check.py` does the load-command edit and the dyld-style chain check (pure Python, testable in the cloud).
+- prepare_patched_mac_app() builds on Patched-Noir.app.staging and swaps only after the chain resolves.
+- Popup fallback without the store: collect from open tabs (noirDiagCollect), save via the active tab (noirDiagSaveFile).
 
 ## r37
 - macOS Safari runs `Mac Extension.appex` (Safari App Extension, no background page). Its diagnostics live in

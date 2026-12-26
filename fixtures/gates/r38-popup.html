@@ -1,0 +1,30 @@
+<!doctype html><html><head><meta charset="utf-8"><title>r38 macOS popup without the native store</title>
+<script>
+// Stand-in for the Safari App Extension popup (SafariExtensionViewUserScript.js) where the native store does not answer:
+// noirDiag* messages get no reply; two open tabs answer the collect (one entry is in both); the active tab saves.
+window.__r38 = { sent: [], saved: null };
+const safari = {
+  self: { _l: [], addEventListener(n, h) { if (n === "message") this._l.push(h); }, isPopup: true },
+  extension: {
+    dispatchMessage(name, u) {
+      __r38.sent.push(name + (u && u.type ? ":" + u.type : ""));
+      const deliver = (m) => setTimeout(() => safari.self._l.forEach(h => h({ name: "deliverMessageToListeners", message: m })), 60);
+      if (u && u.callbackID) setTimeout(() => safari.self._l.forEach(h => h({ name: "reply", message: { callbackID: u.callbackID, response: null } })), 20);
+      if (name === "sendMessageToAllContentScripts" && u.type === "noirDiagCollect") {
+        const e = (id, k) => ({ t: id, k, id: "p:" + id, src: "enhance" });
+        deliver({ destination: "noirDiagPopup", type: "noirDiagCollected", reqId: u.reqId, frame: "top", payload: JSON.stringify({ host: "a.example", url: "https://a.example/", enabled: true, entries: [e(1, "a"), e(2, "shared")] }) });
+        deliver({ destination: "noirDiagPopup", type: "noirDiagCollected", reqId: u.reqId, frame: "top", payload: JSON.stringify({ host: "b.example", url: "https://b.example/", enabled: true, entries: [e(2, "shared"), e(3, "b")] }) });
+      }
+      if (name === "sendMessageToContentScript" && u.type === "noirDiagSaveFile") {
+        __r38.saved = { name: u.name, count: JSON.parse(u.text).count };
+        deliver({ destination: "noirDiagPopup", type: "noirDiagSaved", reqId: u.reqId, ok: true, host: "a.example" });
+      }
+    }
+  }
+};
+</script></head><body><div id="app"><div id="container"><main><section>settings</section><section>footer</section></main></div></div>
+<script src="/noir-diag-bar.js"></script>
+<script>
+setTimeout(() => { __r38.before = (document.getElementById("noir-diag-count") || {}).textContent; document.querySelector("#noir-diag-bar button:nth-of-type(2)").click(); }, 5000);
+setTimeout(() => { __r38.after = (document.getElementById("noir-diag-count") || {}).textContent; }, 9000);
+</script></body></html>

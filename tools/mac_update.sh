@@ -2,7 +2,7 @@
 # Mac update + build + verify + WebKit gates + .ipa to iCloud, in one run, leaving the git tree clean.
 #
 # Usage (from the repo root on the T9 drive):  bash tools/mac_update.sh [GATES]
-#   GATES: NOIR_GATES_ONLY list, default "r33,r35,r36"; "all" runs every gate (long).
+#   GATES: NOIR_GATES_ONLY list, default "r33,r35,r36,r37"; "all" runs every gate (long).
 #
 # Why: patch_noir_all.py regenerates tracked build outputs (standalone.js, noir-enhance.release.js, ...). If any byte of
 # them differs from the committed copy (or a source file was edited/copied by hand), the next `git pull` aborts with
@@ -15,7 +15,7 @@
 #      .build/generated-diff.txt (for the next fix) and restores the committed copies, so the tree is clean again.
 set -u
 BRANCH="duet/2026.3.2-r31"
-GATES="${1:-r33,r35,r36}"
+GATES="${1:-r33,r35,r36,r37}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT" || exit 1
 GEN="standalone.js noir-enhance.release.js noir-prepaint.built.js background.js shared.js standalone.core.patched.js manifest.json popup.js popup.css"

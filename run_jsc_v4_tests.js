@@ -7,7 +7,7 @@
  */
 var BUILD = arguments[0];
 var chrome;   // r35: set by Suite 29 L6 only
-var NOIR_VERSION = "2026.3.2-r37";   // the one version every suite checks (r33: was repeated literally in each suite)
+var NOIR_VERSION = "2026.3.2-r38";   // the one version every suite checks (r33: was repeated literally in each suite)
 var passes = 0;
 function assert(cond, msg) { if (!cond) throw new Error("ASSERT FAILED: " + msg); }
 function pass(msg) { passes++; print("PASS " + passes + ": " + msg); }
@@ -1601,7 +1601,7 @@ function r37check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) {
   r37check("M2 the macOS popup shows the diagnostics bar and runs its commands on the native store; a missing store is reported", function () {
     assert(bar.indexOf("var hasMacDiag = !hasWebExtMsg && hasAppExt;") >= 0 && bar.indexOf("if ((hasWebExtMsg || hasMacDiag) && !document.getElementById(\"noir-diag-bar\"))") >= 0, "bar not mounted for the App Extension");
     ["noirDiagStats", "noirDiagGet", "noirDiagExport", "noirDiagClear", "noirDiagSetEnabled"].forEach(function (n) { assert(bar.indexOf('macCall("' + n + '"') >= 0, n + " not wired in the popup"); });
-    assert(bar.indexOf("native store not loaded") >= 0 && bar.indexOf("Saved to Downloads") >= 0 && bar.indexOf("Export failed") >= 0, "honest outcomes missing");
+    assert(bar.indexOf("native store not loaded") >= 0 && bar.indexOf("Saved to Downloads") >= 0 && bar.indexOf("No open tab answered") >= 0, "honest outcomes missing");
   });
   r37check("M3 the native store: only noirDiag* messages are taken, every other message reaches Noir's own handler; build, load, sign and Downloads entitlement", function () {
     assert(nat.indexOf('[name hasPrefix:@"noirDiag"]') >= 0 && /if \(orig\) \(\(void \(\*\)\(id, SEL, NSString \*, SFSafariPage \*, NSDictionary \*\)\)orig\)/.test(nat), "other messages must go to the original handler");
@@ -1625,5 +1625,48 @@ function r37check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) {
 })();
 assert(r37Checks.length === 0, r37Checks.length + " r37 check(s) failed:\n    " + r37Checks.join("\n    "));
 pass("r37: macOS App Extension logs go to one native store (all tabs, kept after close and restart) with a real Export JSON; clip-text gradients readable");
+
+// Suite 32: r38: the macOS diagnostic store is really loaded (r37's second load command did not fit), and Export never
+// just fails: without the native store the popup collects every open tab's log and saves or copies it.
+var r38Checks = [];
+function r38check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) { r38Checks.push(name + ": " + (e && e.message || e)); print("  FAIL " + name + ": " + (e && e.message || e)); } }
+(function () {
+  var bar = readFile(BUILD + "/noir-diag-bar.js"), pna = readFile(BUILD + "/patch_noir_all.py"), mc = readFile(BUILD + "/tools/macho_check.py"), va = readFile(BUILD + "/verify_all.py");
+  r38check("N1 a tab answers the popup's collect with its in-page log, saves the merged file when it is the active top frame, and clears", function () {
+    var sent = [], hadSafari = typeof safari !== "undefined" && safari && safari.extension, dm0 = hadSafari ? safari.extension.dispatchMessage : null;
+    var fake = function (n, u) { sent.push([n, u]); };
+    if (hadSafari) safari.extension.dispatchMessage = fake; else globalThis.safari = { extension: { dispatchMessage: fake } };
+    try {
+      window.__noirDiagPush("r38-probe", { x: 1 });
+      window.__noirEnhance.diagAppExtCommand({ destination: "noirDiag", type: "noirDiagCollect", reqId: "c1" });
+      var r = sent.filter(function (x) { return x[0] === "sendMessageToPopup" && x[1].type === "noirDiagCollected"; });
+      assert(r.length === 1 && r[0][1].reqId === "c1" && r[0][1].destination === "noirDiagPopup" && r[0][1].frame === "top", "no collected answer to the popup");
+      var pl = JSON.parse(r[0][1].payload);
+      assert(pl.entries.some(function (e) { return e.k === "r38-probe" && typeof e.id === "string"; }), "the answer lacks the page's entries");
+      window.__noirEnhance.diagAppExtCommand({ destination: "noirDiag", type: "noirDiagSaveFile", reqId: "s1", name: "noir diag.json", text: "{}" });
+      var sv = sent.filter(function (x) { return x[0] === "sendMessageToPopup" && x[1].type === "noirDiagSaved"; });
+      assert(sv.length === 1 && sv[0][1].reqId === "s1" && typeof sv[0][1].ok === "boolean", "no saved answer");
+      window.__noirEnhance.diagAppExtCommand({ destination: "noirDiag", type: "noirDiagClear" });
+      sent.length = 0;
+      window.__noirEnhance.diagAppExtCommand({ destination: "noirDiag", type: "noirDiagCollect", reqId: "c2" });
+      assert(JSON.parse(sent[0][1].payload).count === 0, "clear left in-page entries");
+    } finally { if (hadSafari) safari.extension.dispatchMessage = dm0; else delete globalThis.safari; }
+  });
+  r38check("N2 the popup without a native store: collect from all tabs, merge by id, save through the active tab, copy inside the click, show the JSON as a last resort", function () {
+    ["macTabsCollect", '"sendMessageToAllContentScripts", { destination: "noirDiag", type: "noirDiagCollect"', '"sendMessageToContentScript", { destination: "noirDiag", type: "noirDiagSaveFile"',
+     "new ClipboardItem({", "macShowText(text)", "Closed tabs are not included (native store not loaded)", "if (!r) macNative = false;", "if (macNative === false) { macFallbackExport(true); return; }"].forEach(function (k) { assert(bar.indexOf(k) >= 0, "missing: " + k); });
+    assert(bar.indexOf('status.textContent = r && r.error ? "Export failed: "') < 0, "a missing store still ends in Export failed");
+  });
+  r38check("N3 Mac Extension loads the store in the bridge's slot, the store links the bridge, and a store that does not link stops the build before the installed app is replaced", function () {
+    assert(pna.indexOf("macho_check.link_dylib(mac_ext, macho_check.STORE_LOAD, replace_name=macho_check.BRIDGE_LOAD)") >= 0, "Mac Extension load command");
+    assert(pna.indexOf('"-Wl,-needed_library," + os.path.join(fw_dir, "libNoirMacGroupBridge.dylib")') >= 0, "the store must link the group bridge");
+    var iCheck = pna.indexOf("problems = macho_check.check_mac_extension_links(stage)"), iSwap = pna.indexOf("os.rename(stage, APP_PATH)");
+    assert(iCheck > 0 && iSwap > iCheck && pna.indexOf("raise SystemExit(f\"BUILD FAILED: libNoirDiagStore.dylib was not built") > 0, "the app must be replaced only after the link check");
+    assert(mc.indexOf("data[p:p + csz] = _load_cmd(new_name, csz)") >= 0 && mc.indexOf("def check_mac_extension_links(app)") >= 0, "macho_check");
+    assert(va.indexOf("macho_check.check_mac_extension_links(app)") >= 0 && va.indexOf('DYLD_PRINT_LIBRARIES="1"') >= 0, "verify_all must resolve the chain and load the extension");
+  });
+})();
+assert(r38Checks.length === 0, r38Checks.length + " r38 check(s) failed:\n    " + r38Checks.join("\n    "));
+pass("r38: the macOS store is loaded through the group bridge's slot (checked before the app is replaced); without it Export collects every open tab");
 
 print("ALL " + passes + " JSC v4 SUITES PASSED");

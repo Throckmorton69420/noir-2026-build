@@ -450,13 +450,59 @@
     if ((hasWebExtMsg || hasMacDiag) && !document.getElementById("noir-diag-bar")) {
       var macCbs = {}, macSeq = 0;
       if (hasMacDiag) window.__noirDiagNative = function(r) { var f = r && macCbs[r.cb]; if (f) { delete macCbs[r.cb]; f(r); } };
-      var macMeta = function() { var ua = ""; try { ua = String(navigator.userAgent || ""); } catch (_) {} return { version: "2026.3.2-r37", ua: ua, host: activeHost || "" }; };
+      var macMeta = function() { var ua = ""; try { ua = String(navigator.userAgent || ""); } catch (_) {} return { version: "2026.3.2-r38", ua: ua, host: activeHost || "" }; };
       var macCall = function(name, info, cb) {
         var id = "d" + (++macSeq), done = false;
         var finish = function(r) { if (done) return; done = true; delete macCbs[id]; if (cb) cb(r); };
         macCbs[id] = finish;
-        setTimeout(function() { finish(null); }, name === "noirDiagExport" || name === "noirDiagGet" ? 10000 : 3000);
+        setTimeout(function() { finish(null); }, name === "noirDiagExport" || name === "noirDiagGet" ? 4000 : 2500);
         try { safari.extension.dispatchMessage(name, Object.assign({ cb: id }, info || {})); } catch (_) { finish(null); }
+      };
+      // r38: when the native store does not answer (not loaded), the popup asks every open tab for its in-page log
+      // (sendMessageToAllContentScripts) and merges the answers; the active tab saves the merged file through the page.
+      // Closed tabs are not in that log, and the status says so.
+      var macNative = null, macWaits = {};
+      var macTabsSend = function(name, msg) { try { safari.extension.dispatchMessage(name, msg); } catch (_) {} };
+      if (hasMacDiag && safari.self && typeof safari.self.addEventListener === "function") {
+        safari.self.addEventListener("message", function(ev) {
+          try {
+            var m = ev && ev.message;
+            if (!m || ev.name !== "deliverMessageToListeners" || m.destination !== "noirDiagPopup") return;
+            var w = macWaits[m.reqId];
+            if (w) w(m);
+          } catch (_) {}
+        });
+      }
+      var macTabsCollect = function(waitMs, cb) {
+        var req = "c" + Date.now().toString(36) + (++macSeq), got = [];
+        macWaits[req] = function(m) { if (m.type === "noirDiagCollected") got.push(m); };
+        macTabsSend("sendMessageToAllContentScripts", { destination: "noirDiag", type: "noirDiagCollect", reqId: req });
+        setTimeout(function() {
+          delete macWaits[req];
+          var seen = {}, entries = [], tabs = [];
+          got.forEach(function(m) {
+            var pl = null;
+            try { pl = JSON.parse(m.payload); } catch (_) {}
+            if (!pl) return;
+            var es = Array.isArray(pl.entries) ? pl.entries : [], n = 0;
+            es.forEach(function(e) { var k = e && e.id ? e.id : JSON.stringify(e); if (!seen[k]) { seen[k] = 1; n++; e.host = e.host || pl.host || ""; entries.push(e); } });
+            tabs.push({ host: pl.host || "", url: pl.url || "", frame: m.frame || "", count: n, enabled: pl.enabled !== false });
+          });
+          entries.sort(function(a, b) { return (a && a.t || 0) - (b && b.t || 0); });
+          var hosts = {};
+          tabs.forEach(function(t) { if (t.host) hosts[t.host] = 1; });
+          cb({ version: macMeta().version, exportedAt: new Date().toISOString(), store: "open-tabs",
+            note: "Native store not loaded: collected from the tabs open now; closed tabs are not included.",
+            ua: macMeta().ua, tabCount: tabs.filter(function(t) { return t.frame !== "sub"; }).length, hostCount: Object.keys(hosts).length,
+            tabs: tabs, count: entries.length, entries: entries });
+        }, waitMs || 1500);
+      };
+      var macSaveViaPage = function(name, text, cb) {
+        var req = "s" + Date.now().toString(36) + (++macSeq), done = false;
+        var fin = function(m) { if (done) return; done = true; delete macWaits[req]; cb(m); };
+        macWaits[req] = function(m) { if (m.type === "noirDiagSaved") fin(m); };
+        macTabsSend("sendMessageToContentScript", { destination: "noirDiag", type: "noirDiagSaveFile", reqId: req, name: name, text: text });
+        setTimeout(function() { fin(null); }, 3000);
       };
       var bar = document.createElement("div");
       bar.id = "noir-diag-bar";
@@ -549,7 +595,15 @@
       function refresh() {
         if (hasMacDiag) {
           macCall("noirDiagStats", {}, function(r) {
-            if (!r) { status.textContent = "Logs: unavailable (native store not loaded)"; return; }
+            if (!r) {
+              macNative = false;
+              status.textContent = "Logs: reading open tabs…";
+              macTabsCollect(1500, function(pl) {
+                status.textContent = pl.tabCount ? "Logs: " + pl.count + " from " + pl.tabCount + " open tab" + (pl.tabCount > 1 ? "s" : "") + " (closed tabs not kept: native store not loaded)" : "Logs: none (native store not loaded, no open tab answered)";
+              });
+              return;
+            }
+            macNative = true;
             status.textContent = "Logs: " + (r.count || 0) + ((r.hosts || 0) > 1 ? " (" + r.hosts + " sites, all tabs)" : "");
             if (typeof r.enabled === "boolean") capChk.checked = r.enabled;
           });
@@ -632,7 +686,12 @@
       }
 
       capChk.addEventListener("change", function() {
-        if (hasMacDiag) { macCall("noirDiagSetEnabled", { enabled: !!capChk.checked }, function() { refresh(); }); return; }
+        if (hasMacDiag) {
+          macTabsSend("sendMessageToAllContentScripts", { destination: "noirDiag", type: "noirDiagSetEnabled", enabled: !!capChk.checked });
+          if (macNative === false) { refresh(); return; }
+          macCall("noirDiagSetEnabled", { enabled: !!capChk.checked }, function() { refresh(); });
+          return;
+        }
         try {
           chrome.runtime.sendMessage({ destination: "noirDiag", type: "noirDiagSetEnabled", enabled: !!capChk.checked }, function() {
             void chrome.runtime.lastError;
@@ -643,9 +702,10 @@
 
       copyBtn.addEventListener("click", function() {
         if (hasMacDiag) {
+          if (macNative === false) { macFallbackExport(false); return; }
           macCall("noirDiagGet", macMeta(), function(r) {
             var pl = r && r.payload;
-            if (!pl) { flashBtn(copyBtn, "Copy failed", "Copy Log"); return; }
+            if (!pl) { macNative = false; macFallbackExport(false); return; }
             copyText(JSON.stringify(pl, null, 2), function() { flashBtn(copyBtn, "Copied", "Copy Log"); }, function() { flashBtn(copyBtn, "Copy failed", "Copy Log"); });
           });
           return;
@@ -662,14 +722,64 @@
         } catch (_) {}
       });
 
+      // r38: export when the native store is missing. Copies (the ClipboardItem promise is created inside the click, so
+      // WebKit keeps the user's permission while the tabs answer), asks the active tab to save the file, and if both fail
+      // shows the JSON selected in the popup. It never ends with nothing.
+      function macFallbackExport(toFile, why) {
+        var btn = toFile ? exportBtn : copyBtn, label = toFile ? "Export JSON" : "Copy Log";
+        var resolveText = null, rejectText = null, clipP = null, copied = null;
+        try {
+          if (navigator.clipboard && navigator.clipboard.write && typeof ClipboardItem === "function") {
+            var textP = new Promise(function(res, rej) { resolveText = res; rejectText = rej; });
+            clipP = navigator.clipboard.write([new ClipboardItem({ "text/plain": textP.then(function(t) { return new Blob([t], { type: "text/plain" }); }) })])
+              .then(function() { copied = true; }, function() { copied = false; });
+          }
+        } catch (_) { clipP = null; }
+        status.textContent = (why ? why + "; " : "") + "collecting logs from open tabs…";
+        macTabsCollect(1500, function(pl) {
+          if (!pl.tabCount) {
+            if (rejectText) rejectText(new Error("none"));
+            flashBtn(btn, "Nothing to export", label);
+            status.textContent = "No open tab answered (native store not loaded). Reload a tab, then try again.";
+            return;
+          }
+          var text = JSON.stringify(pl, null, 2), name = "noir-diag-open-tabs-" + Date.now() + ".json";
+          if (resolveText) resolveText(text);
+          var report = function(saved) {
+            var finish = function() {
+              if (!copied) copied = fallbackCopy(text);
+              var parts = [];
+              if (saved && saved.ok) parts.push("download of " + name + " started from the " + (saved.host || "active") + " tab (Safari may ask to allow it)");
+              if (copied) parts.push("copied to the clipboard");
+              if (!parts.length) { macShowText(text); parts.push("shown below: select all and copy"); }
+              status.textContent = pl.count + " logs from " + pl.tabCount + " open tab" + (pl.tabCount > 1 ? "s" : "") + ": " + parts.join("; ") + ". Closed tabs are not included (native store not loaded).";
+              flashBtn(btn, saved && saved.ok ? "Exported" : copied ? "Copied" : "See below", label);
+            };
+            if (clipP) clipP.then(finish, finish); else finish();
+          };
+          if (toFile) macSaveViaPage(name, text, report); else report(null);
+        });
+      }
+      function macShowText(text) {
+        var ta = document.getElementById("noir-diag-text") || document.createElement("textarea");
+        ta.id = "noir-diag-text";
+        ta.readOnly = true;
+        ta.value = text;
+        ta.style.cssText = "width:100%;height:120px;font:11px ui-monospace,monospace;margin-top:6px;";
+        if (!ta.parentNode) bar.appendChild(ta);
+        try { ta.focus(); ta.select(); } catch (_) {}
+      }
+
       exportBtn.addEventListener("click", function() {
         if (hasMacDiag) {
+          if (macNative === false) { macFallbackExport(true); return; }
           // The file is written by the extension itself, so success means it is on disk: ~/Downloads/noir-diag-all-tabs-<ms>.json.
           macCall("noirDiagExport", macMeta(), function(r) {
             if (r && r.ok) { flashBtn(exportBtn, "Saved to Downloads", "Export JSON"); status.textContent = "Saved " + String(r.path || "").split("/").pop() + " (" + (r.count || 0) + " logs)"; return; }
             if (r && r.fallbackPath) { flashBtn(exportBtn, "Saved (app folder)", "Export JSON"); status.textContent = "Downloads refused; saved " + String(r.fallbackPath).split("/").pop() + " in the Noir app group folder"; return; }
-            flashBtn(exportBtn, "Export failed", "Export JSON");
-            status.textContent = r && r.error ? "Export failed: " + String(r.error).slice(0, 80) : "Export failed: native store not loaded";
+            // No answer (store not loaded) or the store could not write: export from the open tabs instead.
+            if (!r) macNative = false;
+            macFallbackExport(true, r && r.error ? "native store: " + String(r.error).slice(0, 60) : "");
           });
           return;
         }
@@ -693,7 +803,12 @@
       });
 
       clearBtn.addEventListener("click", function() {
-        if (hasMacDiag) { macCall("noirDiagClear", {}, function() { lastPayload = null; refresh(); }); return; }
+        if (hasMacDiag) {
+          macTabsSend("sendMessageToAllContentScripts", { destination: "noirDiag", type: "noirDiagClear" });
+          if (macNative === false) { lastPayload = null; setTimeout(refresh, 300); return; }
+          macCall("noirDiagClear", {}, function() { lastPayload = null; refresh(); });
+          return;
+        }
         try {
           chrome.runtime.sendMessage({ destination: "noirDiag", type: "noirDiagClear" }, function() {
             void chrome.runtime.lastError;

@@ -1,4 +1,4 @@
-/* Noir Enhance v4 — lazy geometry / pixel / motion engine (2026.3.2-r37).
+/* Noir Enhance v4 — lazy geometry / pixel / motion engine (2026.3.2-r38).
  * Core Noir owns every colour (and, Patch 19, exposes the author's originals as --noir-o-bg / --noir-o-fg).
  * This layer decides only what CSS cannot: text that Core left below min(author contrast, WCAG AA), transparent
  * images whose backdrop flipped light -> dark (pixels decide invert vs. author plate, one verdict per visual group),
@@ -159,7 +159,7 @@
     var host = "";
     try { host = String(location.hostname || ""); } catch (_) {}
     return {
-      version: "2026.3.2-r37",
+      version: "2026.3.2-r38",
       exportedAt: new Date().toISOString(),
       enabled: diagEnabled,
       host: host,
@@ -169,6 +169,37 @@
       max: DIAG_MAX,
       entries: diagBuf.slice()
     };
+  }
+  // r38: the macOS popup's fallback when the extension's native store is not loaded. The popup asks every open tab
+  // (sendMessageToAllContentScripts) for its in-page log and merges the answers; the active tab can also save the merged
+  // file through the page, since the popup itself cannot download. Answers go back with sendMessageToPopup.
+  function diagAppExtReply(o) {
+    try { safari.extension.dispatchMessage("sendMessageToPopup", Object.assign({ destination: "noirDiagPopup" }, o)); } catch (_) {}
+  }
+  function diagAppExtCommand(msg) {
+    var req = String(msg.reqId || "").slice(0, 40), top = diagFrameTag() === "top";
+    if (msg.type === "noirDiagCollect") {
+      var pl = diagExportPayload();
+      diagAppExtReply({ type: "noirDiagCollected", reqId: req, frame: diagFrameTag(), payload: JSON.stringify(pl) });
+    } else if (msg.type === "noirDiagClear") {
+      diagBuf.length = 0; diagOutbox.length = 0; diagDedup.clear();
+      try { if (Array.isArray(window.__noirDiagBuf)) window.__noirDiagBuf.length = 0; } catch (_) {}
+    } else if (msg.type === "noirDiagSetEnabled") {
+      diagEnabled = !!msg.enabled; if (!diagEnabled) diagOutbox.length = 0;
+    } else if (msg.type === "noirDiagSaveFile" && top && typeof msg.text === "string") {
+      var ok = false, err = "";
+      try {
+        var name = String(msg.name || "noir-diag.json").replace(/[^a-z0-9._-]+/gi, "_").slice(0, 80);
+        var url = URL.createObjectURL(new Blob([msg.text], { type: "application/json" }));
+        var a = document.createElement("a");
+        a.href = url; a.download = name; a.style.display = "none";
+        (document.body || document.documentElement).appendChild(a);
+        a.click();
+        setTimeout(function () { try { a.remove(); URL.revokeObjectURL(url); } catch (_) {} }, 4000);
+        ok = true;
+      } catch (e) { err = String((e && e.message) || e).slice(0, 80); }
+      diagAppExtReply({ type: "noirDiagSaved", reqId: req, ok: ok, error: err, host: (function () { try { return String(location.hostname || ""); } catch (_) { return ""; } })() });
+    }
   }
   diagAbsorbPrepaint();
   // r35: from here on prepaint's entries come straight in (and so reach the shared store); before, the ones prepaint
@@ -4713,6 +4744,7 @@
             if (!ev || !ev.message) return;
             var msg = ev.message;
             if (ev.name === "deliverMessageToListeners" && msg.destination === "noirEnhance" && msg.type === "noirPrefsUpdated" && msg.prefs) { applyPrefsUpdate(msg.prefs); return; }
+            if (ev.name === "deliverMessageToListeners" && msg.destination === "noirDiag") { diagAppExtCommand(msg); return; }
             if (msg.callbackID && nativeCallbacks.has(msg.callbackID)) {
               var cb = nativeCallbacks.get(msg.callbackID);
               nativeCallbacks.delete(msg.callbackID);
@@ -5057,6 +5089,7 @@
 
   window.__noirEnhance = {
     repairNow: planAllNow,
+    diagAppExtCommand: diagAppExtCommand,
     teardown: teardownAll,
     isActive: function () { return active; },
     // Work still queued for this generation (on-screen walk, media, image verdicts): false once the page has settled.
