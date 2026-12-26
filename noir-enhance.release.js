@@ -1,4 +1,4 @@
-/* Noir Enhance v4 — lazy geometry / pixel / motion engine (2026.3.2-r38).
+/* Noir Enhance v4 — lazy geometry / pixel / motion engine (2026.3.2-r39).
  * Core Noir owns every colour (and, Patch 19, exposes the author's originals as --noir-o-bg / --noir-o-fg).
  * This layer decides only what CSS cannot: text that Core left below min(author contrast, WCAG AA), transparent
  * images whose backdrop flipped light -> dark (pixels decide invert vs. author plate, one verdict per visual group),
@@ -159,7 +159,7 @@
     var host = "";
     try { host = String(location.hostname || ""); } catch (_) {}
     return {
-      version: "2026.3.2-r38",
+      version: "2026.3.2-r39",
       exportedAt: new Date().toISOString(),
       enabled: diagEnabled,
       host: host,
@@ -791,7 +791,7 @@
       pre + "text[data-noir-fg], " + pre + "tspan[data-noir-fg] { fill: var(--noir-enh-fg) !important; }\n" +
       // r36: light copy over media no single colour reads on (half of it on the black page, half on a bright wave): a
       // dark halo of the theme's black around Core's light glyphs. Invisible on black, an outline on bright pixels.
-      pre + "[data-noir-fg=\"h\"] { text-shadow: 0 0 1px #000, 0 0 1px #000, 0 0 2px #000, 0 0 4px rgba(0, 0, 0, 0.95), 0 0 9px rgba(0, 0, 0, 0.85), 0 0 18px rgba(0, 0, 0, 0.65) !important; mix-blend-mode: normal !important; }\n";
+      pre + "[data-noir-fg=\"h\"] { text-shadow: 1px 0 0 #000, -1px 0 0 #000, 0 1px 0 #000, 0 -1px 0 #000, 1px 1px 0 #000, -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 0 0 2px #000, 0 0 4px rgba(0, 0, 0, 0.95), 0 0 9px rgba(0, 0, 0, 0.85), 0 0 18px rgba(0, 0, 0, 0.65) !important; mix-blend-mode: normal !important; }\n";
   }
   // The legibility floor duplicated into @layer noir-floor (declared first by noir-prepaint): an author's layered
   // !important (Tailwind v4 "!text-*") outranks every unlayered !important.
@@ -841,7 +841,7 @@
       "html body img[data-noir-timg=\"stage\"], " + pre + "[data-noir-timg=\"stage\"] { background-color: var(--noir-enh-bg, #c4c8ce) !important; background-image: none !important; border-radius: 10px !important; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08) !important; filter: var(--noir-img-filter, none) !important; mix-blend-mode: normal !important; }\n" +
       "html body img[data-noir-timg=\"merge\"], " + pre + "img[data-noir-timg=\"merge\"] { background-color: #d8dce2 !important; background-image: none !important; border-radius: 10px !important; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08) !important; filter: var(--noir-img-filter, none) !important; mix-blend-mode: normal !important; }\n" +
       pre + "[data-noir-timg=\"ink\"] { filter: brightness(0) invert(0.85) !important; }\n" +
-      "html body img[data-noir-timg=\"outline\"], " + pre + "[data-noir-timg=\"outline\"] { filter: drop-shadow(0 0 0.5px #fff) drop-shadow(0 0 0.5px #fff) drop-shadow(0 0 1px rgba(255, 255, 255, 0.8)) var(--noir-img-filter, brightness(1)) !important; background-color: transparent !important; }\n" +
+      "html body img[data-noir-timg=\"outline\"], " + pre + "[data-noir-timg=\"outline\"] { filter: drop-shadow(1px 0 0 #fff) drop-shadow(-1px 0 0 #fff) drop-shadow(0 1px 0 #fff) drop-shadow(0 -1px 0 #fff) var(--noir-img-filter, brightness(1)) !important; background-color: transparent !important; }\n" +
       "html body img[data-noir-timg=\"halo\"], " + pre + "[data-noir-timg=\"halo\"] { filter: drop-shadow(0 0 0.75px rgba(255, 255, 255, 0.55)) var(--noir-img-filter, brightness(1)) !important; background-color: transparent !important; }\n" +
       matCSS("html body img[data-noir-timg=\"studio-gray\"], " + pre + "[data-noir-timg=\"studio-gray\"]", "#c4c8ce", "rgba(0, 0, 0, 0.08)") +
       matCSS("html body img[data-noir-timg=\"light-pill\"], " + pre + "[data-noir-timg=\"light-pill\"]", "#e6e8ec", "rgba(0, 0, 0, 0.08)") +

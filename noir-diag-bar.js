@@ -450,7 +450,7 @@
     if ((hasWebExtMsg || hasMacDiag) && !document.getElementById("noir-diag-bar")) {
       var macCbs = {}, macSeq = 0;
       if (hasMacDiag) window.__noirDiagNative = function(r) { var f = r && macCbs[r.cb]; if (f) { delete macCbs[r.cb]; f(r); } };
-      var macMeta = function() { var ua = ""; try { ua = String(navigator.userAgent || ""); } catch (_) {} return { version: "2026.3.2-r38", ua: ua, host: activeHost || "" }; };
+      var macMeta = function() { var ua = ""; try { ua = String(navigator.userAgent || ""); } catch (_) {} return { version: "2026.3.2-r39", ua: ua, host: activeHost || "" }; };
       var macCall = function(name, info, cb) {
         var id = "d" + (++macSeq), done = false;
         var finish = function(r) { if (done) return; done = true; delete macCbs[id]; if (cb) cb(r); };

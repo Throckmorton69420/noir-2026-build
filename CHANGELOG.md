@@ -11,6 +11,13 @@ All notable changes to the patched Noir Safari extension (macOS WebExtension, ma
 
 ---
 
+## [2026.3.2-r39] - 2026-12-26
+### Fixed
+- **Copy over a bright decorative canvas still under 3:1 in Safari's WebKit (`noir-enhance.js` halo rule):** the r36 halo was made only of blurred `text-shadow`s. Linux WebKit draws a 1px blur as a nearly solid rim, Safari's WebKit (Core Graphics, Retina) draws it as a faint haze, so on stripe.com's bright wave the copy measured 2.97:1 (headline) and 2.94:1 (copy) in the user's Dec 26 Mac run, against 9.18 and 18.82 on black. The halo now starts with eight 1px offsets with no blur (a solid black rim drawn the same in every engine), then the soft glow. WebKitGTK: headline on the wave 5.78 -> 11.47:1, copy 8.97 -> 12.95:1; invisible on black as before.
+- **Dark logos Noir cannot read still faint in Safari (`data-noir-timg="outline"`, enhance and Stage-0 prepaint):** the r37 outline was stacked 0.5-1px blurred white drop-shadows: 4.8-7.9:1 in Linux WebKit but 2.57-2.78:1 on the Mac. It is now four 1px white drop-shadows with no blur (a solid 1px light outline). WebKitGTK: 20.2-21:1; still no tile behind the mark, colour marks unchanged.
+### Evidence
+- JSC 32/32 (C5 follows the new halo); cloud verify; WebKitGTK r36 9/9, r36b 7/7, r37 3/3. Nine-site scroll-through check against r38: stripe.com 54% -> 58% of text boxes legible, apple, chase, slack, usps and zillow unchanged. Not verified here: Safari's own rendering (the Mac gates measure it).
+
 ## [2026.3.2-r38] - 2026-12-26
 ### Fixed
 - **r37's Mac log store never loaded, so Export JSON failed on the Mac (`patch_noir_all.py`, `tools/macho_check.py`):** r37 added a second library load command to `Mac Extension.appex`, but the binary had 56 bytes of header room left after the group bridge and the command needed 88. The build printed a warning, installed the app anyway, and the popup said "Export failed: native store not loaded" (the user's Dec 26 Mac run). Now `Mac Extension` has one load command, for `libNoirDiagStore.dylib`, in the slot the group bridge used (rewritten in place, so no new room is needed; a clean binary has room for it), and the store links `libNoirMacGroupBridge.dylib` itself (`-needed_library`, resolved through the extension's own `@executable_path/../../../../Frameworks` rpath and the store's `@loader_path`), so the bridge still loads into the extension. Checked here on a real `Mac Extension` binary from an earlier build (both slices): the rewrite, the append on a clean copy (152/136 bytes free, 88 needed), and the dyld-style resolution of both libraries.

@@ -1,14 +1,14 @@
-# STATE — Noir 2026.3.2 patched build   (updated 2026-12-26, 2026.3.2-r38)
+# STATE — Noir 2026.3.2 patched build   (updated 2026-12-26, 2026.3.2-r39)
 
 ## Goal
 Zero-lag, zero-pop-in OLED dark mode across macOS Extension.appex, Mac Extension.appex and the unsigned iOS .ipa,
 never less legible than without Noir. Invariants: CLAUDE.md. History: CHANGELOG.md (r8-r32 entries are there; this file
 skipped r8-r32 and now restarts at r33).
 
-## Current build: 2026.3.2-r38 (branch `duet/2026.3.2-r31`; r38 on top of r37; r33 code commit `b194073` on top of `aa1ba78`, r34 `c3cdc12`, r35 `f435df1`, r36 `da0fbb9` + `08aa925` and docs)
-- Version string `2026.3.2-r38` in `noir-enhance.js`, `patch_noir_all.py` (payload, `IOS_IPA_OUT`, `MAC_ZIP_OUT`),
-  `verify_all.py` and `run_jsc_v4_tests.js` (`NOIR_VERSION`). Outputs: `Noir-2026.3.2-r38-Fixed-iOS.ipa` (reproducible since r34),
-  `Noir-2026.3.2-r38-Fixed-macOS.zip` (ditto; carries file times, not byte-reproducible).
+## Current build: 2026.3.2-r39 (branch `duet/2026.3.2-r31`; r39 on top of r38; r33 code commit `b194073` on top of `aa1ba78`, r34 `c3cdc12`, r35 `f435df1`, r36 `da0fbb9` + `08aa925` and docs)
+- Version string `2026.3.2-r39` in `noir-enhance.js`, `patch_noir_all.py` (payload, `IOS_IPA_OUT`, `MAC_ZIP_OUT`),
+  `verify_all.py` and `run_jsc_v4_tests.js` (`NOIR_VERSION`). Outputs: `Noir-2026.3.2-r39-Fixed-iOS.ipa` (reproducible since r34),
+  `Noir-2026.3.2-r39-Fixed-macOS.zip` (ditto; carries file times, not byte-reproducible).
 - Upstream base: Noir 2026.3.2 (`base_core/shared.core.js`, `base_core/standalone.core.js`), patched by
   `tools/patch_core_engine.py`. Lineage: `main` (r7) -> r8..r31 (`d248472`) -> r32 (`563fa99`, `aa1ba78`) -> r33.
   The paused `duet/2026.3-r8` branch (r8-r15b, PR #1) is a separate lineage; its Core Patches 25-34 are NOT in this
@@ -40,6 +40,10 @@ skipped r8-r32 and now restarts at r33).
 - `darkBorderLift()` floor 3:1 (2.4:1 disabled), up from 2.6:1: the Mac WKWebView tab underline sat at 2.99:1. Suite 28
   uses the Mac's computed values. Open: why Core maps `#0a84ff` (border) to 2.99:1 on Apple WebKit and 3.31:1 on
   WebKitGTK, and `#2a2a2a` to a lighter grey on the Mac; the Mac command prints the tags and raw computed sides.
+
+## r39
+- Engine-independent edges: halo = eight 1px zero-blur black text-shadows + soft glow; unreadable-mark outline = four
+  1px zero-blur white drop-shadows. Blurred 0.5-1px shadows are near-invisible in Safari's WebKit (Retina/CG).
 
 ## r38
 - Mac Extension has ONE injected load command: libNoirDiagStore.dylib (in the group bridge's slot); the store links the

@@ -7,7 +7,7 @@
  */
 var BUILD = arguments[0];
 var chrome;   // r35: set by Suite 29 L6 only
-var NOIR_VERSION = "2026.3.2-r38";   // the one version every suite checks (r33: was repeated literally in each suite)
+var NOIR_VERSION = "2026.3.2-r39";   // the one version every suite checks (r33: was repeated literally in each suite)
 var passes = 0;
 function assert(cond, msg) { if (!cond) throw new Error("ASSERT FAILED: " + msg); }
 function pass(msg) { passes++; print("PASS " + passes + ": " + msg); }
@@ -1559,7 +1559,7 @@ function r36check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) {
     assert(E.readsOnBlack({ r: 53, g: 134, b: 255, a: 0.72 }) === true, "Core's translucent blue copy");
   });
   r36check("C5 the halo: its own attribute value, a black outline, the author's blend turned to normal", function () {
-    assert(/\[data-noir-fg=\\"h\\"\] \{ text-shadow: 0 0 1px #000/.test(src), "halo rule missing");
+    assert(/\[data-noir-fg=\\"h\\"\] \{ text-shadow: 1px 0 0 #000, -1px 0 0 #000, 0 1px 0 #000, 0 -1px 0 #000/.test(src), "halo rule missing");
     assert(/\[data-noir-fg=\\"h\\"\][^}]*mix-blend-mode: normal !important/.test(src), "halo rule must neutralise the author blend");
     assert(src.indexOf('val: val ? (halo ? "h" : "1") : null') >= 0, "queueFg must write h for halo copy");
     assert(/choice = "cur"; halo = !scr\.length && ownClear && readsOnBlack\(fgCur\)/.test(src), "an unread canvas/video keeps Core's colours (r15 restored the author pairing)");
