@@ -808,7 +808,11 @@ def prepare_patched_mac_app():
     ]:
         inject_load_dylib(os.path.join(APP_PATH, bin_rel), "@executable_path/../../../../Frameworks/libNoirMacGroupBridge.dylib")
     if os.path.exists(os.path.join(fw_dir, "libNoirDiagStore.dylib")):
-        inject_load_dylib(os.path.join(APP_PATH, "Contents/PlugIns/Mac Extension.appex/Contents/MacOS/Mac Extension"), "@executable_path/../../../../Frameworks/libNoirDiagStore.dylib")
+        try:
+            inject_load_dylib(os.path.join(APP_PATH, "Contents/PlugIns/Mac Extension.appex/Contents/MacOS/Mac Extension"), "@executable_path/../../../../Frameworks/libNoirDiagStore.dylib")
+        except Exception as e:
+            # Never fatal: the extension works without it (the popup then reports the native store as not loaded).
+            print(f"WARNING: libNoirDiagStore.dylib not linked into Mac Extension ({e})")
 
 def main():
     prepare_patched_mac_app()
