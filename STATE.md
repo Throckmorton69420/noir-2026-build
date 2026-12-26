@@ -1,14 +1,14 @@
-# STATE — Noir 2026.3.2 patched build   (updated 2026-12-26, 2026.3.2-r35)
+# STATE — Noir 2026.3.2 patched build   (updated 2026-12-26, 2026.3.2-r36)
 
 ## Goal
 Zero-lag, zero-pop-in OLED dark mode across macOS Extension.appex, Mac Extension.appex and the unsigned iOS .ipa,
 never less legible than without Noir. Invariants: CLAUDE.md. History: CHANGELOG.md (r8-r32 entries are there; this file
 skipped r8-r32 and now restarts at r33).
 
-## Current build: 2026.3.2-r35 (branch `duet/2026.3.2-r31`; r33 code commit `b194073` on top of `aa1ba78`, r34 `c3cdc12`, r35 on top of it)
-- Version string `2026.3.2-r35` in `noir-enhance.js`, `patch_noir_all.py` (payload, `IOS_IPA_OUT`, `MAC_ZIP_OUT`),
-  `verify_all.py` and `run_jsc_v4_tests.js` (`NOIR_VERSION`). Outputs: `Noir-2026.3.2-r35-Fixed-iOS.ipa` (reproducible since r34),
-  `Noir-2026.3.2-r35-Fixed-macOS.zip` (ditto; carries file times, not byte-reproducible).
+## Current build: 2026.3.2-r36 (branch `duet/2026.3.2-r31`; r33 code commit `b194073` on top of `aa1ba78`, r34 `c3cdc12`, r35 `f435df1`, r36 `da0fbb9` + `08aa925` and docs)
+- Version string `2026.3.2-r36` in `noir-enhance.js`, `patch_noir_all.py` (payload, `IOS_IPA_OUT`, `MAC_ZIP_OUT`),
+  `verify_all.py` and `run_jsc_v4_tests.js` (`NOIR_VERSION`). Outputs: `Noir-2026.3.2-r36-Fixed-iOS.ipa` (reproducible since r34),
+  `Noir-2026.3.2-r36-Fixed-macOS.zip` (ditto; carries file times, not byte-reproducible).
 - Upstream base: Noir 2026.3.2 (`base_core/shared.core.js`, `base_core/standalone.core.js`), patched by
   `tools/patch_core_engine.py`. Lineage: `main` (r7) -> r8..r31 (`d248472`) -> r32 (`563fa99`, `aa1ba78`) -> r33.
   The paused `duet/2026.3-r8` branch (r8-r15b, PR #1) is a separate lineage; its Core Patches 25-34 are NOT in this
@@ -40,6 +40,23 @@ skipped r8-r32 and now restarts at r33).
 - `darkBorderLift()` floor 3:1 (2.4:1 disabled), up from 2.6:1: the Mac WKWebView tab underline sat at 2.99:1. Suite 28
   uses the Mac's computed values. Open: why Core maps `#0a84ff` (border) to 2.99:1 on Apple WebKit and 3.31:1 on
   WebKitGTK, and `#2a2a2a` to a lighter grey on the Mac; the Mac command prints the tags and raw computed sides.
+
+## r36
+- Copy over a canvas/video nobody read (stripe.com's WebGL wave with no bridge frame yet) keeps Core's light colour with a
+  dark halo (`data-noir-fg="h"`, the author blend on that box goes normal); canvas grids' see-through cells include the
+  page; decorative canvas layers: z-index decides paint order (`paintsAbove`), denser grid with a top row (nav);
+  `hasCopyText` skips one-glyph ticker spans, invisible measuring copy and sr-only labels.
+- Inline logo strips: lost plain fills recoloured per shape (`data-noir-surface="shape"`), never a whole-row plate.
+- Author pairing under 1.5:1 on the text's own box falls back to the backdrop's author colour (apple.com outlined Buy).
+- `placeholderPulse` (shimmering skeletons) and `lightWashFill` (large opaque light gradient washes, then
+  `rejudgeSubtree`) in `coreMissedSurface`/`coreMissedFill`.
+- A broken `<img>` is no media; the unknown-pixel author pairing keeps another media's halo.
+- Core Patch 26: `updateState` returns until `pageConfig.config` exists; `shouldBeEnabled()` answers `this.enabled` until then.
+- Tests: JSC Suite 30 (C1-C9); gates `fixtures/gates/r36.html` (9) and `r36b.html` (7) in WebKitGTK and `test_webkit.swift`
+  (`runR36Gates`, `runR36bGates`, `NOIR_GATES_ONLY=r36` runs both).
+- Site matrix (cloud, WebKitGTK, Firecrawl snapshots of 65 pages: scripts stripped, external images dead):
+  `/home/claude/sites` tools; numbers in CHANGELOG. Not live sites and not Safari 27.3.1.
+- Open: WKWebView r36 gates on the Mac; a live Safari check of stripe.com's WebGL wave with the main-world bridge.
 
 ## r35
 - Diagnostics: one shared store in the background page's IndexedDB (`noirDiag`/`kv`/`entries`, 3000 entries, 7 days;
