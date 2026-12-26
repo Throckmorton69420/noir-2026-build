@@ -39,12 +39,16 @@
         if (!Array.isArray(globalThis.__noirBgDiag)) globalThis.__noirBgDiag = [];
         if (typeof globalThis.__noirBgDiagEnabled !== "boolean") globalThis.__noirBgDiagEnabled = true;
         var bgDiag = globalThis.__noirBgDiag;
-        // r35: one diagnostic store for every tab, kept in browser storage (local to this device; nothing leaves it).
-        // Pages push their entries here as they log; an export from any tab reads this store, so every tab shows the
-        // same count and the same entries, and entries of closed or suspended tabs stay. r21-r34 asked each open tab
-        // for its in-page buffer at export time only.
+        // r35: one diagnostic store for every tab, kept on this device (nothing leaves it). Pages push their entries
+        // here as they log; an export from any tab reads this store, so every tab shows the same count and the same
+        // entries, and entries of closed or suspended tabs stay. r21-r34 asked each open tab for its in-page buffer at
+        // export time only. The store lives in the extension's own IndexedDB: a write to chrome.storage.local is
+        // broadcast as storage.onChanged, with the old and new value, to the content scripts of EVERY tab that listens
+        // (noir-enhance does, for prefs), so a store of thousands of entries saved while pages log would have been copied
+        // into every open tab several times a second. chrome.storage.local is only the fallback where IndexedDB is
+        // missing (saved at most every 3 s), and an earlier r35 build's storage copy is moved into IndexedDB once.
         var STORE_KEY = "__noirDiagStoreV1", FLAG_KEY = "__noirDiagEnabledV1", STORE_MAX = 3000, STORE_AGE_MS = 7 * 864e5;
-        if (!globalThis.__noirDiagStore) globalThis.__noirDiagStore = { loaded: false, loading: false, entries: [], ids: {}, waiters: [], saveTimer: 0 };
+        if (!globalThis.__noirDiagStore) globalThis.__noirDiagStore = { loaded: false, loading: false, entries: [], ids: {}, waiters: [], saveTimer: 0, db: undefined, dbWaiters: [] };
         var store = globalThis.__noirDiagStore;
         var hasStorage = !!(chrome.storage && chrome.storage.local && typeof chrome.storage.local.get === "function");
         var entryKey = function(e) {
@@ -59,12 +63,41 @@
           if (es.length > STORE_MAX) { store.entries = es = es.slice(es.length - STORE_MAX); changed = true; }
           if (changed) { store.ids = {}; for (var ki = 0; ki < es.length; ki++) store.ids[entryKey(es[ki])] = 1; }
         };
+        var openDb = function(cb) {
+          if (store.db !== undefined) { cb(store.db); return; }
+          store.dbWaiters.push(cb);
+          if (store.dbWaiters.length > 1) return;
+          var fin = function(db) { store.db = db; var ws = store.dbWaiters.splice(0, store.dbWaiters.length); for (var di = 0; di < ws.length; di++) { try { ws[di](db); } catch (_) {} } };
+          var idb = null;
+          try { idb = globalThis.indexedDB || null; } catch (_) {}
+          if (!idb) { fin(null); return; }
+          try {
+            var rq = idb.open("noirDiag", 1);
+            rq.onupgradeneeded = function() { try { rq.result.createObjectStore("kv"); } catch (_) {} };
+            rq.onsuccess = function() { fin(rq.result); };
+            rq.onerror = rq.onblocked = function() { fin(null); };
+          } catch (_) { fin(null); }
+        };
+        var dbGet = function(db, cb) {
+          try {
+            var rq = db.transaction("kv", "readonly").objectStore("kv").get("entries");
+            rq.onsuccess = function() { cb(Array.isArray(rq.result) ? rq.result : []); };
+            rq.onerror = function() { cb([]); };
+          } catch (_) { cb([]); }
+        };
+        var dbPut = function(db, val) { try { var tx = db.transaction("kv", "readwrite"); if (val === null) tx.objectStore("kv").delete("entries"); else tx.objectStore("kv").put(val, "entries"); } catch (_) {} };
         var saveStore = function() {
-          if (!hasStorage || store.saveTimer) return;
+          var canDb = false;
+          try { canDb = !!globalThis.indexedDB && store.db !== null; } catch (_) {}
+          if (store.saveTimer || (!canDb && !hasStorage)) return;
           store.saveTimer = setTimeout(function() {
             store.saveTimer = 0;
-            try { var o = {}; o[STORE_KEY] = store.entries; chrome.storage.local.set(o, function() { void chrome.runtime.lastError; }); } catch (_) {}
-          }, 400);
+            openDb(function(db) {
+              if (db) { dbPut(db, store.entries.slice()); return; }
+              if (!hasStorage) return;
+              try { var o = {}; o[STORE_KEY] = store.entries; chrome.storage.local.set(o, function() { void chrome.runtime.lastError; }); } catch (_) {}
+            });
+          }, store.db ? 600 : 3000);
         };
         var withStore = function(cb) {
           if (store.loaded) { cb(); return; }
@@ -84,8 +117,26 @@
             var ws = store.waiters.splice(0, store.waiters.length);
             for (var wi = 0; wi < ws.length; wi++) { try { ws[wi](); } catch (_) {} }
           };
-          if (!hasStorage) { done(null); return; }
-          try { chrome.storage.local.get([STORE_KEY, FLAG_KEY], function(got) { done(chrome.runtime && chrome.runtime.lastError ? null : got); }); } catch (_) { done(null); }
+          var fromLocal = function(cb2) {
+            if (!hasStorage) { cb2(null); return; }
+            try { chrome.storage.local.get([STORE_KEY, FLAG_KEY], function(got) { cb2(chrome.runtime && chrome.runtime.lastError ? null : got); }); } catch (_) { cb2(null); }
+          };
+          fromLocal(function(got) {
+            openDb(function(db) {
+              if (!db) { done(got); return; }
+              dbGet(db, function(es) {
+                var merged = {};
+                merged[STORE_KEY] = es.concat(got && Array.isArray(got[STORE_KEY]) ? got[STORE_KEY] : []);
+                if (got && typeof got[FLAG_KEY] === "boolean") merged[FLAG_KEY] = got[FLAG_KEY];
+                if (got && Array.isArray(got[STORE_KEY])) {
+                  // A storage copy from an earlier r35 build: moved into IndexedDB (saved below), then removed.
+                  try { chrome.storage.local.remove(STORE_KEY, function() { void chrome.runtime.lastError; }); } catch (_) {}
+                }
+                done(merged);
+                if (got && Array.isArray(got[STORE_KEY])) saveStore();
+              });
+            });
+          });
         };
         var addEntries = function(list, meta) {
           var added = 0;
@@ -298,6 +349,7 @@
           bgDiag.length = 0;
           store.entries = []; store.ids = {}; store.loaded = true;
           try { if (hasStorage) chrome.storage.local.remove(STORE_KEY, function() { void chrome.runtime.lastError; }); } catch (_) {}
+          openDb(function(db) { if (db) dbPut(db, null); });
           withAllTabs(function(tabs) {
             for (var ci = 0; ci < tabs.length; ci++) {
               if (tabs[ci] && typeof tabs[ci].id === "number") {

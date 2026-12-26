@@ -42,7 +42,8 @@ skipped r8-r32 and now restarts at r33).
   WebKitGTK, and `#2a2a2a` to a lighter grey on the Mac; the Mac command prints the tags and raw computed sides.
 
 ## r35
-- Diagnostics: one shared store in the background page (`chrome.storage.local` `__noirDiagStoreV1`, 3000 entries, 7 days);
+- Diagnostics: one shared store in the background page's IndexedDB (`noirDiag`/`kv`/`entries`, 3000 entries, 7 days;
+  `chrome.storage.local` `__noirDiagStoreV1` only as fallback, since storage writes are broadcast to every tab);
   pages push batches with entry ids; every tab exports the same store; closed tabs kept. Popup shows open/closed tabs.
 - Core Patch 8b: hand-off destroy publishes `{handoff:true}` and calls prepaint `holdForHandoff()`; only `__noirCoreOwner`
   publishes (`__noirOwns`). Prepaint skips repeated identical states.

@@ -1241,7 +1241,21 @@ function r35check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) {
   var bgSrc = readFile(BUILD + "/background.js"), blk = bgSrc.slice(bgSrc.indexOf(";(function noirCspAndSubframeBridge()"));
   // One storage area shared by successive background instances (an iOS event page unloads and comes back).
   var disk = {};
-  function mkBg(openTabs, activeId, liveEntries) {
+  // A minimal IndexedDB (one database, one object store, callbacks delivered by drainIdb()) shared by successive
+  // background instances like the real one; mkBg(..., idb) hands it to the background as globalThis.indexedDB.
+  var idbData = {}, idbQ = [];
+  function drainIdb() { for (var g = 0; g < 50 && idbQ.length; g++) idbQ.shift()(); }
+  var fakeIdb = { open: function () {
+    var rq = { result: null };
+    var db = { transaction: function () { return { objectStore: function () { return {
+      get: function (k) { var r2 = {}; idbQ.push(function () { r2.result = idbData[k] ? JSON.parse(JSON.stringify(idbData[k])) : undefined; if (r2.onsuccess) r2.onsuccess(); }); return r2; },
+      put: function (v, k) { idbData[k] = JSON.parse(JSON.stringify(v)); },
+      delete: function (k) { delete idbData[k]; }
+    }; } }; }, createObjectStore: function () {} };
+    idbQ.push(function () { rq.result = db; if (rq.onupgradeneeded) rq.onupgradeneeded(); if (rq.onsuccess) rq.onsuccess(); });
+    return rq;
+  } };
+  function mkBg(openTabs, activeId, liveEntries, idb) {
     var lis = null, timers = [];
     var cm = {
       runtime: { id: "noir-ext", lastError: null, onMessage: { addListener: function (fn) { lis = fn; } } },
@@ -1255,7 +1269,8 @@ function r35check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) {
         sendMessage: function (tid, msg, o, cb) { if (msg.type === "noirDiagExport") cb({ payload: { host: "t" + tid + ".example", url: "https://t" + tid + ".example/p", entries: (liveEntries && liveEntries[tid]) || [] } }); else if (cb) cb({}); }
       }
     };
-    new Function("chrome", "globalThis", "setTimeout", "clearTimeout", blk)(cm, { __noirBgDiag: [], __noirBgDiagEnabled: true }, function (f) { timers.push(f); return timers.length; }, function () {});
+    var gl = { __noirBgDiag: [], __noirBgDiagEnabled: true }; if (idb) gl.indexedDB = idb;
+    new Function("chrome", "globalThis", "setTimeout", "clearTimeout", blk)(cm, gl, function (f) { timers.push(f); return timers.length; }, function () {});
     return {
       send: function (m, tabId) { var r = null; lis(m, { id: "noir-ext", tab: tabId == null ? undefined : { id: tabId } }, function (x) { r = x; }); return r; },
       runTimers: function () { var t = timers.splice(0); t.forEach(function (f) { f(); }); }
@@ -1303,6 +1318,24 @@ function r35check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) {
     var r = bg2.send({ destination: "noirDiag", type: "noirDiagGet" });
     assert(r.payload.count === 0 && r.payload.enabled === false, "no entries while capture is off (count " + r.payload.count + ", enabled " + r.payload.enabled + ")");
     bg2.send({ destination: "noirDiag", type: "noirDiagSetEnabled", enabled: true });
+  });
+  r35check("L7 with IndexedDB the store never goes through chrome.storage (no onChanged copy into every tab), and survives a restart", function () {
+    for (var dk in disk) delete disk[dk];
+    disk.__noirDiagStoreV1 = ents("OLD", 3, now - 5000);   // a storage copy left by an earlier r35 build
+    var b1 = mkBg([1, 2], 1, null, fakeIdb);
+    b1.send({ destination: "noirDiag", type: "noirDiagPushBatch", entries: ents("I", 4, now) }, 1);
+    for (var k = 0; k < 4; k++) { drainIdb(); b1.runTimers(); drainIdb(); }
+    assert(!("__noirDiagStoreV1" in disk), "the storage copy must be moved out of chrome.storage.local, disk has " + Object.keys(disk).join(","));
+    assert(Array.isArray(idbData.entries) && idbData.entries.length === 7, "IndexedDB holds the old 3 + new 4 entries, got " + (idbData.entries ? idbData.entries.length : "none"));
+    var b2 = mkBg([1, 2], 2, null, fakeIdb), r = null;
+    var lis2 = b2.send({ destination: "noirDiag", type: "noirDiagGet" });
+    for (var k2 = 0; k2 < 4 && !(lis2 && lis2.payload); k2++) { drainIdb(); b2.runTimers(); }
+    // the reply may come through the callback after the drains; ask again once loaded
+    r = b2.send({ destination: "noirDiag", type: "noirDiagGet" }); for (var k3 = 0; k3 < 4 && !(r && r.payload); k3++) { drainIdb(); b2.runTimers(); }
+    assert(r && r.payload && r.payload.count === 7, "a new background instance exports the same 7 entries, got " + (r && r.payload ? r.payload.count : "no reply"));
+    assert(!("__noirDiagStoreV1" in disk), "nothing is written back to chrome.storage.local");
+    b2.send({ destination: "noirDiag", type: "noirDiagClear" }); drainIdb();
+    assert(!idbData.entries, "Clear empties IndexedDB too");
   });
   r35check("L6 the page sends its entries to the shared store in batches, with ids", function () {
     var sentMsgs = [];
