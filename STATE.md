@@ -51,8 +51,8 @@ skipped r8-r32 and now restarts at r33).
 - `__noirSiteDisabledV1` is set only by a disable with a Core reason (not `blockedByCSP`); native dark and enable clear it.
 - Dark copy over unreadable see-through media (not JPEG/BMP, not page-wide): `plate` with the author ground under the
   picture (`darkCopyOverUnreadable`). Shadow-only card edge: elevation read before our edge stands (`authorElevated`).
-- Evidence: JSC 29/29 (Suite 29: 14 of 15 red on r34); WebKitGTK r35 gates 2/6 (r34) -> 6/6; hand-off races hold the shield
-  until enhance is active; sweeps r34 vs r35 in CHANGELOG. Fixture is a same-origin page written to marketing-page
+- Evidence: JSC 29/29 (Suite 29 red on r34 / pre-fix builds); WebKitGTK r35 gates 2/6 (r34) -> 6/6, r35b 10/12 -> 12/12;
+  hand-off races hold the shield until enhance is active; sweeps and speed r34 vs r35 in CHANGELOG. Fixture is a same-origin page written to marketing-page
   patterns (stripe.com was not reachable from the VM); nothing here is a live-site or Safari 27.3.1 result.
 - Open: the macOS WKWebView r35 gates and a live Safari 27.3.1 check of stripe.com (Mac command runs the gates); a new
   all-tabs export after a day of browsing should show the same count from every tab and no `init disabled:true` on sites
