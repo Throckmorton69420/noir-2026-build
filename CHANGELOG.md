@@ -35,7 +35,7 @@ saved copy (the live address now answers 404), and new fixtures that reproduce t
 - `fixtures/gates/r41.html` + `probe-r41.js` + `assets/r41/` (original art; every picture cross-origin through
   noir-ext://); `test_webkit.swift` `runR41Gates()` (3 gates, `NOIR_GATES_ONLY=r41`; `mac_update.sh` runs it by
   default). WebKitGTK with the system in light mode: r40 0/3, r41 3/3; with it in dark mode r41 3/3. JSC Suite 34 (Q1-Q4).
-- **Evidence:** JSC 34/34; cloud verify; WebKitGTK r33 10/10, r36 9/9, r36b 7/7, r37 3/3, r40 4/4, r41 3/3.
+- **Evidence:** JSC 34/34; cloud verify; WebKitGTK r33 10/10, r36 9/9, r36b 7/7, r37 3/3, r40 4/4, r41 3/3. 65-site scroll-through matrix against r40: unchanged except shopify.com 88% -> 90% of text boxes legible.
 ### Not reproduced (no change made)
 - weather.com's light-grey hourly chart card: the live page's card is a Tailwind `bg-white` box that WebKitGTK renders dark
   under Noir; the faint labels are the past hours, which the site itself draws at 45% opacity. Without Gemini's screenshot
