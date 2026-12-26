@@ -42,7 +42,7 @@ without pixels.
 - `fixtures/gates/r40.html` + `probe-r40.js` (same-origin art as data: URIs, cross-origin through noir-ext://),
   `r40b.html` + `probe-r40b.js` + `assets/r40/`; `test_webkit.swift` `runR40Gates()` (4 gates, `NOIR_GATES_ONLY=r40`;
   `mac_update.sh` runs it by default). WebKitGTK: r39 0/4, r40 4/4. JSC Suite 33 (P1-P6).
-- **Evidence:** JSC 33/33; cloud verify; WebKitGTK r33 10/10, r36 9/9, r36b 7/7, r37 3/3, r40 4/4.
+- **Evidence:** JSC 33/33; cloud verify; WebKitGTK r33 10/10, r36 9/9, r36b 7/7, r37 3/3, r40 4/4. 65-site scroll-through matrix against r37: unchanged except amazon.com 77% -> 78% of text boxes legible and one netflix.com carousel box (same colours, caught mid-slide).
 ### Not fixed here (not reproducible without the pages, or the site's own art)
 - weather.com's light hourly chart, ESPN's white play-button squares, Outlook's blank hero half, Airbnb's header turning
   white on scroll (CSS-in-JS, class and inline-style changes are handled in the fixture), Persol's late studio tiles
