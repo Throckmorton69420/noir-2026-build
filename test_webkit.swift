@@ -9,6 +9,7 @@
 //         NOIR_GATES_ONLY=auditRound : run only the audit-round gates (fast mutation checks); =svgLogo: logo gates
 //         NOIR_GATES_ONLY=r33 : run only the r33 gates (staged product photo copy, tab accents, modal controls)
 //         NOIR_GATES_ONLY=r35 : run only the r35 gates (dark copy over unreadable see-through pictures; r33,r35 runs both)
+//         NOIR_GATES_ONLY=r36 : run only the r36 gates (copy over a decorative canvas wave, logo strip, knockout button)
 //         --audit list.txt : oled-audit-suite auditor without vs with Noir (new findings + light islands) → audit_report.json
 //
 // What it does (mirrors how Safari's Mac App Extension injects Noir):
@@ -1877,6 +1878,71 @@ final class Harness {
         return r35
     }
 
+    func runR36Gates() async throws -> [String: Any] {
+        print("== r36 gates (copy over a decorative canvas wave, inline logo strip, knockout button: stripe.com patterns)")
+        _ = try newWebView(noir: true, config: config(theme: "black"), width: 1280, height: 900)
+        try await load(html: try read((buildDir as NSString).appendingPathComponent("fixtures/gates/r36.html")), base: "http://\(siteHost)/r36.html")
+        await sleep(800)
+        var r36 = try await call(try read((buildDir as NSString).appendingPathComponent("fixtures/probe-r36.js")), world: .page)
+        let v = try await vis()
+        // Each 120px stretch of a headline line: on the bright wave (backdrop > 0.3) and on the black page (< 0.04).
+        func segs(_ k: String) -> (wave: Double, black: Double, nw: Int, nb: Int) {
+            var w = 99.0, b = 99.0, nw = 0, nb = 0
+            for line in (r36[k] as? [[Double]]) ?? [] {
+                var x = line[0]
+                while x < line[0] + line[2] - 60 {
+                    let seg = [x, line[1], min(120, line[0] + line[2] - x), line[3]]
+                    let m = v.box(seg)
+                    if m.bg > 0.3 { nw += 1; w = min(w, m.ink) } else if m.bg >= 0 && m.bg < 0.04 { nb += 1; b = min(b, m.ink) }
+                    x += 120
+                }
+            }
+            return (w, b, nw, nb)
+        }
+        let mainS = segs("main"), copyS = segs("copy")
+        let pricing = v.box(((r36["pricing"] as? [[Double]]) ?? [[0, 0, 0, 0]]).first)
+        let si = (r36["signin"] as? [Double]) ?? [0, 0, 0, 0]
+        let signin = v.box([si[0] + 8, si[1] + 8, si[2] - 16, si[3] - 16])
+        let logos = (r36["logos"] as? [[String: Any]]) ?? []
+        var lg: [String: Any] = [:]
+        for l in logos { if let id = l["id"] as? String { lg[id] = ["timg": l["timg"] ?? NSNull(), "ink": l["ink"] ?? 0, "ground": v.box(l["r"]).bg] } }
+        r36["px"] = ["mainWave": mainS.wave, "mainBlack": mainS.black, "copyWave": copyS.wave, "copyBlack": copyS.black, "pricing": pricing.ink, "signin": signin.ink, "logos": lg]
+        print("   r36 values: headline on wave \(String(format: "%.2f", mainS.wave)) / on black \(String(format: "%.2f", mainS.black)), copy on wave \(String(format: "%.2f", copyS.wave)) / on black \(String(format: "%.2f", copyS.black)), Pricing \(String(format: "%.2f", pricing.ink)), Sign in \(String(format: "%.2f", signin.ink))")
+        gate("r36/headline-over-wave-readable", mainS.nw > 0 && mainS.wave >= 4.5, r36)
+        gate("r36/copy-over-wave-readable", copyS.nw > 0 && copyS.wave >= 4.5, r36)
+        gate("r36/headline-on-black-readable", mainS.nb > 0 && mainS.black >= 4.5, r36)
+        gate("r36/copy-on-black-readable", copyS.nb > 0 && copyS.black >= 4.5, r36)
+        gate("r36/nav-link-over-wave-readable", pricing.ink >= 4.5, r36)
+        gate("r36/knockout-button-readable", signin.ink >= 4.5, r36)
+        gate("r36/logo-strip-no-plates", logos.allSatisfy { ($0["timg"] as? String) != "plate" }, r36)
+        gate("r36/black-and-mixed-marks-inked", ["lg-black", "lg-mixed", "lg-black2"].allSatisfy { id in (logos.first { ($0["id"] as? String) == id }?["ink"] as? Int ?? 0) >= 1 }, r36)
+        gate("r36/logo-grounds-stay-dark", logos.allSatisfy { v.box($0["r"]).bg < 0.1 }, r36)
+        return r36
+    }
+
+    func runR36bGates() async throws -> [String: Any] {
+        print("== r36b gates (visually hidden nav labels beside SVG label art, outlined var() button, skeletons, pastel wash)")
+        _ = try newWebView(noir: true, config: config(theme: "black"), width: 1280, height: 900)
+        try await load(html: try read((buildDir as NSString).appendingPathComponent("fixtures/gates/r36b.html")), base: "http://\(siteHost)/r36b.html")
+        await sleep(900)
+        var r = try await call(try read((buildDir as NSString).appendingPathComponent("fixtures/probe-r36b.js")), world: .page)
+        let v = try await vis()
+        let navs = ((r["nav"] as? [[Double]]) ?? []).map { v.box($0) }
+        let timgs = (r["navTimg"] as? [Any]) ?? []
+        let skels = ((r["skels"] as? [[Double]]) ?? []).map { v.box($0).bg }
+        let b1 = v.box(r["b1"]), b2 = v.box(r["b2"]), wash = v.box(r["wash"]), wh = v.box(r["wh"]), wp = v.box(r["wp"])
+        r["px"] = ["nav": navs.map { ["ink": $0.ink, "hi": $0.hi] }, "bar": v.box(r["navBar"]).bg, "b1": b1.ink, "b2": b2.ink, "skels": skels, "wash": wash.bg, "wh": wh.ink, "wp": wp.ink]
+        print("   r36b values: nav labels \(navs.map { String(format: "%.2f", $0.ink) }), Buy \(String(format: "%.2f", b2.ink)), skeletons \(skels.map { String(format: "%.3f", $0) }), wash \(String(format: "%.3f", wash.bg)), wash copy \(String(format: "%.2f", min(wh.ink, wp.ink)))")
+        gate("r36b/nav-svg-labels-read", !navs.isEmpty && navs.allSatisfy { $0.ink >= 4.5 && $0.hi > 0.3 } && timgs.allSatisfy { $0 is NSNull }, r)
+        gate("r36b/nav-bar-dark", v.box(r["navBar"]).bg < 0.05, r)
+        gate("r36b/filled-button-reads", b1.ink >= 4.5, r)
+        gate("r36b/outlined-button-reads", b2.ink >= 4.5, r)
+        gate("r36b/skeletons-dark", !skels.isEmpty && (skels.max() ?? 1) < 0.08, r)
+        gate("r36b/wash-dark", wash.bg < 0.12, r)
+        gate("r36b/wash-copy-reads", wh.ink >= 4.5 && wp.ink >= 4.5, r)
+        return r
+    }
+
     /// Viewport snapshot as RGBA bytes + scale (device px per CSS px).
     func snapRGBA() async throws -> (buf: [UInt8], w: Int, h: Int, scale: Double, cg: CGImage) {
         guard let wv = webView else { throw HarnessError.badResult("no webview") }
@@ -2239,6 +2305,8 @@ final class Harness {
                 if want.contains("auditRound") { report["auditRound"] = try await runAuditRoundGates() }
                 if want.contains("r33") { report["r33"] = try await runR33Gates() }
                 if want.contains("r35") { report["r35"] = try await runR35Gates() }
+                if want.contains("r36") { report["r36"] = try await runR36Gates() }
+                if want.contains("r36") { report["r36b"] = try await runR36bGates() }
                 if want.contains("gemini") { report["gemini"] = try await runGeminiGates() }
                 if want.contains("lifecycle") { report["lifecycle"] = try await runLifecycle() }
                 if want.contains("closedShadow") { try await runClosedShadowSepia() }
@@ -2293,6 +2361,8 @@ final class Harness {
             report["auditRound"] = try await runAuditRoundGates()
             report["r33"] = try await runR33Gates()
             report["r35"] = try await runR35Gates()
+            report["r36"] = try await runR36Gates()
+            report["r36b"] = try await runR36bGates()
             report["gemini"] = try await runGeminiGates()
             report["legibilityQuick"] = try await runLegibility(full: false, filter: nil, gate: true)
             report["lifecycle"] = try await runLifecycle()

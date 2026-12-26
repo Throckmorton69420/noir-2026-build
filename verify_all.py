@@ -150,6 +150,8 @@ for label, core in (("shared.js", shared_rel), ("standalone.js", standalone_rel)
     # Patch 25 (r35): an in-app navigation retires the old page config; a retired config's handler returns at once.
     assert "this.pageConfig&&(this.pageConfig.__noirDead=!0,this.pageConfig.updateHandler=null),this.pageConfig=new " in core, f"Patch 25 page-config retirement missing from {label}"
     assert re.search(r'\w\.shared\.registerUpdateHandler\(\(\)=>\{this\.__noirDead\|\|this\.handleConfigManagerUpdate\(\)\}\)', core), f"Patch 25 dead-config guard missing from {label}"
+    assert "async updateState(){if(!this.pageConfig||!this.pageConfig.config)return;" in core, f"Patch 26 config-arrival guard missing from {label}"
+    assert "shouldBeEnabled(){if(this.destroyed)return!1;if(!this.pageConfig||!this.pageConfig.config)return!!this.enabled;" in core, f"Patch 26 shouldBeEnabled guard missing from {label}"
     assert 'static DefaultIgnoredSelectors=["[data-noir-timg]","[data-noir-qr]","[data-noir-qr] *","[data-noir-swatch]",' in core, f"Patch 9 ignored selectors missing from {label}"
     assert "window.__noirCoreLifecycle?.onSubContainer?.(" in core, f"Patch 10 sub-container hand-off missing from {label}"
     assert re.search(r'_makeCanvasIfNeeded\(\)\{if\(this\.canvasElement\)return;const \w+=256,\w+=256,', core), f"Patch 11 256x256 canvas cap missing from {label}"

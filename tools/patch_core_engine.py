@@ -55,6 +55,11 @@ Patches:
  25. Retired page configs (r35): WNHost.updateTabURLIfNeeded marks the old WNPageConfig dead and clears its
      updateHandler before making a new one; a dead config's WNConfigManager handler returns at once (r34: N in-app
      navigations -> N host.reload() calls per config update)
+ 26. A page config whose stored config has not arrived yet does not drive the host (r36): WNHost.updateState returns
+     until it has one (its arrival calls updateState), and shouldBeEnabled() answers the current state. Before, shouldBeEnabled() read `pageConfig.config.
+     disabledUntilTimestamp` of a fresh WNPageConfig (first load, or the new one Patch 25 makes on an in-app
+     navigation) and threw: a TypeError on each early recheck (load, OS appearance, theme-class change), seen on
+     adobe.com and justflipacoin.com in WebKitGTK under r34 and r36
 """
 import os
 import re
@@ -863,6 +868,16 @@ def patch_core_js(src, label):
     if len(_np.findall(patched)) != 1:
         raise RuntimeError(f"[{label}] Patch 25 failed: updateTabURLIfNeeded page-config anchor not found")
     patched = _np.sub(lambda m: m.group(1) + "this.pageConfig&&(this.pageConfig.__noirDead=!0,this.pageConfig.updateHandler=null)," + m.group(2), patched, 1)
+
+    # --- PATCH 26 (r36): no host state change before the page config's stored config exists ---
+    if patched.count('async updateState(){') != 1:
+        raise RuntimeError(f"[{label}] Patch 26 failed: updateState anchor found {patched.count('async updateState(){')}x")
+    patched = patched.replace('async updateState(){', 'async updateState(){if(!this.pageConfig||!this.pageConfig.config)return;', 1)
+    # The other readers (onStyleDidComplete, handleNoirInitializedEvent) call shouldBeEnabled() directly: until the
+    # config exists the answer is the host's current state, so nothing is switched on or off on a guess.
+    if patched.count('shouldBeEnabled(){if(this.destroyed)return!1;') != 1:
+        raise RuntimeError(f"[{label}] Patch 26 failed: shouldBeEnabled anchor not found")
+    patched = patched.replace('shouldBeEnabled(){if(this.destroyed)return!1;', 'shouldBeEnabled(){if(this.destroyed)return!1;if(!this.pageConfig||!this.pageConfig.config)return!!this.enabled;', 1)
 
     # Prepend the WeakMap-cached multi-color brand SVG helper
     patched = OWNER_HELPER + "\n" + MULTI_COLOR_SVG_HELPER + "\n" + BG_LONGHAND_HELPER + "\n" + OUT_OF_BODY_HELPER + "\n" + ORIG_PROPS_HELPER + "\n" + ALIAS_VAR_HELPER + "\n" + patched

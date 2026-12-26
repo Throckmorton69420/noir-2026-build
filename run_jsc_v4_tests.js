@@ -1530,12 +1530,28 @@ function r36check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) {
     assert(E.layerMediaClearAt(mkEl("video"), 1, 1) === false, "a video never");
   });
   r36check("C3 one-glyph ticker spans and invisible measuring copy are not judged over media", function () {
-    function el(txt, op) { var e = mkEl("span"); e.firstChild = { nodeType: 3, nodeValue: txt, nextSibling: null }; e.style.opacity = op == null ? "1" : String(op); document.body.appendChild(e); return e; }
+    function el(txt, op) { var e = mkEl("span"); e.firstChild = { nodeType: 3, nodeValue: txt, nextSibling: null }; e.style.opacity = op == null ? "1" : String(op); e.getBoundingClientRect = function () { return { left: 0, top: 0, right: 200, bottom: 20, width: 200, height: 20 }; }; document.body.appendChild(e); return e; }
     assert(E.hasCopyText(el("7")) === false, "a one-digit span");
     assert(E.hasCopyText(el("Financial infrastructure")) === true, "a headline");
     var g0 = window.getComputedStyle;
     window.getComputedStyle = function (e) { var c = g0(e); if (e.style && e.style.opacity === "0") c.opacity = "0"; return c; };
     try { assert(E.hasCopyText(el("Sign in", 0)) === false, "opacity 0 measuring copy"); } finally { window.getComputedStyle = g0; }
+    // r36: visually hidden labels (1px clipped box, the sr-only pattern; apple.com's nav) are not copy over the art.
+    var sr = el("Store"); sr.getBoundingClientRect = function () { return { left: 0, top: 0, right: 1, bottom: 1, width: 1, height: 1 }; };
+    window.getComputedStyle = function (e) { var c = g0(e); if (e === sr) { c.overflow = "hidden"; c.clipPath = "inset(0 0 99.9% 99.9%)"; } return c; };
+    try { assert(E.hasCopyText(sr) === false, "sr-only label"); } finally { window.getComputedStyle = g0; }
+  });
+  r36check("C9 a broken picture is no media; another media's halo is not undone by unknown-pixel author colours; Core waits for its page config", function () {
+    assert(src.indexOf('if (M.tagName === "IMG" && M.complete && !M.naturalWidth) { mediaScanned.delete(M); return; }') >= 0, "broken <img> must not be scanned as media");
+    assert(src.indexOf("if (!smp && !scr.length && rec && rec.halo && rec.haloG === gen && rec.haloM !== M && rec.haloM && rec.haloM.isConnected) return;") >= 0, "the author-pairing default must keep another media's halo");
+    ["shared.js", "standalone.js"].forEach(function (f) {
+      var c = readFile(BUILD + "/" + f);
+      assert(c.indexOf("async updateState(){if(!this.pageConfig||!this.pageConfig.config)return;") >= 0, f + ": updateState must wait for the page config");
+      assert(c.indexOf("shouldBeEnabled(){if(this.destroyed)return!1;if(!this.pageConfig||!this.pageConfig.config)return!!this.enabled;") >= 0, f + ": shouldBeEnabled must answer the current state before the config exists");
+    });
+  });
+  r36check("C8 an outlined button whose recorded author fill is not what the author painted falls back to the backdrop's author colour", function () {
+    assert(src.indexOf("if (bgEl && contrastRatio(A[0], A[1]) < 1.5) {") >= 0 && /upAuth && contrastRatio\(blendOver\(aFg, aFg\.a, upAuth\), upAuth\) >= 3\) \{ aBg = upAuth;/.test(src), "author-pairing fallback missing");
   });
   r36check("C4 halo copy must read on black by itself", function () {
     assert(E.readsOnBlack({ r: 255, g: 255, b: 255, a: 1 }) === true, "white");

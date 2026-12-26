@@ -1,0 +1,32 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>r36b gates: hidden nav labels, outlined var() buttons, skeletons, light washes</title>
+<style>
+body{margin:0;font:16px -apple-system,Helvetica,Arial,sans-serif;background:#fff;color:#1d1d1f}
+/* apple.com global nav: label art is SVG, the words sit beside it in a visually hidden span */
+#gn{background:rgba(22,22,23,.8);height:44px;display:flex;gap:28px;padding:0 40px;align-items:center}
+#gn a{color:rgba(255,255,255,.8);text-decoration:none;position:relative;display:flex;align-items:center}
+#gn svg{fill:currentColor;display:block}
+.sr{position:absolute;clip:rect(1px,1px,1px,1px);clip-path:inset(0 0 99.9% 99.9%);overflow:hidden;height:1px;width:1px;padding:0;border:0}
+/* apple.com promo tile: outlined button whose fill comes from a custom property set to transparent */
+.tile{background:#f5f5f7;padding:40px;text-align:center;margin:20px 0}
+.btn{--b:#0071e3;--c:#fff;--bc:#0071e3;display:inline-block;padding:10px 22px;border-radius:980px;font-size:17px;background:var(--b);color:var(--c);border:1px solid var(--bc);margin:0 6px}
+.btn-sec{--b:transparent;--c:rgb(0,102,204);--bc:rgb(0,102,204)}
+/* walmart: shimmering placeholders before tiles load */
+@keyframes pulse{0%{opacity:1}50%{opacity:.55}100%{opacity:1}}
+.skel{display:inline-block;width:220px;height:150px;margin:8px;border-radius:8px;background:#f2f2f2;animation:pulse 1.5s infinite}
+@keyframes shimmer{0%{background-position:100% 50%}100%{background-position:0 50%}}
+.skel2{background:linear-gradient(90deg,#f2f2f2 25%,#e6e6e6 37%,#f2f2f2 63%);background-size:400% 100%;animation:shimmer 1.4s ease infinite}
+/* cvs: a large pastel wash with dark copy on it */
+.wash{height:260px;padding:30px 40px;background:linear-gradient(90deg,#fde6e9 0%,#e8f1fd 50%,#eaf8ee 100%);color:#262626}
+.wash2{background:conic-gradient(from 200deg at 30% 60%,#fff3d6,#ffd9e2,#dbe8ff,#e4f7e8,#fff3d6)}
+.wash h2{margin:0 0 8px;font-size:30px}
+</style></head><body>
+<nav id="gn">
+ <a id="n1" href="#"><svg width="34" height="44" viewBox="0 0 34 44"><rect x="2" y="17" width="30" height="10" rx="2"/></svg><span class="sr">Store</span></a>
+ <a id="n2" href="#"><svg width="26" height="44" viewBox="0 0 26 44"><rect x="2" y="17" width="22" height="10" rx="2"/></svg><span class="sr">Mac</span></a>
+ <a id="n3" href="#"><svg width="30" height="44" viewBox="0 0 30 44"><rect x="2" y="17" width="26" height="10" rx="2"/></svg><span class="sr">iPad</span></a>
+</nav>
+<div class="tile"><h2>MacBook Air</h2><a class="btn" id="b1" href="#">Learn more</a><a class="btn btn-sec" id="b2" href="#">Buy</a></div>
+<div id="skels"><span class="skel" id="s1"></span><span class="skel" id="s2"></span><span class="skel skel2" id="s3"></span></div>
+<section class="wash wash2" id="w"><h2 id="wh">Holiday deals for the whole family</h2><p id="wp">Save on gifts, beauty and more, in store and online.</p></section>
+</body></html>

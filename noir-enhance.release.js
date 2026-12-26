@@ -1512,7 +1512,17 @@
       if (c.nodeType === 3) { n += c.nodeValue.replace(/\s+/g, "").length; if (n >= 2) break; }
     }
     if (n < 2) return false;
-    try { var cs = getComputedStyle(el); if (parseFloat(cs.opacity) < 0.05 || cs.visibility !== "visible") return false; } catch (_) {}
+    try {
+      var cs = getComputedStyle(el);
+      if (parseFloat(cs.opacity) < 0.05 || cs.visibility !== "visible") return false;
+      // Visually hidden text (the sr-only pattern: a 1px clipped box its words overflow; apple.com's nav labels, drawn
+      // as SVG beside it). Its Range box is full size, so it passed for copy laid over the SVG and the label art was
+      // inverted as a "surface under copy": white SVG labels turned black on the black nav bar.
+      var eb = el.getBoundingClientRect();
+      if ((eb.width <= 2 || eb.height <= 2) && cs.overflow !== "visible") return false;
+      if (/rect\(/.test(cs.clip || "") && (eb.width <= 2 || eb.height <= 2)) return false;
+      if (/inset\([^)]*(?:9\d(?:\.\d+)?|100)%/.test(cs.clipPath || "")) return false;
+    } catch (_) {}
     return true;
   }
   var TEXT_INPUT_RE = /^(text|search|email|url|tel|password|number|date|time|datetime-local|month|week|)$/;
@@ -1702,6 +1712,14 @@
     // (opacity as glyph alpha over the unfaded backdrop). The floor must hold under both.
     function gonly(f, b) { var o = grp ? grp.op : 1; return contrastRatio(blendOver(f, f.a * o, b), b); }
     var A = shown(aFg, aBg, grp ? grp.under.auth : null);
+    // r36: an author pairing no one could read (under 1.5:1) on the text's own box, while the same author ink reads on
+    // the backdrop under that box: the box's recorded author colour is not what the author painted. apple.com's
+    // outlined "Buy" buttons set --sk-button-background: transparent; the record holds the brand blue instead, so the
+    // floor took 1.1:1 as the author's own contrast and left Core's blue-on-navy at 2.9:1.
+    if (bgEl && contrastRatio(A[0], A[1]) < 1.5) {
+      var upEl = parentOf(bgEl), upAuth = upEl ? layerOf(upEl).auth : null;
+      if (upAuth && contrastRatio(blendOver(aFg, aFg.a, upAuth), upAuth) >= 3) { aBg = upAuth; A = shown(aFg, aBg, grp ? grp.under.auth : null); }
+    }
     // Backdrop with no author record (var() Core rewrote upstream, sheets it cannot read): no author contrast to honour
     // below AA, so the floor is plain AA.
     var bgL = sib ? sib.L : (bgEl ? layerOf(bgEl) : L);
@@ -2021,7 +2039,7 @@
     if (prev && prev !== want) writes.push({ el: el, attr: prev === "swatch" ? "data-noir-swatch" : "data-noir-surface", val: null, prop: prev === "fill" ? "--noir-enh-fill" : "--noir-enh-bg", pval: null, _r: want ? ("replace->" + want) : "clear", _ab: L.cs ? (L.cs.getPropertyValue("--noir-o-bg") || "").trim() : "", _cb: rgbStr(L.curOwn) });
     if (want === "swatch" && val === "g") writes.push({ el: el, attr: "data-noir-swatch", val: "g", _r: reason || "swatch-g" });
     else if (want === "swatch") writes.push({ el: el, attr: "data-noir-swatch", val: "1", prop: "--noir-enh-bg", pval: val, _r: reason || "swatch" });
-    else if (want === "fill") writes.push({ el: el, attr: "data-noir-surface", val: "fill", prop: "--noir-enh-fill", pval: val, _r: reason || "fill" });
+    else if (want === "fill") { writes.push({ el: el, attr: "data-noir-surface", val: "fill", prop: "--noir-enh-fill", pval: val, _r: reason || "fill" }); if (prev !== "fill" && fill && fill.wash) rejudgeSubtree(el); }
     else if (want) writes.push({ el: el, attr: "data-noir-surface", val: want, prop: "--noir-enh-bg", pval: val, _r: reason || want, _ab: L.cs ? (L.cs.getPropertyValue("--noir-o-bg") || "").trim() : "", _cb: rgbStr(L.curOwn) });
   }
   // ---------------------------------------------------------------------------------------------------
@@ -2396,8 +2414,23 @@
       return rgbStr({ r: bg0.r, g: bg0.g, b: bg0.b, a: 0.96 });
     } catch (_) { return null; }
   }
+  // r36: a loading placeholder (skeleton tile) pulses its light grey through @keyframes background-color, which Core
+  // does not rewrite: on walmart.com every product tile flashed as a light-grey block on the black page until its
+  // content arrived (the "loads light, then turns dark" the user reported). A text-free, media-free box whose own
+  // infinite animation is not a rotation is a placeholder, not a spinner: it gets the dark surface; the !important
+  // colour holds it still (an important declaration outranks the animation).
+  function placeholderPulse(el, L) {
+    var cs = L.cs;
+    if (!cs || !cs.animationName || cs.animationName === "none" || !/infinite/.test(cs.animationIterationCount || "")) return false;
+    if (isRotated(cs.transform) || (cs.rotate && cs.rotate !== "none" && cs.rotate !== "0deg")) return false;
+    var r = el.getBoundingClientRect();
+    if (r.width < 40 || r.height < 24) return false;
+    try { if ((el.textContent || "").trim().length || el.querySelector("img, svg, video, canvas, picture, iframe")) return false; } catch (_) { return false; }
+    var role = el.getAttribute && el.getAttribute("role");
+    return role !== "progressbar";
+  }
   function coreMissedSurface(el, L, p, isBody) {
-    if (!themeVars || themeVars.isLightTheme || L.media || L.motion || L.curOwn.a < 0.5) return null;
+    if (!themeVars || themeVars.isLightTheme || L.media || (L.motion && !placeholderPulse(el, L)) || L.curOwn.a < 0.5) return null;
     if (relativeLuminance(L.curBase) <= 0.35) return null;
     // Core's deliberate light paints are author-DARK fills (mask/glyph polarity); a miss is light in both.
     if (relativeLuminance(blend(L.authOwn, WHITE)) <= 0.35) return null;
@@ -2470,7 +2503,7 @@
       var c = solidLayerColor(layers[i]);
       if (c && c.a >= 0.9 && relativeLuminance(c) > 0.35) solid = c;
     }
-    if (!solid) return null;
+    if (!solid) return lightWashFill(el, L, p, layers, bi);
     var P = layerOf(p);
     if (relativeLuminance(P.cur) >= 0.2 || P.media || isSwatchLike(el)) return null;
     var r = el.getBoundingClientRect();
@@ -2482,6 +2515,45 @@
       if (sc && sc.a >= 0.9 && relativeLuminance(sc) > 0.35) layers[i] = "linear-gradient(" + ds + ", " + ds + ")";
     }
     return { bi: layers.join(", "), base: bi, c: d };
+  }
+  // r36: a large pastel wash Core's gradient parser left light (cvs.com's promo band is a conic-gradient of peach, pink
+  // and mint behind its whole hero, 1280x1530 px of light on the black page). Every stop light and opaque: the wash keeps
+  // its hues at the dark surface tone (each stop darkened to the lift a surface on this page gets). A gradient with any
+  // dark or see-through stop is a designed contrast (a scrim, a sheen) and stays.
+  function lightWashFill(el, L, p, layers, bi) {
+    var P = layerOf(p);
+    if (relativeLuminance(P.cur) >= 0.2 || P.media || isSwatchLike(el)) return null;
+    var r = el.getBoundingClientRect(), vw = window.innerWidth || 1280;
+    if (r.width < Math.min(320, vw * 0.3) || r.height < 120) return null;
+    var tgt = 1.35, pl = relativeLuminance(P.cur), lum = clamp01(tgt * (pl + 0.05) - 0.05);
+    var out = [], any = false, rep = null;
+    for (var i = 0; i < layers.length; i++) {
+      var ly = layers[i];
+      if (!/^(?:repeating-)?(?:linear|radial|conic)-gradient\(/.test(ly)) { out.push(ly); continue; }
+      var st = gradientStops(ly);
+      if (!st || st.length < 2) return null;
+      for (var k = 0; k < st.length; k++) if (st[k].a < 0.9 || relativeLuminance(st[k]) <= 0.35) return null;
+      any = true;
+      out.push(ly.replace(/rgba?\([^)]*\)/g, function (m) { var c = parseColor(m); if (!c) return m; var d = darkenToward(c, lum); if (!rep) rep = d; return rgbStr({ r: d.r, g: d.g, b: d.b, a: c.a }); }));
+    }
+    if (!any || !rep) return null;
+    return { bi: out.join(", "), base: bi, c: rep, wash: true };
+  }
+  // r36: copy inside a wash that just went dark was judged against the light wash (cvs.com: the author's black copy
+  // was kept on it). After our write lands, the subtree is planned again on the new ground.
+  function rejudgeSubtree(el) {
+    setTimeout(function () {
+      if (!active || !el.isConnected) return;
+      var d = el.querySelectorAll("*");
+      layerCache.delete(el); mediaScanned.delete(el);
+      for (var i = 0; i < d.length && i < 3000; i++) {
+        layerCache.delete(d[i]);
+        var rr = record.get(d[i]);
+        if (rr && rr.over) { rr.over = false; rr.overM = null; overMedia.delete(d[i]); }
+      }
+      patchNode(el);
+      schedule();
+    }, 0);
   }
   // A colour swatch is a small, (nearly) text-free chip; a text box whose class merely says "swatch" is a surface.
   function isSwatchLike(el) {
@@ -3627,6 +3699,9 @@
     // A CSS background image paints under its own element's content: copy inside it is copy over the media.
     var bgMedia = M.tagName !== "IMG" && M.tagName !== "VIDEO" && M.tagName !== "CANVAS" && M.tagName !== "svg" && M.tagName !== "SVG";
     if (bgMedia && bgImageFailed(M)) return;   // its url() never loaded: no media (releaseStaleCopy freed its copy)
+    // r36: a broken picture (loaded, no pixels) paints nothing; copy beside it is not over media. A wave's static
+    // fallback <img> whose file failed held stripe.com's headline as "unknown pixels" and restored its navy.
+    if (M.tagName === "IMG" && M.complete && !M.naturalWidth) { mediaScanned.delete(M); return; }
     var r = M.getBoundingClientRect();
     var vw = window.innerWidth, vh = window.innerHeight;
     var x0 = Math.max(r.left, 0), x1 = Math.min(r.right, vw), y0 = Math.max(r.top, 0), y1 = Math.min(r.bottom, vh);
@@ -4220,6 +4295,9 @@
       return;
     }
     if (choice === "adapt") { queueFg(T, rgbStr({ r: pick.r, g: pick.g, b: pick.b, a: fgCur.a }), fgCur, true); return; }
+    // r36: the author's pairing for unknown pixels under copy that another media under it (a live wave canvas) gave a
+    // halo this pass: the halo reads over both and the author's dark colour does not read on the black page.
+    if (!smp && !scr.length && rec && rec.halo && rec.haloG === gen && rec.haloM !== M && rec.haloM && rec.haloM.isConnected) return;
     var authStr = authAA ? rgbStr({ r: authAA.r, g: authAA.g, b: authAA.b, a: fgAuth.a }) : rgbStr(fgAuth);
     queueFg(T, authAA || contrastRatio(fgAuth, fgCur) > 1.15 ? authStr : null, fgCur, true);
     for (var s2 = 0; s2 < scr.length; s2++) {
