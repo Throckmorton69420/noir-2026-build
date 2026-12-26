@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>r36 gates: copy over a decorative canvas, inline logo strip, knockout button</title>
+<style>
+/* Patterns taken from stripe.com's 2026 home page (structure and the CSS that matters, not its art or copy). */
+body{margin:0;font:16px/1.4 -apple-system,Helvetica,Arial,sans-serif;background:#fff;color:#0a2540}
+header{position:absolute;top:0;left:0;right:0;height:76px;z-index:3;display:flex;align-items:center;gap:28px;padding:0 32px 0 250px}
+header a{color:#0a2540;text-decoration:none;font-size:14px}
+.signin{position:relative;display:inline-block;width:84px;height:38px;margin-left:auto}
+.signin svg{position:absolute;inset:0}
+.signin .measure{opacity:0}
+section.hero{position:relative;height:760px;overflow:visible}
+.layout{position:static;padding:180px 0 0 136px}
+h1{position:relative;font-weight:300;font-size:48px;line-height:1.15;margin:0;max-width:1000px;grid-row-start:1}
+.grid{display:grid}
+.grid > h1{grid-column:1;grid-row:1}
+h1 .main{font-style:normal;color:#0a2540}
+h1 .copy{color:#ddd600}
+h1.fg{z-index:2;mix-blend-mode:hard-light;color:#000eff80}
+h1.fg .main{color:#2d2564}
+.bgl{position:absolute;inset:-76px 0 0 0;z-index:1;pointer-events:none}
+.bgl canvas{position:absolute;left:257px;top:0;width:1393px;height:836px}
+.logos{position:absolute;left:0;right:0;top:690px;height:70px;z-index:2;display:flex;gap:30px;padding:18px 32px;border-top:1px solid #e3e8ee}
+.logos svg{width:142px;height:34px}
+</style></head><body>
+<header><a href="#">Products</a><a href="#">Solutions</a><a href="#">Developers</a><a href="#">Resources</a><a id="nav-pricing" href="#">Pricing</a>
+<a class="signin" id="signin" href="#"><svg viewBox="0 0 84 38" aria-hidden="true"><defs><mask id="cut"><rect width="84" height="38" fill="#fff"/><text x="42" y="24" text-anchor="middle" font-size="14" fill="#000">Sign in</text></mask></defs><rect width="84" height="38" rx="4" fill="#0a2540" opacity="0.10"/><rect width="84" height="38" rx="4" fill="#ffffff" mask="url(#cut)"/></svg><span class="measure">Sign in</span></a></header>
+<section class="hero"><div class="layout"><div class="grid">
+<h1 class="bg" id="h-bg"><em class="main" id="t-main">Financial infrastructure to grow your revenue.</em> <span class="copy" id="t-copy">Accept payments, handle business banking, and implement custom revenue models.</span></h1>
+<h1 class="fg" id="h-fg" aria-hidden="true"><em class="main" id="t-main-fg">Financial infrastructure to grow your revenue.</em> <span class="copy">Accept payments, handle business banking, and implement custom revenue models.</span></h1>
+</div></div>
+<div class="bgl" aria-hidden="true"><canvas id="wave" aria-hidden="true"></canvas></div>
+<div class="logos" id="logos">
+<svg id="lg-black" viewBox="0 0 200 48" role="img" aria-label="Black mark"><path fill="var(--customerLogoColor, #000)" d="M20 10h40v28H20zM70 10h10v28H70zM90 10h30v8H90zM90 30h30v8H90z"/></svg>
+<svg id="lg-mixed" viewBox="0 0 200 48" role="img" aria-label="Mixed mark"><path fill="var(--customerLogoColor, #76b900)" d="M10 8h30v32H10z"/><path fill="var(--customerLogoColor, #171d27)" d="M50 14h20v20H50zM80 14h20v20H80zM110 14h20v20h-20z"/></svg>
+<svg id="lg-oval" viewBox="0 0 200 48" role="img" aria-label="Self-backed mark"><ellipse cx="100" cy="24" rx="60" ry="20" fill="var(--customerLogoColor, #003478)"/><path fill="#fff" d="M70 18h60v12H70z"/></svg>
+<svg id="lg-black2" viewBox="0 0 200 48" role="img" aria-label="Second black mark"><path fill="var(--customerLogoColor, #000)" d="M30 12h60v24H30zM100 12h60v24h-60z"/></svg>
+</div></section>
+<script>
+// Stand-in for the page's WebGL wave: a bright ribbon over a mostly see-through canvas, drawn once.
+(function(){var c=document.getElementById('wave'),w=c.width=1393,h=c.height=836,x=c.getContext('2d');
+var g=x.createLinearGradient(w*0.25,0,w*0.75,h);g.addColorStop(0,'#cfe0ff');g.addColorStop(0.18,'#ffd28a');g.addColorStop(0.38,'#ff9a2e');g.addColorStop(0.6,'#ff5fa8');g.addColorStop(0.8,'#c86bff');g.addColorStop(1,'#7a5cff');
+x.fillStyle=g;x.beginPath();x.moveTo(w*0.19,0);x.lineTo(w*0.62,0);x.bezierCurveTo(w*0.70,h*0.35,w*0.80,h*0.6,w*0.98,h);x.lineTo(w*0.70,h);x.bezierCurveTo(w*0.58,h*0.65,w*0.36,h*0.35,w*0.19,0);x.closePath();x.fill();})();
+</script></body></html>

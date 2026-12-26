@@ -7,7 +7,7 @@
  */
 var BUILD = arguments[0];
 var chrome;   // r35: set by Suite 29 L6 only
-var NOIR_VERSION = "2026.3.2-r35";   // the one version every suite checks (r33: was repeated literally in each suite)
+var NOIR_VERSION = "2026.3.2-r36";   // the one version every suite checks (r33: was repeated literally in each suite)
 var passes = 0;
 function assert(cond, msg) { if (!cond) throw new Error("ASSERT FAILED: " + msg); }
 function pass(msg) { passes++; print("PASS " + passes + ": " + msg); }
@@ -1499,5 +1499,66 @@ function r35check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) {
 })();
 assert(r35Checks.length === 0, r35Checks.length + " r35 check(s) failed:\n    " + r35Checks.join("\n    "));
 pass("r35: one shared, persistent diagnostic store across tabs (same export from any tab, closed tabs kept), Core hand-off keeps the page dark");
+
+// Suite 30: r36 checks: copy over a decorative canvas (stripe.com's wave), inline logo strips, knockout buttons.
+var r36Checks = [];
+function r36check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) { r36Checks.push(name + ": " + (e && e.message || e)); print("  FAIL " + name + ": " + (e && e.message || e)); } }
+(function () {
+  var E = window.__noirEnhance, src = readFile(BUILD + "/noir-enhance.js");
+  function rect(l, t, w, h) { return { left: l, top: t, right: l + w, bottom: t + h, width: w, height: h, x: l, y: t }; }
+  r36check("C1 a canvas grid with see-through cells under the copy includes the page (no single colour reads on both)", function () {
+    assert(typeof E.mediaSample === "function", "mediaSample not exported");
+    var cv = mkEl("canvas"); cv.getBoundingClientRect = function () { return rect(0, 0, 800, 500); };
+    // rows top-down: the first row left half see-through, right half bright (0xe = 0.93)
+    cv.setAttribute("data-noir-canvas-lum", "----eeee" + "----eeee" + "--------" + "--------" + "--------");
+    var s1 = E.mediaSample(cv, rect(50, 10, 700, 60), mkEl("h1"));
+    assert(s1 && s1.lo <= 0.05 && s1.hi >= 0.9, "a line across the clear and bright cells must span the page and the wave: " + JSON.stringify(s1));
+    var s2 = E.mediaSample(cv, rect(450, 10, 300, 60), mkEl("h1"));
+    assert(s2 && s2.lo >= 0.9, "a line only over the bright cells is judged on the wave: " + JSON.stringify(s2));
+    var s3 = E.mediaSample(cv, rect(20, 300, 200, 40), mkEl("p"));
+    assert(s3 && s3.hi <= 0.05 && s3.ahi === 1, "copy only over clear cells sits on the page (author page white): " + JSON.stringify(s3));
+  });
+  r36check("C2 a mark over a see-through part of a decorative canvas has the page as its backdrop", function () {
+    var cv = mkEl("canvas"); cv.getBoundingClientRect = function () { return rect(0, 0, 800, 500); };
+    cv.setAttribute("data-noir-canvas-lum", "----eeee" + "----eeee" + "----eeee" + "----eeee" + "----eeee");
+    assert(E.layerMediaClearAt(cv, 100, 450) === true, "clear cell");
+    assert(E.layerMediaClearAt(cv, 700, 450) === false, "bright cell");
+    var cv2 = mkEl("canvas"); cv2.getBoundingClientRect = cv.getBoundingClientRect; cv2.closest = function (q) { return q.indexOf("aria-hidden") >= 0 ? mkEl("div") : null; };
+    assert(E.layerMediaClearAt(cv2, 100, 100) === true, "an unread aria-hidden canvas layer counts as see-through");
+    var cv3 = mkEl("canvas"); cv3.getBoundingClientRect = cv.getBoundingClientRect; cv3.setAttribute("data-noir-canvas-adapt", "1");
+    assert(E.layerMediaClearAt(cv3, 100, 100) === false, "a canvas the bridge darkened is not see-through");
+    assert(E.layerMediaClearAt(mkEl("video"), 1, 1) === false, "a video never");
+  });
+  r36check("C3 one-glyph ticker spans and invisible measuring copy are not judged over media", function () {
+    function el(txt, op) { var e = mkEl("span"); e.firstChild = { nodeType: 3, nodeValue: txt, nextSibling: null }; e.style.opacity = op == null ? "1" : String(op); document.body.appendChild(e); return e; }
+    assert(E.hasCopyText(el("7")) === false, "a one-digit span");
+    assert(E.hasCopyText(el("Financial infrastructure")) === true, "a headline");
+    var g0 = window.getComputedStyle;
+    window.getComputedStyle = function (e) { var c = g0(e); if (e.style && e.style.opacity === "0") c.opacity = "0"; return c; };
+    try { assert(E.hasCopyText(el("Sign in", 0)) === false, "opacity 0 measuring copy"); } finally { window.getComputedStyle = g0; }
+  });
+  r36check("C4 halo copy must read on black by itself", function () {
+    assert(E.readsOnBlack({ r: 255, g: 255, b: 255, a: 1 }) === true, "white");
+    assert(E.readsOnBlack({ r: 45, g: 37, b: 100, a: 1 }) === false, "author navy");
+    assert(E.readsOnBlack({ r: 53, g: 134, b: 255, a: 0.72 }) === true, "Core's translucent blue copy");
+  });
+  r36check("C5 the halo: its own attribute value, a black outline, the author's blend turned to normal", function () {
+    assert(/\[data-noir-fg=\\"h\\"\] \{ text-shadow: 0 0 1px #000/.test(src), "halo rule missing");
+    assert(/\[data-noir-fg=\\"h\\"\][^}]*mix-blend-mode: normal !important/.test(src), "halo rule must neutralise the author blend");
+    assert(src.indexOf('val: val ? (halo ? "h" : "1") : null') >= 0, "queueFg must write h for halo copy");
+    assert(/choice = "cur"; halo = !scr\.length && ownClear && readsOnBlack\(fgCur\)/.test(src), "an unread canvas/video keeps Core's colours (r15 restored the author pairing)");
+  });
+  r36check("C6 logo strips: lost plain fills recoloured per shape, never a whole-row plate; label surfaces leave them alone", function () {
+    assert(src.indexOf("inkShapes(svg, fillLost);") >= 0 && /decide\(svg, "none-light", L, rect\);\s*return;\s*\}\s*inkShapes\(svg, null\);/.test(src), "per-shape ink path missing");
+    assert(src.indexOf("!inkOwned.has(had[h])") >= 0, "labelSurfaces must not remove the ink shapes");
+    assert(E.resolveTimg("none-light", { level: 2, readable: true, size: 6 }, false, "smart", true) === null, "an inked mark stays untouched when a sibling is plated");
+  });
+  r36check("C7 decorative canvas copy: z-index decides paint order; copy budget not spent on ticker digits", function () {
+    assert(src.indexOf("!paintsAbove(T, M)) continue;") >= 0, "the host pass must use paint order, not document order");
+    assert(/q < 400 && n < 24; q\+\+\) \{\s*var T = all\[q\];\s*if \(seen\.has\(T\)[^\n]*!hasCopyText\(T\)\) continue;/.test(src), "host pass must skip one-glyph copy and search 400 nodes");
+  });
+})();
+assert(r36Checks.length === 0, r36Checks.length + " r36 check(s) failed:\n    " + r36Checks.join("\n    "));
+pass("r36: copy over a decorative canvas gets Core's colour and a halo, logo strips are inked per shape (no white tiles), knockout buttons stay as drawn");
 
 print("ALL " + passes + " JSC v4 SUITES PASSED");

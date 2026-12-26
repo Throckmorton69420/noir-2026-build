@@ -1,4 +1,4 @@
-/* Noir Enhance v4 — lazy geometry / pixel / motion engine (2026.3.2-r35).
+/* Noir Enhance v4 — lazy geometry / pixel / motion engine (2026.3.2-r36).
  * Core Noir owns every colour (and, Patch 19, exposes the author's originals as --noir-o-bg / --noir-o-fg).
  * This layer decides only what CSS cannot: text that Core left below min(author contrast, WCAG AA), transparent
  * images whose backdrop flipped light -> dark (pixels decide invert vs. author plate, one verdict per visual group),
@@ -154,7 +154,7 @@
     var host = "";
     try { host = String(location.hostname || ""); } catch (_) {}
     return {
-      version: "2026.3.2-r35",
+      version: "2026.3.2-r36",
       exportedAt: new Date().toISOString(),
       enabled: diagEnabled,
       host: host,
@@ -752,7 +752,10 @@
   var SEL_DOC = ":root" + new Array(9).join(":not(#_)") + " ";
   function fgRules(pre) {
     return pre + "[data-noir-fg], " + pre + "[data-noir-fg][data-noir-fg] { color: var(--noir-enh-fg) !important; -webkit-text-fill-color: currentColor !important; }\n" +
-      pre + "text[data-noir-fg], " + pre + "tspan[data-noir-fg] { fill: var(--noir-enh-fg) !important; }\n";
+      pre + "text[data-noir-fg], " + pre + "tspan[data-noir-fg] { fill: var(--noir-enh-fg) !important; }\n" +
+      // r36: light copy over media no single colour reads on (half of it on the black page, half on a bright wave): a
+      // dark halo of the theme's black around Core's light glyphs. Invisible on black, an outline on bright pixels.
+      pre + "[data-noir-fg=\"h\"] { text-shadow: 0 0 1px #000, 0 0 1px #000, 0 0 2px #000, 0 0 4px rgba(0, 0, 0, 0.95), 0 0 9px rgba(0, 0, 0, 0.85), 0 0 18px rgba(0, 0, 0, 0.65) !important; mix-blend-mode: normal !important; }\n";
   }
   // The legibility floor duplicated into @layer noir-floor (declared first by noir-prepaint): an author's layered
   // !important (Tailwind v4 "!text-*") outranks every unlayered !important.
@@ -1499,6 +1502,19 @@
     }
     return false;
   }
+  // r36: copy worth judging over media: two or more visible characters of its own. A ticker that puts every digit in
+  // its own span (stripe.com's "Global GDP running on Stripe: 1.77262704%" counter, 30 one-glyph spans) used up the
+  // per-media copy budget before the headline under it was reached; an invisible measuring copy (opacity 0, the knockout
+  // "Sign in" button's text sizer) is not copy anyone reads.
+  function hasCopyText(el) {
+    var n = 0;
+    for (var c = el.firstChild, i = 0; c && i < 60; c = c.nextSibling, i++) {
+      if (c.nodeType === 3) { n += c.nodeValue.replace(/\s+/g, "").length; if (n >= 2) break; }
+    }
+    if (n < 2) return false;
+    try { var cs = getComputedStyle(el); if (parseFloat(cs.opacity) < 0.05 || cs.visibility !== "visible") return false; } catch (_) {}
+    return true;
+  }
   var TEXT_INPUT_RE = /^(text|search|email|url|tel|password|number|date|time|datetime-local|month|week|)$/;
   function isTextControl(el) {
     var t = el.tagName;
@@ -1786,18 +1802,19 @@
     }
     return rec.baseFg;
   }
-  function queueFg(el, val, baseFg, over) {
+  function queueFg(el, val, baseFg, over, halo) {
     var rec = record.get(el) || {};
-    if (val === rec.fg) { if (val) rec.over = !!over; return; }
+    halo = !!(val && halo);
+    if (val === rec.fg && halo === !!rec.halo) { if (val) rec.over = !!over; return; }
     if (val && !rec.fg) {
       rec.baseFg = baseFg;
       var pc = baseFg ? inhColorOf(el) : null, pcc = pc ? parseColor(pc) : null;
       rec.baseInh = pcc && rgbStr(pcc) === rgbStr(baseFg) ? pc : null;
     }
-    rec.fg = val; rec.over = !!(val && over);
+    rec.fg = val; rec.over = !!(val && over); rec.halo = halo;
     record.set(el, rec);
     var _fl = layerCache.get(el);
-    writes.push({ el: el, attr: "data-noir-fg", val: val ? "1" : null, prop: "--noir-enh-fg", pval: val, _r: over ? "media" : "contrast", _ab: (_fl && _fl.auth) ? rgbStr(_fl.auth) : (baseFg ? rgbStr(baseFg) : null), _cb: (_fl && _fl.curOwn) ? rgbStr(_fl.curOwn) : null });
+    writes.push({ el: el, attr: "data-noir-fg", val: val ? (halo ? "h" : "1") : null, prop: "--noir-enh-fg", pval: val, _r: over ? "media" : "contrast", _ab: (_fl && _fl.auth) ? rgbStr(_fl.auth) : (baseFg ? rgbStr(baseFg) : null), _cb: (_fl && _fl.curOwn) ? rgbStr(_fl.curOwn) : null });
   }
 
   // ---------------------------------------------------------------------------------------------------
@@ -2575,9 +2592,9 @@
     var host = mediaHost(M, r), out = [], Mh = outerHost(M);
     if (!host) return out;
     var all = host.querySelectorAll("*");
-    for (var q = 0; q < all.length && q < 160 && out.length < 4; q++) {
+    for (var q = 0; q < all.length && q < 400 && out.length < 4; q++) {
       var T = all[q];
-      if (T === M || T === Mh || composedContains(M, T) || composedContains(T, M) || !hasDirectText(T)) continue;
+      if (T === M || T === Mh || composedContains(M, T) || composedContains(T, M) || !hasDirectText(T) || !hasCopyText(T)) continue;
       if (!(Mh.compareDocumentPosition(T) & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
       var tb = textRect(T);
       if (tb.width < 1 || tb.height < 1) continue;
@@ -2643,20 +2660,23 @@
       }
       if (lost > kept) { decide(svg, "uninvert", L, rect); return; }
     }
-    var mediaUnder = siblingMediaUnder(svg, 6), flipped = flippedBackdrop(L) && !mediaUnder, hasText = !!svg.querySelector("text");
+    var mediaUnder = siblingMediaUnder(svg, 6);
+    if (mediaUnder && layerMediaClearAt(mediaUnder, rect.left + rect.width / 2, rect.top + rect.height / 2)) mediaUnder = null;
+    var flipped = flippedBackdrop(L) && !mediaUnder, hasText = !!svg.querySelector("text");
     labelSurfaces(svg, !mediaUnder);
     authorPaints(svg, !!mediaUnder && !themeVars.isLightTheme);
-    if (!flipped && !hasText) { decide(svg, "none-light", L, rect); return; }
+    if (!flipped && !hasText) { inkShapes(svg, null); decide(svg, "none-light", L, rect); return; }
     var shapes = svg.querySelectorAll("path, circle, rect, polygon, polyline, ellipse, line, text, use");
     // Self-backed SVG (chart, badge, illustration on its own opaque plate): its ink sits on that plate, not on the page,
     // and Core recolours (or keeps) plate and ink together — not a transparent image.
     var plate = selfPlate(svg, shapes, rect);
     if (plate || !flipped) {
+      inkShapes(svg, null);
       decide(svg, plate ? "none" : "none-light", L, rect);
       if (hasText) floorSvgText(svg, plate ? plate.el : null, plate ? plate.fill : null, L);
       return;
     }
-    var n = 0, vanish = 0, colour = 0, visible = 0, ext = 0;
+    var n = 0, vanish = 0, colour = 0, visible = 0, ext = 0, fillLost = [], otherLost = 0, urlPaint = 0;
     for (var i = 0; i < shapes.length && i < 40; i++) {
       if (shapes[i].closest("defs, symbol, mask, clipPath, pattern, marker")) continue;   // not painted where declared
       var scs = getComputedStyle(shapes[i]);
@@ -2673,14 +2693,17 @@
       for (var k = 0; k < 2; k++) {
         var pv = paints[k];
         if (!pv || pv === "none" || (k === 1 && (parseFloat(scs.strokeWidth) || 0) <= 0)) continue;
-        if (pv.indexOf("url(") !== -1) { n++; colour++; visible++; continue; }
-        var c = parseColor(pv);
+        if (pv.indexOf("url(") !== -1) { n++; colour++; visible++; urlPaint++; continue; }
+        var c = (k === 0 && inkAuth.has(shapes[i]) && shapes[i].getAttribute("data-noir-surface") === "shape") ? inkAuth.get(shapes[i]) : parseColor(pv);
         if (!c || c.a < 0.2) continue;
         n++;
         var px = blendOver(c, c.a * (parseFloat(scs.opacity) || 1), L.curBase);
         var cc = contrastRatio(px, L.curBase);
         var ca = contrastRatio(blendOver(c, c.a, L.auth), L.auth), chrom = chromaOf(c) > 0.25;
-        if ((cc < 1.6 && ca >= 2) || (!chrom && cc < 3 && ca >= 4.5)) vanish++;
+        if ((cc < 1.6 && ca >= 2) || (!chrom && cc < 3 && ca >= 4.5)) {
+          vanish++;
+          if (k === 0 && shapes[i].localName !== "use") fillLost.push({ el: shapes[i], c: c }); else otherLost++;
+        }
         else if (cc >= 3) visible++;
         if (chrom) colour++;
       }
@@ -2694,7 +2717,31 @@
       return;
     }
     if (!n) { decide(svg, "none", L, rect); return; }
+    // r36: an inline mark whose lost ink is all plain fills (a wordmark in black, or a coloured emblem beside black
+    // lettering: NVIDIA, Shopify, Amazon in stripe.com's logo strip). Those fills alone are recoloured, hue kept and
+    // lightness flipped (#000 -> white, navy -> light blue); fills that already read keep the author's colour. r10's
+    // verdicts were whole-image: plate (a white box behind the mark), and one plated member plated its whole row: a
+    // strip of glaring white tiles on OLED black, with gaps where a self-backed mark (Ford's oval) stayed bare.
+    if (!themeVars.isLightTheme && fillLost.length && !otherLost && !urlPaint && shapes.length <= 40 && !svg.querySelector("image, foreignObject")) {
+      inkShapes(svg, fillLost);
+      decide(svg, "none-light", L, rect);
+      return;
+    }
+    inkShapes(svg, null);
     decide(svg, classify({ opaqueShare: 0, vanish: vanish / n, visible: visible / n, colour: colour / n, edgeLight: 0, tainted: false }, L.motion, rect), L, rect);
+  }
+  // r36: the per-shape ink fix above, on the shape-surface attribute (fill from --noir-enh-bg) that diagram label
+  // surfaces use; labelSurfaces leaves the shapes this owns alone.
+  var inkOwned = new WeakSet(), inkAuth = new WeakMap();
+  function inkShapes(svg, lost) {
+    var keep = new Set();
+    if (lost) for (var i = 0; i < lost.length; i++) {
+      var el = lost[i].el, fc = flipRGB(lost[i].c);
+      keep.add(el); inkOwned.add(el); inkAuth.set(el, lost[i].c);
+      writes.push({ el: el, attr: "data-noir-surface", val: "shape", prop: "--noir-enh-bg", pval: rgbStr({ r: fc.r, g: fc.g, b: fc.b, a: lost[i].c.a }) });
+    }
+    var had = svg.querySelectorAll('[data-noir-surface="shape"]');
+    for (var h = 0; h < had.length; h++) if (inkOwned.has(had[h]) && !keep.has(had[h])) { inkOwned.delete(had[h]); inkAuth.delete(had[h]); writes.push({ el: had[h], attr: "data-noir-surface", val: null, prop: "--noir-enh-bg", pval: null }); }
   }
   // r15 — a diagram's labels sit on their own shapes (Mermaid / draw.io flowchart nodes: a lavender box with its label
   // in <text> or an HTML foreignObject). Core lightens the label as ink and keeps the light box as drawn: light on
@@ -2746,7 +2793,7 @@
         }
       }
     }
-    for (var h = 0; h < had.length; h++) if (!now || !now.has(had[h])) writes.push({ el: had[h], attr: "data-noir-surface", val: null, prop: "--noir-enh-bg", pval: null });
+    for (var h = 0; h < had.length; h++) if ((!now || !now.has(had[h])) && !inkOwned.has(had[h])) writes.push({ el: had[h], attr: "data-noir-surface", val: null, prop: "--noir-enh-bg", pval: null });
     if (now) now.forEach(function (c, el) { shapeAuth.set(el, c); writes.push({ el: el, attr: "data-noir-surface", val: "shape", prop: "--noir-enh-bg", pval: rgbStr(flipRGB(c)) }); });
   }
   // The ink a diagram label paints: a <text>'s fill, or the colour of the first text in a foreignObject's HTML.
@@ -3585,12 +3632,30 @@
     var x0 = Math.max(r.left, 0), x1 = Math.min(r.right, vw), y0 = Math.max(r.top, 0), y1 = Math.min(r.bottom, vh);
     if (x1 - x0 < 24 || y1 - y0 < 16) { mediaScanned.delete(M); return; }   // not laid out yet (lazy art): the next intersection scans it
     var seen = new Set();
-    var yFracs = [0.16, 0.48, 0.78, 0.93];
+    // r36: a decorative canvas / video layer is usually pointer-events:none (absent from hit stacks) and spans the
+    // header too (stripe.com's wave starts under the nav bar): a denser grid with a row along its top edge, and copy
+    // at a point the media's box holds counts when it paints above the media.
+    var layerMedia = M.tagName === "CANVAS" || M.tagName === "VIDEO";
+    var yFracs = layerMedia ? [0.04, 0.16, 0.32, 0.48, 0.64, 0.78, 0.93] : [0.16, 0.48, 0.78, 0.93], gxN = layerMedia ? 8 : 4;
     for (var gy = 0; gy < yFracs.length; gy++) {
-      for (var gx = 0; gx < 4; gx++) {
-        var x = x0 + (gx + 0.5) * (x1 - x0) / 4, y = y0 + yFracs[gy] * (y1 - y0);
+      for (var gx = 0; gx < gxN; gx++) {
+        var x = x0 + (gx + 0.5) * (x1 - x0) / gxN, y = y0 + yFracs[gy] * (y1 - y0);
         var stack = document.elementsFromPoint(x, y);
         var mi = stack.indexOf(M);
+        if (mi < 0 && layerMedia && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) {
+          for (var s0 = 0; s0 < stack.length && s0 < 8; s0++) {
+            var T0 = stack[s0];
+            if (T0.contains(M) || !hasDirectText(T0) || !hasCopyText(T0)) continue;
+            if (!seen.has(T0) && paintsAbove(T0, M)) {
+              var e0 = s0 + 1;
+              while (e0 < stack.length && !stack[e0].contains(M)) e0++;
+              seen.add(T0);
+              planTextOverMedia(T0, M, stack.slice(s0 + 1, e0));
+            }
+            break;
+          }
+          continue;
+        }
         if (mi <= 0) continue;
         var top = stack[0];
         var cands = [];
@@ -3614,6 +3679,18 @@
     // The grid only finds copy under its 12 points: a short line between rows (an eyebrow above a headline) is missed.
     // Every direct-text element of the media's own container that overlaps the media is judged at its own centre.
     var hosts = bgMedia ? [M] : [mediaHost(M, r)];
+    // r36: a canvas or video drawn as a decorative layer (stripe.com's WebGL wave in .hero-section__background) has
+    // no copy in its own wrappers: the headline and the buttons over it live in sibling columns of the section that
+    // holds both. That section (the first ancestor clearly larger than the media's own wrappers, at most 2.5x the
+    // media) is searched too.
+    if ((M.tagName === "CANVAS" || M.tagName === "VIDEO") && hosts[0]) {
+      var secA = r.width * r.height * 2.5;
+      for (var sp2 = parentOf(hosts[0]), su2 = 0; sp2 && sp2 !== document.body && sp2 !== document.documentElement && su2 < 4; sp2 = parentOf(sp2), su2++) {
+        var spr2 = sp2.getBoundingClientRect();
+        if (spr2.width * spr2.height > secA) break;
+        if (sp2.querySelectorAll("*").length > hosts[0].querySelectorAll("*").length) { hosts.push(sp2); break; }
+      }
+    }
     // r14: a background-image layer that paints under a sibling copy block (an absolutely placed art <figure>, the
     // tile's text in its own z-indexed column) holds no copy itself: its copy lives in the container they share.
     // The container is the largest ancestor no bigger than the art (a grid of such tiles is not one host).
@@ -3630,9 +3707,9 @@
       var host = hosts[hi];
       if (!host) continue;
       var all = host.querySelectorAll("*"), n = 0;
-      for (var q = 0; q < all.length && q < 160 && n < 24; q++) {
+      for (var q = 0; q < all.length && q < 400 && n < 24; q++) {
         var T = all[q];
-        if (seen.has(T) || T === M || (!bgMedia && M.contains(T)) || T.contains(M) || !hasDirectText(T)) continue;
+        if (seen.has(T) || T === M || (!bgMedia && M.contains(T)) || T.contains(M) || !hasDirectText(T) || !hasCopyText(T)) continue;
         var tb = T.getBoundingClientRect();
         if (tb.width < 1 || tb.height < 1 || tb.right <= x0 || tb.left >= x1 || tb.bottom <= y0 || tb.top >= y1) continue;
         n++;
@@ -3642,7 +3719,7 @@
         if (mj < 0) {
           // pointer-events:none media is invisible to hit-testing: the copy is over it when the media box holds the point
           // and the media paints before the text (an earlier sibling branch of the shared host).
-          if (px < r.left || px > r.right || py < r.top || py > r.bottom || !(M.compareDocumentPosition(T) & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
+          if (px < r.left || px > r.right || py < r.top || py > r.bottom || !paintsAbove(T, M)) continue;
           mj = ti + 1;
           for (var z = ti + 1; z < st.length && !st[z].contains(M) && !M.contains(st[z]); z++) mj = z + 1;
         } else if (mj <= ti) continue;
@@ -3650,6 +3727,48 @@
         planTextOverMedia(T, M, st.slice(ti + 1, mj));
       }
     }
+  }
+  // r36: a decorative canvas layer under a mark is see-through at that point (the bridge's grid says so, or nobody
+  // read it and it is an aria-hidden / pointer-events:none layer): the page is the mark's backdrop there. stripe.com's
+  // logo strip lies inside its wave canvas's box; r35 treated every logo there as art on media and left black wordmarks
+  // black on the black page.
+  function layerMediaClearAt(m, x, y) {
+    if (m.tagName !== "CANVAS") return false;
+    var grid = m.getAttribute("data-noir-canvas-lum") || "";
+    if (grid.length === 40) {
+      var mr = m.getBoundingClientRect();
+      if (mr.width < 1 || mr.height < 1) return false;
+      var cx = Math.min(7, Math.max(0, Math.floor((x - mr.left) / (mr.width / 8)))), cy = Math.min(4, Math.max(0, Math.floor((y - mr.top) / (mr.height / 5))));
+      var ch = grid.charAt(cy * 8 + cx);
+      return ch === "-" || parseInt(ch, 16) / 15 < 0.12;
+    }
+    if (m.hasAttribute("data-noir-canvas-adapt")) return false;
+    try { return !!m.closest('[aria-hidden="true"]') || getComputedStyle(m).pointerEvents === "none"; } catch (_) { return false; }
+  }
+  // r36: Core's copy colour reads on the theme's black on its own (3:1 there, its transparency included).
+  function readsOnBlack(fg) { return !!fg && contrastRatio(blendOver(fg, fg.a, BLACK), BLACK) >= 3; }
+  // r36: does copy T paint above media M? Under their nearest common ancestor, the branch with the higher z-index
+  // (outermost positioned box with a numeric z-index on each side) paints later; equal levels paint in document order.
+  // stripe.com's hero lays its WebGL wave in a pointer-events:none background AFTER the headline in the DOM, at
+  // z-index 1 under the headline's z-index 2: document order alone said the wave covered the copy.
+  function branchZ(el, stop) {
+    var z = 0;
+    for (var e = el; e && e !== stop; e = parentOf(e)) {
+      var L = layerCache.get(e), cs = (L && L.g === gen && L.cs) || null;
+      if (!cs) { try { cs = getComputedStyle(e); } catch (_) { continue; } }
+      if (cs.position !== "static" && cs.zIndex !== "auto") { var v = parseInt(cs.zIndex, 10); if (!isNaN(v)) z = v; }
+    }
+    return z;
+  }
+  function paintsAbove(T, M) {
+    var common = null;
+    try { var rg = document.createRange(); rg.setStartBefore(T); rg.setEndAfter(M); common = rg.commonAncestorContainer; if (common && common.nodeType !== 1) common = common.parentElement; } catch (_) {}
+    if (common && !common.contains(T)) { try { var rg2 = document.createRange(); rg2.setStartBefore(M); rg2.setEndAfter(T); common = rg2.commonAncestorContainer; if (common && common.nodeType !== 1) common = common.parentElement; } catch (_) {} }
+    if (common) {
+      var tz = branchZ(T, common), mz = branchZ(M, common);
+      if (tz !== mz) return tz > mz;
+    }
+    return !!(M.compareDocumentPosition(T) & Node.DOCUMENT_POSITION_FOLLOWING);
   }
   // Luminance range of sampled pixels as the user sees them: optionally inverted (Noir's flip), composited over
   // `under` through their transparency, scaled by the sRGB dimming factor k.
@@ -3700,13 +3819,21 @@
       if (M.hasAttribute("data-noir-canvas-adapt")) return null;   // the bridge darkened it: the grid is pre-adaptation
       var grid = M.getAttribute("data-noir-canvas-lum") || "";
       if (grid.length !== 40) return null;
-      var mr = M.getBoundingClientRect(), lo = 1, hi = 0;
+      var mr = M.getBoundingClientRect(), lo = 1, hi = 0, clear = 0;
       for (var c = 0; c < 40; c++) {
         var cx = c % 8, cy = (c / 8) | 0;
         var l = mr.left + cx * mr.width / 8, t = mr.top + cy * mr.height / 5;
         if (l > tr.right || l + mr.width / 8 < tr.left || t > tr.bottom || t + mr.height / 5 < tr.top) continue;
-        var ch = grid.charAt(c); if (ch === "-") continue;
+        var ch = grid.charAt(c); if (ch === "-") { clear++; continue; }
         var v = parseInt(ch, 16) / 15; lo = Math.min(lo, v); hi = Math.max(hi, v);
+      }
+      // r36: see-through cells under the copy show the page through the canvas: Noir's page now, the author's light page
+      // as drawn. r35 skipped them, so copy half on stripe.com's wave and half on the page beside it was judged as if
+      // it were all on the wave, and the author's navy came back over the black half.
+      if (clear) {
+        var pageNow = 0; try { pageNow = relativeLuminance(layerOf(M).curBase || BLACK); } catch (_) {}
+        if (hi < lo) return { lo: pageNow, hi: pageNow, alo: 1, ahi: 1, alt: false };
+        return { lo: Math.min(lo, pageNow), hi: Math.max(hi, pageNow), alo: lo, ahi: 1, alt: false };
       }
       return hi >= lo ? { lo: lo, hi: hi, alo: lo, ahi: hi, alt: false } : null;
     }
@@ -4004,7 +4131,10 @@
     // floor is min(AA, that contrast). Core's colours stay when they meet it; else the author's pairing comes back
     // (exactly the no-Noir rendering when Noir left the media as drawn); only media Noir changed (dimmed, flipped,
     // plated) can need a third colour. Unknown pixels: the author's pairing, designed against this media.
-    var choice = "auth", pick = null, authAA = null;
+    var choice = "auth", pick = null, authAA = null, halo = false;
+    // r36: light copy over media whose pixels decide nothing (or that no single colour reads on): Core's light colour
+    // with a dark halo. It reads on black and on bright pixels alike, where any one flat colour fails on one of them.
+    var darkTheme = !(themeVars && themeVars.isLightTheme), ownClear = TL.authOwn.a < 0.05 && TL.curOwn.a < 0.05;
     if (smp) {
       var bc = over([smp.lo, smp.hi], false), ba = over([smp.lo, smp.hi], true);
       var sc = minContrastOver(fgCur, fgCur.a, bc), sa = minContrastOver(fgAuth, fgAuth.a, ba);
@@ -4040,6 +4170,11 @@
           pillGround(T, rec);
           return;
         }
+        // r36: plain copy (no box to fill) over media with both black and bright parts under it (a headline half on
+        // the page, half on a hero wave): Core's light colour where it reads on the dark end, with the halo.
+        else if (darkTheme && !scr.length && ownClear && readsOnBlack(fgCur) && minContrastOver(fgCur, fgCur.a, [bc[0]]) + 0.02 >= target) {
+          choice = "cur"; halo = true;
+        }
       }
     } else if (M.tagName === "CANVAS" && M.hasAttribute("data-noir-canvas-adapt")) {
       // A canvas the bridge darkened (its luminance grid is pre-adaptation): Core's colours, made for the dark canvas.
@@ -4047,6 +4182,15 @@
       // so the author's pairing is the one made for it: a Stripe-style hero's navy headline over its light gradient was
       // lightened by Core onto that light canvas (2.96:1 at best) [WK-REPRO nightmare-xo].
       choice = "cur";
+    } else if (darkTheme && (M.tagName === "CANVAS" || M.tagName === "VIDEO")) {
+      // r36: no pixel evidence at all: a canvas nobody read (a WebGL hero wave before the bridge's first frame, or with
+      // no bridge) or a video. r15 restored the author's pairing, made for the light page; stripe.com's wave is a band
+      // over a mostly see-through canvas, so its navy headline sat on the black page beside the band (1.1:1) and the
+      // Google button's light glass came back as a grey slab. Core's colours stay; light plain copy gets the halo.
+      choice = "cur"; halo = !scr.length && ownClear && readsOnBlack(fgCur);
+    } else if (darkTheme && !scr.length && ownClear && readsOnBlack(fgCur) && relativeLuminance(fgAuth) >= 0.3) {
+      // r36: an unreadable picture under copy the author drew light too: Core's light colour with the halo.
+      choice = "cur"; halo = true;
     }
     overMedia.set(T, gen);
     if (smp) noteJudgedMedia(M, T);
@@ -4054,7 +4198,27 @@
     if (stickyCopy) stickyOver.add(T);
     var mt = mediaTexts.get(M); if (!mt) { mt = []; mediaTexts.set(M, mt); }
     if (mt.indexOf(T) === -1) { if (mt.length >= 64) mt.shift(); mt.push(T); }
-    if (choice === "cur") { if (rec && rec.fg) queueFg(T, null); return; }
+    if (choice === "cur") {
+      if (halo) {
+        var hr = record.get(T) || {}; hr.haloM = M; hr.haloG = gen; record.set(T, hr);
+        // On the black part the copy must read by itself: a mid-tone Core colour (a translucent blue) is lifted, hue
+        // kept, to the AA floor over the theme's background.
+        var tbg = parseColor(themeVars && themeVars.bg) || BLACK, hfg = fgCur;
+        var htg = Math.max(target, 4.5);   // body-text floor even for display sizes: the bright half of its line is behind a halo
+        if (minContrastOver(fgCur, fgCur.a, [tbg]) + 0.02 < htg) { var hadj = adaptiveContrastColor(fgCur, fgCur.a, [tbg], htg + 0.05, true); if (hadj) hfg = { r: hadj.r, g: hadj.g, b: hadj.b, a: fgCur.a }; }
+        queueFg(T, rgbStr(hfg), fgCur, true, true);
+        // An author blend on the copy's own box (stripe.com's foreground headline copy is mix-blend-mode: hard-light,
+        // laid over a second copy of the headline) blends the halo into the bright pixels too: the halo rule turns
+        // that box's blend to normal. Its colour is its own (Core's), kept.
+        for (var be = parentOf(T), bd = 0; be && bd < 3 && !be.contains(M); be = parentOf(be), bd++) {
+          var bcs = layerOf(be).cs;
+          if (bcs && bcs.mixBlendMode && bcs.mixBlendMode !== "normal") { var bcol = parseColor(bcs.color); if (bcol) queueFg(be, rgbStr(bcol), bcol, true, true); break; }
+        }
+      }
+      // Copy over two media (a wave canvas and its hidden fallback picture): the halo one of them needs is kept.
+      else if (rec && rec.fg && !(rec.halo && rec.haloG === gen && rec.haloM !== M && rec.haloM && rec.haloM.isConnected)) queueFg(T, null);
+      return;
+    }
     if (choice === "adapt") { queueFg(T, rgbStr({ r: pick.r, g: pick.g, b: pick.b, a: fgCur.a }), fgCur, true); return; }
     var authStr = authAA ? rgbStr({ r: authAA.r, g: authAA.g, b: authAA.b, a: fgAuth.a }) : rgbStr(fgAuth);
     queueFg(T, authAA || contrastRatio(fgAuth, fgCur) > 1.15 ? authStr : null, fgCur, true);
@@ -4793,6 +4957,10 @@
     darkBorderLift: darkBorderLift,     // r32: per-side collapsed-border lift (1-4 colour border-color list)
     kindByFormat: kindByFormat,
     darkCopyOverUnreadable: darkCopyOverUnreadable,   // r35: author ground under unreadable see-through media with dark copy on it
+    mediaSample: mediaSample,           // r36: canvas grid with see-through cells shows the page under the copy
+    layerMediaClearAt: layerMediaClearAt, // r36: a mark over a see-through decorative canvas has the page as its backdrop
+    hasCopyText: hasCopyText,           // r36: one-glyph tickers and invisible measuring copy are not judged over media
+    readsOnBlack: readsOnBlack,         // r36: halo copy must read on the theme's black by itself
     resolveTimg: function (kind, group, motion, mode, isSvg) {
       return resolveTimg(kind, group ? { level: group.level || 0, readable: !!group.readable, members: { size: group.size || 0 } } : null, !!motion, mode || getActiveTransparentMode(), !!isSvg);
     },
