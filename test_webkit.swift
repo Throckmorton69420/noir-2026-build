@@ -1883,7 +1883,7 @@ final class Harness {
         _ = try newWebView(noir: true, config: config(theme: "black"), width: 1280, height: 900)
         try await load(html: try read((buildDir as NSString).appendingPathComponent("fixtures/gates/r36.html")), base: "http://\(siteHost)/r36.html")
         await sleep(800)
-        var r36 = try await call(try read((buildDir as NSString).appendingPathComponent("fixtures/probe-r36.js")), world: .page)
+        var r36 = try await call("return " + (try read((buildDir as NSString).appendingPathComponent("fixtures/probe-r36.js"))), world: .page)
         let v = try await vis()
         // Each 120px stretch of a headline line: on the bright wave (backdrop > 0.3) and on the black page (< 0.04).
         func segs(_ k: String) -> (wave: Double, black: Double, nw: Int, nb: Int) {
@@ -1925,7 +1925,7 @@ final class Harness {
         _ = try newWebView(noir: true, config: config(theme: "black"), width: 1280, height: 900)
         try await load(html: try read((buildDir as NSString).appendingPathComponent("fixtures/gates/r36b.html")), base: "http://\(siteHost)/r36b.html")
         await sleep(900)
-        var r = try await call(try read((buildDir as NSString).appendingPathComponent("fixtures/probe-r36b.js")), world: .page)
+        var r = try await call("return " + (try read((buildDir as NSString).appendingPathComponent("fixtures/probe-r36b.js"))), world: .page)
         let v = try await vis()
         let navs = ((r["nav"] as? [[Double]]) ?? []).map { v.box($0) }
         let timgs = (r["navTimg"] as? [Any]) ?? []

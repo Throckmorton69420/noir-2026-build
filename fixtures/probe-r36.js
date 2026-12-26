@@ -1,5 +1,7 @@
-// r36 probe (noir world): boxes for the pixel gates and the attributes the r36 paths write.
 (function(){function R(id){var e=document.getElementById(id);if(!e)return null;var r=e.getBoundingClientRect();return [Math.round(r.left),Math.round(r.top),Math.round(r.width),Math.round(r.height)]}
 function tr(id){var e=document.getElementById(id);if(!e)return null;var rg=document.createRange();rg.selectNodeContents(e);var q=rg.getClientRects(),o=[];for(var i=0;i<q.length;i++)o.push([Math.round(q[i].left),Math.round(q[i].top),Math.round(q[i].width),Math.round(q[i].height)]);return o}
 var lg=[].map.call(document.querySelectorAll('#logos svg'),function(s){return {id:s.id,timg:s.getAttribute('data-noir-timg'),ink:s.querySelectorAll('[data-noir-surface="shape"]').length,r:R(s.id)}});
 return JSON.stringify({main:tr('t-main'),copy:tr('t-copy'),pricing:tr('nav-pricing'),signin:R('signin'),fgMain:(document.getElementById('t-main-fg')||{}).getAttribute&&document.getElementById('t-main-fg').getAttribute('data-noir-fg'),hfg:document.getElementById('h-fg').getAttribute('data-noir-fg'),pr:document.getElementById('nav-pricing').getAttribute('data-noir-fg'),signinTimg:document.querySelector('#signin svg').getAttribute('data-noir-timg'),logos:lg})})()
+
+// r36 probe (noir world): boxes for the pixel gates and the attributes the r36 paths write.
+/* r36 probe: one expression. test_webkit.swift calls it as `return <file>` (callAsyncJavaScript takes a function body; a bare IIFE returned nil on the Mac, Dec 26); the WebKitGTK harness evaluates it as an expression. */

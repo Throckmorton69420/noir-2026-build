@@ -1349,6 +1349,7 @@ function __noirAliasVar(v,m,a){if(!v||v.indexOf('var(--noir-')<0)return v;var re
       pre + "[data-noir-surface=\"lift\"] { background-color: var(--noir-enh-bg) !important; }\n" +
       pre + "[data-noir-surface=\"mark\"] { background: var(--noir-enh-bg) !important; }\n" +
       pre + "[data-noir-surface=\"fill\"] { background-image: var(--noir-enh-fill) !important; }\n" +
+      pre + "[data-noir-surface=\"gtext\"] { background-image: var(--noir-enh-fill) !important; }\n" +
       pre + "[data-noir-ink~=\"b\"]::before { background-color: var(--noir-enh-ink-b) !important; }\n" +
       pre + "[data-noir-ink~=\"a\"]::after { background-color: var(--noir-enh-ink-a) !important; }\n" +
       pre + "[data-noir-surface=\"shape\"] { fill: var(--noir-enh-bg) !important; }\n" +
@@ -2456,6 +2457,30 @@ function __noirAliasVar(v,m,a){if(!v||v.indexOf('var(--noir-')<0)return v;var re
     }
     return { r: Math.round(base.r * (1 - hi)), g: Math.round(base.g * (1 - hi)), b: Math.round(base.b * (1 - hi)), a: 1 };
   }
+  // r36: background-clip:text gradient words (shopify.com's rotating "Online and in person." on its dark section) that
+  // Core darkened as if the gradient were a background: every stop near black on black (1.5:1; 4.1:1 without Noir).
+  // The author's own gradient comes back with each stop kept where it reads (>= 3:1) on the backdrop and lifted,
+  // hue kept, where it does not. Built from the author gradient (Patch 19), so a re-plan over our own override gives
+  // the same value.
+  function clipTextGradient(el, L, p, rec) {
+    if (!themeVars || themeVars.isLightTheme || !L.cs) return null;
+    if (!/text/.test(L.cs.webkitBackgroundClip || L.cs.backgroundClip || "")) return null;
+    var ab = (L.cs.getPropertyValue("--noir-o-bi") || "").replace(/\/\*[^*]*\*\//g, " ").trim();   // a comment can stand between a colour and its stop
+    if (ab.indexOf("gradient(") < 0 || /url\(/.test(ab)) return null;
+    var P = layerOf(p), bg = P && P.cur;
+    if (!bg || relativeLuminance(bg) >= 0.2) return null;
+    var TOK = /rgba?\([^)]+\)|hsla?\([^)]+\)|oklch\([^)]+\)|oklab\([^)]+\)|lab\([^)]+\)|lch\([^)]+\)|color\([^)]+\)|#[0-9a-fA-F]{3,8}\b/g;
+    function worst(img) { var t = img.match(TOK) || [], w = 99, n = 0; for (var i = 0; i < t.length; i++) { var c = parseColor(t[i]); if (!c || c.a < 0.1) continue; n++; w = Math.min(w, contrastRatio(blendOver(c, c.a, bg), bg)); } return n ? w : 99; }
+    if (!(rec && rec.bg === "gtext") && worst(L.cs.backgroundImage || "") >= 3) return null;   // Core's gradient reads
+    var out = ab.replace(TOK, function (tok) {
+      var c = parseColor(tok);
+      if (!c || c.a < 0.1) return tok;
+      if (contrastRatio(blendOver(c, c.a, bg), bg) >= 3) return rgbStr(c);
+      var n = adaptiveContrastColor(c, c.a, [bg], 3.1, true);
+      return n ? rgbStr({ r: n.r, g: n.g, b: n.b, a: c.a }) : rgbStr(c);
+    });
+    return worst(out) >= 3 ? out : null;
+  }
   function planSurface(el, L) {
     var rec = record.get(el);
     var p = parentOf(el);
@@ -2475,6 +2500,7 @@ function __noirAliasVar(v,m,a){if(!v||v.indexOf('var(--noir-')<0)return v;var re
       if (!want && !(rec && rec.bg)) return;
     } else if (rec && rec.scrim) { /* the media model owns this layer (author scrim over media) */ }
     else if (themeVars && themeVars.isLightTheme && !isSwatchLike(el)) { /* light themes: Core's light poles stand; only swatches are restored */ }
+    else if ((val = clipTextGradient(el, L, p, rec))) { want = "gtext"; reason = "clip-text-gradient"; }
     else if (missed) { want = "lift"; val = missed; reason = "core-missed"; }
     else if (fpGround) { want = "lift"; val = fpGround; reason = "floating-pill"; }
     else if (fill) { want = "fill"; val = fill.bi; reason = "core-missed-fill"; }
@@ -2591,7 +2617,7 @@ function __noirAliasVar(v,m,a){if(!v||v.indexOf('var(--noir-')<0)return v;var re
     record.set(el, r2);
     if (want === "flat") L.cur = P ? P.cur : L.cur;
     else if (want === "fill") { L.cur = blend(fill.c, layerOf(p).cur); L.stops = null; }
-    else if (want && want !== "edge") L.cur = blend(parseColor(val), layerOf(p).cur);
+    else if (want && want !== "edge" && want !== "gtext") L.cur = blend(parseColor(val), layerOf(p).cur);
     else L.cur = L.curBase;
     if (reason === "core-missed" && el.querySelectorAll) {
       try {
@@ -2606,9 +2632,10 @@ function __noirAliasVar(v,m,a){if(!v||v.indexOf('var(--noir-')<0)return v;var re
         }
       } catch (_) {}
     }
-    if (prev && prev !== want) writes.push({ el: el, attr: prev === "swatch" ? "data-noir-swatch" : "data-noir-surface", val: null, prop: prev === "fill" ? "--noir-enh-fill" : "--noir-enh-bg", pval: null, _r: want ? ("replace->" + want) : "clear", _ab: L.cs ? (L.cs.getPropertyValue("--noir-o-bg") || "").trim() : "", _cb: rgbStr(L.curOwn) });
+    if (prev && prev !== want) writes.push({ el: el, attr: prev === "swatch" ? "data-noir-swatch" : "data-noir-surface", val: null, prop: prev === "fill" || prev === "gtext" ? "--noir-enh-fill" : "--noir-enh-bg", pval: null, _r: want ? ("replace->" + want) : "clear", _ab: L.cs ? (L.cs.getPropertyValue("--noir-o-bg") || "").trim() : "", _cb: rgbStr(L.curOwn) });
     if (want === "swatch" && val === "g") writes.push({ el: el, attr: "data-noir-swatch", val: "g", _r: reason || "swatch-g" });
     else if (want === "swatch") writes.push({ el: el, attr: "data-noir-swatch", val: "1", prop: "--noir-enh-bg", pval: val, _r: reason || "swatch" });
+    else if (want === "gtext") writes.push({ el: el, attr: "data-noir-surface", val: "gtext", prop: "--noir-enh-fill", pval: val, _r: reason });
     else if (want === "fill") { writes.push({ el: el, attr: "data-noir-surface", val: "fill", prop: "--noir-enh-fill", pval: val, _r: reason || "fill" }); if (prev !== "fill" && fill && fill.wash) rejudgeSubtree(el); }
     else if (want) writes.push({ el: el, attr: "data-noir-surface", val: want, prop: "--noir-enh-bg", pval: val, _r: reason || want, _ab: L.cs ? (L.cs.getPropertyValue("--noir-o-bg") || "").trim() : "", _cb: rgbStr(L.curOwn) });
   }
