@@ -348,16 +348,18 @@ static void NDInstall(void) {
     if (!gOrigMsg) gOrigMsg = [NSMutableDictionary dictionary];
     Class base = NSClassFromString(@"SFSafariExtensionHandler");
     NSUInteger wrapped = 0;
-    if (base) {
+    // The extension's principal class (Info.plist NSExtension.NSExtensionPrincipalClass) is the handler Safari creates.
+    // Wrap that one class only: wrapping two classes of one chain would loop if the subclass calls super.
+    id ext = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"NSExtension"];
+    id pcn = [ext isKindOfClass:[NSDictionary class]] ? ext[@"NSExtensionPrincipalClass"] : nil;
+    Class principal = [pcn isKindOfClass:[NSString class]] ? NSClassFromString(pcn) : Nil;
+    if (principal && base) {
+        for (Class s = class_getSuperclass(principal); s; s = class_getSuperclass(s)) if (s == base) { if (NDWrapHandlerClass(principal)) wrapped++; break; }
+    }
+    if (!wrapped && gOrigMsg.count == 0 && base) {   // no principal class found: the direct subclasses of the handler base
         unsigned int count = 0;
         Class *all = objc_copyClassList(&count);
-        for (unsigned int i = 0; i < count; i++) {
-            Class c = all[i];
-            if (c == base) continue;
-            for (Class s = class_getSuperclass(c); s; s = class_getSuperclass(s)) {
-                if (s == base) { if (NDWrapHandlerClass(c)) wrapped++; break; }
-            }
-        }
+        for (unsigned int i = 0; i < count; i++) if (class_getSuperclass(all[i]) == base && NDWrapHandlerClass(all[i])) wrapped++;
         free(all);
     }
     static dispatch_once_t once;
