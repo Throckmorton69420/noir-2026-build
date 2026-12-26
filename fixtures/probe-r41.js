@@ -1,0 +1,4 @@
+(function(){function R(e){var r=e.getBoundingClientRect();return [Math.round(r.left),Math.round(r.top),Math.round(r.width),Math.round(r.height)]}function T(id){var e=document.getElementById(id);var g=document.createRange();g.selectNodeContents(e);var r=g.getClientRects()[0]||e.getBoundingClientRect();return [Math.round(r.left),Math.round(r.top),Math.round(r.width),Math.round(r.height)]}
+var o={};["d1","d2","d3","d4","hx","vs"].forEach(function(i){var e=document.getElementById(i);o[i]={r:R(e),src:(e.currentSrc||e.src||"").replace(/^.*\//,""),timg:e.getAttribute("data-noir-timg")}});
+["hh","hp"].forEach(function(i){var e=document.getElementById(i);o[i]={r:T(i),c:getComputedStyle(e).color,fg:e.getAttribute("data-noir-fg")}});
+var pb=document.getElementById("pb"),a=getComputedStyle(pb,"::after"),b=getComputedStyle(pb,"::before");o.pb={r:R(pb),abg:a.backgroundImage.slice(0,80),bbg:b.backgroundColor};return JSON.stringify(o)})()

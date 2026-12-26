@@ -1,4 +1,4 @@
-/* Noir Enhance v4 — lazy geometry / pixel / motion engine (2026.3.2-r40).
+/* Noir Enhance v4 — lazy geometry / pixel / motion engine (2026.3.2-r41).
  * Core Noir owns every colour (and, Patch 19, exposes the author's originals as --noir-o-bg / --noir-o-fg).
  * This layer decides only what CSS cannot: text that Core left below min(author contrast, WCAG AA), transparent
  * images whose backdrop flipped light -> dark (pixels decide invert vs. author plate, one verdict per visual group),
@@ -159,7 +159,7 @@
     var host = "";
     try { host = String(location.hostname || ""); } catch (_) {}
     return {
-      version: "2026.3.2-r40",
+      version: "2026.3.2-r41",
       exportedAt: new Date().toISOString(),
       enabled: diagEnabled,
       host: host,
@@ -214,7 +214,7 @@
   // Every attribute this engine writes (teardown removes exactly these). Bridge-owned tags (data-noir-surface="card",
   // data-noir-text="base" in closed roots, data-noir-canvas-*) are cleaned by the bridge itself.
   var DATA_ATTRS = ["data-noir-fg", "data-noir-timg", "data-noir-deep-css", "data-noir-qr", "data-noir-swatch", "data-noir-surface", "data-noir-scrim", "data-noir-ink"];
-  var INLINE_PROPS = ["--noir-enh-fg", "--noir-enh-bg", "--noir-enh-ink-b", "--noir-enh-ink-a", "--noir-enh-bd", "--noir-enh-bd-b", "--noir-enh-bd-a", "--noir-enh-bi", "--noir-enh-fill"];
+  var INLINE_PROPS = ["--noir-enh-fg", "--noir-enh-bg", "--noir-enh-ink-b", "--noir-enh-ink-a", "--noir-enh-bd", "--noir-enh-bd-b", "--noir-enh-bd-a", "--noir-enh-bi", "--noir-enh-fill", "--noir-enh-bi-b", "--noir-enh-bi-a"];
 
   var VALID_MODES = ["smart", "studio-gray", "light-pill", "white-mat", "neutral-pad", "halo", "original"];
   var LEGACY_MAP = { muted: "studio-gray", light: "light-pill", off: "original" };
@@ -832,6 +832,8 @@
       pre + "[data-noir-ink~=\"bb\"]::before { border-color: var(--noir-enh-bd-b) !important; }\n" +
       pre + "[data-noir-ink~=\"ba\"]::after { border-color: var(--noir-enh-bd-a) !important; }\n" +
       pre + "[data-noir-ink~=\"ib\"]::before, " + pre + "[data-noir-ink~=\"ia\"]::after { filter: invert(1) hue-rotate(180deg) !important; }\n" +
+      pre + "[data-noir-ink~=\"kb\"]::before { background-image: var(--noir-enh-bi-b) !important; }\n" +
+      pre + "[data-noir-ink~=\"ka\"]::after { background-image: var(--noir-enh-bi-a) !important; }\n" +
       "html body img[data-noir-timg=\"wash\"] { filter: brightness(0.1) var(--noir-img-filter, brightness(1)) !important; }\n" +
       pre + "[data-noir-timg=\"uninvert\"] { filter: none !important; }\n" +
       // Product imagery (r16+, r28 colours): STAGE = a cutout object on a #c4c8ce studio-gray tile; MERGE = a white-
@@ -1023,6 +1025,7 @@
       }
     }
     if (pendingPrefsReapply) { pendingPrefsReapply = false; reapplyImageModes(); }
+    if (tv.isLightTheme) restoreDarkSources(); else syncDarkSources(document);
     if (changed) shadowCssSync(false);
     startObservers();
     if (changed || !regions.size) { gen++; buildRegionsFor(document.body); requeueNear(); }
@@ -2182,7 +2185,7 @@
       if (e !== el && layerOf(e).curOwn.a >= 0.995) break;
       for (var s = e.previousElementSibling, k = 0; s && k < 6; s = s.previousElementSibling, k++) {
         var m = /^(IMG|VIDEO|PICTURE|CANVAS)$/.test(s.tagName) ? s : (s.querySelector ? s.querySelector("img, video, canvas") : null);
-        if (!m || m.hasAttribute("data-noir-timg")) continue;              // a treated cutout: the page is its backdrop
+        if (!m || (m.hasAttribute("data-noir-timg") && m.getAttribute("data-noir-timg") !== "dim")) continue;   // a treated cutout: the page is its backdrop (a dimmed photo is still the photo)
         var mrec = record.get(m);
         if (mrec && mrec.opaqueShare != null && mrec.opaqueShare < 0.9) continue;
         var mr = m.getBoundingClientRect();
@@ -2250,14 +2253,22 @@
     var gb = false, ga = false, pgb = !!(rec && rec.glyphB), pga = !!(rec && rec.glyphA);
     var pbdB = rec ? rec.inkBdB || null : null, pbdA = rec ? rec.inkBdA || null : null, pbdVal = rec ? rec.inkBd || null : null;
     var vbdB = null, vbdA = null, vbd = null;
-    if (Math.min(r.width, r.height) <= 64) {   // pseudo marks live on small boxes and thin bars (rails, dividers)
+    var pkb = rec ? rec.keepB || null : null, pka = rec ? rec.keepA || null : null, vkb = null, vka = null;
+    // r41: an empty overlay laid on a picture (espn.com's play button: a box over the whole video still, its ::before a
+    // translucent white disc, its ::after an SVG glyph) carries its marks in its pseudo boxes too. Core darkened the disc,
+    // so the author's dark glyph sat on a black disc; over media both are the author's own (the photo was not changed).
+    var overArt = Math.min(r.width, r.height) > 64 && L.cs && L.cs.position === "absolute" && !(el.textContent || "").trim() && !el.firstElementChild && siblingMediaUnder(el, 2);
+    if (Math.min(r.width, r.height) <= 64 || overArt) {   // pseudo marks live on small boxes and thin bars (rails, dividers)
       var psb = getComputedStyle(el, "::before"), psa = getComputedStyle(el, "::after");
-      if (Math.max(r.width, r.height) <= 640) {
+      if (Math.max(r.width, r.height) <= 640 || overArt) {
         vb = inkFor(el, L, psb, pb, rec && rec.inkBaseB, ob);
         va = inkFor(el, L, psa, pa, rec && rec.inkBaseA, oa);
       }
-      if (!vb) gb = pseudoGlyphInverts(el, L, psb, pgb);
-      if (!va) ga = pseudoGlyphInverts(el, L, psa, pga);
+      if (overArt || L.media) { vkb = authorGlyph(psb, pkb); vka = authorGlyph(psa, pka); }
+      else {
+        if (!vb) gb = pseudoGlyphInverts(el, L, psb, pgb);
+        if (!va) ga = pseudoGlyphInverts(el, L, psa, pga);
+      }
       vbdB = pseudoBorderFor(el, L, psb, pbdB);
       vbdA = pseudoBorderFor(el, L, psa, pbdA);
     }
@@ -2266,17 +2277,34 @@
     if (!vbd && (isRadioOrCheckControl(el) || (r.width >= 8 && r.height >= 8 && Math.max(r.width, r.height) <= 40))) {
       vbd = darkBorderLift(el, L.cs, L.curBase, pbd);
     }
-    if (vb === pb && va === pa && gb === pgb && ga === pga && vbdB === pbdB && vbdA === pbdA && vbd === pbd) return;
+    if (vb === pb && va === pa && gb === pgb && ga === pga && vbdB === pbdB && vbdA === pbdA && vbd === pbd && vkb === pkb && vka === pka) return;
     var r2 = rec || {};
+    r2.keepB = vkb; r2.keepA = vka;
     if (vb && !pb) r2.inkBaseB = ob.base;
     if (va && !pa) r2.inkBaseA = oa.base;
     r2.inkB = vb; r2.inkA = va; r2.glyphB = gb; r2.glyphA = ga; r2.inkBdB = vbdB; r2.inkBdA = vbdA; r2.inkBd = vbd; record.set(el, r2);
-    var tok = [vb ? "b" : "", va ? "a" : "", gb ? "ib" : "", ga ? "ia" : "", vbdB ? "bb" : "", vbdA ? "ba" : "", vbd ? "bd" : ""].filter(Boolean).join(" ");
+    var tok = [vb ? "b" : "", va ? "a" : "", gb ? "ib" : "", ga ? "ia" : "", vbdB ? "bb" : "", vbdA ? "ba" : "", vbd ? "bd" : "", vkb ? "kb" : "", vka ? "ka" : ""].filter(Boolean).join(" ");
     writes.push({ el: el, attr: "data-noir-ink", val: tok || null, prop: "--noir-enh-bd", pval: vbd });
     writes.push({ el: el, attr: "data-noir-ink", val: tok || null, prop: "--noir-enh-bd-b", pval: vbdB });
     writes.push({ el: el, attr: "data-noir-ink", val: tok || null, prop: "--noir-enh-bd-a", pval: vbdA });
     writes.push({ el: el, attr: "data-noir-ink", val: tok || null, prop: "--noir-enh-ink-b", pval: vb });
     writes.push({ el: el, attr: "data-noir-ink", val: tok || null, prop: "--noir-enh-ink-a", pval: va });
+    writes.push({ el: el, attr: "data-noir-ink", val: tok || null, prop: "--noir-enh-bi-b", pval: vkb });
+    writes.push({ el: el, attr: "data-noir-ink", val: tok || null, prop: "--noir-enh-bi-a", pval: vka });
+  }
+  // r41: Core shows its own negative of a CSS glyph image (an SVG wrapper that filters the author's picture). Over media
+  // the author's glyph was drawn for the picture, not for the page: the wrapper's own source (the author's picture as a
+  // data: URL) is shown again. Null when Core left the glyph as drawn.
+  function authorGlyph(ps, prev) {
+    if (!ps || ps.content === "none" || ps.content === "normal" || ps.display === "none") return null;
+    var bi = ps.backgroundImage || "";
+    if (prev && bi.indexOf(prev.slice(4, 60)) !== -1) return prev;   // ours is showing
+    var m = bi.match(/^url\(\s*["']?data:image\/svg\+xml;base64,([A-Za-z0-9+\/=]+)["']?\s*\)$/);
+    if (!m || m[1].length > 400000) return null;
+    var svg; try { svg = atob(m[1]); } catch (_) { return null; }
+    if (svg.indexOf("noir-inverted-image-filter") === -1) return null;
+    var h = svg.match(/xlink:href="([^"]+)"/);
+    return h && /^data:image\//.test(h[1]) ? 'url("' + h[1].replace(/"/g, "%22") + '")' : null;
   }
   // ---------------------------------------------------------------------------------------------------
   // Model 7 — CSS glyph images: a single url() background on a box that paints no fill and shows no text (icons,
@@ -2656,6 +2684,58 @@
       (typeof el.className === "string" ? el.className : "") + " " + (el.id || "") + " " + (el.tagName === "IMG" ? (el.getAttribute("src") || "").slice(0, 300) : "");
     return QR_PATTERN.test(s);
   }
+  // ---------------------------------------------------------------------------------------------------
+  // r41: author dark artwork. Sites ship the art they drew for a dark page as <picture><source media="(prefers-color-
+  // scheme: dark)">, or keep that query in data-media until their own script decides (espn.com's quick-link icons and team
+  // logos: a dark glyph on a white JPEG for light pages, a white glyph on transparency for dark ones). That query follows
+  // the system appearance, not the page Noir darkened, so with macOS in light mode the light art stayed: white-boxed icons,
+  // black-on-black logos (the r39 Safari run). While Noir keeps the page dark, those sources apply and the light-only ones
+  // do not; the art is then shown as drawn. Media attributes are restored when Noir stands down or the theme turns light.
+  // ---------------------------------------------------------------------------------------------------
+  var DARK_MQ = /\(\s*prefers-color-scheme\s*:\s*dark\s*\)/i, LIGHT_MQ = /\(\s*prefers-color-scheme\s*:\s*light\s*\)/i;
+  var darkSrcs = new Map();   // <source> -> its own media attribute (null when it had none)
+  function mqMatches(q) { try { return !q || window.matchMedia(q).matches; } catch (_) { return false; } }
+  function darkSourceMedia(s) {
+    var m = s.getAttribute("media") || "", dm = s.getAttribute("data-media") || "";
+    if (DARK_MQ.test(m) && !LIGHT_MQ.test(m)) return mqMatches(m) ? null : m.replace(DARK_MQ, "(min-width: 0px)");
+    if (DARK_MQ.test(dm) && !LIGHT_MQ.test(dm) && (!m || m.trim().toLowerCase() === "not all" || !mqMatches(m))) return dm.replace(DARK_MQ, "(min-width: 0px)");
+    if (LIGHT_MQ.test(m) && !DARK_MQ.test(m) && mqMatches(m)) return "not all";
+    return null;
+  }
+  function syncDarkSources(root) {
+    if (!active || !themeVars || themeVars.isLightTheme || !root || !root.querySelectorAll) return;
+    var ss;
+    try { ss = root.tagName === "PICTURE" ? root.querySelectorAll("source") : root.querySelectorAll("picture > source"); } catch (_) { return; }
+    for (var i = 0; i < ss.length; i++) {
+      var s = ss[i];
+      if (darkSrcs.has(s)) continue;
+      var want = darkSourceMedia(s);
+      if (want === null) continue;
+      darkSrcs.set(s, s.hasAttribute("media") ? s.getAttribute("media") : null);
+      try { s.setAttribute("media", want); } catch (_) {}
+      var im = s.parentNode && s.parentNode.querySelector ? s.parentNode.querySelector("img") : null;
+      if (im) { layerCache.delete(im); imageJobs.push({ el: im }); }
+    }
+  }
+  function restoreDarkSources() {
+    darkSrcs.forEach(function (orig, s) { try { if (orig === null) s.removeAttribute("media"); else s.setAttribute("media", orig); } catch (_) {} });
+    darkSrcs.clear();
+  }
+  // The picture's chosen source is art drawn for a dark page (ours, or the system's own dark query matching).
+  function darkArt(img) {
+    var p = img.parentNode;
+    if (!p || p.tagName !== "PICTURE") return false;
+    var ss = p.querySelectorAll("source");
+    for (var i = 0; i < ss.length; i++) {
+      var s = ss[i], m = s.getAttribute("media") || "";
+      if (s.getAttribute("type") && !/image\/(png|jpe?g|gif|webp|avif|svg)/i.test(s.getAttribute("type"))) continue;
+      if (!mqMatches(m)) continue;
+      return darkSrcs.has(s) ? !LIGHT_MQ.test(darkSrcs.get(s) || "") : DARK_MQ.test(m);
+    }
+    // No source applies: the <img> is the fallback, the art for everything but the light-only sources we turned off.
+    for (var j = 0; j < ss.length; j++) if (darkSrcs.has(ss[j]) && LIGHT_MQ.test(darkSrcs.get(ss[j]) || "")) return true;
+    return false;
+  }
   function planImage(img, L) {
     var rect = img.getBoundingClientRect();
     if (rect.width >= 160 && rect.height >= 90) registerMedia(img);
@@ -2671,6 +2751,7 @@
     var V = paintedBackdrop(img, L, rect);
     if (V === "defer") return;
     L = V;
+    if (!themeVars.isLightTheme && darkArt(img)) { decide(img, "dark-art", L, rect); return; }
     // r26: don't downgrade an inverted/staged image to none-light during a transient sheet:false flicker.
     var prevRec = record.get(img);
     if (!flippedBackdrop(L) && prevRec && (prevRec.kind === "invert" || prevRec.kind === "stage" || prevRec.kind === "merge") && !hasActiveCoreSheet(document)) return;
@@ -2766,10 +2847,18 @@
   // author's pairing). Unreadable pixels on the author's own ground are exactly the author's design, so the media model
   // keeps the author's copy colour. Light copy (drawn for a dark picture or for black) gets nothing: it reads on black.
   // Never for a page-wide picture (a page-wide light slab).
+  function seeThroughAsDrawn(M) {
+    if (!M || M.tagName !== "IMG" || opaqueArt(M)) return false;
+    var t = M.getAttribute("data-noir-timg");
+    return !t || t === "dim";
+  }
   var NO_ALPHA = /\.(?:jpe?g|jfif|bmp)(?:[?#;]|$)|^data:image\/(?:jpe?g|bmp)/i;
   function darkCopyOverUnreadable(img, src, rect, copies) {
     if (!copies.length || themeVars.isLightTheme || NO_ALPHA.test(String(src || ""))) return false;   // callers: pixels unreadable
-    if (rect.width >= 0.96 * (window.innerWidth || 1)) return false;
+    // r41: nor under a hero-wide one (60% of the window or more): the outlook.com product hero, a see-through PNG as wide
+    // as its container with the copy on its transparent half, became a white slab across the hero on a wide window (the
+    // r39 Safari run's "blank half"). Its copy keeps Core's light colour with the halo instead (planTextOverMedia).
+    if (rect.width >= 0.6 * (window.innerWidth || 1)) return false;
     for (var i = 0; i < copies.length; i++) {
       var T = copies[i], cs = layerOf(T).cs;
       if (!cs) continue;
@@ -3557,7 +3646,7 @@
       rec.group = g; g.members.add(el);
       // Only a member judged on the same flipped backdrop vouches for unreadable siblings (a self-backed ghost logo
       // on its own dark tile says nothing about the dark ink next to it).
-      if (own !== "unknown" && own !== "unread-mark" && own !== "dim-photo" && own !== "pending" && flippedBackdrop(L)) g.readable = true;
+      if (own !== "unknown" && own !== "unread-mark" && own !== "dim-photo" && own !== "dark-art" && own !== "pending" && flippedBackdrop(L)) g.readable = true;
       if (own === "stage" && flippedBackdrop(L)) g.cutout = true;   // r40: a cutout peer: unreadable members get its tile, not a dim
       if ((own === "stage" || own === "merge") && !g.stage && flippedBackdrop(L)) {
         g.stage = true;
@@ -3581,6 +3670,7 @@
     if (kind === "flip") return "invert";   // a light surface shape under copy, kept dark like every surface (all modes)
     if (kind === "uninvert") return "uninvert";   // a foreign negative that hides recoloured ink: the ink as Core drew it
     if (kind === "ink") return "ink";             // small external-sprite icon: light ink by coverage (all modes)
+    if (kind === "dark-art") return null;         // r41: the author's own art for a dark page, shown as drawn (all modes)
     if (mode === "original") return null;
     var eff = effective(kind, g);
     if (motion && (eff === "plate" || eff === "outline")) eff = "none";
@@ -4373,6 +4463,12 @@
       // over a mostly see-through canvas, so its navy headline sat on the black page beside the band (1.1:1) and the
       // Google button's light glass came back as a grey slab. Core's colours stay; light plain copy gets the halo.
       choice = "cur"; halo = !scr.length && ownClear && readsOnBlack(fgCur);
+    } else if (darkTheme && !scr.length && ownClear && readsOnBlack(fgCur) && relativeLuminance(fgAuth) < 0.18 && seeThroughAsDrawn(M)) {
+      // r41: copy drawn dark over a picture this world cannot read, that may be see-through and is shown as drawn (no
+      // ground under it: hero-wide art). Its transparent parts show the black page, where the author's dark copy vanished
+      // (outlook.com's product hero in the r39 Safari run). Core's light colour with the halo reads on black and on the
+      // light parts of the art alike.
+      choice = "cur"; halo = true;
     } else if (darkTheme && !scr.length && ownClear && readsOnBlack(fgCur) && relativeLuminance(fgAuth) >= 0.3) {
       // r36: an unreadable picture under copy the author drew light too: Core's light colour with the halo.
       // r40: not over a picture that has no see-through pixels (a JPEG hero): the author's light copy was made for
@@ -4474,7 +4570,7 @@
       if (m.type === "childList") {
         for (var j = 0; j < m.addedNodes.length; j++) {
           var n = m.addedNodes[j];
-          if (n.nodeType === 1) { if (!SKIP_TAGS[n.tagName] && !n.hasAttribute(STYLE_ATTR)) { patchNode(n); any = true; } }
+          if (n.nodeType === 1) { if (!SKIP_TAGS[n.tagName] && !n.hasAttribute(STYLE_ATTR)) { patchNode(n); any = true; } if (n.tagName === "SOURCE" || n.tagName === "PICTURE" || (n.querySelector && n.firstElementChild)) syncDarkSources(n.tagName === "SOURCE" ? n.parentNode : n); }
           else if (n.nodeType === 3 && t && t.nodeType === 1) { patchNode(t, true); any = true; }
         }
       } else if (m.type === "characterData") {
@@ -4665,6 +4761,7 @@
     imageUrlCache.clear(); colorCache.clear(); glyphImgs.clear();
     freeSampler();
     removeCspFallbackCss();
+    restoreDarkSources();
     cleanRoot(document);
     trackedShadowRoots.forEach(function (sr) { cleanRoot(sr); });
     trackedShadowRoots.clear();
@@ -5150,6 +5247,8 @@
     darkBorderLift: darkBorderLift,     // r32: per-side collapsed-border lift (1-4 colour border-color list)
     kindByFormat: kindByFormat,
     darkCopyOverUnreadable: darkCopyOverUnreadable,   // r35: author ground under unreadable see-through media with dark copy on it
+    darkSourceMedia: darkSourceMedia,   // r41: which media a dark-scheme / light-only <source> gets while Noir keeps the page dark
+    authorGlyph: authorGlyph,           // r41: the author's own glyph behind Core's negative of a CSS picture
     mediaSample: mediaSample,           // r36: canvas grid with see-through cells shows the page under the copy
     layerMediaClearAt: layerMediaClearAt, // r36: a mark over a see-through decorative canvas has the page as its backdrop
     hasCopyText: hasCopyText,           // r36: one-glyph tickers and invisible measuring copy are not judged over media

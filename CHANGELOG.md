@@ -11,6 +11,38 @@ All notable changes to the patched Noir Safari extension (macOS WebExtension, ma
 
 ---
 
+## [2026.3.2-r41] - 2026-12-26
+The four r39 Safari findings r40 left open, worked from the live pages (espn.com, weather.com), the outlook.com page's
+saved copy (the live address now answers 404), and new fixtures that reproduce three of them in WebKitGTK.
+### Fixed
+- **espn.com quick-link icons and team logos white-boxed or black on black (`noir-enhance.js` `syncDarkSources()`,
+  `darkArt()`):** espn ships the art it drew for dark pages as `<picture><source media="(prefers-color-scheme: dark)">`,
+  or keeps that query in `data-media` until its own script decides (a white glyph on transparency, beside a dark glyph on
+  a white JPEG for light pages). That query follows the system appearance, not the page Noir darkened, so with macOS in
+  light mode the light art stayed: white boxes and dark marks. While Noir keeps the page dark those sources now apply
+  (and light-only ones do not), and the chosen art is shown as drawn (no outline, plate or tile). The `media` attributes
+  are put back when Noir stands down or the theme turns light. Generic: any site that ships dark-scheme sources.
+- **outlook.com's product hero: a white slab across the top (`darkCopyOverUnreadable()`, `planTextOverMedia()`):** the hero
+  art is a see-through PNG as wide as its container with the copy on its transparent half; r35's light ground under
+  see-through art with dark copy turned it into a white band on a wide window (Gemini's "blank half"). No ground goes under
+  art 60% of the window wide or more; dark copy over such art keeps Core's light colour with the halo.
+- **espn.com play buttons (`planInk()`, new `authorGlyph()`):** the button is an empty box over the whole video still, its
+  `::before` a translucent white disc and its `::after` an SVG glyph. Core darkened the disc, so the dark glyph sat on a
+  black disc; and where Core shows its own negative of the glyph (an SVG wrapper that filters it) that negative was drawn
+  for the page, not for the photo. Over a picture both pseudo boxes are now the author's: the disc's own paint and, when
+  Core inverted the glyph, the author's glyph again (`data-noir-ink` tokens `kb`/`ka`, no new attribute).
+### Added
+- `fixtures/gates/r41.html` + `probe-r41.js` + `assets/r41/` (original art; every picture cross-origin through
+  noir-ext://); `test_webkit.swift` `runR41Gates()` (3 gates, `NOIR_GATES_ONLY=r41`; `mac_update.sh` runs it by
+  default). WebKitGTK with the system in light mode: r40 0/3, r41 3/3; with it in dark mode r41 3/3. JSC Suite 34 (Q1-Q4).
+- **Evidence:** JSC 34/34; cloud verify; WebKitGTK r33 10/10, r36 9/9, r36b 7/7, r37 3/3, r40 4/4, r41 3/3.
+### Not reproduced (no change made)
+- weather.com's light-grey hourly chart card: the live page's card is a Tailwind `bg-white` box that WebKitGTK renders dark
+  under Noir; the faint labels are the past hours, which the site itself draws at 45% opacity. Without Gemini's screenshot
+  of the Safari card there is no difference left to fix.
+- Airbnb's header turning white on scroll: class, inline style and stylesheet-rule changes are all handled in the r40
+  fixture; the cause in Safari is not visible without the page.
+
 ## [2026.3.2-r40] - 2026-12-26
 From the r39 64-site Safari run (Gemini, Dec 26: report.md and screenshots in noir-test-r39 on the Desktop; 61 sites
 loaded). In Safari's App Extension Noir can read almost no picture's pixels, so most of these came from guesses made

@@ -7,7 +7,7 @@
  */
 var BUILD = arguments[0];
 var chrome;   // r35: set by Suite 29 L6 only
-var NOIR_VERSION = "2026.3.2-r40";   // the one version every suite checks (r33: was repeated literally in each suite)
+var NOIR_VERSION = "2026.3.2-r41";   // the one version every suite checks (r33: was repeated literally in each suite)
 var passes = 0;
 function assert(cond, msg) { if (!cond) throw new Error("ASSERT FAILED: " + msg); }
 function pass(msg) { passes++; print("PASS " + passes + ": " + msg); }
@@ -1702,5 +1702,49 @@ function r40check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) {
 })();
 assert(r40Checks.length === 0, r40Checks.length + " r40 check(s) failed:\n    " + r40Checks.join("\n    "));
 pass("r40: unreadable art, marks and thumbnails (r39 Safari run), copy hit testing skips, crisp lift floor, popup layout and a larger macOS store");
+
+// Suite 34: r41: the r40 leftovers from the r39 Safari run (espn.com icons and play button, outlook.com's hero).
+var r41Checks = [];
+function r41check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) { r41Checks.push(name + ": " + (e && e.message || e)); print("  FAIL " + name + ": " + (e && e.message || e)); } }
+(function () {
+  var src = readFile(BUILD + "/noir-enhance.js");
+  var E = window.__noirEnhance;
+  function S(attrs) { return { getAttribute: function (k) { return attrs.hasOwnProperty(k) ? attrs[k] : null; }, hasAttribute: function (k) { return attrs.hasOwnProperty(k); } }; }
+  r41check("Q1 dark-scheme sources apply while Noir keeps the page dark; the lazy data-media form too; light-only sources stop", function () {
+    var mm = window.matchMedia;
+    window.matchMedia = function (q) { return { matches: /light/.test(q) || /min-width: 0px/.test(q), addEventListener: function () {}, removeEventListener: function () {} }; };
+    try {
+      assert(E.darkSourceMedia(S({ media: "(prefers-color-scheme: dark)" })) === "(min-width: 0px)", "dark source");
+      assert(E.darkSourceMedia(S({ media: "(prefers-color-scheme: dark) and (min-width: 768px)" })) === "(min-width: 0px) and (min-width: 768px)", "dark source with a width clause keeps the clause");
+      assert(E.darkSourceMedia(S({ media: "not all", "data-media": "(prefers-color-scheme: dark)" })) === "(min-width: 0px)", "lazy data-media");
+      assert(E.darkSourceMedia(S({ media: "(prefers-color-scheme: light)" })) === "not all", "light-only source stops");
+      assert(E.darkSourceMedia(S({ media: "(min-width: 860px)" })) === null, "plain width source untouched");
+      window.matchMedia = function (q) { return { matches: /dark/.test(q), addEventListener: function () {}, removeEventListener: function () {} }; };
+      assert(E.darkSourceMedia(S({ media: "(prefers-color-scheme: dark)" })) === null, "system already dark: untouched");
+    } finally { window.matchMedia = mm; }
+    assert(src.indexOf("if (tv.isLightTheme) restoreDarkSources(); else syncDarkSources(document);") >= 0 && src.indexOf("removeCspFallbackCss();\n    restoreDarkSources();") >= 0, "applied on activate, restored on teardown and light themes");
+  });
+  r41check("Q2 the author's dark art is shown as drawn in every mode (no outline, plate or tile)", function () {
+    ["smart", "studio-gray", "halo", "neutral-pad", "white-mat", "original"].forEach(function (m) { assert(E.resolveTimg("dark-art", { level: 2, readable: true, stage: true, members: new Set([1, 2]) }, false, m, false) === null, m); });
+    assert(src.indexOf('if (!themeVars.isLightTheme && darkArt(img)) { decide(img, "dark-art", L, rect); return; }') >= 0, "planImage");
+  });
+  r41check("Q3 no light ground under hero-wide see-through art; dark copy over it gets Core's colour with the halo", function () {
+    assert(src.indexOf("if (rect.width >= 0.6 * (window.innerWidth || 1)) return false;") >= 0, "60% limit");
+    assert(src.indexOf("relativeLuminance(fgAuth) < 0.18 && seeThroughAsDrawn(M)) {") >= 0, "halo branch");
+  });
+  r41check("Q4 an empty overlay on a picture keeps its pseudo disc and glyph as drawn; Core's negative of the glyph is undone", function () {
+    assert(src.indexOf('var overArt = Math.min(r.width, r.height) > 64 && L.cs && L.cs.position === "absolute"') >= 0, "overlay path");
+    assert(src.indexOf('[data-noir-ink~=\\"ka\\"]::after { background-image: var(--noir-enh-bi-a) !important; }') >= 0, "ka rule");
+    if (typeof btoa === "function" && typeof atob === "function") {
+      var orig = "data:image/svg+xml;base64," + btoa('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 27 27"><path d="M8 4L23 13.5 8 23z"/></svg>');
+      var wrap = '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="27" height="27"><defs><filter id="noir-inverted-image-filter"><feColorMatrix type="matrix" values="0"/></filter></defs><image width="27" height="27" filter="url(#noir-inverted-image-filter)" xlink:href="' + orig + '" /></svg>';
+      var ps = { content: '""', display: "block", backgroundImage: 'url("data:image/svg+xml;base64,' + btoa(wrap) + '")' };
+      assert(E.authorGlyph(ps, null) === 'url("' + orig + '")', "wrapper -> author picture");
+      assert(E.authorGlyph({ content: '""', display: "block", backgroundImage: 'url("' + orig + '")' }, null) === null, "Core left it: nothing");
+    }
+  });
+})();
+assert(r41Checks.length === 0, r41Checks.length + " r41 check(s) failed:\n    " + r41Checks.join("\n    "));
+pass("r41: dark-scheme picture sources, hero-wide see-through art, overlay marks on pictures (r39 Safari run leftovers)");
 
 print("ALL " + passes + " JSC v4 SUITES PASSED");

@@ -1,0 +1,33 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>r41 gates: dark-scheme picture sources, see-through hero art under dark copy, play button glyph</title>
+<!-- Patterns from the r39 64-site Safari run (espn.com quick-link icons and team logos that ship a dark-scheme <source>,
+     the lazy form that keeps it in data-media; the outlook product hero: a page-wide see-through PNG with dark copy on its
+     transparent half; espn's play button: a translucent circle ::before and an SVG glyph ::after). Original markup and
+     art; every picture comes through noir-ext:// (origin B / the tainted path). -->
+<style>
+body{margin:0;font:16px -apple-system,Helvetica,Arial,sans-serif;background:#fff;color:#1d1d1f}
+.links{display:flex;gap:24px;padding:20px 32px;align-items:center}
+.links a{display:flex;align-items:center;gap:8px;color:#1d1d1f;text-decoration:none}
+.links img{width:30px;height:30px;display:block}
+.hero{position:relative;height:480px;background:#fff;margin:0}
+.hero picture{position:absolute;left:0;top:0;width:1000px;height:480px}
+.hero picture img{width:1000px;height:480px;display:block}
+.hero .copy{position:relative;z-index:1;padding:90px 60px;width:420px}
+.hero h1{margin:0 0 16px;font-size:46px;font-weight:400;color:#000}
+.hero p{margin:0;font-size:18px;color:#242424}
+.vid{position:relative;width:400px;height:225px;margin:20px 32px;display:inline-block}
+.vid img{width:400px;height:225px;display:block}
+.video-play-button{cursor:pointer;position:absolute;inset:0;font-size:0}
+.video-play-button:before{content:'';position:absolute;left:0;right:0;margin:0 auto;top:50%;transform:translateY(-50%);width:64px;height:64px;border-radius:50%;background:rgba(255,255,255,.48)}
+.video-play-button:after{content:'';position:absolute;left:0;right:-.3rem;margin:0 auto;top:50%;transform:translateY(-50%);width:27px;height:27px;background:url(noir-ext://fixtures/r41/play.svg) no-repeat center center;color:#48494a}
+</style></head><body>
+<nav class="links">
+  <a href="#"><picture><source media="(prefers-color-scheme: dark)" srcset="noir-ext://fixtures/r41/icon-white.png"><img id="d1" alt="" src="noir-ext://fixtures/r41/icon-onwhite.jpg"></picture><span>Today's odds</span></a>
+  <a href="#"><picture><source media="not all" data-media="(prefers-color-scheme: dark)" srcset="noir-ext://fixtures/r41/icon-white.png"><img id="d2" alt="" src="noir-ext://fixtures/r41/icon-onwhite.jpg"></picture><span>Watch</span></a>
+  <a href="#"><picture><source media="(prefers-color-scheme: light)" srcset="noir-ext://fixtures/r41/icon-onwhite.jpg"><img id="d3" alt="" src="noir-ext://fixtures/r41/icon-white.png"></picture><span>Shop</span></a>
+  <a href="#"><img id="d4" alt="" src="noir-ext://fixtures/r41/icon-onwhite.jpg"><span>Plain</span></a>
+</nav>
+<section class="hero"><picture><source media="(min-width: 860px)" srcset="noir-ext://fixtures/r41/hero-alpha.png"><img id="hx" alt="" src="noir-ext://fixtures/r41/hero-alpha.png"></picture>
+  <div class="copy"><h1 id="hh">Mail and calendar</h1><p id="hp">Stay on top of what matters with one inbox for every account.</p></div></section>
+<div class="vid"><img id="vs" alt="" src="noir-ext://fixtures/r41/still.jpg"><span id="pb" class="video-play-button"></span></div>
+</body></html>

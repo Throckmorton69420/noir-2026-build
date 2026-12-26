@@ -1993,6 +1993,29 @@ final class Harness {
         return r
     }
 
+    func runR41Gates() async throws -> [String: Any] {
+        print("== r41 gates (dark-scheme picture sources, hero-wide see-through art under dark copy, play button over a photo)")
+        _ = try newWebView(noir: true, config: config(theme: "black"), width: 1280, height: 900)
+        try await load(html: try read((buildDir as NSString).appendingPathComponent("fixtures/gates/r41.html")), base: "http://\(siteHost)/r41.html")
+        await sleep(2500)
+        var r = try await call("return " + (try read((buildDir as NSString).appendingPathComponent("fixtures/probe-r41.js"))), world: .page)
+        let v = try await vis()
+        func f(_ id: String, _ k: String) -> Any? { (r[id] as? [String: Any])?[k] }
+        let srcs = ["d1", "d2", "d3"].map { (f($0, "src") as? String) ?? "" }
+        let timgs = ["d1", "d2"].map { (f($0, "timg") as? String) ?? "none" }
+        let copy = ["hh", "hp"].map { v.box(f($0, "r")) }
+        let hx = (f("hx", "timg") as? String) ?? "none"
+        let pr = (f("pb", "r") as? [Double]) ?? [0, 0, 0, 0]
+        let disc = v.box([pr[0] + pr[2] / 2 - 26, pr[1] + pr[3] / 2 - 26, 52, 52])
+        let bbg = (f("pb", "bbg") as? String) ?? ""
+        r["px"] = ["copy": copy.map { ["bg": $0.bg, "ink": $0.ink] }, "disc": ["bg": disc.bg, "ink": disc.ink]]
+        print("   r41 values: sources \(srcs) timg \(timgs), hero \(hx) copy \(copy.map { String(format: "%.2f on %.3f", $0.ink, $0.bg) }), disc \(bbg) \(String(format: "%.3f ink %.2f", disc.bg, disc.ink))")
+        gate("r41/dark-scheme-art-shown-as-drawn", srcs.allSatisfy { $0 == "icon-white.png" } && timgs.allSatisfy { $0 == "none" }, r)
+        gate("r41/hero-wide-see-through-art-no-slab-copy-reads", hx == "none" && copy.allSatisfy { $0.ink >= 4.5 && $0.bg >= 0 && $0.bg < 0.1 }, r)
+        gate("r41/play-disc-and-glyph-as-drawn-over-photo", bbg.replacingOccurrences(of: " ", with: "") == "rgba(255,255,255,0.48)" && disc.bg > 0.2 && disc.ink >= 3, r)
+        return r
+    }
+
     /// Viewport snapshot as RGBA bytes + scale (device px per CSS px).
     func snapRGBA() async throws -> (buf: [UInt8], w: Int, h: Int, scale: Double, cg: CGImage) {
         guard let wv = webView else { throw HarnessError.badResult("no webview") }
@@ -2359,6 +2382,7 @@ final class Harness {
                 if want.contains("r36") { report["r36b"] = try await runR36bGates() }
                 if want.contains("r37") { report["r37"] = try await runR37Gates() }
                 if want.contains("r40") { report["r40"] = try await runR40Gates() }
+                if want.contains("r41") { report["r41"] = try await runR41Gates() }
                 if want.contains("gemini") { report["gemini"] = try await runGeminiGates() }
                 if want.contains("lifecycle") { report["lifecycle"] = try await runLifecycle() }
                 if want.contains("closedShadow") { try await runClosedShadowSepia() }
@@ -2417,6 +2441,7 @@ final class Harness {
             report["r36b"] = try await runR36bGates()
             report["r37"] = try await runR37Gates()
             report["r40"] = try await runR40Gates()
+            report["r41"] = try await runR41Gates()
             report["gemini"] = try await runGeminiGates()
             report["legibilityQuick"] = try await runLegibility(full: false, filter: nil, gate: true)
             report["lifecycle"] = try await runLifecycle()
