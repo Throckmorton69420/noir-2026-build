@@ -443,7 +443,21 @@
       } catch (_) {}
     }
 
-    if (hasWebExtMsg && !document.getElementById("noir-diag-bar")) {
+    // r37: macOS Safari runs the Safari App Extension: no background page, so the Web Extension path above never showed
+    // this bar there. Its native store (tools/mac/NoirDiagStore.m) answers the same commands through the popup's
+    // safari.extension.dispatchMessage bridge and replies with window.__noirDiagNative({cb, ...}).
+    var hasMacDiag = !hasWebExtMsg && hasAppExt;
+    if ((hasWebExtMsg || hasMacDiag) && !document.getElementById("noir-diag-bar")) {
+      var macCbs = {}, macSeq = 0;
+      if (hasMacDiag) window.__noirDiagNative = function(r) { var f = r && macCbs[r.cb]; if (f) { delete macCbs[r.cb]; f(r); } };
+      var macMeta = function() { var ua = ""; try { ua = String(navigator.userAgent || ""); } catch (_) {} return { version: "2026.3.2-r37", ua: ua, host: activeHost || "" }; };
+      var macCall = function(name, info, cb) {
+        var id = "d" + (++macSeq), done = false;
+        var finish = function(r) { if (done) return; done = true; delete macCbs[id]; if (cb) cb(r); };
+        macCbs[id] = finish;
+        setTimeout(function() { finish(null); }, name === "noirDiagExport" || name === "noirDiagGet" ? 10000 : 3000);
+        try { safari.extension.dispatchMessage(name, Object.assign({ cb: id }, info || {})); } catch (_) { finish(null); }
+      };
       var bar = document.createElement("div");
       bar.id = "noir-diag-bar";
       bar.setAttribute("role", "region");
@@ -533,6 +547,14 @@
 
       var lastPayload = null;
       function refresh() {
+        if (hasMacDiag) {
+          macCall("noirDiagStats", {}, function(r) {
+            if (!r) { status.textContent = "Logs: unavailable (native store not loaded)"; return; }
+            status.textContent = "Logs: " + (r.count || 0) + ((r.hosts || 0) > 1 ? " (" + r.hosts + " sites, all tabs)" : "");
+            if (typeof r.enabled === "boolean") capChk.checked = r.enabled;
+          });
+          return;
+        }
         try {
           chrome.runtime.sendMessage({ destination: "noirDiag", type: "noirDiagGet" }, function(res) {
             if (chrome.runtime.lastError) return;
@@ -610,6 +632,7 @@
       }
 
       capChk.addEventListener("change", function() {
+        if (hasMacDiag) { macCall("noirDiagSetEnabled", { enabled: !!capChk.checked }, function() { refresh(); }); return; }
         try {
           chrome.runtime.sendMessage({ destination: "noirDiag", type: "noirDiagSetEnabled", enabled: !!capChk.checked }, function() {
             void chrome.runtime.lastError;
@@ -619,6 +642,14 @@
       });
 
       copyBtn.addEventListener("click", function() {
+        if (hasMacDiag) {
+          macCall("noirDiagGet", macMeta(), function(r) {
+            var pl = r && r.payload;
+            if (!pl) { flashBtn(copyBtn, "Copy failed", "Copy Log"); return; }
+            copyText(JSON.stringify(pl, null, 2), function() { flashBtn(copyBtn, "Copied", "Copy Log"); }, function() { flashBtn(copyBtn, "Copy failed", "Copy Log"); });
+          });
+          return;
+        }
         try {
           chrome.runtime.sendMessage({ destination: "noirDiag", type: "noirDiagGet" }, function(res) {
             if (chrome.runtime.lastError) return;
@@ -632,6 +663,16 @@
       });
 
       exportBtn.addEventListener("click", function() {
+        if (hasMacDiag) {
+          // The file is written by the extension itself, so success means it is on disk: ~/Downloads/noir-diag-all-tabs-<ms>.json.
+          macCall("noirDiagExport", macMeta(), function(r) {
+            if (r && r.ok) { flashBtn(exportBtn, "Saved to Downloads", "Export JSON"); status.textContent = "Saved " + String(r.path || "").split("/").pop() + " (" + (r.count || 0) + " logs)"; return; }
+            if (r && r.fallbackPath) { flashBtn(exportBtn, "Saved (app folder)", "Export JSON"); status.textContent = "Downloads refused; saved " + String(r.fallbackPath).split("/").pop() + " in the Noir app group folder"; return; }
+            flashBtn(exportBtn, "Export failed", "Export JSON");
+            status.textContent = r && r.error ? "Export failed: " + String(r.error).slice(0, 80) : "Export failed: native store not loaded";
+          });
+          return;
+        }
         var ua = "";
         try { ua = String(navigator.userAgent || ""); } catch (_) {}
         var isIOSLike = /iPhone|iPad|iPod/i.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
@@ -652,6 +693,7 @@
       });
 
       clearBtn.addEventListener("click", function() {
+        if (hasMacDiag) { macCall("noirDiagClear", {}, function() { lastPayload = null; refresh(); }); return; }
         try {
           chrome.runtime.sendMessage({ destination: "noirDiag", type: "noirDiagClear" }, function() {
             void chrome.runtime.lastError;

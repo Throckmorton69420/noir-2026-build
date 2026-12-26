@@ -18,8 +18,8 @@ UPSTREAM_RES = os.path.join(UPSTREAM_APP if os.path.exists(UPSTREAM_APP) else AP
 EXT_RES = os.path.join(APP_PATH, "Contents/PlugIns/Extension.appex/Contents/Resources")
 MAC_EXT_RES = os.path.join(APP_PATH, "Contents/PlugIns/Mac Extension.appex/Contents/Resources")
 IOS_IPA_SRC = os.path.join(BUILD_DIR, "Noir-iOS-base.ipa")
-IOS_IPA_OUT = os.path.join(BUILD_DIR, "Noir-2026.3.2-r36-Fixed-iOS.ipa")
-MAC_ZIP_OUT = os.path.join(BUILD_DIR, "Noir-2026.3.2-r36-Fixed-macOS.zip")
+IOS_IPA_OUT = os.path.join(BUILD_DIR, "Noir-2026.3.2-r37-Fixed-iOS.ipa")
+MAC_ZIP_OUT = os.path.join(BUILD_DIR, "Noir-2026.3.2-r37-Fixed-macOS.zip")
 
 CSP_BG_HANDLER = r"""
 ;(function noirCspAndSubframeBridge(){
@@ -301,7 +301,7 @@ CSP_BG_HANDLER = r"""
                 sendResponse({
                   ok: true,
                   payload: {
-                    version: "2026.3.2-r36",
+                    version: "2026.3.2-r37",
                     exportedAt: new Date().toISOString(),
                     enabled: globalThis.__noirBgDiagEnabled !== false,
                     store: "shared",
@@ -694,6 +694,7 @@ PATCHED_ENTITLEMENTS = """<?xml version="1.0" encoding="UTF-8"?>
 	<key>com.apple.security.temporary-exception.files.home-relative-path.read-write</key>
 	<array>
 		<string>/Library/Group Containers/group.NoirApp.data.patched/</string>
+		<string>/Downloads/</string>
 	</array>
 	<key>com.apple.security.temporary-exception.shared-preference.read-write</key>
 	<array>
@@ -765,6 +766,20 @@ def prepare_patched_mac_app():
     os.makedirs(fw_dir, exist_ok=True)
     shutil.copy2(os.path.join(BUILD_DIR, "tools/libNoirMacGroupBridge.dylib"), os.path.join(fw_dir, "libNoirMacGroupBridge.dylib"))
 
+    # 1b. r37: the Safari App Extension's diagnostic store (tools/mac/NoirDiagStore.m), built with this Mac's own clang.
+    # macOS Safari runs Mac Extension.appex (no background page): this library keeps one log for every tab in the app
+    # group container and writes Export JSON to ~/Downloads. A build failure is reported, not fatal: the popup then says
+    # the native store is not loaded, and verify_all.py fails its diag-store check.
+    diag_out = os.path.join(fw_dir, "libNoirDiagStore.dylib")
+    try:
+        subprocess.run(["xcrun", "clang", "-dynamiclib", "-fobjc-arc", "-O2", "-arch", "arm64", "-arch", "x86_64",
+                        "-mmacosx-version-min=12.0", "-framework", "Foundation", "-framework", "SafariServices", "-framework", "WebKit",
+                        "-install_name", "@executable_path/../../../../Frameworks/libNoirDiagStore.dylib",
+                        "-o", diag_out, os.path.join(BUILD_DIR, "tools/mac/NoirDiagStore.m")], check=True)
+        print(f"OK: built libNoirDiagStore.dylib ({os.path.getsize(diag_out)} bytes)")
+    except Exception as e:
+        print(f"WARNING: libNoirDiagStore.dylib was not built ({e}); Export JSON on macOS will report the native store as unavailable")
+
     # 2. Patch Info.plist bundle IDs & display names across app + all 4 plugins
     plist_updates = [
         ("Contents/Info.plist", "nl.jeffreykuiken.NoirApp.mac.patched", "Patched Noir"),
@@ -792,6 +807,8 @@ def prepare_patched_mac_app():
         "Contents/PlugIns/WidgetsExtension.appex/Contents/MacOS/WidgetsExtension",
     ]:
         inject_load_dylib(os.path.join(APP_PATH, bin_rel), "@executable_path/../../../../Frameworks/libNoirMacGroupBridge.dylib")
+    if os.path.exists(os.path.join(fw_dir, "libNoirDiagStore.dylib")):
+        inject_load_dylib(os.path.join(APP_PATH, "Contents/PlugIns/Mac Extension.appex/Contents/MacOS/Mac Extension"), "@executable_path/../../../../Frameworks/libNoirDiagStore.dylib")
 
 def main():
     prepare_patched_mac_app()
@@ -844,6 +861,8 @@ def main():
     # 3. Strip macOS extended attributes and ad-hoc sign dylib, all PlugIns, and Patched-Noir.app with ad-hoc-safe sandbox entitlements
     subprocess.run(["xattr", "-cr", APP_PATH], check=False)
     subprocess.run(["codesign", "--force", "--sign", "-", os.path.join(APP_PATH, "Contents/Frameworks/libNoirMacGroupBridge.dylib")], check=True)
+    if os.path.exists(os.path.join(APP_PATH, "Contents/Frameworks/libNoirDiagStore.dylib")):
+        subprocess.run(["codesign", "--force", "--sign", "-", os.path.join(APP_PATH, "Contents/Frameworks/libNoirDiagStore.dylib")], check=True)
     with tempfile.NamedTemporaryFile("w", suffix=".plist", delete=False) as tf:
         tf.write(PATCHED_ENTITLEMENTS)
         ent_path = tf.name

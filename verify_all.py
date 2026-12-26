@@ -6,8 +6,8 @@ import zipfile
 
 bdir = os.path.dirname(os.path.abspath(__file__))
 app = "/Applications/Patched-Noir.app"
-ipa = os.path.join(bdir, "Noir-2026.3.2-r36-Fixed-iOS.ipa")
-mac_zip = os.path.join(bdir, "Noir-2026.3.2-r36-Fixed-macOS.zip")
+ipa = os.path.join(bdir, "Noir-2026.3.2-r37-Fixed-iOS.ipa")
+mac_zip = os.path.join(bdir, "Noir-2026.3.2-r37-Fixed-macOS.zip")
 jsc = "/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Helpers/jsc"
 
 def sha(data): return hashlib.sha256(data).hexdigest()
@@ -253,6 +253,7 @@ print("CODESIGN DEEP STRICT OK")
 
 # 5. Patched-Noir.app macOS bundle identity, dylib bridge, and ad-hoc-safe entitlements
 import plistlib
+import shutil
 for sub, expected_bid in [
     ("", "nl.jeffreykuiken.NoirApp.mac.patched"),
     ("Contents/PlugIns/Extension.appex", "nl.jeffreykuiken.NoirApp.mac.patched.WebExtension"),
@@ -275,4 +276,47 @@ for bin_rel in [
 ]:
     ot = subprocess.check_output(["otool", "-L", os.path.join(app, bin_rel)], text=True)
     assert "libNoirMacGroupBridge.dylib" in ot, f"Missing libNoirMacGroupBridge.dylib in {bin_rel}!"
-print("PATCHED-NOIR MACOS IDENTITY, DYLIB BRIDGE & ENTITLEMENTS OK")
+# r37: the Safari App Extension's diagnostic store is built, signed, loaded by Mac Extension.appex only, and may write ~/Downloads.
+_ds = os.path.join(app, "Contents/Frameworks/libNoirDiagStore.dylib")
+assert os.path.exists(_ds), "libNoirDiagStore.dylib missing (xcrun clang failed in patch_noir_all.py): macOS Export JSON has no native store"
+_dsa = subprocess.check_output(["lipo", "-archs", _ds], text=True).split()
+assert "arm64" in _dsa and "x86_64" in _dsa, f"libNoirDiagStore.dylib architectures: {_dsa}"
+_ot = subprocess.check_output(["otool", "-L", os.path.join(app, "Contents/PlugIns/Mac Extension.appex/Contents/MacOS/Mac Extension")], text=True)
+assert "libNoirDiagStore.dylib" in _ot, "Mac Extension.appex does not load libNoirDiagStore.dylib"
+_ent = subprocess.check_output(["codesign", "-d", "--entitlements", ":-", os.path.join(app, "Contents/PlugIns/Mac Extension.appex")], text=True, stderr=subprocess.DEVNULL)
+assert "/Downloads/" in _ent, "Mac Extension.appex may not write ~/Downloads (Export JSON)"
+_sym = subprocess.check_output(["nm", "-gU", _ds], text=True) + subprocess.check_output(["strings", _ds], text=True)
+assert "noirDiagPushBatch" in _sym and "noir-diag-all-tabs-" in _sym, "libNoirDiagStore.dylib lacks its message names"
+# r37: drive the native store itself (the same NDHandle the extension runs) in a temporary folder: two tabs' batches
+# with a repeated entry, the same count from either side, export writes the file, capture off ignores pushes, clear.
+import ctypes, tempfile, json as _json, time as _time
+_tmp = tempfile.mkdtemp(prefix="noir-diag-test-")
+os.environ["NOIR_DIAG_DIR"] = os.path.join(_tmp, "store"); os.environ["NOIR_DIAG_DOWNLOADS"] = os.path.join(_tmp, "dl")
+os.makedirs(os.environ["NOIR_DIAG_DOWNLOADS"], exist_ok=True)
+_lib = ctypes.CDLL(_ds)
+_lib.NoirDiagHandleJSON.restype = ctypes.c_void_p
+_lib.NoirDiagHandleJSON.argtypes = [ctypes.c_char_p, ctypes.c_char_p]
+_lib.NoirDiagFree.argtypes = [ctypes.c_void_p]
+def _nd(name, info):
+    p = _lib.NoirDiagHandleJSON(name.encode(), _json.dumps(info).encode())
+    try: return _json.loads(ctypes.string_at(p).decode())
+    finally: _lib.NoirDiagFree(p)
+_now = int(_time.time() * 1000)
+_e = lambda i: {"t": _now + i, "src": "enhance", "k": "test", "id": "p:%d" % i}
+_nd("noirDiagPushBatch", {"host": "a.example", "url": "https://a.example/", "frame": "top", "entries": _json.dumps([_e(1), _e(2)])})
+_nd("noirDiagPushBatch", {"host": "b.example", "url": "https://b.example/", "frame": "top", "entries": _json.dumps([_e(2), _e(3)])})
+_st = _nd("noirDiagStats", {})
+assert _st.get("count") == 3 and _st.get("hosts") == 2, f"native store stats {_st}"
+_g = _nd("noirDiagGet", {"version": "test"})["payload"]
+assert _g["count"] == 3 and _g["store"] == "mac-native" and {t["host"] for t in _g["tabs"]} == {"a.example", "b.example"}, f"native store payload {_g['count']}"
+_x = _nd("noirDiagExport", {"version": "test"})
+assert _x.get("ok") and os.path.basename(_x["path"]).startswith("noir-diag-all-tabs-") and _json.load(open(_x["path"]))["count"] == 3, f"native export {_x}"
+_nd("noirDiagSetEnabled", {"enabled": False})
+_nd("noirDiagPushBatch", {"host": "c.example", "entries": _json.dumps([_e(9)])})
+assert _nd("noirDiagStats", {})["count"] == 3, "capture off still stored a push"
+_nd("noirDiagSetEnabled", {"enabled": True})
+_nd("noirDiagClear", {})
+assert _nd("noirDiagStats", {})["count"] == 0, "clear left entries"
+shutil.rmtree(_tmp, ignore_errors=True)
+print("NATIVE DIAG STORE: one store for all tabs, dedup, export to Downloads, capture off, clear OK")
+print("PATCHED-NOIR MACOS IDENTITY, DYLIB BRIDGE, DIAG STORE & ENTITLEMENTS OK")

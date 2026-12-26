@@ -1,4 +1,4 @@
-/* Noir Enhance v4 — lazy geometry / pixel / motion engine (2026.3.2-r36).
+/* Noir Enhance v4 — lazy geometry / pixel / motion engine (2026.3.2-r37).
  * Core Noir owns every colour (and, Patch 19, exposes the author's originals as --noir-o-bg / --noir-o-fg).
  * This layer decides only what CSS cannot: text that Core left below min(author contrast, WCAG AA), transparent
  * images whose backdrop flipped light -> dark (pixels decide invert vs. author plate, one verdict per visual group),
@@ -41,9 +41,14 @@
     diagAbsorbPrepaint();
     if (!diagOutbox.length) return;
     try {
-      if (typeof chrome === "undefined" || !chrome.runtime || typeof chrome.runtime.sendMessage !== "function") { diagOutbox.length = 0; return; }
+      var hasWebExt = typeof chrome !== "undefined" && chrome.runtime && typeof chrome.runtime.sendMessage === "function";
+      // r37: macOS Safari runs the Safari App Extension (no background page, no chrome.runtime): its native store
+      // (tools/mac/NoirDiagStore.m, one file in the app group container for every tab) takes the batch instead.
+      var hasAppExt = !hasWebExt && typeof safari !== "undefined" && safari && safari.extension && typeof safari.extension.dispatchMessage === "function";
+      if (!hasWebExt && !hasAppExt) { diagOutbox.length = 0; return; }
       var batch = diagOutbox.splice(0, diagOutbox.length), host = "", url = "";
       try { host = String(location.hostname || ""); url = diagBareUrl(String(location.href)); } catch (_) {}
+      if (hasAppExt) { safari.extension.dispatchMessage("noirDiagPushBatch", { host: host, url: url, frame: diagFrameTag(), entries: JSON.stringify(batch) }); return; }
       chrome.runtime.sendMessage({ destination: "noirDiag", type: "noirDiagPushBatch", host: host, url: url, frame: diagFrameTag(), entries: batch }, function () { void (chrome.runtime && chrome.runtime.lastError); });
     } catch (_) { diagOutbox.length = 0; }
   }
@@ -154,7 +159,7 @@
     var host = "";
     try { host = String(location.hostname || ""); } catch (_) {}
     return {
-      version: "2026.3.2-r36",
+      version: "2026.3.2-r37",
       exportedAt: new Date().toISOString(),
       enabled: diagEnabled,
       host: host,

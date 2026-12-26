@@ -7,7 +7,7 @@
  */
 var BUILD = arguments[0];
 var chrome;   // r35: set by Suite 29 L6 only
-var NOIR_VERSION = "2026.3.2-r36";   // the one version every suite checks (r33: was repeated literally in each suite)
+var NOIR_VERSION = "2026.3.2-r37";   // the one version every suite checks (r33: was repeated literally in each suite)
 var passes = 0;
 function assert(cond, msg) { if (!cond) throw new Error("ASSERT FAILED: " + msg); }
 function pass(msg) { passes++; print("PASS " + passes + ": " + msg); }
@@ -1576,5 +1576,45 @@ function r36check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) {
 })();
 assert(r36Checks.length === 0, r36Checks.length + " r36 check(s) failed:\n    " + r36Checks.join("\n    "));
 pass("r36: copy over a decorative canvas gets Core's colour and a halo, logo strips are inked per shape (no white tiles), knockout buttons stay as drawn");
+
+// Suite 31: r37 checks: the macOS Safari App Extension diagnostic path (no background page there), clip-text gradients.
+var r37Checks = [];
+function r37check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) { r37Checks.push(name + ": " + (e && e.message || e)); print("  FAIL " + name + ": " + (e && e.message || e)); } }
+(function () {
+  var src = readFile(BUILD + "/noir-enhance.js"), bar = readFile(BUILD + "/noir-diag-bar.js"), pna = readFile(BUILD + "/patch_noir_all.py"), nat = readFile(BUILD + "/tools/mac/NoirDiagStore.m");
+  r37check("M1 with no chrome.runtime (macOS App Extension) the page's batches go to the native store through safari.extension.dispatchMessage", function () {
+    var sent = [], chrome0 = typeof chrome === "undefined" ? undefined : chrome;
+    var hadSafari = typeof safari !== "undefined" && safari && safari.extension, dm0 = hadSafari ? safari.extension.dispatchMessage : null;
+    chrome = undefined;
+    if (hadSafari) safari.extension.dispatchMessage = function (n, u) { sent.push([n, u]); }; else globalThis.safari = { extension: { dispatchMessage: function (n, u) { sent.push([n, u]); } } };
+    try {
+      window.__noirDiagPush("core-state", { active: true, sheet: true });
+      var vs0 = document.visibilityState; document.visibilityState = "hidden";
+      (docListeners["visibilitychange"] || []).forEach(function (f) { f({}); });
+      document.visibilityState = vs0;
+      var b = sent.filter(function (x) { return x[0] === "noirDiagPushBatch"; });
+      assert(b.length >= 1, "no noirDiagPushBatch dispatched (" + sent.length + " messages)");
+      var es = JSON.parse(b[0][1].entries);
+      assert(Array.isArray(es) && es.length && typeof es[0].id === "string" && b[0][1].frame === "top", "the batch is a JSON string of entries with ids, got " + String(b[0][1].entries).slice(0, 120));
+    } finally { chrome = chrome0; if (hadSafari) safari.extension.dispatchMessage = dm0; else delete globalThis.safari; }
+  });
+  r37check("M2 the macOS popup shows the diagnostics bar and runs its commands on the native store; a missing store is reported", function () {
+    assert(bar.indexOf("var hasMacDiag = !hasWebExtMsg && hasAppExt;") >= 0 && bar.indexOf("if ((hasWebExtMsg || hasMacDiag) && !document.getElementById(\"noir-diag-bar\"))") >= 0, "bar not mounted for the App Extension");
+    ["noirDiagStats", "noirDiagGet", "noirDiagExport", "noirDiagClear", "noirDiagSetEnabled"].forEach(function (n) { assert(bar.indexOf('macCall("' + n + '"') >= 0, n + " not wired in the popup"); });
+    assert(bar.indexOf("native store not loaded") >= 0 && bar.indexOf("Saved to Downloads") >= 0 && bar.indexOf("Export failed") >= 0, "honest outcomes missing");
+  });
+  r37check("M3 the native store: only noirDiag* messages are taken, every other message reaches Noir's own handler; build, load, sign and Downloads entitlement", function () {
+    assert(nat.indexOf('[name hasPrefix:@"noirDiag"]') >= 0 && /if \(orig\) \(\(void \(\*\)\(id, SEL, NSString \*, SFSafariPage \*, NSDictionary \*\)\)orig\)/.test(nat), "other messages must go to the original handler");
+    assert(nat.indexOf("[self.inner userContentController:ucc didReceiveScriptMessage:m];") >= 0, "other popup messages must go to Noir's handler");
+    ["noirDiagPushBatch", "noirDiagStats", "noirDiagGet", "noirDiagExport", "noirDiagClear", "noirDiagSetEnabled", "group.NoirApp.data.patched/NoirDiag", "noir-diag-all-tabs-", "NoirDiagHandleJSON"].forEach(function (k) { assert(nat.indexOf(k) >= 0, k + " missing from NoirDiagStore.m"); });
+    assert(pna.indexOf('"xcrun", "clang", "-dynamiclib"') >= 0 && pna.indexOf('libNoirDiagStore.dylib")') >= 0 && pna.indexOf("<string>/Downloads/</string>") >= 0, "build/inject/entitlement missing in patch_noir_all.py");
+  });
+  r37check("M4 background-clip:text gradients Core darkened get the author gradient back, stop by stop", function () {
+    assert(src.indexOf("function clipTextGradient(el, L, p, rec)") >= 0 && src.indexOf('[data-noir-surface=\\"gtext\\"] { background-image: var(--noir-enh-fill) !important; }') >= 0, "gtext path or rule missing");
+    assert(src.indexOf('.replace(/\\/\\*[^*]*\\*\\//g, " ")') >= 0, "a CSS comment between a colour and its stop must become a space (#71717a/**/25% is not #71717a25)");
+  });
+})();
+assert(r37Checks.length === 0, r37Checks.length + " r37 check(s) failed:\n    " + r37Checks.join("\n    "));
+pass("r37: macOS App Extension logs go to one native store (all tabs, kept after close and restart) with a real Export JSON; clip-text gradients readable");
 
 print("ALL " + passes + " JSC v4 SUITES PASSED");
