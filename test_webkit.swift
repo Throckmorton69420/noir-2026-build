@@ -1859,6 +1859,21 @@ final class Harness {
         // The shadow-only card keeps one edge while the page churns styles (r34: edge / clear on every Core restyle).
         let flips = str35("edgeFlips").split(separator: " ").count
         gate("r35/shadow-only-card-edge-stable", str35("edgeTag") == "edge" && flips <= 2, r35)
+        // r35b: copy over layered backgrounds (mesh gradient, see-through CSS background picture, glass over a dark band,
+        // translucent SVG shapes, a translucent text colour, a gradient pseudo overlay, a see-through UI card picture,
+        // an 8-digit-hex fade footer, an SVG wordmark). Every text box must read at 4.5:1 on its rendered pixels.
+        _ = try newWebView(noir: true, config: config(theme: "black"), width: 1280, height: 1900)
+        try await load(html: try read((buildDir as NSString).appendingPathComponent("fixtures/gates/r35b.html")), base: "http://\(siteHost)/r35b.html")
+        await sleep(600)
+        let r35b = try await call(try read((buildDir as NSString).appendingPathComponent("fixtures/probe-r35b.js")), world: .page)
+        let sb = try await snapRGBA()
+        let vb = Vis(buf: sb.buf, w: sb.w, h: sb.h, scale: sb.scale)
+        let boxes = r35b["boxes"] as? [String: Any] ?? [:]
+        var inks: [String: Double] = [:]
+        for id in boxes.keys.sorted() { inks[id] = vb.box(boxes[id]).ink }
+        r35["r35bInk"] = inks
+        print("   r35b text contrast: " + inks.keys.sorted().map { "\($0) \(String(format: "%.2f", inks[$0] ?? 0))" }.joined(separator: ", "))
+        for id in inks.keys.sorted() { gate("r35b/\(id)-readable", (inks[id] ?? 0) >= 4.5, r35) }
         return r35
     }
 

@@ -1415,6 +1415,13 @@ function r35check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) {
       assert(window.localStorage.getItem(K) !== "1", "enable clears it");
     } finally { window.localStorage = ls0; window.__noirCoreState = { active: true, theme: { id: "black" } }; window.__noirCoreLifecycle.onState("enable"); drain(); }
   });
+  // W1. Dark copy straight on an unreadable see-through CSS background picture gets its own ground (behaviour checked in
+  // WebKit on fixtures/gates/r35b.html: 1.17:1 -> 14.17:1); here only that the rule exists and keeps its limits.
+  r35check("W1 copy on an unreadable see-through CSS background gets its own ground (dark copy, flipped backdrop, not JPEG)", function () {
+    var src = readFile(BUILD + "/noir-enhance.js");
+    assert(src.indexOf("if (bgu && urlTainted(bgu) && !NO_ALPHA.test(bgu) && relativeLuminance(ML0.curBase || ML0.cur) < 0.2 && relativeLuminance(blend(ML0.authOwn, ML0.auth)) > 0.5) { pillGround(T, rec); return; }") !== -1, "the CSS-background ground rule is missing");
+    assert(src.indexOf("TL.authOwn.a < 0.05 && (TL.curOwn.a < 0.05 || ownPillGround(T)) && relativeLuminance(fgAuth) < 0.18") !== -1, "the rule must be limited to dark copy with no fill of its own");
+  });
   // H4. Prepaint stores repeated identical Core states without redoing (or re-logging) the work.
   r35check("H4 prepaint ignores repeated identical active states", function () {
     var logged = [], push0 = window.__noirDiagPush;

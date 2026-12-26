@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>r35b: copy over layered marketing backgrounds</title>
+<!-- r35b. A same-origin harness fixture written to the PATTERNS of marketing pages such as stripe.com: CSS mesh
+     gradients, glass cards over dark and light art, see-through CSS background pictures behind copy, semi-transparent
+     SVG shapes, translucent text colours and gradient pseudo-element overlays, all with light-theme text colours
+     (#0a2540 / #425466 / #635bff). It copies no site's markup, text or images and proves nothing about a live site or
+     Safari 27.3.1. "noir-ext://" pictures are cross-origin (no CORS) in the harnesses. -->
+<style>
+  body { margin: 0; font: 17px/1.5 -apple-system, Helvetica, sans-serif; background: #ffffff; color: #425466; }
+  section { position: relative; padding: 40px 60px; }
+  h2 { margin: 0 0 8px; color: #0a2540; font-size: 26px; }
+  /* 1. mesh gradient section (several translucent radial gradients over white) */
+  #mesh { background: radial-gradient(at 20% 30%, rgba(169, 96, 238, 0.35), transparent 60%), radial-gradient(at 80% 20%, rgba(255, 203, 87, 0.45), transparent 55%), radial-gradient(at 60% 90%, rgba(144, 224, 255, 0.5), transparent 60%), #ffffff; }
+  /* 2. see-through CSS background picture behind copy */
+  #wavebg { background: url("noir-ext://fixtures/r35/waves.png") center / cover no-repeat; height: 200px; }
+  /* 3. glass card over a dark photo-like band */
+  #darkband { background: linear-gradient(135deg, #0a2540, #1a1f71); height: 220px; }
+  #glassdark { position: absolute; left: 60px; top: 40px; width: 420px; padding: 20px; border-radius: 16px; background: rgba(255, 255, 255, 0.72); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
+  /* 4. semi-transparent SVG shape behind copy */
+  #svgsec svg { position: absolute; left: 40px; top: 20px; }
+  #svgtext { position: relative; color: #0a2540; font-weight: 600; max-width: 420px; }
+  /* 5. translucent text colour over a light gradient */
+  #fadebg { background: linear-gradient(90deg, #f6f9fc, #e3e8ee); }
+  #fadetext { color: rgba(10, 37, 64, 0.62); }
+  /* 6. gradient overlay drawn by a pseudo-element over a light card */
+  #pseudo { background: #f6f9fc; }
+  #pseudo::before { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(255,255,255,0) 0%, rgba(99,91,255,0.12) 100%); pointer-events: none; }
+  #pseudotext { position: relative; color: #425466; }
+  /* 7. copy over a see-through UI card picture laid on a coloured band */
+  #uiband { background: #f0eeff; height: 240px; }
+  #uiband img { position: absolute; left: 60px; top: 30px; }
+  #uitext { position: absolute; left: 80px; top: 120px; margin: 0; color: #0a2540; font-weight: 600; }
+  /* 8. a fade-out footer drawn with 8-digit hex alphas over a scrolling list (#fff0 -> #fff -> #fffc) */
+  #fadewrap { position: relative; height: 200px; overflow: hidden; background: #ffffff; }
+  #fadelist p { margin: 0 60px; padding: 6px 0; color: #425466; }
+  #fadefoot { position: absolute; left: 0; right: 0; bottom: 0; padding: 40px 60px 16px; background: linear-gradient(#fff0, #fff 20%, #fffc); }
+  #fadefoot a { color: #0a2540; font-weight: 600; text-decoration: none; }
+  /* 9. an SVG text label filled with the text colour (a logo-style wordmark in the navigation) */
+  #svglabel text { fill: #0a2540; font: 600 20px -apple-system, Helvetica, sans-serif; }
+</style>
+</head>
+<body>
+<section id="mesh"><h2 id="meshh">Global payments, one integration</h2><p id="meshp">Accept cards, wallets and bank debits in more than forty countries.</p></section>
+<section id="wavebg"><h2 id="waveh">Built for developers</h2><p id="wavep">Clean, well documented APIs with client libraries for every major language.</p></section>
+<section id="darkband"><div id="glassdark"><h2 id="glassh">Fraud tools</h2><p id="glassp">Machine learning trained on billions of data points.</p></div></section>
+<section id="svgsec"><svg width="420" height="140" aria-hidden="true"><path d="M0 70 C 100 0, 300 140, 420 60 L 420 140 L 0 140 Z" fill="#635bff" fill-opacity="0.18"/><circle cx="330" cy="50" r="46" fill="#00d4ff" fill-opacity="0.25"/></svg><p id="svgtext">Issue cards in minutes with spend controls built in.</p></section>
+<section id="fadebg"><p id="fadetext">Trusted by millions of businesses of every size.</p></section>
+<section id="pseudo"><p id="pseudotext">Reports your finance team already knows how to read.</p></section>
+<section id="uiband"><img alt="" src="noir-ext://fixtures/r35/ui-card.png"><p id="uitext">Balance overview</p></section>
+<section id="fadewrap"><div id="fadelist"><p>Invoices</p><p>Subscriptions</p><p>Tax</p><p>Revenue recognition</p><p>Payouts</p></div><div id="fadefoot"><a id="fadelink" href="#">See all products</a></div></section>
+<section id="svgsec2"><svg id="svglabel" width="240" height="40" aria-label="Wordmark"><text x="0" y="28">Acme Pay</text></svg></section>
+</body></html>
