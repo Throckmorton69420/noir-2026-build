@@ -167,6 +167,7 @@ skipped r8-r32 and now restarts at r33).
 
 ## Key commands
 - Build & verify: `python3 patch_noir_all.py && python3 verify_all.py`
+- Mac update + build + verify + gates + .ipa to iCloud, tree left clean: `bash tools/mac_update.sh [r33,r35,r36|all]`
 - Real-WebKit gate (run in host Terminal): `mkdir -p .build && swiftc -O test_webkit.swift -o .build/test_webkit && ./.build/test_webkit "$PWD"`
 - r33 gates only (partial run, exit code 3 by design): `NOIR_GATES_ONLY=r33 ./.build/test_webkit "$PWD"`
 - Bundles: `python3 tools/bench/devbuild.py [--no-core]` → `.build/dev.js` (forensics) + `.build/rel.js`.
