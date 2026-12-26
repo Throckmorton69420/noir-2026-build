@@ -4540,6 +4540,18 @@ function __noirAliasVar(v,m,a){if(!v||v.indexOf('var(--noir-')<0)return v;var re
       var dk0 = mediaDim(M, T, false);
       if (dk0 < 0.97 && relativeLuminance(fgAuth) < 0.18) { var wl = Math.pow(dk0, 2.2); smp = { lo: wl, hi: wl, alo: 1, ahi: 1, alt: true }; }
     }
+    // r35: copy the author drew DARK straight on a see-through CSS background picture whose pixels this world cannot read
+    // (a decorative wave or mesh PNG behind a section's heading, as marketing pages draw them). The author paired the
+    // copy with that picture over the light page; Noir made the page black, so the picture's see-through pixels show
+    // black and the restored author colour sat dark on dark (r35b fixture: 1.17:1). A section is usually page-wide, so
+    // no light ground goes under the picture (a page-wide light band); the copy gets its own ground instead, the theme
+    // background at 85% inside its own box (as an outlined control over a picture does), with Core's light colour. It
+    // reads over any pixels the picture has, and on a black page it barely shows.
+    if (!smp && M.tagName !== "IMG" && M.tagName !== "VIDEO" && M.tagName !== "CANVAS" && M.tagName !== "svg" && M.tagName !== "SVG" && !scr.length
+        && !(themeVars && themeVars.isLightTheme) && TL.authOwn.a < 0.05 && (TL.curOwn.a < 0.05 || ownPillGround(T)) && relativeLuminance(fgAuth) < 0.18) {
+      var bgu = glyphUrl(getComputedStyle(M).backgroundImage) || "", ML0 = layerOf(M);
+      if (bgu && urlTainted(bgu) && !NO_ALPHA.test(bgu) && relativeLuminance(ML0.curBase || ML0.cur) < 0.2 && relativeLuminance(blend(ML0.authOwn, ML0.auth)) > 0.5) { pillGround(T, rec); return; }
+    }
     var target = aaTarget(TL.cs);
     // r15 (benchmark #14): an outlined control laid straight on a picture whose pixels cannot be read. Nothing can show
     // that its copy reads over the art (the readable path found 1.4:1 for the "Buy" pill on a tan watch, with or without
