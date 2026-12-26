@@ -17,6 +17,9 @@ Patches:
   6. WNInitStyleManager exclusion for transparent-image slots/mats & light-mat overlays
   7. WNColor._modifyTextHSL dark-theme WCAG AA floor & low-alpha text rescue (preserving Sepia)
   8. WNHost single-owner unified lifecycle bridge (enable/disable/reload/destroy -> __noirCoreState + __noirCoreLifecycle)
+     8b (r35). Hand-off destroy keeps the page dark (handleNoirInitializedEvent -> destroy(!0) publishes
+     {handoff:true} and asks prepaint to hold the shield/veil) and one lifecycle owner (__noirCoreOwner / __noirOwns):
+     an old copy's late disable/reload/destroy cannot overwrite the new copy's state
   9. WNInlineStyleManager DefaultIgnoredSelectors exemption for transparent-image, light-mat, QR, and swatch nodes
  10. WNContainer sub-container handoff bridge (Shadow DOM & srcdoc iframes -> __noirCoreLifecycle.onSubContainer)
  11. WNImageManager 120Hz ProMotion frame budget (3.0ms) & aspect-preserving 256x256 (256KB) iOS scratch canvas cap
@@ -206,6 +209,9 @@ ALIAS_VAR_HELPER = (
 
 
 # Patch 23: WNHost methods (class-field syntax, inserted before pageHasActiveDarkMode).
+# Patch 8b (r35): the lifecycle owner test (an instance may publish __noirCoreState only while it owns it).
+OWNER_HELPER = "function __noirOwns(h){var o=window.__noirCoreOwner;return!o||o===h||!!o.destroyed}"
+
 NATIVE_DARK_METHODS = (
     '__noirNDAt=0;__noirNDV=!1;__noirNDW=0;__noirNDLightAt=0;'
     '__noirMeasureDark(mc){const d=document,h=d.documentElement,b=d.body;'
@@ -517,21 +523,39 @@ def patch_core_js(src, label):
         raise RuntimeError(f"[{label}] Patch 8 failed: WNHost lifecycle block not found")
     host_lifecycle_new = (
         'this.rootContainer.enable(),'
-        'window.__noirCoreState={active:!0,theme:this.pageConfig?.theme?._primitive||null},'
+        'window.__noirCoreOwner=this,window.__noirCoreState={active:!0,theme:this.pageConfig?.theme?._primitive||null},'
         'window.__noirCoreLifecycle?.onState?.("enable",window.__noirCoreState.theme)}}'
-        'disable(){this.enabled=!1,this.rootContainer?.disable(),'
+        'disable(){this.enabled=!1,this.rootContainer?.disable();if(this.destroyed||!__noirOwns(this))return;'
         'window.__noirCoreState={active:!1,theme:null,nd:!!this.status?.pageContainsDarkMode,reason:this.status?.disabledReason||null},'
         'window.__noirPrepaintRelease?.(),'
         'window.__noirCoreLifecycle?.onState?.("disable",null)}'
-        'reload(){if(this.destroyed)return!1;this.colorCache.clear(),this.rootContainer&&(this.rootContainer.theme=this.pageConfig.theme,this.rootContainer.reload()),'
+        'reload(){if(this.destroyed)return!1;this.colorCache.clear(),this.rootContainer&&(this.rootContainer.theme=this.pageConfig.theme,this.rootContainer.reload());if(!__noirOwns(this))return;'
         'window.__noirCoreState={active:!!this.enabled,theme:this.pageConfig?.theme?._primitive||null},'
         'window.__noirCoreLifecycle?.onState?.("reload",window.__noirCoreState.theme)}'
-        'destroy(){this.destroyed=!0,this.colorCache.clear(),this.rootContainer&&(this.rootContainer.destroy(),this.rootContainer=null),this.keyboardShortcutsManager&&this.keyboardShortcutsManager.disable(),'
-        'window.__noirCoreState={active:!1,theme:null,destroy:!0},'
+        'destroy(_h){this.destroyed=!0,this.colorCache.clear(),this.rootContainer&&(this.rootContainer.destroy(),this.rootContainer=null),this.keyboardShortcutsManager&&this.keyboardShortcutsManager.disable();'
+        'if(!__noirOwns(this))return;window.__noirCoreOwner=null;'
+        '_h&&window.__noirPrepaint?.holdForHandoff?'
+        '(window.__noirCoreState={active:!1,theme:null,handoff:!0},window.__noirPrepaint.holdForHandoff())'
+        ':(window.__noirCoreState={active:!1,theme:null,destroy:!0},'
         'window.__noirPrepaintRelease?.(),'
-        'window.__noirCoreLifecycle?.onState?.("destroy",null)}'
+        'window.__noirCoreLifecycle?.onState?.("destroy",null))}'
     )
     patched = patched.replace(host_lifecycle_old, host_lifecycle_new, 1)
+
+    # --- PATCH 8b (r35, from the r8 lineage's Patches 27/28): hand-off destroy and one lifecycle owner ---
+    # When a second copy of the content scripts starts (background.js's fallback injection, a bfcache restore, an
+    # extension update), the new WNHost broadcasts "noir-initialized" and the old one destroy()s itself. That destroy
+    # published {active:false, destroy:true}: prepaint released the shield and veil and restored the page's own
+    # color-scheme meta (so Safari 27.3's Adaptive Dark Mode could take the page) and enhance tore everything down, until
+    # the new copy enabled ~100 ms later and everything was planned again (the r34 google.com export: destroy at 105 ms,
+    # then 50 state writes in 2 ms). A hand-off destroy now publishes {handoff:true} and asks prepaint to hold the page
+    # dark; enhance keeps its work; the new copy's enable() takes over. A real destroy is unchanged. Only the instance
+    # that last enabled (or any live instance once that one is gone) may publish, so an old copy's late async
+    # disable()/reload() can no longer overwrite the new copy's state.
+    _ho_old = '(this.destroy(),this.broadcastEvent("noir-destroyed")'
+    if patched.count(_ho_old) != 1:
+        raise RuntimeError(f"[{label}] Patch 8b failed: handleNoirInitializedEvent destroy anchor found {patched.count(_ho_old)}x")
+    patched = patched.replace(_ho_old, '(this.destroy(!0),this.broadcastEvent("noir-destroyed")', 1)
 
     # --- PATCH 9: WNInlineStyleManager Transparent-Image, Light-Mat, QR & Swatch Exemption ---
     # Prevents Core Noir's inline style rewriter from fighting [data-noir-timg], [data-noir-qr], or [data-noir-swatch].
@@ -822,7 +846,7 @@ def patch_core_js(src, label):
     patched = _av.sub(lambda m: m.group(1) + f"__noirAliasVar(this._getModifiedDirtyString({m.group(3)},{m.group(5)}),{m.group(5)},{m.group(3)});", patched, 1)
 
     # Prepend the WeakMap-cached multi-color brand SVG helper
-    patched = MULTI_COLOR_SVG_HELPER + "\n" + BG_LONGHAND_HELPER + "\n" + OUT_OF_BODY_HELPER + "\n" + ORIG_PROPS_HELPER + "\n" + ALIAS_VAR_HELPER + "\n" + patched
+    patched = OWNER_HELPER + "\n" + MULTI_COLOR_SVG_HELPER + "\n" + BG_LONGHAND_HELPER + "\n" + OUT_OF_BODY_HELPER + "\n" + ORIG_PROPS_HELPER + "\n" + ALIAS_VAR_HELPER + "\n" + patched
     return patched
 
 

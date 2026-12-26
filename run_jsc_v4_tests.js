@@ -6,7 +6,8 @@
  * Usage: jsc run_jsc_v4_tests.js -- <build dir>   (loads the UNSTRIPPED noir-enhance.js)
  */
 var BUILD = arguments[0];
-var NOIR_VERSION = "2026.3.2-r34";   // the one version every suite checks (r33: was repeated literally in each suite)
+var chrome;   // r35: set by Suite 29 L6 only
+var NOIR_VERSION = "2026.3.2-r35";   // the one version every suite checks (r33: was repeated literally in each suite)
 var passes = 0;
 function assert(cond, msg) { if (!cond) throw new Error("ASSERT FAILED: " + msg); }
 function pass(msg) { passes++; print("PASS " + passes + ": " + msg); }
@@ -501,7 +502,9 @@ pass("r19 iPadOS popup/background hardening: CURRENT_PLATFORM, DEFAULT_CONFIG fa
   assert(pre.indexOf("if (!cachedSiteDisabled) {\n    injectPrepaintStyle();") !== -1,
     "noir-prepaint.js must skip injectPrepaintStyle when cachedSiteDisabled");
   assert(enh.indexOf("function siteEnabledFlag(disabled)") !== -1, "noir-enhance.js must define siteEnabledFlag");
-  assert(enh.indexOf("siteEnabledFlag(!isNd);") !== -1, "onState('disable') must persist __noirSiteDisabledV1 only when not native-dark");
+  // r35: native-dark clears it; only a disable with a reason (not a CSP block) sets it (Suite 29 S1 runs it).
+  assert(enh.indexOf("if (isNd) siteEnabledFlag(false);") !== -1 && enh.indexOf('else if (why && why !== "blockedByCSP") siteEnabledFlag(true);') !== -1,
+    "onState('disable') must persist __noirSiteDisabledV1 only for a reasoned disable when not native-dark");
   assert(enh.indexOf("siteEnabledFlag(false); scheduleActivate();") !== -1, "onState('enable') must clear __noirSiteDisabledV1");
 
   // 4. Cross-origin noirThemeMetaV1 sync
@@ -529,7 +532,7 @@ pass("r20 9-setting interaction hardening: --noir-img-filter mat composition, __
     "gridSlot must recognize 2-column mobile product rows");
   assert(enh.indexOf('var plateMoved = ((rec.timg === "plate") !== (val === "plate")) || ((rec.timg === "stage") !== (val === "stage")) || ((rec.timg === "merge") !== (val === "merge"));') !== -1,
     "setTimg must re-scan media copy on stage/merge transitions");
-  assert(enh.indexOf('if (hasCopy && (bk === "stage" || bk === "merge") && mediaIO)') !== -1,
+  assert(enh.indexOf('if (hasCopy && (bk === "stage" || bk === "merge" || bk === "plate") && mediaIO)') !== -1,   // r35 adds plate
     "large hero product cutouts must keep stage/merge and re-judge overlaid copy");
   assert(pre.indexOf('brightness(0.92)') === -1 && pre.indexOf('brightness(0.90)') === -1,
     "noir-prepaint.js stage/merge must not double-dim on top of --noir-img-filter");
@@ -621,7 +624,7 @@ pass("r23 adversarial-review fixes: sync Share Sheet gesture, AbortError guard, 
     "noir-enhance.js nativeDarkFlag must write '2'");
 
   // 3. Multi-tab diagnostic UI copy
-  assert(bar.indexOf('" (" + tc + " tabs)"') !== -1 && bar.indexOf('"all-tabs"') !== -1,
+  assert(bar.indexOf('" (" + tc + " tabs"') !== -1 && bar.indexOf('"all-tabs"') !== -1,
     "noir-diag-bar.js must display multi-tab count and label all-tabs exports");
 
   // 4. Behavioral test: background.js noirDiagGet aggregates all tabs, tags tabId/host, sorts by t, and doesn't hang on frozen tabs
@@ -631,7 +634,8 @@ pass("r23 adversarial-review fixes: sync Share Sheet gesture, AbortError guard, 
   var listener = null;
   var sent = [];
   var timersLocal = [];
-  var gMock = { __noirBgDiag: [{ t: 100, k: "bg-init" }], __noirBgDiagEnabled: true };
+  var T0 = Date.now() - 1000;   // r35: the shared store keeps 7 days, so test entries carry real times
+  var gMock = { __noirBgDiag: [{ t: T0 + 100, k: "bg-init" }], __noirBgDiagEnabled: true };
   var chromeMock = {
     runtime: { id: "noir-ext", lastError: null, onMessage: { addListener: function (fn) { listener = fn; } } },
     tabs: {
@@ -646,8 +650,8 @@ pass("r23 adversarial-review fixes: sync Share Sheet gesture, AbortError guard, 
       sendMessage: function (tabId, msg, opts, cb) {
         sent.push({ tabId: tabId, type: msg.type });
         if (msg.type === "noirDiagExport") {
-          if (tabId === 1) cb({ payload: { host: "a.example", url: "https://a.example/page", ua: "UA", entries: [{ t: 300, k: "snap-a" }] } });
-          else if (tabId === 2) cb({ payload: { host: "b.example", url: "https://b.example/app", ua: "UA", entries: [{ t: 200, k: "snap-b" }] } });
+          if (tabId === 1) cb({ payload: { host: "a.example", url: "https://a.example/page", ua: "UA", entries: [{ t: T0 + 300, k: "snap-a" }] } });
+          else if (tabId === 2) cb({ payload: { host: "b.example", url: "https://b.example/app", ua: "UA", entries: [{ t: T0 + 200, k: "snap-b" }] } });
           // tab 3 simulates frozen/unresponsive tab (never calls cb)
         }
       }
@@ -662,7 +666,9 @@ pass("r23 adversarial-review fixes: sync Share Sheet gesture, AbortError guard, 
   assert(got === null && timersLocal.length === 1, "noirDiagGet must wait with bounded timeout for frozen tab 3");
   timersLocal[0]();
   assert(got && got.ok && got.payload.version === NOIR_VERSION, "expected the current version in the payload");
-  assert(got.payload.tabCount === 2 && got.payload.count === 3, "expected 2 responding tabs and 3 merged entries, got " + got.payload.tabCount + "/" + got.payload.count);
+  // r35: every open tab is listed from the shared store (the frozen tab 3 too, with 0 entries) and reported as missed.
+  assert(got.payload.tabCount === 3 && got.payload.count === 3 && got.payload.missedTabs.length === 1 && got.payload.missedTabs[0].tabId === 3,
+    "expected 3 listed tabs, 3 merged entries and frozen tab 3 missed, got " + got.payload.tabCount + "/" + got.payload.count + "/" + JSON.stringify(got.payload.missedTabs));
   assert(got.payload.entries[0].k === "bg-init" && got.payload.entries[1].k === "snap-b" && got.payload.entries[2].k === "snap-a",
     "entries must be chronologically sorted across background + all tabs");
   assert(got.payload.entries[1].tabId === 2 && got.payload.entries[1].host === "b.example", "tab entry must be tagged with tabId and host");
@@ -840,8 +846,8 @@ pass("r28 studio-gray restoration, Stage-0 parity & diagnostic log integrity");
     "noir-diag-bar.js must omit title when sharing JSON file (prevents duplicate text*.txt on iOS)");
   assert(db.indexOf('navigator.share({ files: [file], title: fname })') === -1,
     "noir-diag-bar.js must not pass title alongside files to navigator.share");
-  assert(db.indexOf('pl.totalTabs') !== -1 && db.indexOf('"/" + tt + " tabs)"') !== -1,
-    "noir-diag-bar.js must display responded/total tabs when any tab is missed");
+  assert(db.indexOf('pl.closedTabs') !== -1 && db.indexOf('" closed"') !== -1,
+    "noir-diag-bar.js must show the shared store's tab count, closed tabs included (r35)");
 
   assert(py.indexOf("missedTabs") !== -1 && py.indexOf("totalTabs: valid.length") !== -1 &&
          py.indexOf('reason: "timeout"') !== -1 && py.indexOf('reason: "lastError"') !== -1,
@@ -872,7 +878,7 @@ pass("r29 duplicate text*.txt share fix, missedTabs reporting, activate fallback
     "isTextControl must include searchbox and combobox roles");
   assert(enh.indexOf('if (!(themeVars && themeVars.isLightTheme) && _bw < 1)') !== -1,
     "borderless transparent text controls must get hairline edge instead of being flattened invisible");
-  assert(enh.indexOf('authD < 1.02 && L.authOwn.a >= 0.9 && hasElevation(L.cs) && curD < 1.06)') !== -1,
+  assert(enh.indexOf('authD < 1.02 && L.authOwn.a >= 0.9 && authorElevated(el, L, rec) && curD < 1.06)') !== -1,   // r35: author's shadow, read before our edge
     "elevated text controls must be allowed hairline edge on OLED dark themes");
   assert(enh.indexOf('[role="combobox"], [role="listbox"], [role="option"], [role="searchbox"], [role="checkbox"], [role="radio"]') !== -1,
     "INTERACTIVE_FILL_SELECTOR must cover custom ARIA dropdown and selection controls");
@@ -989,7 +995,8 @@ pass("r31 radio/checkbox accent-color, pseudo-element border lift (bb/ba), contr
   var flat = JSON.stringify(res && res.payload);
   assert(res && res.payload.url === "https://auth.example/cb", "unanswered active tab URL must be origin+path only, got " + (res && res.payload.url));
   assert(flat.indexOf("SECRET") === -1 && flat.indexOf("pw@") === -1 && flat.indexOf("code=1") === -1, "diagnostic export must not carry query, fragment or credentials: " + flat);
-  assert(res.payload.tabs[0].url === "https://b.example/app", "tab fallback URL must drop the fragment, got " + res.payload.tabs[0].url);
+  var t8 = res.payload.tabs.filter(function (t) { return t.tabId === 8; })[0] || {}, t7 = res.payload.tabs.filter(function (t) { return t.tabId === 7; })[0] || {};
+  assert(t8.url === "https://b.example/app" && t7.url === "https://auth.example/cb", "tab URLs must drop query, fragment and credentials, got " + t8.url + " / " + t7.url);
 
   // 6. Activation backoff is bounded while Core's sheet is transiently absent: r31 reset the retry count at the top of
   //    every activate(), so the "no-sheet" path re-armed a requestAnimationFrame every frame for as long as the sheet
@@ -1226,5 +1233,206 @@ pass("r33 audit fixes: independent pseudo/element border lifts, per-URL product 
     "disabled control at about 2.6:1 must stay as it is (" + cr("rgb(84, 84, 84)").toFixed(2) + ":1)");
 })();
 pass("r34 border floor: a side under 3:1 (the Mac tab underline at 2.99:1) is lifted with its hue, readable sides, dividers and disabled controls unchanged");
+
+// Suite 29: r35 checks (one collector, so every failure prints).
+var r35Checks = [];
+function r35check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) { r35Checks.push(name + ": " + (e && e.message || e)); print("  FAIL " + name + ": " + (e && e.message || e)); } }
+(function () {
+  var bgSrc = readFile(BUILD + "/background.js"), blk = bgSrc.slice(bgSrc.indexOf(";(function noirCspAndSubframeBridge()"));
+  // One storage area shared by successive background instances (an iOS event page unloads and comes back).
+  var disk = {};
+  function mkBg(openTabs, activeId, liveEntries) {
+    var lis = null, timers = [];
+    var cm = {
+      runtime: { id: "noir-ext", lastError: null, onMessage: { addListener: function (fn) { lis = fn; } } },
+      storage: { local: {
+        get: function (keys, cb) { var o = {}; (Array.isArray(keys) ? keys : [keys]).forEach(function (k) { if (k in disk) o[k] = JSON.parse(JSON.stringify(disk[k])); }); cb(o); },
+        set: function (o, cb) { for (var k in o) disk[k] = JSON.parse(JSON.stringify(o[k])); if (cb) cb(); },
+        remove: function (k, cb) { delete disk[k]; if (cb) cb(); }
+      } },
+      tabs: {
+        query: function (q, cb) { var ts = openTabs.map(function (id) { return { id: id, url: "https://t" + id + ".example/p" }; }); cb(q && q.active ? ts.filter(function (t) { return t.id === activeId; }) : ts); },
+        sendMessage: function (tid, msg, o, cb) { if (msg.type === "noirDiagExport") cb({ payload: { host: "t" + tid + ".example", url: "https://t" + tid + ".example/p", entries: (liveEntries && liveEntries[tid]) || [] } }); else if (cb) cb({}); }
+      }
+    };
+    new Function("chrome", "globalThis", "setTimeout", "clearTimeout", blk)(cm, { __noirBgDiag: [], __noirBgDiagEnabled: true }, function (f) { timers.push(f); return timers.length; }, function () {});
+    return {
+      send: function (m, tabId) { var r = null; lis(m, { id: "noir-ext", tab: tabId == null ? undefined : { id: tabId } }, function (x) { r = x; }); return r; },
+      runTimers: function () { var t = timers.splice(0); t.forEach(function (f) { f(); }); }
+    };
+  }
+  var now = Date.now();
+  function ents(pid, n, t0) { var a = []; for (var i = 0; i < n; i++) a.push({ id: pid + ":" + i, t: t0 + i, src: "enhance", k: "flip", d: { i: i } }); return a; }
+
+  r35check("L1 one shared store: pushes from two tabs, the same export from either tab", function () {
+    var bg = mkBg([1, 2], 1);
+    bg.send({ destination: "noirDiag", type: "noirDiagPushBatch", host: "t1.example", url: "https://t1.example/p", frame: "top", entries: ents("A", 5, now - 5000) }, 1);
+    bg.send({ destination: "noirDiag", type: "noirDiagPushBatch", host: "t2.example", url: "https://t2.example/p", frame: "top", entries: ents("B", 3, now - 4000) }, 2);
+    var r1 = bg.send({ destination: "noirDiag", type: "noirDiagGet" });
+    var bg2 = mkBg([1, 2], 2);   // another background instance reading the same storage, tab 2 active
+    bg.runTimers();
+    var r2 = bg2.send({ destination: "noirDiag", type: "noirDiagGet" });
+    assert(r1 && r1.payload.count === 8, "export from tab 1 must hold 8 entries, got " + (r1 && r1.payload.count));
+    assert(r2 && r2.payload.count === 8, "export after a background restart, from tab 2, must hold the same 8, got " + (r2 && r2.payload.count));
+    assert(JSON.stringify(r1.payload.entries.map(function (e) { return e.id; })) === JSON.stringify(r2.payload.entries.map(function (e) { return e.id; })), "both exports list the same entries in the same order");
+    assert(r1.payload.entries.filter(function (e) { return e.tabId === 2 && e.host === "t2.example"; }).length === 3, "entries are tagged with their tab and host");
+  });
+  r35check("L2 a closed tab's entries stay in the export", function () {
+    var bg = mkBg([2], 2);   // tab 1 is closed now
+    var r = bg.send({ destination: "noirDiag", type: "noirDiagGet" });
+    var t1 = r.payload.tabs.filter(function (t) { return t.tabId === 1; })[0];
+    assert(r.payload.count === 8 && t1 && t1.open === false && t1.count === 5 && r.payload.closedTabs === 1, "closed tab 1 keeps its 5 entries (got " + JSON.stringify(t1) + ", closed " + r.payload.closedTabs + ")");
+  });
+  r35check("L3 entries pulled at export time are not doubled", function () {
+    var bg = mkBg([2], 2, { 2: ents("B", 4, now - 4000) });   // B:0..2 already stored, B:3 is new
+    var r = bg.send({ destination: "noirDiag", type: "noirDiagGet" });
+    assert(r.payload.count === 9, "8 stored + 1 new live entry = 9, got " + r.payload.count);
+  });
+  r35check("L4 Clear empties the shared store and its storage", function () {
+    var bg = mkBg([2], 2);
+    bg.send({ destination: "noirDiag", type: "noirDiagGet" });
+    bg.send({ destination: "noirDiag", type: "noirDiagClear" });
+    var r = bg.send({ destination: "noirDiag", type: "noirDiagGet" });
+    assert(r.payload.count === 0 && !("__noirDiagStoreV1" in disk), "store and storage must be empty after Clear (count " + r.payload.count + ")");
+  });
+  r35check("L5 capture off: pushes are not stored, and the choice survives a background restart", function () {
+    var bg = mkBg([2], 2);
+    bg.send({ destination: "noirDiag", type: "noirDiagSetEnabled", enabled: false });
+    var bg2 = mkBg([2], 2);
+    bg2.send({ destination: "noirDiag", type: "noirDiagPushBatch", entries: ents("C", 2, now) }, 2);
+    var r = bg2.send({ destination: "noirDiag", type: "noirDiagGet" });
+    assert(r.payload.count === 0 && r.payload.enabled === false, "no entries while capture is off (count " + r.payload.count + ", enabled " + r.payload.enabled + ")");
+    bg2.send({ destination: "noirDiag", type: "noirDiagSetEnabled", enabled: true });
+  });
+  r35check("L6 the page sends its entries to the shared store in batches, with ids", function () {
+    var sentMsgs = [];
+    chrome = { runtime: { sendMessage: function (m, cb) { sentMsgs.push(m); if (cb) cb({ ok: true }); }, lastError: null } };
+    try {
+      window.__noirDiagPush("core-state", { active: true, sheet: true });   // prepaint logs after enhance booted
+      // The page being hidden (tab switched, app backgrounded, tab closing) sends what is queued at once.
+      var vs0 = document.visibilityState; document.visibilityState = "hidden";
+      (docListeners["visibilitychange"] || []).forEach(function (f) { f({}); });
+      document.visibilityState = vs0;
+      var batch = sentMsgs.filter(function (m) { return m.type === "noirDiagPushBatch"; });
+      assert(batch.length >= 1, "a batch must be sent when the page is hidden (sent " + sentMsgs.length + " messages)");
+      var e0 = batch[0].entries[0];
+      assert(e0 && typeof e0.id === "string" && e0.id.indexOf(":") > 0 && batch[0].frame === "top", "batched entries carry an id and the frame, got " + JSON.stringify(batch[0]).slice(0, 160));
+      assert(batch.some(function (b) { return b.entries.some(function (e) { return e.src === "prepaint" && e.k === "core-state"; }); }), "a prepaint entry logged after enhance booted reaches the shared store");
+    } finally { chrome = undefined; }
+  });
+  // H1-H3. Core hand-off (Patch 8b), run from the BUILT bundles: the WNHost lifecycle methods are cut out of each bundle
+  // and run against a stub window that records what prepaint and enhance are asked to do.
+  ["shared.js", "standalone.js"].forEach(function (bundle) {
+    var src = readFile(BUILD + "/" + bundle);
+    function cut() {
+      var i0 = src.indexOf("disable(){this.enabled=!1,this.rootContainer?.disable();");
+      assert(i0 !== -1, "WNHost disable() not found in " + bundle);
+      var d0 = src.indexOf("destroy(_h){", i0); assert(d0 !== -1, "destroy(_h) not found in " + bundle);
+      var depth = 0, i1 = src.indexOf("{", d0);
+      for (var j = i1; j < src.length; j++) { if (src[j] === "{") depth++; else if (src[j] === "}" && --depth === 0) { i1 = j + 1; break; } }
+      var o0 = src.indexOf("function __noirOwns("), o1 = src.indexOf("}", o0) + 1;
+      assert(o0 !== -1, "__noirOwns helper missing from " + bundle);
+      return { methods: src.slice(i0, i1), owns: src.slice(o0, o1) };
+    }
+    function mk(w) {
+      var c = cut();
+      var proto = new Function("window", c.owns + "; return (class{" + c.methods + "}).prototype;")(w);
+      return function () {
+        var h = Object.create(proto);
+        h.colorCache = { clear: function () {} }; h.rootContainer = { disable: function () {}, destroy: function () {}, reload: function () {} };
+        h.pageConfig = { theme: { _primitive: { id: "black" } } }; h.status = {}; h.enabled = !0; return h;
+      };
+    }
+    function stubWin() {
+      var w = { calls: [] };
+      w.__noirPrepaint = { holdForHandoff: function () { w.calls.push("hold"); } };
+      w.__noirPrepaintRelease = function () { w.calls.push("release"); };
+      w.__noirCoreLifecycle = { onState: function (ev) { w.calls.push("life:" + ev); } };
+      return w;
+    }
+    r35check("H1 " + bundle + " a hand-off destroy holds the page dark (no release, enhance keeps its work)", function () {
+      assert(src.indexOf('(this.destroy(!0),this.broadcastEvent("noir-destroyed")') !== -1, "handleNoirInitializedEvent must destroy with the hand-off flag");
+      var w = stubWin(), H = mk(w), a = H(); w.__noirCoreOwner = a;
+      a.destroy(!0);
+      assert(w.__noirCoreState && w.__noirCoreState.handoff === true && w.__noirCoreState.active === false && !w.__noirCoreState.destroy, "state must be {active:false, handoff:true}, got " + JSON.stringify(w.__noirCoreState));
+      assert(w.calls.join(",") === "hold", "only prepaint's hold may run on a hand-off, got " + w.calls.join(","));
+      assert(w.__noirCoreOwner === null, "the destroyed owner gives up ownership");
+    });
+    r35check("H2 " + bundle + " a real destroy still releases everything", function () {
+      var w = stubWin(), H = mk(w), a = H(); w.__noirCoreOwner = a;
+      a.destroy();
+      assert(w.__noirCoreState.destroy === true && !w.__noirCoreState.handoff, "real destroy publishes destroy:true, got " + JSON.stringify(w.__noirCoreState));
+      assert(w.calls.join(",") === "release,life:destroy", "real destroy releases prepaint and tears enhance down, got " + w.calls.join(","));
+      var w2 = stubWin(); delete w2.__noirPrepaint; var b = mk(w2)(); b.destroy(!0);
+      assert(w2.__noirCoreState.destroy === true && w2.calls.join(",") === "release,life:destroy", "without prepaint's hold a hand-off falls back to a real destroy, got " + w2.calls.join(","));
+    });
+    r35check("H3 " + bundle + " an old copy cannot overwrite the new owner's state", function () {
+      var w = stubWin(), H = mk(w), a = H(), b = H();
+      var live = { active: true, theme: { id: "black" } };
+      w.__noirCoreOwner = b; w.__noirCoreState = live;
+      a.disable(); a.reload(); a.destroy(!0); a.destroy();
+      assert(w.__noirCoreState === live, "a non-owner wrote " + JSON.stringify(w.__noirCoreState));
+      assert(w.calls.length === 0, "a non-owner called " + w.calls.join(","));
+      assert(w.__noirCoreOwner === b, "the owner must stay the live instance");
+      // Once the owner itself is destroyed, a remaining live instance may publish again.
+      b.destroyed = !0; a.destroyed = !1; a.disable();
+      assert(w.__noirCoreState && w.__noirCoreState.active === false && w.calls.indexOf("release") !== -1, "a live instance publishes once the owner is gone");
+    });
+  });
+  // T1. Dark copy over an unreadable see-through picture gets the author ground under the picture (r35 fixture
+  // fixtures/gates/r35.html: navy "Revenue this month" over a translucent screenshot PNG read 1.35:1 on the black page).
+  r35check("T1 dark copy over unreadable see-through media asks for the author ground; light copy, JPEGs and page-wide art do not", function () {
+    window.__noirCoreState = { active: true }; window.__noirCoreLifecycle.onState("enable"); drain();
+    function copy(col) { var t = mkEl("p"); t.style.color = col; document.body.appendChild(t); return t; }
+    var img = mkEl("img"), card = { left: 96, top: 800, right: 456, bottom: 1020, width: 360, height: 220 };
+    var navy = copy("rgb(10, 37, 64)"), white = copy("rgb(255, 255, 255)");
+    var F = E.darkCopyOverUnreadable;
+    assert(F(img, "https://cdn.example/assets/screen.png", card, [navy]) === true, "navy copy over a PNG must ask for the ground");
+    assert(F(img, "https://images.example/asset?id=42&w=800", card, [navy]) === true, "an address with no file type may be see-through");
+    assert(F(img, "https://cdn.example/assets/photo.jpg?w=800", card, [navy]) === false, "a JPEG cannot be see-through");
+    assert(F(img, "https://cdn.example/assets/screen.png", card, [white]) === false, "light copy reads on black: nothing to do");
+    assert(F(img, "https://cdn.example/assets/screen.png", card, []) === false, "no copy over the picture: nothing to do");
+    assert(F(img, "https://cdn.example/hero.png", { left: 0, top: 0, right: 1280, bottom: 600, width: 1280, height: 600 }, [navy]) === false, "never a page-wide light slab");
+    assert(F(img, "https://cdn.example/a.png", card, [white, navy]) === true, "any dark copy among several asks for the ground");
+  });
+  // S1. A passing (reasonless) Core disable is not remembered as "site off" for the next load.
+  r35check("S1 only a disable with a reason marks the site off for the next load", function () {
+    var K = "__noirSiteDisabledV1", ls0 = window.localStorage, mem = {};
+    window.localStorage = { getItem: function (k) { return k in mem ? mem[k] : null; }, setItem: function (k, v) { mem[k] = String(v); }, removeItem: function (k) { delete mem[k]; } };
+    try {
+      window.localStorage.removeItem(K);
+      window.__noirCoreState = { active: false, theme: null, nd: false, reason: null };
+      window.__noirCoreLifecycle.onState("disable"); drain();
+      assert(window.localStorage.getItem(K) !== "1", "a reasonless disable must not cache the site as off");
+      window.__noirCoreState = { active: false, theme: null, nd: false, reason: "blockedByCSP" };
+      window.__noirCoreLifecycle.onState("disable"); drain();
+      assert(window.localStorage.getItem(K) !== "1", "a CSP block is not the site being off");
+      window.__noirCoreState = { active: false, theme: null, nd: false, reason: "alwaysOff" };
+      window.__noirCoreLifecycle.onState("disable"); drain();
+      assert(window.localStorage.getItem(K) === "1", "the site switched off is remembered (nd attr " + (document.documentElement.getAttribute && document.documentElement.getAttribute("data-noir-native-dark")) + ", got " + window.localStorage.getItem(K) + ")");
+      window.__noirCoreState = { active: true, theme: { id: "black" } };
+      window.__noirCoreLifecycle.onState("enable"); drain();
+      assert(window.localStorage.getItem(K) !== "1", "enable clears it");
+    } finally { window.localStorage = ls0; window.__noirCoreState = { active: true, theme: { id: "black" } }; window.__noirCoreLifecycle.onState("enable"); drain(); }
+  });
+  // H4. Prepaint stores repeated identical Core states without redoing (or re-logging) the work.
+  r35check("H4 prepaint ignores repeated identical active states", function () {
+    var logged = [], push0 = window.__noirDiagPush;
+    window.__noirDiagPush = function (k, d) { logged.push(k); };
+    try {
+      window.__noirCoreState = { active: false, theme: null, handoff: true };
+      for (var i = 0; i < 50; i++) window.__noirCoreState = { active: true, theme: { id: "black" } };
+      var n = logged.filter(function (k) { return k === "core-state"; }).length;
+      assert(n === 1, "50 identical active writes must log once, logged " + n);
+      window.__noirCoreState = { active: false, theme: null, nd: false, reason: null };
+      window.__noirCoreState = { active: true, theme: { id: "black" } };
+      n = logged.filter(function (k) { return k === "core-state"; }).length;
+      assert(n === 3, "a change of state is still handled each time (" + n + " of 3)");
+      assert(window.__noirCoreState.active === true, "the stored value is the latest write");
+    } finally { window.__noirDiagPush = push0; drain(); }
+  });
+})();
+assert(r35Checks.length === 0, r35Checks.length + " r35 check(s) failed:\n    " + r35Checks.join("\n    "));
+pass("r35: one shared, persistent diagnostic store across tabs (same export from any tab, closed tabs kept), Core hand-off keeps the page dark");
 
 print("ALL " + passes + " JSC v4 SUITES PASSED");

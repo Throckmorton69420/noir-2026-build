@@ -6,8 +6,8 @@ import zipfile
 
 bdir = os.path.dirname(os.path.abspath(__file__))
 app = "/Applications/Patched-Noir.app"
-ipa = os.path.join(bdir, "Noir-2026.3.2-r34-Fixed-iOS.ipa")
-mac_zip = os.path.join(bdir, "Noir-2026.3.2-r34-Fixed-macOS.zip")
+ipa = os.path.join(bdir, "Noir-2026.3.2-r35-Fixed-iOS.ipa")
+mac_zip = os.path.join(bdir, "Noir-2026.3.2-r35-Fixed-macOS.zip")
 jsc = "/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Helpers/jsc"
 
 def sha(data): return hashlib.sha256(data).hexdigest()
@@ -139,9 +139,14 @@ for label, core in (("shared.js", shared_rel), ("standalone.js", standalone_rel)
     # Patch 8: lifecycle bridge on all four transitions; prepaint release ONLY on disable/destroy (zero-gap handoff)
     for ev in ("enable", "disable", "reload", "destroy"):
         assert f'window.__noirCoreLifecycle?.onState?.("{ev}"' in core, f"Patch 8 onState({ev}) missing from {label}"
-    m_en = re.search(r'this\.rootContainer\.enable\(\),window\.__noirCoreState=\{active:!0.*?\}\}disable\(\)\{', core)
+    m_en = re.search(r'this\.rootContainer\.enable\(\),window\.__noirCoreOwner=this,window\.__noirCoreState=\{active:!0.*?\}\}disable\(\)\{', core)
     assert m_en and "__noirPrepaintRelease" not in m_en.group(0), f"Patch 8: __noirPrepaintRelease must never run in WNHost.enable() ({label})"
     assert core.count("window.__noirPrepaintRelease?.()") == 2, f"Patch 8: prepaint release must be exactly disable+destroy ({label})"
+    # Patch 8b (r35): a hand-off destroy holds the page dark; only the lifecycle owner publishes Core's state.
+    assert '(this.destroy(!0),this.broadcastEvent("noir-destroyed")' in core, f"Patch 8b hand-off destroy flag missing from {label}"
+    assert "_h&&window.__noirPrepaint?.holdForHandoff?(window.__noirCoreState={active:!1,theme:null,handoff:!0},window.__noirPrepaint.holdForHandoff())" in core, f"Patch 8b hand-off hold missing from {label}"
+    assert core.startswith("function __noirOwns(h){") or "\nfunction __noirOwns(h){" in core or "function __noirOwns(h){var o=window.__noirCoreOwner;" in core, f"Patch 8b owner helper missing from {label}"
+    assert core.count("__noirOwns(this)") == 3, f"Patch 8b: disable, reload and destroy must each check ownership ({label})"
     assert 'static DefaultIgnoredSelectors=["[data-noir-timg]","[data-noir-qr]","[data-noir-qr] *","[data-noir-swatch]",' in core, f"Patch 9 ignored selectors missing from {label}"
     assert "window.__noirCoreLifecycle?.onSubContainer?.(" in core, f"Patch 10 sub-container hand-off missing from {label}"
     assert re.search(r'_makeCanvasIfNeeded\(\)\{if\(this\.canvasElement\)return;const \w+=256,\w+=256,', core), f"Patch 11 256x256 canvas cap missing from {label}"
@@ -158,7 +163,7 @@ for leak in ("__noirDevHooks", "devPassLog", "data-noir-dev-watch"):
 assert "queueMicrotask(applyLater)" in bridge_src, "Bridge must defer closed-root sheet past root.innerHTML templates"
 assert 'if (currentShadowCss && !sr.querySelector("style[data-noir-enhance]"))' in bridge_src, "Bridge must re-ensure closed-root sheet after re-renders"
 print("STATIC CONTRACT (v4 engine), ATTRIBUTE LEDGER & TELEMETRY STRIP OK")
-print("CORE PATCH CONTRACTS 4b/4c/6/7/8/9/10/11/12/13/15/16/19/20 + QR GUARD OK")
+print("CORE PATCH CONTRACTS 4b/4c/6/7/8/8b/9/10/11/12/13/15/16/19/20 + QR GUARD OK")
 
 # 3b. Manifest, background.js CSP handler, popup.html wiring & standalone.js fault-injection checks
 import json

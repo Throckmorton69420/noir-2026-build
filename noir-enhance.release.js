@@ -1,4 +1,4 @@
-/* Noir Enhance v4 — lazy geometry / pixel / motion engine (2026.3.2-r34).
+/* Noir Enhance v4 — lazy geometry / pixel / motion engine (2026.3.2-r35).
  * Core Noir owns every colour (and, Patch 19, exposes the author's originals as --noir-o-bg / --noir-o-fg).
  * This layer decides only what CSS cannot: text that Core left below min(author contrast, WCAG AA), transparent
  * images whose backdrop flipped light -> dark (pixels decide invert vs. author plate, one verdict per visual group),
@@ -28,10 +28,40 @@
       pre.length = 0;
     } catch (_) {}
   }
+  // r35: one shared log. Every entry also goes to the background's store (browser storage, shared by all tabs and kept
+  // after a tab closes), in batches and at once when the page is hidden or left. r21-r34 kept each tab's ring buffer in
+  // the page and the background only asked the tabs that answered at export time, so each tab reported its own count,
+  // suspended tabs and closed tabs were missing, and two exports a minute apart held different entries. The id lets the
+  // background drop an entry it already holds when it also pulls the page's buffer at export time.
+  var DIAG_PID = (function () { try { return Date.now().toString(36) + Math.random().toString(36).slice(2, 8); } catch (_) { return "p"; } })();
+  var diagSeq = 0, diagOutbox = [], diagFlushTimer = 0, DIAG_OUTBOX_MAX = 300;
+  function diagFrameTag() { try { return window !== window.top ? "sub" : "top"; } catch (_) { return "sub"; } }
+  function diagFlush() {
+    if (diagFlushTimer) { clearTimeout(diagFlushTimer); diagFlushTimer = 0; }
+    diagAbsorbPrepaint();
+    if (!diagOutbox.length) return;
+    try {
+      if (typeof chrome === "undefined" || !chrome.runtime || typeof chrome.runtime.sendMessage !== "function") { diagOutbox.length = 0; return; }
+      var batch = diagOutbox.splice(0, diagOutbox.length), host = "", url = "";
+      try { host = String(location.hostname || ""); url = diagBareUrl(String(location.href)); } catch (_) {}
+      chrome.runtime.sendMessage({ destination: "noirDiag", type: "noirDiagPushBatch", host: host, url: url, frame: diagFrameTag(), entries: batch }, function () { void (chrome.runtime && chrome.runtime.lastError); });
+    } catch (_) { diagOutbox.length = 0; }
+  }
+  function diagQueue(entry) {
+    diagOutbox.push(entry);
+    if (diagOutbox.length > DIAG_OUTBOX_MAX) diagOutbox.splice(0, diagOutbox.length - DIAG_OUTBOX_MAX);
+    if (!diagFlushTimer) diagFlushTimer = setTimeout(diagFlush, 1500);
+  }
+  try {
+    window.addEventListener("pagehide", diagFlush, { passive: true });
+    document.addEventListener("visibilitychange", function () { if (document.visibilityState === "hidden") diagFlush(); }, { passive: true });
+  } catch (_) {}
   function diagPushRaw(entry) {
     if (!diagEnabled || !entry) return;
+    if (!entry.id) entry.id = DIAG_PID + ":" + (diagSeq++);
     diagBuf.push(entry);
     if (diagBuf.length > DIAG_MAX) diagBuf.splice(0, diagBuf.length - DIAG_MAX);
+    diagQueue(entry);
   }
   function diagSel(el) {
     if (!el || el.nodeType !== 1) return "";
@@ -124,7 +154,7 @@
     var host = "";
     try { host = String(location.hostname || ""); } catch (_) {}
     return {
-      version: "2026.3.2-r34",
+      version: "2026.3.2-r35",
       exportedAt: new Date().toISOString(),
       enabled: diagEnabled,
       host: host,
@@ -136,6 +166,13 @@
     };
   }
   diagAbsorbPrepaint();
+  // r35: from here on prepaint's entries come straight in (and so reach the shared store); before, the ones prepaint
+  // logged after this point (core-state, veil-removed) waited in its own buffer until an export pulled them.
+  try {
+    window.__noirDiagPush = function (kind, data) {
+      try { diagPushRaw({ t: Date.now(), src: "prepaint", k: String(kind || "event"), d: data || null }); } catch (_) {}
+    };
+  } catch (_) {}
   try { diagRecord("lifecycle", { ev: "enhance-boot", rs: String(document.readyState || ""), hasCore: !!(window.__noirCoreState && window.__noirCoreState.active) }, "boot"); } catch (_) {}
   var STYLE_ATTR = "data-noir-enhance";
   // Every attribute this engine writes (teardown removes exactly these). Bridge-owned tags (data-noir-surface="card",
@@ -1871,7 +1908,7 @@
         // a dark page, or "Obsidian Black" vanishes into the page.
         else if (L.authOwn.a > 0.5 && (contrastRatio(blend(L.authOwn, WHITE), blend(L.curOwn, BLACK)) > 1.05 ||
                  (!(themeVars && themeVars.isLightTheme) && relativeLuminance(blend(L.authOwn, WHITE)) < 0.04))) { want = "swatch"; val = rgbStr(L.authOwn); }
-      } else if (!L.media && !(themeVars && themeVars.isLightTheme) && authD < 1.02 && L.authOwn.a >= 0.9 && hasElevation(L.cs) && curD < 1.06) {
+      } else if (!L.media && !(themeVars && themeVars.isLightTheme) && authD < 1.02 && L.authOwn.a >= 0.9 && authorElevated(el, L, rec) && curD < 1.06) {
         // r15 (OLED benchmark #9 / #11): a surface the author separated ONLY by its shadow (a white card or pill on a
         // white page) has no separation left on a dark page: a shadow does not show on black. It keeps its fill and
         // takes a hairline edge (how a control is drawn on an OLED page). Not a lighter fill: on the Gray theme a lifted
@@ -1902,7 +1939,7 @@
             tgt = 0;
             if (el.matches(INTERACTIVE_FILL_SELECTOR) && curD < 1.15) { want = "edge"; val = themeVars && themeVars.text ? "color-mix(in srgb, " + themeVars.text + " 34%, transparent)" : "rgba(255, 255, 255, 0.34)"; }
           }
-        } else if ((authD >= 1.01 && L.authOwn.a > 0.5 && el.matches(INTERACTIVE_FILL_SELECTOR)) || hasElevation(L.cs)) {
+        } else if ((authD >= 1.01 && L.authOwn.a > 0.5 && el.matches(INTERACTIVE_FILL_SELECTOR)) || authorElevated(el, L, rec)) {
           tgt = 1.2;
         }
         if (tgt && curD < tgt * 0.97) {
@@ -1941,7 +1978,7 @@
     // r26/r27: keep an existing edge on a fixed/sticky floating bar or button during transient ab:null or light-on-dark restyles.
     if (!want && prev === "edge" && L.cs && (L.cs.position === "fixed" || L.cs.position === "sticky") && (!(L.cs.getPropertyValue("--noir-o-bg") || "").trim() || (themeVars && !themeVars.isLightTheme && relativeLuminance(L.authOwn) >= 0.35 && relativeLuminance(L.curBase) < 0.2))) return;
     if (want === prev && (!want || rec.bgVal === val)) return;
-    var r2 = rec || {};
+    var r2 = rec || record.get(el) || {};   // r35: authorElevated may have made the record this pass
     if (want && !r2.ovBg) { r2.baseBg = L.curOwn; }
     r2.baseBi = want === "fill" ? fill.base : null;
     r2.fillAnim = want === "fill" && (r2.fillAnim !== false || prev !== "fill") && finiteAnimRunning(el);
@@ -2284,6 +2321,18 @@
   // whatever lies under it, and an opaque lift would turn it into a slab.
   function smallBox(el) { var r = el.getBoundingClientRect(); return Math.max(r.width, r.height) <= 48 && r.width * r.height <= 2400; }
   var INTERACTIVE_FILL_SELECTOR = 'button, [role="button"], [role="switch"], [role="tab"], [role="combobox"], [role="listbox"], [role="option"], [role="searchbox"], [role="checkbox"], [role="radio"], a[href], summary, select, input[type="button"], input[type="submit"], input[type="reset"]';
+  // r35: the edge is drawn as an inset box-shadow that REPLACES the author's shadow, so read back on the next pass the
+  // card had no elevation any more, lost its edge, got the author's shadow back, and gained the edge again: an edge /
+  // clear loop on every pass (studentaid.gov cards and chat container in the Dec 25 export: edge, clear 27 ms later,
+  // again 0.5-1 s later; the r32 export's modal wrapper toggled the same way). While our edge is applied, the answer
+  // read before it was applied stands.
+  function authorElevated(el, L, rec) {
+    if (rec && rec.bg === "edge" && el.getAttribute && el.getAttribute("data-noir-surface") === "edge" && rec.elevAuth != null) return rec.elevAuth;
+    var e = hasElevation(L.cs);
+    var r = rec || record.get(el) || {};
+    r.elevAuth = e; record.set(el, r);
+    return e;
+  }
   function hasElevation(cs) {
     var bs = cs.boxShadow;
     if (!bs || bs === "none") return false;
@@ -2481,9 +2530,9 @@
       if (big && !big.tainted && isWash(big)) { decide(img, "wash", L, rect); return; }
       var hasCopy = copyOver(img, rect).length > 0;
       var bk = (big && !big.tainted) ? classify(big, L.motion, rect) : (rect.width >= 0.96 * (window.innerWidth || 1) ? "none-light" : structuralKind(img, bsrc, rect, L.motion, L));
-      if (hasCopy && bk !== "stage" && bk !== "merge") bk = "none-light";
-      decide(img, bk === "stage" || bk === "merge" ? bk : "none-light", L, rect);
-      if (hasCopy && (bk === "stage" || bk === "merge") && mediaIO) { mediaScanned.delete(img); try { mediaIO.unobserve(img); mediaIO.observe(img); } catch (_) {} }
+      if (hasCopy && bk !== "stage" && bk !== "merge") bk = (big && big.tainted && darkCopyOverUnreadable(img, bsrc, rect, copyOver(img, rect))) ? "plate" : "none-light";
+      decide(img, bk === "stage" || bk === "merge" || bk === "plate" ? bk : "none-light", L, rect);
+      if (hasCopy && (bk === "stage" || bk === "merge" || bk === "plate") && mediaIO) { mediaScanned.delete(img); try { mediaIO.unobserve(img); mediaIO.observe(img); } catch (_) {} }
       return;
     }
     var src = img.currentSrc || img.src || "";
@@ -2499,7 +2548,7 @@
     if (stats === "defer") { decide(img, "pending", L, rect); return; }
     if (stats && !stats.tainted) { var orc = record.get(img) || {}; orc.opaqueShare = stats.opaqueShare; record.set(img, orc); }
     var kind = (stats && !stats.tainted) ? classify(stats, L.motion, rect) : structuralKind(img, src, rect, L.motion, L);
-    if (over && kind !== "stage" && kind !== "merge") kind = "none";
+    if (over && kind !== "stage" && kind !== "merge") kind = (stats && stats.tainted && darkCopyOverUnreadable(img, src, rect, copyOver(img, rect))) ? "plate" : "none";
     decide(img, kind, L, rect);
     if (over && mediaIO) { mediaScanned.delete(img); try { mediaIO.unobserve(img); mediaIO.observe(img); } catch (_) {} }
   }
@@ -2536,6 +2585,29 @@
       if (ow > 0 && oh > 0 && ow * oh >= 0.5 * tb.width * tb.height) out.push(T);
     }
     return out;
+  }
+  // r35: copy the author drew DARK over a picture whose pixels this world cannot read, in a format that can be see-
+  // through (anything but a JPEG or BMP, including CDN addresses with no file type). The author paired that copy with the picture over the light page;
+  // Noir turned the page under it black, so every see-through pixel now shows black and the copy can sit dark on dark
+  // (a translucent product screenshot or colour wash with navy copy laid on it, as marketing pages draw them). The
+  // picture gets a ground under it: opaque pixels hide it (an opaque picture looks exactly as before),
+  // see-through ones show the light ground again, and the copy's pairing holds. The ground is the page's own author
+  // colour behind the picture (the `plate` treatment, as for logos), not the studio tile: a coloured translucent layer
+  // over the studio grey came out darker than the author drew it (the r35 fixture's blob: 3.5:1 instead of the
+  // author's pairing). Unreadable pixels on the author's own ground are exactly the author's design, so the media model
+  // keeps the author's copy colour. Light copy (drawn for a dark picture or for black) gets nothing: it reads on black.
+  // Never for a page-wide picture (a page-wide light slab).
+  var NO_ALPHA = /\.(?:jpe?g|jfif|bmp)(?:[?#;]|$)|^data:image\/(?:jpe?g|bmp)/i;
+  function darkCopyOverUnreadable(img, src, rect, copies) {
+    if (!copies.length || themeVars.isLightTheme || NO_ALPHA.test(String(src || ""))) return false;   // callers: pixels unreadable
+    if (rect.width >= 0.96 * (window.innerWidth || 1)) return false;
+    for (var i = 0; i < copies.length; i++) {
+      var T = copies[i], cs = layerOf(T).cs;
+      if (!cs) continue;
+      var a = authorFg(T, cs);
+      if (a && a.a > 0.3 && relativeLuminance(a) < 0.18) return true;
+    }
+    return false;
   }
   // SVG: shape paint colours stand in for pixels (fill/stroke after Core, currentColor resolved).
   function planSvg(svg, L) {
@@ -4329,8 +4401,8 @@
           if (msg && msg.destination === "noirEnhance" && msg.type === "noirPrefsUpdated" && msg.prefs) { applyPrefsUpdate(msg.prefs); return; }
           if (msg && msg.destination === "noirDiag") {
             if (msg.type === "noirDiagExport") { sendResponse({ ok: true, payload: diagExportPayload() }); return true; }
-            if (msg.type === "noirDiagClear") { diagBuf.length = 0; diagDedup.clear(); try { if (Array.isArray(window.__noirDiagBuf)) window.__noirDiagBuf.length = 0; } catch (_) {} sendResponse({ ok: true, count: 0 }); return true; }
-            if (msg.type === "noirDiagSetEnabled") { diagEnabled = !!msg.enabled; sendResponse({ ok: true, enabled: diagEnabled }); return true; }
+            if (msg.type === "noirDiagClear") { diagBuf.length = 0; diagOutbox.length = 0; diagDedup.clear(); try { if (Array.isArray(window.__noirDiagBuf)) window.__noirDiagBuf.length = 0; } catch (_) {} sendResponse({ ok: true, count: 0 }); return true; }
+            if (msg.type === "noirDiagSetEnabled") { diagEnabled = !!msg.enabled; if (!diagEnabled) diagOutbox.length = 0; sendResponse({ ok: true, enabled: diagEnabled }); return true; }
           }
         });
       }
@@ -4646,7 +4718,14 @@
       try {
         if (event === "disable") {
           var isNd = !!(document.documentElement && document.documentElement.getAttribute("data-noir-native-dark") === "1");
-          siteEnabledFlag(!isNd);
+          // r35: only a disable Core gives a reason for (the site or schedule is off) is remembered for the next load. A
+          // reasonless disable is a passing one (a settings reload, a page torn down mid-switch): r34 cached it too, and
+          // the next load of the site skipped the shield, the veil and the color-scheme opt-out, so it painted light and
+          // Safari's Adaptive Dark Mode recoloured it until Core enabled (studentaid.gov in the Dec 25 export: init
+          // disabled:true, Core active 24 ms later). A cached flag is still cleared by the next enable.
+          var dst = window.__noirCoreState, why = dst && dst.active === false ? dst.reason : null;
+          if (isNd) siteEnabledFlag(false);
+          else if (why && why !== "blockedByCSP") siteEnabledFlag(true);
           teardownAll(); scheduleActivate();
         }
         else if (event === "destroy") { teardownAll(); deepStop(); }
@@ -4701,6 +4780,7 @@
     diagBareUrl: diagBareUrl,           // r33: diagnostic export address scrubber (same rule as the background handler)
     darkBorderLift: darkBorderLift,     // r32: per-side collapsed-border lift (1-4 colour border-color list)
     kindByFormat: kindByFormat,
+    darkCopyOverUnreadable: darkCopyOverUnreadable,   // r35: author ground under unreadable see-through media with dark copy on it
     resolveTimg: function (kind, group, motion, mode, isSvg) {
       return resolveTimg(kind, group ? { level: group.level || 0, readable: !!group.readable, members: { size: group.size || 0 } } : null, !!motion, mode || getActiveTransparentMode(), !!isSvg);
     },

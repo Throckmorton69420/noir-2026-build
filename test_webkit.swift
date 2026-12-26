@@ -8,6 +8,7 @@
 //         --perf list.txt : scroll frame timing without/with Noir + enhance slices + idle self-mutations → perf_report.json
 //         NOIR_GATES_ONLY=auditRound : run only the audit-round gates (fast mutation checks); =svgLogo: logo gates
 //         NOIR_GATES_ONLY=r33 : run only the r33 gates (staged product photo copy, tab accents, modal controls)
+//         NOIR_GATES_ONLY=r35 : run only the r35 gates (dark copy over unreadable see-through pictures; r33,r35 runs both)
 //         --audit list.txt : oled-audit-suite auditor without vs with Noir (new findings + light islands) → audit_report.json
 //
 // What it does (mirrors how Safari's Mac App Extension injects Noir):
@@ -1829,6 +1830,38 @@ final class Harness {
         return r33
     }
 
+    /// r35 gates: copy the author drew dark over see-through pictures this world cannot read (fixtures/gates/r35.html, a
+    /// same-origin harness fixture written to the patterns of marketing pages; the pictures come from noir-ext:// without
+    /// CORS). It proves nothing about a live site or Safari 27.3.1.
+    func runR35Gates() async throws -> [String: Any] {
+        print("== r35 gates (dark copy over unreadable see-through pictures, glass panel, stacked washes)")
+        _ = try newWebView(noir: true, config: config(theme: "black"), width: 1280, height: 1200)
+        try await load(html: try read((buildDir as NSString).appendingPathComponent("fixtures/gates/r35.html")), base: "http://\(siteHost)/r35.html")
+        await sleep(600)
+        var r35 = try await call(try read((buildDir as NSString).appendingPathComponent("fixtures/probe-r35.js")), world: .page)
+        let s35 = try await snapRGBA()
+        let v35 = Vis(buf: s35.buf, w: s35.w, h: s35.h, scale: s35.scale)
+        func str35(_ k: String) -> String { (r35[k] as? String) ?? "" }
+        let tainted = (r35["taintedReadable"] as? Bool) == false
+        let crossLabel = tainted ? "harness-tainted" : "NOT-tainted-in-this-WebKit"
+        let shot = v35.box(r35["shotText"]), blob = v35.box(r35["blobText"]), glass = v35.box(r35["glassText"]), stack = v35.box(r35["stackText"])
+        var px: [String: Any] = [:]
+        px["shotInk"] = shot.ink; px["shotBg"] = shot.bg; px["blobInk"] = blob.ink; px["glassInk"] = glass.ink; px["stackInk"] = stack.ink
+        px["crossOrigin"] = crossLabel
+        r35["px"] = px
+        print("   r35 edge writes on the shadow-only card: \(str35("edgeFlips"))")
+        print("   r35 values: shot copy \(String(format: "%.2f", shot.ink)):1 on \(String(format: "%.3f", shot.bg)), blob copy \(String(format: "%.2f", blob.ink)):1, glass \(String(format: "%.2f", glass.ink)):1, washes \(String(format: "%.2f", stack.ink)):1; shot \(str35("shotTag")); \(crossLabel)")
+        gate("r35/author-ground-under-\(crossLabel)-see-through-screenshot", str35("shotTag").contains("timg=plate"), r35)
+        gate("r35/dark-copy-over-\(crossLabel)-see-through-screenshot-readable", shot.ink >= 4.5, r35)
+        gate("r35/copy-over-\(crossLabel)-translucent-blob-readable", blob.ink >= 4.5, r35)
+        gate("r35/copy-on-glass-panel-readable", glass.ink >= 4.5, r35)
+        gate("r35/copy-over-stacked-washes-readable", stack.ink >= 4.5, r35)
+        // The shadow-only card keeps one edge while the page churns styles (r34: edge / clear on every Core restyle).
+        let flips = str35("edgeFlips").split(separator: " ").count
+        gate("r35/shadow-only-card-edge-stable", str35("edgeTag") == "edge" && flips <= 2, r35)
+        return r35
+    }
+
     /// Viewport snapshot as RGBA bytes + scale (device px per CSS px).
     func snapRGBA() async throws -> (buf: [UInt8], w: Int, h: Int, scale: Double, cg: CGImage) {
         guard let wv = webView else { throw HarnessError.badResult("no webview") }
@@ -2190,6 +2223,7 @@ final class Harness {
                 if want.contains("nativeDark") { report["nativeDark"] = try await runNativeDark() }
                 if want.contains("auditRound") { report["auditRound"] = try await runAuditRoundGates() }
                 if want.contains("r33") { report["r33"] = try await runR33Gates() }
+                if want.contains("r35") { report["r35"] = try await runR35Gates() }
                 if want.contains("gemini") { report["gemini"] = try await runGeminiGates() }
                 if want.contains("lifecycle") { report["lifecycle"] = try await runLifecycle() }
                 if want.contains("closedShadow") { try await runClosedShadowSepia() }
@@ -2243,6 +2277,7 @@ final class Harness {
             report["pixelGates"] = try await runPixelGates()
             report["auditRound"] = try await runAuditRoundGates()
             report["r33"] = try await runR33Gates()
+            report["r35"] = try await runR35Gates()
             report["gemini"] = try await runGeminiGates()
             report["legibilityQuick"] = try await runLegibility(full: false, filter: nil, gate: true)
             report["lifecycle"] = try await runLifecycle()

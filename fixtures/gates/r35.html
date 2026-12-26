@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>r35 gates: copy over translucent layers</title>
+<!-- r35 gates. A same-origin harness fixture written to the PATTERNS of marketing pages such as stripe.com (animated
+     gradient canvas behind the hero, a colour-burn headline, translucent white panels with backdrop blur, partly
+     transparent product screenshots, stacked translucent colour washes, light-theme text colours #0a2540 / #425466 /
+     #635bff). It copies no site's markup, text or images and proves nothing about a live site or Safari 27.3.1.
+     "noir-ext://" images are cross-origin (no CORS) in the harnesses. -->
+<style>
+  body { margin: 0; font: 17px/1.5 -apple-system, Helvetica, sans-serif; background: #f6f9fc; color: #425466; height: 1500px; }
+  .hero { position: relative; height: 420px; overflow: hidden; }
+  #grad { position: absolute; inset: 0; width: 1280px; height: 420px; }
+  .hero .inner { position: relative; padding: 70px 60px; }
+  #h1 { margin: 0; font-size: 56px; line-height: 1.05; font-weight: 700; color: #3a3a3a; mix-blend-mode: color-burn; max-width: 640px; }
+  #lede { margin: 18px 0 0; max-width: 520px; color: #0a2540; font-size: 19px; }
+  #cta { display: inline-block; margin-top: 22px; padding: 10px 18px; border-radius: 999px; background: #0a2540; color: #ffffff; text-decoration: none; font-weight: 600; }
+  #navlink { position: absolute; right: 60px; top: 24px; color: #ffffff; font-weight: 600; opacity: 0.9; }
+  /* translucent white panel with backdrop blur over the gradient */
+  #glass { position: absolute; right: 60px; top: 150px; width: 380px; padding: 22px; border-radius: 16px; background: rgba(255, 255, 255, 0.55); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); }
+  #glass h3 { margin: 0 0 6px; color: #0a2540; font-size: 20px; }
+  #glass p { margin: 0; color: #425466; }
+  /* stacked translucent washes of different colours over a photo-like image */
+  .stack { position: relative; width: 560px; height: 300px; margin: 40px 60px; }
+  .stack img { position: absolute; left: 0; top: 0; width: 560px; height: 300px; }
+  .wash1 { position: absolute; left: 30px; top: 30px; width: 420px; height: 220px; background: rgba(99, 91, 255, 0.18); }
+  .wash2 { position: absolute; left: 70px; top: 60px; width: 420px; height: 200px; background: rgba(0, 212, 255, 0.22); }
+  .wash3 { position: absolute; left: 110px; top: 90px; width: 380px; height: 160px; background: rgba(255, 255, 255, 0.35); }
+  #stacktext { position: absolute; left: 130px; top: 110px; width: 340px; margin: 0; color: #425466; font-weight: 500; }
+  #stacklink { position: absolute; left: 130px; top: 200px; color: #635bff; font-weight: 600; }
+  /* copy over a partly transparent product screenshot */
+  .shot { position: relative; width: 360px; height: 220px; margin: 0 60px; display: inline-block; vertical-align: top; }
+  .shot img { position: absolute; inset: 0; }
+  #shottext { position: absolute; left: 36px; top: 130px; margin: 0; color: #0a2540; font-weight: 600; }
+  /* copy over a translucent warm blob on the page */
+  .blobwrap { position: relative; display: inline-block; width: 300px; height: 300px; vertical-align: top; }
+  .blobwrap img { position: absolute; inset: 0; }
+  /* a white card the author separated from its white section only by a shadow, plus a ticking line that keeps the
+     page restyling (the edge / clear loop of r34 shows as repeated data-noir-surface writes on #shadowcard) */
+  .plain { background: #ffffff; padding: 30px 60px; }
+  #shadowcard { width: 360px; padding: 18px; border-radius: 12px; background: #ffffff; box-shadow: 0 2px 10px rgba(10, 37, 64, 0.14); color: #0a2540; }
+  #blobtext { position: absolute; left: 50px; top: 130px; width: 200px; margin: 0; color: #0a2540; font-weight: 600; }
+</style>
+</head>
+<body>
+<div class="hero">
+  <canvas id="grad" width="1280" height="420"></canvas>
+  <a id="navlink" href="#">Sign in</a>
+  <div class="inner">
+    <h1 id="h1">Payments infrastructure for growing teams</h1>
+    <p id="lede">Accept payments, send payouts and manage your business online with one platform.</p>
+    <a id="cta" href="#">Start now</a>
+  </div>
+  <div id="glass"><h3>Unified billing</h3><p>Invoices, subscriptions and usage-based pricing in one place.</p></div>
+</div>
+<div class="stack">
+  <img alt="" src="noir-ext://fixtures/r17/panel-light.jpg">
+  <div class="wash1"></div><div class="wash2"></div><div class="wash3"></div>
+  <p id="stacktext">Reconcile every payout across currencies with reports your finance team already uses.</p>
+  <a id="stacklink" href="#">Explore reporting</a>
+</div>
+<div class="shot"><img alt="" src="noir-ext://fixtures/r35/screen.png"><p id="shottext">Revenue this month</p></div>
+<div class="blobwrap"><img alt="" src="noir-ext://fixtures/r35/blob.png"><p id="blobtext">Built for global scale</p></div>
+<div class="plain"><div id="shadowcard">Shadow-only card <span id="tick">0</span></div></div>
+<script>
+  (function () { var c = document.getElementById("shadowcard"), log = [], t0 = performance.now();
+    new MutationObserver(function () { log.push(Math.round(performance.now() - t0) + ":" + (c.getAttribute("data-noir-surface") || "-")); c.setAttribute("data-flips", log.join(" ")); })
+      .observe(c, { attributes: true, attributeFilter: ["data-noir-surface"] }); })();
+  (function () { var n = 0, t = document.getElementById("tick"), c = document.getElementById("shadowcard");
+    var iv = setInterval(function () { t.textContent = String(++n); c.className = n % 2 ? "tick-a" : "tick-b";
+      var st = document.createElement("style"); st.textContent = ".tick-rule-" + n + " { color: #0a2540; }"; document.head.appendChild(st);   // CSS-in-JS style churn: Core restyles
+      if (n >= 24) clearInterval(iv); }, 150); })();
+</script>
+<script>
+  // An animated multi-stop gradient on a 2D canvas, as marketing heroes draw (theirs are often WebGL).
+  (function () {
+    var c = document.getElementById("grad"), x = c.getContext("2d"), t = 0;
+    function draw() {
+      var g = x.createLinearGradient(0, 0, 1280, 420);
+      g.addColorStop(0, "#a960ee"); g.addColorStop(0.33, "#ff333d"); g.addColorStop(0.66, "#90e0ff"); g.addColorStop(1, "#ffcb57");
+      x.fillStyle = g; x.fillRect(0, 0, 1280, 420);
+      x.fillStyle = "rgba(255,255,255,0.18)"; x.beginPath(); x.arc(400 + 60 * Math.sin(t / 30), 200, 220, 0, 7); x.fill();
+      t++; if (t < 240) requestAnimationFrame(draw);
+    }
+    draw();
+  })();
+</script>
+</body></html>

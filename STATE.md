@@ -1,18 +1,19 @@
-# STATE — Noir 2026.3.2 patched build   (updated 2026-12-24, 2026.3.2-r34)
+# STATE — Noir 2026.3.2 patched build   (updated 2026-12-26, 2026.3.2-r35)
 
 ## Goal
 Zero-lag, zero-pop-in OLED dark mode across macOS Extension.appex, Mac Extension.appex and the unsigned iOS .ipa,
 never less legible than without Noir. Invariants: CLAUDE.md. History: CHANGELOG.md (r8-r32 entries are there; this file
 skipped r8-r32 and now restarts at r33).
 
-## Current build: 2026.3.2-r34 (branch `duet/2026.3.2-r31`; r33 code commit `b194073` on top of `aa1ba78`, r34 on top of `756268b`)
-- Version string `2026.3.2-r34` in `noir-enhance.js`, `patch_noir_all.py` (payload, `IOS_IPA_OUT`, `MAC_ZIP_OUT`),
-  `verify_all.py` and `run_jsc_v4_tests.js` (`NOIR_VERSION`). Outputs: `Noir-2026.3.2-r34-Fixed-iOS.ipa` (reproducible since r34),
-  `Noir-2026.3.2-r34-Fixed-macOS.zip` (ditto; carries file times, not byte-reproducible).
+## Current build: 2026.3.2-r35 (branch `duet/2026.3.2-r31`; r33 code commit `b194073` on top of `aa1ba78`, r34 `c3cdc12`, r35 on top of it)
+- Version string `2026.3.2-r35` in `noir-enhance.js`, `patch_noir_all.py` (payload, `IOS_IPA_OUT`, `MAC_ZIP_OUT`),
+  `verify_all.py` and `run_jsc_v4_tests.js` (`NOIR_VERSION`). Outputs: `Noir-2026.3.2-r35-Fixed-iOS.ipa` (reproducible since r34),
+  `Noir-2026.3.2-r35-Fixed-macOS.zip` (ditto; carries file times, not byte-reproducible).
 - Upstream base: Noir 2026.3.2 (`base_core/shared.core.js`, `base_core/standalone.core.js`), patched by
   `tools/patch_core_engine.py`. Lineage: `main` (r7) -> r8..r31 (`d248472`) -> r32 (`563fa99`, `aa1ba78`) -> r33.
   The paused `duet/2026.3-r8` branch (r8-r15b, PR #1) is a separate lineage; its Core Patches 25-34 are NOT in this
-  build. r33 ports only its Patch 23 `adm` scope fix (the cause of the light-then-dark loads on r32).
+  build. r33 ports its Patch 23 `adm` scope fix (the cause of the light-then-dark loads on r32); r35 ports its hand-off
+  destroy and lifecycle owner (r8 Patches 27/28) as Patch 8b.
 
 ## Invariants (checked by verify_all.py unless noted)
 - Stage-0 parity prepaint <-> enhance: `stage` #c4c8ce, `merge` #d8dce2, `neutral-pad` #2c2f36 (never the r27 charcoal).
@@ -22,7 +23,7 @@ skipped r8-r32 and now restarts at r33).
 - No hostname / class / site special cases; no CORS re-fetch (`crossOrigin` never set, checked case-insensitively);
   no network telemetry; diagnostics stay on the device (ring buffer, export only on a user tap). Exported addresses are
   origin + path for http(s), the scheme alone otherwise (content side `diagBareUrl`, background `bareUrl`).
-- Core patch contracts 4b/4c/6/7/8/9/10/11/12/13/15/16/19/20 + QR guard; Patch 23 `__noirMeasureDark` re-enables every
+- Core patch contracts 4b/4c/6/7/8/8b/9/10/11/12/13/15/16/19/20 + QR guard; Patch 23 `__noirMeasureDark` re-enables every
   sheet it disabled (Suite 27 F8 runs it from the built `shared.js` and `standalone.js`).
 - 3-way SHA-256 parity of the shipped JS across Extension.appex / Mac Extension.appex / .ipa; codesign deep strict.
 
@@ -39,6 +40,21 @@ skipped r8-r32 and now restarts at r33).
 - `darkBorderLift()` floor 3:1 (2.4:1 disabled), up from 2.6:1: the Mac WKWebView tab underline sat at 2.99:1. Suite 28
   uses the Mac's computed values. Open: why Core maps `#0a84ff` (border) to 2.99:1 on Apple WebKit and 3.31:1 on
   WebKitGTK, and `#2a2a2a` to a lighter grey on the Mac; the Mac command prints the tags and raw computed sides.
+
+## r35
+- Diagnostics: one shared store in the background page (`chrome.storage.local` `__noirDiagStoreV1`, 3000 entries, 7 days);
+  pages push batches with entry ids; every tab exports the same store; closed tabs kept. Popup shows open/closed tabs.
+- Core Patch 8b: hand-off destroy publishes `{handoff:true}` and calls prepaint `holdForHandoff()`; only `__noirCoreOwner`
+  publishes (`__noirOwns`). Prepaint skips repeated identical states.
+- `__noirSiteDisabledV1` is set only by a disable with a Core reason (not `blockedByCSP`); native dark and enable clear it.
+- Dark copy over unreadable see-through media (not JPEG/BMP, not page-wide): `plate` with the author ground under the
+  picture (`darkCopyOverUnreadable`). Shadow-only card edge: elevation read before our edge stands (`authorElevated`).
+- Evidence: JSC 29/29 (Suite 29: 14 of 15 red on r34); WebKitGTK r35 gates 2/6 (r34) -> 6/6; hand-off races hold the shield
+  until enhance is active; sweeps r34 vs r35 in CHANGELOG. Fixture is a same-origin page written to marketing-page
+  patterns (stripe.com was not reachable from the VM); nothing here is a live-site or Safari 27.3.1 result.
+- Open: the macOS WKWebView r35 gates and a live Safari 27.3.1 check of stripe.com (Mac command runs the gates); a new
+  all-tabs export after a day of browsing should show the same count from every tab and no `init disabled:true` on sites
+  that are on.
 
 ## Open: needs the Mac or a device
 - WKWebView r33 gates: Mac runs on r33 8/10 (both tab gates: accent 2.99:1). r34 lifts it; needs a Mac run to confirm.

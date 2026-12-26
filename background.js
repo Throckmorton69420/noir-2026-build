@@ -39,6 +39,80 @@
         if (!Array.isArray(globalThis.__noirBgDiag)) globalThis.__noirBgDiag = [];
         if (typeof globalThis.__noirBgDiagEnabled !== "boolean") globalThis.__noirBgDiagEnabled = true;
         var bgDiag = globalThis.__noirBgDiag;
+        // r35: one diagnostic store for every tab, kept in browser storage (local to this device; nothing leaves it).
+        // Pages push their entries here as they log; an export from any tab reads this store, so every tab shows the
+        // same count and the same entries, and entries of closed or suspended tabs stay. r21-r34 asked each open tab
+        // for its in-page buffer at export time only.
+        var STORE_KEY = "__noirDiagStoreV1", FLAG_KEY = "__noirDiagEnabledV1", STORE_MAX = 3000, STORE_AGE_MS = 7 * 864e5;
+        if (!globalThis.__noirDiagStore) globalThis.__noirDiagStore = { loaded: false, loading: false, entries: [], ids: {}, waiters: [], saveTimer: 0 };
+        var store = globalThis.__noirDiagStore;
+        var hasStorage = !!(chrome.storage && chrome.storage.local && typeof chrome.storage.local.get === "function");
+        var entryKey = function(e) {
+          if (e.id) return String(e.id);
+          var dd = "";
+          try { dd = JSON.stringify(e.d || null).slice(0, 80); } catch (_) {}
+          return "x:" + (e.tabId == null ? "" : e.tabId) + ":" + (e.t || 0) + ":" + (e.src || "") + ":" + (e.k || "") + ":" + dd;
+        };
+        var trimStore = function() {
+          var cut = Date.now() - STORE_AGE_MS, es = store.entries, changed = false;
+          if (es.length && (es[0].t || 0) < cut) { store.entries = es = es.filter(function(e) { return (e.t || 0) >= cut; }); changed = true; }
+          if (es.length > STORE_MAX) { store.entries = es = es.slice(es.length - STORE_MAX); changed = true; }
+          if (changed) { store.ids = {}; for (var ki = 0; ki < es.length; ki++) store.ids[entryKey(es[ki])] = 1; }
+        };
+        var saveStore = function() {
+          if (!hasStorage || store.saveTimer) return;
+          store.saveTimer = setTimeout(function() {
+            store.saveTimer = 0;
+            try { var o = {}; o[STORE_KEY] = store.entries; chrome.storage.local.set(o, function() { void chrome.runtime.lastError; }); } catch (_) {}
+          }, 400);
+        };
+        var withStore = function(cb) {
+          if (store.loaded) { cb(); return; }
+          store.waiters.push(cb);
+          if (store.loading) return;
+          store.loading = true;
+          var done = function(got) {
+            var es = got && Array.isArray(got[STORE_KEY]) ? got[STORE_KEY].filter(function(e) { return e && typeof e === "object"; }) : [];
+            // Entries pushed while the stored ones loaded are kept after them.
+            store.entries = es.concat(store.entries);
+            store.ids = {};
+            for (var li = 0; li < store.entries.length; li++) store.ids[entryKey(store.entries[li])] = 1;
+            if (got && typeof got[FLAG_KEY] === "boolean") globalThis.__noirBgDiagEnabled = got[FLAG_KEY];
+            store.entries.sort(function(a, b) { return (a.t || 0) - (b.t || 0); });
+            trimStore();
+            store.loaded = true; store.loading = false;
+            var ws = store.waiters.splice(0, store.waiters.length);
+            for (var wi = 0; wi < ws.length; wi++) { try { ws[wi](); } catch (_) {} }
+          };
+          if (!hasStorage) { done(null); return; }
+          try { chrome.storage.local.get([STORE_KEY, FLAG_KEY], function(got) { done(chrome.runtime && chrome.runtime.lastError ? null : got); }); } catch (_) { done(null); }
+        };
+        var addEntries = function(list, meta) {
+          var added = 0;
+          for (var ai = 0; ai < list.length; ai++) {
+            var e0 = list[ai];
+            if (!e0 || typeof e0 !== "object") continue;
+            var e = Object.assign({}, e0);
+            if (meta) {
+              if (meta.tabId != null && e.tabId == null) e.tabId = meta.tabId;
+              if (meta.host && !e.host) e.host = meta.host;
+              if (meta.url && !e.url) e.url = meta.url;
+              if (meta.frame && !e.frame) e.frame = meta.frame;
+            }
+            var key = entryKey(e);
+            if (store.ids[key]) continue;
+            store.ids[key] = 1;
+            store.entries.push(e);
+            added++;
+          }
+          if (added) {
+            var es = store.entries, n = es.length;
+            if (n > 1 && (es[n - 1].t || 0) < (es[n - 2].t || 0)) es.sort(function(a, b) { return (a.t || 0) - (b.t || 0); });
+            trimStore();
+            saveStore();
+          }
+          return added;
+        };
         var diagEnabledNow = globalThis.__noirBgDiagEnabled !== false;
         if (msg.type === "noirDiagPush" && msg.entry) {
           if (diagEnabledNow) {
@@ -46,6 +120,17 @@
             if (bgDiag.length > 60) bgDiag.splice(0, bgDiag.length - 60);
           }
           sendResponse({ ok: true, count: bgDiag.length });
+          return true;
+        }
+        if (msg.type === "noirDiagPushBatch") {
+          var stid = sender && sender.tab && typeof sender.tab.id === "number" ? sender.tab.id : null;
+          withStore(function() {
+            var n = 0;
+            if (globalThis.__noirBgDiagEnabled !== false && Array.isArray(msg.entries)) {
+              n = addEntries(msg.entries.slice(0, 400), { tabId: stid, host: String(msg.host || "").slice(0, 120), url: String(msg.url || "").slice(0, 300), frame: msg.frame === "sub" ? "sub" : "top" });
+            }
+            try { sendResponse({ ok: true, added: n, count: store.entries.length }); } catch (_) {}
+          });
           return true;
         }
         var withActiveTab = function(cb) {
@@ -70,6 +155,7 @@
           } catch (_) { cb([]); }
         };
         if (msg.type === "noirDiagGet") {
+          withStore(function() {
           withActiveTab(function(activeTabId) {
             withAllTabs(function(tabs) {
               var valid = [];
@@ -78,16 +164,17 @@
               }
               var responded = false;
               var pending = valid.length;
-              var tabMeta = [];
               var missedTabs = [];
               var doneMap = {};
-              var merged = [];
+              var liveMeta = {};
+              var openIds = {};
+              for (var oi = 0; oi < valid.length; oi++) openIds[valid[oi].id] = 1;
+              var bgList = [];
               for (var bi = 0; bi < bgDiag.length; bi++) {
                 var be = bgDiag[bi];
-                if (be && typeof be === "object") {
-                  merged.push(Object.assign({ src: "background" }, be));
-                }
+                if (be && typeof be === "object") bgList.push(Object.assign({ src: "background" }, be));
               }
+              if (globalThis.__noirBgDiagEnabled !== false) addEntries(bgList, null);
               // r32: a tab URL in the export keeps no query, fragment (OAuth tokens ride in #access_token=...) or
               // user:password@ part; r31's split("?") kept the fragment for tabs that did not answer.
               // r33: non-http(s) tab addresses (file:, data:, blob:, javascript:, about:) keep only their scheme: r32's
@@ -117,28 +204,46 @@
                     missedTabs.push({ tabId: mtid, host: mhost, reason: "timeout" });
                   }
                 }
-                merged.sort(function(a, b) { return (a && a.t || 0) - (b && b.t || 0); });
-                var MAX_MERGED = 900;
-                if (merged.length > MAX_MERGED) merged = merged.slice(merged.length - MAX_MERGED);
-                tabMeta.sort(function(a, b) { return (b.active ? 1 : 0) - (a.active ? 1 : 0) || (b.count - a.count); });
+                var entries = store.entries.slice();
+                var byTab = {}, tabMeta = [];
+                // Every open tab is listed (with 0 entries if it logged nothing), then every closed tab the store holds.
+                for (var vi = 0; vi < valid.length; vi++) {
+                  var vt = valid[vi], lm = liveMeta[vt.id] || {}, vh = lm.host || "";
+                  if (!vh) { try { if (vt.url && /^https?:/i.test(vt.url)) vh = new URL(vt.url).hostname || ""; } catch (_) {} }
+                  var vm = byTab[String(vt.id)] = { tabId: vt.id, host: vh, url: lm.url || bareUrl(vt.url), active: vt.id === activeTabId, open: true, count: 0 };
+                  tabMeta.push(vm);
+                }
+                for (var ei2 = 0; ei2 < entries.length; ei2++) {
+                  var en = entries[ei2];
+                  if (en.tabId == null) continue;   // the background's own entries (bgCount) are not a tab
+                  var tk = String(en.tabId), tm = byTab[tk];
+                  if (!tm) { tm = byTab[tk] = { tabId: en.tabId, host: en.host || "", url: en.url || "", active: en.tabId === activeTabId, open: !!openIds[en.tabId], count: 0 }; tabMeta.push(tm); }
+                  tm.count++;
+                  if (!tm.open) { if (en.host) tm.host = en.host; if (en.url) tm.url = en.url; }
+                }
+                tabMeta.sort(function(a, b) { return (b.active ? 1 : 0) - (a.active ? 1 : 0) || (b.open ? 1 : 0) - (a.open ? 1 : 0) || (b.count - a.count); });
+                var closed = 0;
+                for (var ci2 = 0; ci2 < tabMeta.length; ci2++) if (!tabMeta[ci2].open) closed++;
                 sendResponse({
                   ok: true,
                   payload: {
-                    version: "2026.3.2-r34",
+                    version: "2026.3.2-r35",
                     exportedAt: new Date().toISOString(),
-                    enabled: diagEnabledNow,
+                    enabled: globalThis.__noirBgDiagEnabled !== false,
+                    store: "shared",
                     activeTabId: activeTabId,
                     host: activeHost,
                     url: activeUrl,
                     ua: activeUa,
                     totalTabs: valid.length,
                     tabCount: tabMeta.length,
+                    closedTabs: closed,
                     tabs: tabMeta,
                     missedTabs: missedTabs,
                     bgCount: bgDiag.length,
-                    count: merged.length,
-                    max: MAX_MERGED,
-                    entries: merged
+                    count: entries.length,
+                    max: STORE_MAX,
+                    entries: entries
                   }
                 });
               };
@@ -148,7 +253,8 @@
                 var tid = tab.id;
                 var isAct = tid === activeTabId;
                 var fallbackHost = "";
-                try { if (tab.url) fallbackHost = new URL(tab.url).hostname || ""; } catch (_) {}
+                // r33: only an http(s) tab's host is reported; other schemes have none worth showing.
+                try { if (tab.url && /^https?:/i.test(tab.url)) fallbackHost = new URL(tab.url).hostname || ""; } catch (_) {}
                 if (isAct && !activeHost && fallbackHost) activeHost = fallbackHost;
                 if (isAct && !activeUrl && tab.url) activeUrl = bareUrl(tab.url);
                 var doneOne = false;
@@ -165,19 +271,14 @@
                     var pl = resp.payload;
                     var thost = pl.host || fallbackHost || "";
                     var turl = bareUrl(pl.url || tab.url);
+                    liveMeta[tid] = { host: thost, url: turl };
                     if (isAct) {
                       if (thost) activeHost = thost;
                       if (turl) activeUrl = turl;
                       if (pl.ua) activeUa = pl.ua;
                     }
-                    var ents = Array.isArray(pl.entries) ? pl.entries : [];
-                    tabMeta.push({ tabId: tid, host: thost, url: turl, active: isAct, count: ents.length });
-                    for (var ei = 0; ei < ents.length; ei++) {
-                      var e = ents[ei];
-                      if (e && typeof e === "object") {
-                        merged.push(Object.assign({ tabId: tid, host: thost }, e));
-                      }
-                    }
+                    // Anything the page logged but has not pushed yet joins the shared store (ids drop duplicates).
+                    if (globalThis.__noirBgDiagEnabled !== false && Array.isArray(pl.entries)) addEntries(pl.entries, { tabId: tid, host: thost, url: turl, frame: "top" });
                   }
                   pending--;
                   if (pending <= 0) finalize();
@@ -190,10 +291,13 @@
               });
             });
           });
+          });
           return true;
         }
         if (msg.type === "noirDiagClear") {
           bgDiag.length = 0;
+          store.entries = []; store.ids = {}; store.loaded = true;
+          try { if (hasStorage) chrome.storage.local.remove(STORE_KEY, function() { void chrome.runtime.lastError; }); } catch (_) {}
           withAllTabs(function(tabs) {
             for (var ci = 0; ci < tabs.length; ci++) {
               if (tabs[ci] && typeof tabs[ci].id === "number") {
@@ -206,6 +310,7 @@
         }
         if (msg.type === "noirDiagSetEnabled") {
           globalThis.__noirBgDiagEnabled = !!msg.enabled;
+          try { if (hasStorage) { var fo = {}; fo[FLAG_KEY] = !!msg.enabled; chrome.storage.local.set(fo, function() { void chrome.runtime.lastError; }); } } catch (_) {}
           withAllTabs(function(tabs) {
             for (var si = 0; si < tabs.length; si++) {
               if (tabs[si] && typeof tabs[si].id === "number") {

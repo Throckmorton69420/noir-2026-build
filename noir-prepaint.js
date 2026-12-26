@@ -209,7 +209,12 @@
       configurable: true, enumerable: false,
       get: function () { return coreStateVal; },
       set: function (v) {
+        // r35: Core's reload() republishes the same state for every style update (50 identical writes within 2 ms on
+        // google.com in the r34 export). A write that changes nothing is stored and otherwise ignored.
+        var same = false;
+        try { same = !!(v && coreStateVal && v.active === coreStateVal.active && !!v.handoff === !!coreStateVal.handoff && !!v.destroy === !!coreStateVal.destroy && (v.reason || null) === (coreStateVal.reason || null) && !!v.nd === !!coreStateVal.nd); } catch (_) {}
         coreStateVal = v;
+        if (same && v.active === true && !veilWanted) return;
         try {
           if (v && v.active === true) {
             cancelInactiveTimer();

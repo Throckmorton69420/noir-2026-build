@@ -542,7 +542,9 @@
             var n = Array.isArray(pl.entries) ? pl.entries.length : (pl.count || 0);
             var tc = typeof pl.tabCount === "number" ? pl.tabCount : 0;
             var tt = typeof pl.totalTabs === "number" ? pl.totalTabs : tc;
-            status.textContent = (tt > tc && tc > 0) ? ("Logs: " + n + " (" + tc + "/" + tt + " tabs)") : (tc > 1 ? ("Logs: " + n + " (" + tc + " tabs)") : ("Logs: " + n));
+            // r35: the count comes from the one shared store, so every tab shows the same number.
+            var cl = typeof pl.closedTabs === "number" ? pl.closedTabs : 0;
+            status.textContent = "Logs: " + n + (tc > 1 ? " (" + tc + " tabs" + (cl > 0 ? ", " + cl + " closed" : "") + ")" : "");
             if (typeof pl.enabled === "boolean") capChk.checked = pl.enabled;
           });
         } catch (_) {}
