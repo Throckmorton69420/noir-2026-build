@@ -11,6 +11,43 @@ All notable changes to the patched Noir Safari extension (macOS WebExtension, ma
 
 ---
 
+## [2026.3.2-r40] - 2026-12-26
+From the r39 64-site Safari run (Gemini, Dec 26: report.md and screenshots in noir-test-r39 on the Desktop; 61 sites
+loaded). In Safari's App Extension Noir can read almost no picture's pixels, so most of these came from guesses made
+without pixels.
+### Fixed
+- **apple.com heroes stayed light with pale grey text ("iPhone", "HomeView", "AirPods Pro 3", iPhone Duo, Persol's
+  arrow block) (`scanMedia()`):** apple.com's tile copy is `pointer-events: none` (clicks go to a stretched link), so hit
+  testing never returned it and it was never judged over the hero picture: it kept Core's light colour on the light art.
+  Copy that hit testing skips is now judged when it paints over the media at that point; over art Noir cannot read it
+  gets the author's pairing back (dark on the light picture). WebKitGTK `r40.html`: 1.25:1 -> 15.5:1.
+- **Wordmarks with dark lettering: white tile or black on black (Zillow, Slack, Booking.com, Wordle's gear, ...)
+  (`planImage()`, `planSvg()`):** a readable two-colour mark (a colour emblem beside dark lettering) was plated white or
+  staged grey; it now gets the r39 light outline. Inline marks whose every paint vanished on the page, or whose dark
+  lettering vanished beside a visible colour emblem, have those fills inked whatever the recorded author colour says
+  (Core can recolour a variable, so the recorded colour is not always the author's).
+- **Glaring white product thumbnails (Amazon, Target, Best Buy, Walmart, Home Depot, eBay, Etsy, CVS, IKEA) (`planImage()`,
+  new `data-noir-timg="dim"`, same rule in Stage-0 prepaint):** a thumbnail-sized picture Noir cannot read, on a page the
+  author drew light, is dimmed (`brightness(0.84)`, colours kept): white becomes a soft grey. A cutout peer in its row
+  still gives it the studio tile; readable white-backed photos keep the r28 merge tile.
+- **Dark navy headings (tools.usps.com "USPS Tracking", Northwell labels) (`planText()`):** coloured copy Noir lifts now
+  gets the same floor as grey copy (7:1 body, 5.5:1 large) instead of the 3:1 large-text minimum. WebKitGTK `r40b.html`
+  (heading from a cross-origin stylesheet): 3.0 -> 5.5:1.
+- **Harsh black outline on white hero text (dropbox, chase, cloudflare) (`planTextOverMedia()`):** the halo is no longer
+  added over a picture that has no see-through pixels (JPEG, video): the author's light copy was made for it.
+- **macOS popup: Export JSON turned Capture off every other time; only 3,000 logs kept (`noir-diag-bar.js`,
+  `NoirDiagStore.m`):** the status text changes length and moved the buttons, so a second click on Export landed on
+  Capture. The status now has its own line. The native store keeps 15,000 entries (3,000 filled in about 30 sites).
+### Added
+- `fixtures/gates/r40.html` + `probe-r40.js` (same-origin art as data: URIs, cross-origin through noir-ext://),
+  `r40b.html` + `probe-r40b.js` + `assets/r40/`; `test_webkit.swift` `runR40Gates()` (4 gates, `NOIR_GATES_ONLY=r40`;
+  `mac_update.sh` runs it by default). WebKitGTK: r39 0/4, r40 4/4. JSC Suite 33 (P1-P6).
+- **Evidence:** JSC 33/33; cloud verify; WebKitGTK r33 10/10, r36 9/9, r36b 7/7, r37 3/3, r40 4/4.
+### Not fixed here (not reproducible without the pages, or the site's own art)
+- weather.com's light hourly chart, ESPN's white play-button squares, Outlook's blank hero half, Airbnb's header turning
+  white on scroll (CSS-in-JS, class and inline-style changes are handled in the fixture), Persol's late studio tiles
+  (the r28 mode), Wordle's grey splash, embedded light-mode screenshots inside brand illustrations.
+
 ## [2026.3.2-r39] - 2026-12-26
 ### Fixed
 - **Copy over a bright decorative canvas still under 3:1 in Safari's WebKit (`noir-enhance.js` halo rule):** the r36 halo was made only of blurred `text-shadow`s. Linux WebKit draws a 1px blur as a nearly solid rim, Safari's WebKit (Core Graphics, Retina) draws it as a faint haze, so on stripe.com's bright wave the copy measured 2.97:1 (headline) and 2.94:1 (copy) in the user's Dec 26 Mac run, against 9.18 and 18.82 on black. The halo now starts with eight 1px offsets with no blur (a solid black rim drawn the same in every engine), then the soft glow. WebKitGTK: headline on the wave 5.78 -> 11.47:1, copy 8.97 -> 12.95:1; invisible on black as before.

@@ -1,4 +1,4 @@
-/* Noir Enhance v4 — lazy geometry / pixel / motion engine (2026.3.2-r39).
+/* Noir Enhance v4 — lazy geometry / pixel / motion engine (2026.3.2-r40).
  * Core Noir owns every colour (and, Patch 19, exposes the author's originals as --noir-o-bg / --noir-o-fg).
  * This layer decides only what CSS cannot: text that Core left below min(author contrast, WCAG AA), transparent
  * images whose backdrop flipped light -> dark (pixels decide invert vs. author plate, one verdict per visual group),
@@ -159,7 +159,7 @@
     var host = "";
     try { host = String(location.hostname || ""); } catch (_) {}
     return {
-      version: "2026.3.2-r39",
+      version: "2026.3.2-r40",
       exportedAt: new Date().toISOString(),
       enabled: diagEnabled,
       host: host,
@@ -840,6 +840,10 @@
       // 8-bit un-matte colour shift). The copy judge models exactly this: the file's pixels over the tile.
       "html body img[data-noir-timg=\"stage\"], " + pre + "[data-noir-timg=\"stage\"] { background-color: var(--noir-enh-bg, #c4c8ce) !important; background-image: none !important; border-radius: 10px !important; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08) !important; filter: var(--noir-img-filter, none) !important; mix-blend-mode: normal !important; }\n" +
       "html body img[data-noir-timg=\"merge\"], " + pre + "img[data-noir-timg=\"merge\"] { background-color: #d8dce2 !important; background-image: none !important; border-radius: 10px !important; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08) !important; filter: var(--noir-img-filter, none) !important; mix-blend-mode: normal !important; }\n" +
+      // r40: a photo whose pixels this world cannot read, sized like a product thumbnail, on a page the author drew
+      // light: most are shot on white, and that white glared on OLED black (the r39 Safari run: Amazon, Target, Best
+      // Buy, Walmart, Home Depot, eBay, Etsy, CVS). It is dimmed, colours kept.
+      "html body img[data-noir-timg=\"dim\"], " + pre + "img[data-noir-timg=\"dim\"] { filter: brightness(0.84) var(--noir-img-filter, brightness(1)) !important; }\n" +
       pre + "[data-noir-timg=\"ink\"] { filter: brightness(0) invert(0.85) !important; }\n" +
       "html body img[data-noir-timg=\"outline\"], " + pre + "[data-noir-timg=\"outline\"] { filter: drop-shadow(1px 0 0 #fff) drop-shadow(-1px 0 0 #fff) drop-shadow(0 1px 0 #fff) drop-shadow(0 -1px 0 #fff) var(--noir-img-filter, brightness(1)) !important; background-color: transparent !important; }\n" +
       "html body img[data-noir-timg=\"halo\"], " + pre + "[data-noir-timg=\"halo\"] { filter: drop-shadow(0 0 0.75px rgba(255, 255, 255, 0.55)) var(--noir-img-filter, brightness(1)) !important; background-color: transparent !important; }\n" +
@@ -1777,7 +1781,9 @@
     // lift past bare AA/large-text floors (4.5/3.0 -> 7.0/5.5) so headings aren't dimmer than body copy.
     if (darkTheme && bgLumNow < 0.15 && contrastRatio(A[0], A[1]) >= 4.5) {
       var fgOk = rgbToOklch(fg.r, fg.g, fg.b);
-      if (fgOk && fgOk.C < 0.05) {
+      // r40: coloured copy too (a navy "USPS Tracking" heading from a stylesheet Core could not read was lifted only to
+      // the 3:1 large-text floor and read as dark navy on black in the r39 Safari run): the same 7 / 5.5, hue kept.
+      if (fgOk) {
         var crispFloor = aa >= 4.5 ? 7.0 : 5.5;
         if (tP < crispFloor) tP = crispFloor;
         if (tG < crispFloor) tG = crispFloor;
@@ -2707,6 +2713,11 @@
     // usps, espn, amazon, walmart, chase, ...). It now gets a light outline instead: dark ink reads on black through
     // its edge, colour and light marks keep their look, and no tile is drawn. A readable peer still decides for a row.
     else if (kind === "unknown" && stats && stats.tainted && !L.motion && (logoSized(rect) || iconSized(rect))) kind = "unread-mark";
+    // r40: a readable wordmark whose lettering is dark (a blue emblem beside dark grey "Zillow", a colourful hash beside
+    // black "slack") was plated white or staged grey: the r39 Safari run still saw a tile, or dark lettering on black,
+    // in those headers. Marks take the same light outline as unreadable ones; product pictures keep their tiles.
+    else if ((kind === "unknown" || kind === "none" || kind === "none-light") && stats && stats.tainted && !over && !L.motion && thumbSized(rect) && relativeLuminance(L.auth) > 0.6) kind = "dim-photo";
+    else if (!over && stats && !stats.tainted && !L.motion && ((kind === "plate" && (logoSized(rect) || iconSized(rect))) || (kind === "stage" && logoSized(rect)))) kind = "unread-mark";
     decide(img, kind, L, rect);
     if (over && mediaIO) { mediaScanned.delete(img); try { mediaIO.unobserve(img); mediaIO.observe(img); } catch (_) {} }
   }
@@ -2817,7 +2828,7 @@
       if (hasText) floorSvgText(svg, plate ? plate.el : null, plate ? plate.fill : null, L);
       return;
     }
-    var n = 0, vanish = 0, colour = 0, visible = 0, ext = 0, fillLost = [], otherLost = 0, urlPaint = 0;
+    var n = 0, vanish = 0, colour = 0, visible = 0, ext = 0, fillLost = [], otherLost = 0, urlPaint = 0, darkFills = [], darkOther = 0;
     for (var i = 0; i < shapes.length && i < 40; i++) {
       if (shapes[i].closest("defs, symbol, mask, clipPath, pattern, marker")) continue;   // not painted where declared
       var scs = getComputedStyle(shapes[i]);
@@ -2841,6 +2852,9 @@
         var px = blendOver(c, c.a * (parseFloat(scs.opacity) || 1), L.curBase);
         var cc = contrastRatio(px, L.curBase);
         var ca = contrastRatio(blendOver(c, c.a, L.auth), L.auth), chrom = chromaOf(c) > 0.25;
+        // r40: fills that vanish on the page whatever the author drew them on (Core recoloured a variable or a class,
+        // so the fill read here is not the author's: booking.com's header wordmark, black on Noir's dark header).
+        if (cc < 1.4 && !chrom) { if (k === 0 && shapes[i].localName !== "use") darkFills.push({ el: shapes[i], c: c }); else darkOther++; }
         if ((cc < 1.6 && ca >= 2) || (!chrom && cc < 3 && ca >= 4.5)) {
           vanish++;
           if (k === 0 && shapes[i].localName !== "use") fillLost.push({ el: shapes[i], c: c }); else otherLost++;
@@ -2863,6 +2877,11 @@
     // lightness flipped (#000 -> white, navy -> light blue); fills that already read keep the author's colour. r10's
     // verdicts were whole-image: plate (a white box behind the mark), and one plated member plated its whole row: a
     // strip of glaring white tiles on OLED black, with gaps where a self-backed mark (Ford's oval) stayed bare.
+    // r40: a mark whose every paint has vanished, or a coloured emblem beside lettering that vanished (black "slack"
+    // beside its hash, dark "Zillow" beside its house): those dark fills are lost ink whatever the recorded author
+    // colour says. Marks only (logo / icon sized); decorative art keeps its paint.
+    if (!themeVars.isLightTheme && !fillLost.length && darkFills.length && !darkOther && !urlPaint && shapes.length <= 40 && (logoSized(rect) || iconSized(rect) || rect.height <= 80)
+        && !svg.querySelector("image, foreignObject") && (darkFills.length === n || (visible > 0 && colour > 0 && visible + darkFills.length === n))) fillLost = darkFills;
     if (!themeVars.isLightTheme && fillLost.length && !otherLost && !urlPaint && shapes.length <= 40 && !svg.querySelector("image, foreignObject")) {
       inkShapes(svg, fillLost);
       decide(svg, "none-light", L, rect);
@@ -3386,6 +3405,8 @@
   // studio backdrop. The markup only has to say "this raster is a picture, not a mark": not flat vector / GIF art, not
   // wordmark- or icon-sized, not moving. Flat art and icons keep the old plate / group path.
   var FMT_FLAT = /\.(?:svgz?|gif)(?:[?#;]|$)|^data:image\/(?:svg|gif)/i;
+  // r40: a product thumbnail's box: larger than a mark, smaller than a hero or a page-wide picture.
+  function thumbSized(rect) { return !!rect && rect.width >= 56 && rect.height >= 56 && rect.width <= 640 && rect.height <= 640 && !logoSized(rect); }
   function iconSized(rect) { return !!rect && rect.width * rect.height < 48 * 48; }
   // The author blended the image into its page with multiply (its white WAS the page): one read of the image's own
   // computed style and its parent's, both already in the layer cache for this generation (r10 walked three ancestors
@@ -3517,6 +3538,7 @@
     if (own === "invert") return gl >= 2 ? "plate" : "invert";
     if (own === "none") return gl >= 1 && g.members.size > 1 ? (gl >= 2 ? "plate" : "invert") : "none";
     if (own === "unknown") return g && g.readable ? (gl >= 2 ? "plate" : gl >= 1 ? "invert" : "none") : "plate";
+    if (own === "dim-photo") return g && g.cutout ? "stage" : "dim";
     if (own === "unread-mark") return g && g.readable ? (gl >= 2 ? "plate" : gl >= 1 ? "invert" : "none") : "outline";
     return "none";
   }
@@ -3535,7 +3557,8 @@
       rec.group = g; g.members.add(el);
       // Only a member judged on the same flipped backdrop vouches for unreadable siblings (a self-backed ghost logo
       // on its own dark tile says nothing about the dark ink next to it).
-      if (own !== "unknown" && own !== "unread-mark" && own !== "pending" && flippedBackdrop(L)) g.readable = true;
+      if (own !== "unknown" && own !== "unread-mark" && own !== "dim-photo" && own !== "pending" && flippedBackdrop(L)) g.readable = true;
+      if (own === "stage" && flippedBackdrop(L)) g.cutout = true;   // r40: a cutout peer: unreadable members get its tile, not a dim
       if ((own === "stage" || own === "merge") && !g.stage && flippedBackdrop(L)) {
         g.stage = true;
         g.members.forEach(function (m) { if (m !== el && m.isConnected) applyVerdict(m); });
@@ -3860,7 +3883,16 @@
         n++;
         var px = Math.min(Math.max(tb.left + Math.min(tb.width, 24) / 2, x0 + 1), x1 - 1), py = Math.min(Math.max(tb.top + tb.height / 2, y0 + 1), y1 - 1);
         var st = document.elementsFromPoint(px, py), ti = st.indexOf(T), mj = st.indexOf(M);
-        if (ti < 0) continue;
+        if (ti < 0) {
+          // r40: copy that hit testing skips (pointer-events: none, so clicks reach a stretched tile link: apple.com's
+          // .tile-copy-wrapper) is still painted over the art. Without this its headline was never judged and kept
+          // Core's light colour on the light hero picture (r39 Safari run: "iPhone", "HomeView", "AirPods Pro 3").
+          var tcs = layerOf(T).cs;
+          if (!tcs || tcs.pointerEvents !== "none" || px < r.left || px > r.right || py < r.top || py > r.bottom || !paintsAbove(T, M)) continue;
+          seen.add(T);
+          planTextOverMedia(T, M, []);
+          continue;
+        }
         if (mj < 0) {
           // pointer-events:none media is invisible to hit-testing: the copy is over it when the media box holds the point
           // and the media paints before the text (an earlier sibling branch of the shared host).
@@ -4193,6 +4225,14 @@
     }
     return out;
   }
+  // r40: media with no see-through pixels by its format: a JPEG picture, a JPEG CSS background, a video frame.
+  function opaqueArt(M) {
+    try {
+      if (M.tagName === "VIDEO") return true;
+      var u = M.tagName === "IMG" ? String(M.currentSrc || M.src || "") : (glyphUrl(getComputedStyle(M).backgroundImage) || "");
+      return !!u && NO_ALPHA.test(u);
+    } catch (_) { return false; }
+  }
   function planTextOverMedia(T, M, between) {
     
     // Hit-testing reaches an element through its pseudo boxes too (a stretched-link ::after covering a whole card), and
@@ -4335,7 +4375,10 @@
       choice = "cur"; halo = !scr.length && ownClear && readsOnBlack(fgCur);
     } else if (darkTheme && !scr.length && ownClear && readsOnBlack(fgCur) && relativeLuminance(fgAuth) >= 0.3) {
       // r36: an unreadable picture under copy the author drew light too: Core's light colour with the halo.
-      choice = "cur"; halo = true;
+      // r40: not over a picture that has no see-through pixels (a JPEG hero): the author's light copy was made for
+      // that picture and the page never shows through it; the halo there read as a harsh black outline (r39 Safari run:
+      // dropbox, chase, cloudflare heroes).
+      choice = "cur"; halo = !opaqueArt(M);
     }
     overMedia.set(T, gen);
     if (smp) noteJudgedMedia(M, T);
@@ -5112,7 +5155,7 @@
     hasCopyText: hasCopyText,           // r36: one-glyph tickers and invisible measuring copy are not judged over media
     readsOnBlack: readsOnBlack,         // r36: halo copy must read on the theme's black by itself
     resolveTimg: function (kind, group, motion, mode, isSvg) {
-      return resolveTimg(kind, group ? { level: group.level || 0, readable: !!group.readable, members: { size: group.size || 0 } } : null, !!motion, mode || getActiveTransparentMode(), !!isSvg);
+      return resolveTimg(kind, group ? { level: group.level || 0, readable: !!group.readable, stage: !!group.stage, cutout: !!group.cutout, members: { size: group.size || 0 } } : null, !!motion, mode || getActiveTransparentMode(), !!isSvg);
     },
     normalizeHost: normalizeHost,
     trackedCounts: function () { return { shadows: trackedShadowRoots.size, frames: trackedFrameDocs.size, colorCache: colorCache.size, imgCache: imageUrlCache.size, regions: regions.size }; },

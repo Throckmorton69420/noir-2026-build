@@ -27,8 +27,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-static const NSUInteger ND_MAX = 3000;
-static const NSUInteger ND_SLACK = 600;
+static const NSUInteger ND_MAX = 15000;   // r40: 3000 filled in ~30 sites (r39 Safari run) and pushed out the first ones
+static const NSUInteger ND_SLACK = 3000;
 static const double ND_AGE_MS = 7.0 * 86400.0 * 1000.0;
 
 static dispatch_queue_t NDQueue(void) {

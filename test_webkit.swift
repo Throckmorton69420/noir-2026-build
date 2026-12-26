@@ -1961,6 +1961,38 @@ final class Harness {
         return r
     }
 
+    func runR40Gates() async throws -> [String: Any] {
+        print("== r40 gates (dark copy on light art Noir cannot read, two-colour marks, white thumbnails, heading from an unreadable stylesheet)")
+        _ = try newWebView(noir: true, config: config(theme: "black"), width: 1280, height: 900)
+        try await load(html: try read((buildDir as NSString).appendingPathComponent("fixtures/gates/r40.html")), base: "http://\(siteHost)/r40.html")
+        await sleep(1500)
+        var r = try await call("return " + (try read((buildDir as NSString).appendingPathComponent("fixtures/probe-r40.js"))), world: .page)
+        let v = try await vis()
+        func rect(_ id: String) -> Any? { (r[id] as? [String: Any])?["r"] }
+        func timg(_ id: String) -> String { (((r[id] as? [String: Any])?["a"] as? [String: Any])?["data-noir-timg"] as? String) ?? "none" }
+        let copy = ["h3t", "h4t", "h4p"].map { v.box(rect($0)) }
+        let marks = ["zm", "sm"].map { (timg($0), v.box(rect($0))) }
+        let thumbs = ["t1", "t2"].map { id -> (String, Double) in
+            let q = (rect(id) as? [Double]) ?? [0, 0, 0, 0]
+            return (timg(id), v.box([q[0] + 4, q[1] + 4, 30, 30]).bg)
+        }
+        r["px"] = ["copy": copy.map { ["bg": $0.bg, "ink": $0.ink] }, "marks": marks.map { ["timg": $0.0, "bg": $0.1.bg, "ink": $0.1.ink] }, "thumbs": thumbs.map { ["timg": $0.0, "bg": $0.1] }]
+        print("   r40 values: copy \(copy.map { String(format: "%.2f on %.2f", $0.ink, $0.bg) }), marks \(marks.map { "\($0.0) ink \(String(format: "%.2f", $0.1.ink)) ground \(String(format: "%.3f", $0.1.bg))" }), thumbs \(thumbs.map { "\($0.0) \(String(format: "%.3f", $0.1))" })")
+        gate("r40/dark-copy-on-light-unreadable-art-reads", copy.allSatisfy { $0.ink >= 4.5 && $0.bg > 0.5 }, r)
+        gate("r40/two-colour-marks-outlined-no-tile", marks.allSatisfy { $0.0 == "outline" && $0.1.bg >= 0 && $0.1.bg < 0.05 && $0.1.ink >= 3 }, r)
+        gate("r40/unreadable-white-thumbs-dimmed", thumbs.allSatisfy { $0.0 == "dim" && $0.1 > 0.4 && $0.1 < 0.8 }, r)
+        _ = try newWebView(noir: true, config: config(theme: "black"), width: 1280, height: 900)
+        try await load(html: try read((buildDir as NSString).appendingPathComponent("fixtures/gates/r40b.html")), base: "http://\(siteHost)/r40b.html")
+        await sleep(1200)
+        let b = try await call("return " + (try read((buildDir as NSString).appendingPathComponent("fixtures/probe-r40b.js"))), world: .page)
+        let vb = try await vis()
+        let xh = vb.box(((b["xh"] as? [String: Any])?["r"]))
+        r["r40b"] = b
+        print("   r40b values: heading \(String(format: "%.2f", xh.ink)) on \(String(format: "%.3f", xh.bg))")
+        gate("r40b/heading-from-unreadable-stylesheet-lifted", xh.ink >= 5.3, r)
+        return r
+    }
+
     /// Viewport snapshot as RGBA bytes + scale (device px per CSS px).
     func snapRGBA() async throws -> (buf: [UInt8], w: Int, h: Int, scale: Double, cg: CGImage) {
         guard let wv = webView else { throw HarnessError.badResult("no webview") }
@@ -2326,6 +2358,7 @@ final class Harness {
                 if want.contains("r36") { report["r36"] = try await runR36Gates() }
                 if want.contains("r36") { report["r36b"] = try await runR36bGates() }
                 if want.contains("r37") { report["r37"] = try await runR37Gates() }
+                if want.contains("r40") { report["r40"] = try await runR40Gates() }
                 if want.contains("gemini") { report["gemini"] = try await runGeminiGates() }
                 if want.contains("lifecycle") { report["lifecycle"] = try await runLifecycle() }
                 if want.contains("closedShadow") { try await runClosedShadowSepia() }
@@ -2383,6 +2416,7 @@ final class Harness {
             report["r36"] = try await runR36Gates()
             report["r36b"] = try await runR36bGates()
             report["r37"] = try await runR37Gates()
+            report["r40"] = try await runR40Gates()
             report["gemini"] = try await runGeminiGates()
             report["legibilityQuick"] = try await runLegibility(full: false, filter: nil, gate: true)
             report["lifecycle"] = try await runLifecycle()

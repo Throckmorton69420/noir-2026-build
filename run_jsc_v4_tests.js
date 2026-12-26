@@ -7,7 +7,7 @@
  */
 var BUILD = arguments[0];
 var chrome;   // r35: set by Suite 29 L6 only
-var NOIR_VERSION = "2026.3.2-r39";   // the one version every suite checks (r33: was repeated literally in each suite)
+var NOIR_VERSION = "2026.3.2-r40";   // the one version every suite checks (r33: was repeated literally in each suite)
 var passes = 0;
 function assert(cond, msg) { if (!cond) throw new Error("ASSERT FAILED: " + msg); }
 function pass(msg) { passes++; print("PASS " + passes + ": " + msg); }
@@ -1668,5 +1668,39 @@ function r38check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) {
 })();
 assert(r38Checks.length === 0, r38Checks.length + " r38 check(s) failed:\n    " + r38Checks.join("\n    "));
 pass("r38: the macOS store is loaded through the group bridge's slot (checked before the app is replaced); without it Export collects every open tab");
+
+// Suite 33: r40: the r39 64-site Safari run (pictures whose pixels this world cannot read; copy hit testing skips).
+var r40Checks = [];
+function r40check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) { r40Checks.push(name + ": " + (e && e.message || e)); print("  FAIL " + name + ": " + (e && e.message || e)); } }
+(function () {
+  var src = readFile(BUILD + "/noir-enhance.js"), bar = readFile(BUILD + "/noir-diag-bar.js"), nat = readFile(BUILD + "/tools/mac/NoirDiagStore.m"), pre = readFile(BUILD + "/noir-prepaint.js");
+  var E = window.__noirEnhance;
+  r40check("P1 an unreadable thumbnail on a light page is dimmed; a cutout peer in its row gives it the tile", function () {
+    assert(E.resolveTimg("dim-photo", null, false, "smart", false) === "dim", "alone: dim");
+    assert(E.resolveTimg("dim-photo", { level: 0, readable: true, cutout: true, stage: true, members: new Set([1, 2]) }, false, "smart", false) === "stage", "cutout row: stage");
+    assert(E.resolveTimg("dim-photo", { level: 0, readable: true, stage: true, members: new Set([1, 2]) }, false, "smart", false) === "dim", "merged (white-backed) row: dim");
+    assert(src.indexOf('img[data-noir-timg=\\"dim\\"] { filter: brightness(0.84) var(--noir-img-filter, brightness(1)) !important; }') >= 0 && pre.indexOf('img[data-noir-timg=\\"dim\\"]{filter:brightness(0.84) var(--noir-img-filter,brightness(1))!important}') >= 0, "dim rule in enhance and Stage-0");
+  });
+  r40check("P2 a readable mark that would be plated or staged (dark lettering beside a colour emblem) is outlined", function () {
+    assert(src.indexOf('((kind === "plate" && (logoSized(rect) || iconSized(rect))) || (kind === "stage" && logoSized(rect)))) kind = "unread-mark";') >= 0, "readable marks -> unread-mark");
+    assert(E.resolveTimg("unread-mark", null, false, "smart", false) === "outline", "outline");
+  });
+  r40check("P3 copy that hit testing skips (pointer-events: none over a stretched link) is judged over the art", function () {
+    assert(src.indexOf('if (!tcs || tcs.pointerEvents !== "none" || px < r.left || px > r.right || py < r.top || py > r.bottom || !paintsAbove(T, M)) continue;') >= 0, "pointer-events path");
+  });
+  r40check("P4 no halo over a picture without see-through pixels; marks whose every paint vanished are inked", function () {
+    assert(src.indexOf('choice = "cur"; halo = !opaqueArt(M);') >= 0 && src.indexOf("function opaqueArt(M)") >= 0, "opaque art: no halo");
+    assert(src.indexOf("(darkFills.length === n || (visible > 0 && colour > 0 && visible + darkFills.length === n))) fillLost = darkFills;") >= 0, "vanished marks inked");
+  });
+  r40check("P5 coloured copy lifted to the same crisp floor as grey copy", function () {
+    assert(src.indexOf("if (fgOk) {\n        var crispFloor = aa >= 4.5 ? 7.0 : 5.5;") >= 0, "crisp floor for every hue");
+  });
+  r40check("P6 macOS popup: the status has its own line (Export no longer lands on Capture); the store keeps 15000 entries", function () {
+    assert(bar.indexOf('status.style.cssText = "flex:1 0 100%;min-height:16px;";') >= 0, "status row");
+    assert(nat.indexOf("static const NSUInteger ND_MAX = 15000;") >= 0, "15000 entries");
+  });
+})();
+assert(r40Checks.length === 0, r40Checks.length + " r40 check(s) failed:\n    " + r40Checks.join("\n    "));
+pass("r40: unreadable art, marks and thumbnails (r39 Safari run), copy hit testing skips, crisp lift floor, popup layout and a larger macOS store");
 
 print("ALL " + passes + " JSC v4 SUITES PASSED");

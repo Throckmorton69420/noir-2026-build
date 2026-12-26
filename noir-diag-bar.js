@@ -450,7 +450,7 @@
     if ((hasWebExtMsg || hasMacDiag) && !document.getElementById("noir-diag-bar")) {
       var macCbs = {}, macSeq = 0;
       if (hasMacDiag) window.__noirDiagNative = function(r) { var f = r && macCbs[r.cb]; if (f) { delete macCbs[r.cb]; f(r); } };
-      var macMeta = function() { var ua = ""; try { ua = String(navigator.userAgent || ""); } catch (_) {} return { version: "2026.3.2-r39", ua: ua, host: activeHost || "" }; };
+      var macMeta = function() { var ua = ""; try { ua = String(navigator.userAgent || ""); } catch (_) {} return { version: "2026.3.2-r40", ua: ua, host: activeHost || "" }; };
       var macCall = function(name, info, cb) {
         var id = "d" + (++macSeq), done = false;
         var finish = function(r) { if (done) return; done = true; delete macCbs[id]; if (cb) cb(r); };
@@ -513,10 +513,13 @@
       var status = document.createElement("span");
       status.id = "noir-diag-count";
       status.textContent = "Logs: 0";
-      status.style.marginRight = "auto";
+      // r40: the status gets a line of its own. Its text changes length ("Saved noir-diag-...json (2412 logs)"), and on
+      // one shared line that moved the buttons: in the r39 run a second click on Export landed on Capture and turned
+      // capture off every other export. The controls now keep their places.
+      status.style.cssText = "flex:1 0 100%;min-height:16px;";
 
       var capLabel = document.createElement("label");
-      capLabel.style.cssText = "display:inline-flex;align-items:center;gap:4px;cursor:pointer;";
+      capLabel.style.cssText = "display:inline-flex;align-items:center;gap:4px;cursor:pointer;margin-right:auto;";
       var capChk = document.createElement("input");
       capChk.type = "checkbox";
       capChk.checked = true;
