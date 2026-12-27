@@ -1,0 +1,21 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>r42 gates: header fades in modern colour syntax, short sticky header fade</title>
+<!-- Patterns from the r39 64-site Safari run. airbnb.com: the header's search band is a var() fallback that holds a
+     linear-gradient(in srgb, var(--a) 39.9%, color-mix(in srgb, var(--b) 54%, var(--a)) 100%); Safari computes the last stop
+     as color(srgb ...), which r36's rgb-only rewrite skipped (dark top, white bottom), and the compact sticky header on
+     scroll is under 120 px tall, below the r36 height floor (white band, pale copy). Original markup. -->
+<style>
+:root{--pa:#ffffff;--pb:#f2f2f2}
+body{margin:0;font:16px -apple-system,Helvetica,Arial,sans-serif;background:#fff;color:#222}
+#hdr{height:180px;background:var(--search-bg, linear-gradient(in srgb, var(--pa) 39.9%, color-mix(in srgb, var(--pb) 54%, var(--pa)) 100%));display:flex;align-items:center;padding:0 40px;border-bottom:1px solid #ebebeb}
+#hdr h1{margin:0;font-size:28px;color:#222}
+#sticky{position:sticky;top:0;height:80px;background:var(--search-bg, linear-gradient(in srgb, var(--pa) 30%, color-mix(in srgb, var(--pb) 54%, var(--pa)) 100%));display:flex;align-items:center;padding:0 40px;border-bottom:1px solid #ebebeb}
+#sticky a{color:#222;font-weight:600;text-decoration:none}
+#btn{display:inline-block;margin:40px;width:200px;height:48px;line-height:48px;text-align:center;border-radius:8px;color:#fff;background:linear-gradient(to right, color(srgb 0.9 0.1 0.35), color(srgb 0.85 0.05 0.5))}
+.pad{height:900px}
+</style></head><body>
+<header id="hdr"><h1 id="ht">Homes near you</h1></header>
+<div id="sticky"><a id="st" href="#">Become a host</a></div>
+<a id="btn" href="#">Search</a>
+<div class="pad"></div>
+</body></html>

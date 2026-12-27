@@ -3190,22 +3190,32 @@ function __noirAliasVar(v,m,a){if(!v||v.indexOf('var(--noir-')<0)return v;var re
   // and mint behind its whole hero, 1280x1530 px of light on the black page). Every stop light and opaque: the wash keeps
   // its hues at the dark surface tone (each stop darkened to the lift a surface on this page gets). A gradient with any
   // dark or see-through stop is a designed contrast (a scrim, a sheen) and stays.
+  var GRAD_COLOR_RE = /(?:rgba?|hsla?|oklch|oklab|lab|lch|color)\([^()]*\)|#[0-9a-fA-F]{3,8}\b/g;
   function lightWashFill(el, L, p, layers, bi) {
     var P = layerOf(p);
     if (relativeLuminance(P.cur) >= 0.2 || P.media || isSwatchLike(el)) return null;
     var r = el.getBoundingClientRect(), vw = window.innerWidth || 1280;
-    if (r.width < Math.min(320, vw * 0.3) || r.height < 120) return null;
+    if (r.width < Math.min(320, vw * 0.3) || r.height < 40) return null;
     var tgt = 1.35, pl = relativeLuminance(P.cur), lum = clamp01(tgt * (pl + 0.05) - 0.05);
-    var out = [], any = false, rep = null;
+    var out = [], any = false, rep = null, white = true;
     for (var i = 0; i < layers.length; i++) {
       var ly = layers[i];
       if (!/^(?:repeating-)?(?:linear|radial|conic)-gradient\(/.test(ly)) { out.push(ly); continue; }
       var st = gradientStops(ly);
       if (!st || st.length < 2) return null;
-      for (var k = 0; k < st.length; k++) if (st[k].a < 0.9 || relativeLuminance(st[k]) <= 0.35) return null;
+      for (var k = 0; k < st.length; k++) {
+        if (st[k].a < 0.9 || relativeLuminance(st[k]) <= 0.35) return null;
+        if (relativeLuminance(st[k]) < 0.8 || Math.max(st[k].r, st[k].g, st[k].b) - Math.min(st[k].r, st[k].g, st[k].b) > 12) white = false;
+      }
       any = true;
-      out.push(ly.replace(/rgba?\([^)]*\)/g, function (m) { var c = parseColor(m); if (!c) return m; var d = darkenToward(c, lum); if (!rep) rep = d; return rgbStr({ r: d.r, g: d.g, b: d.b, a: c.a }); }));
+      // r42: every colour form a computed gradient can hold. Safari keeps a stop in the space it was written in
+      // (color(srgb ...) from color-mix(), lab(), oklch(), ...); r36 rewrote rgb() stops only, so airbnb.com's header
+      // fade (white to a color-mix() grey) came out dark at the top and light at the bottom (the r39 Safari run).
+      out.push(ly.replace(GRAD_COLOR_RE, function (m) { var c = parseColor(m); if (!c) return m; var d = darkenToward(c, lum); if (!rep) rep = d; return rgbStr({ r: d.r, g: d.g, b: d.b, a: c.a }); }));
     }
+    // r42: a short band (40-119 px) only when it is a white or near-white fade (a sticky header, a search bar's ground);
+    // a coloured short gradient is a button or a badge, left as the author drew it.
+    if (r.height < 120 && !white) return null;
     if (!any || !rep) return null;
     return { bi: out.join(", "), base: bi, c: rep, wash: true };
   }
