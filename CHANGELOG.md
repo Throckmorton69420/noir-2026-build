@@ -11,6 +11,36 @@ All notable changes to the patched Noir Safari extension (macOS WebExtension, ma
 
 ---
 
+## [2026.3.2-r43] - 2026-12-27
+From Gemini's r42 targeted Safari run (21 sites, Capture kept on; report.md and screenshots in noir-test-r42 on the
+Desktop). weather.com's hourly chart card is dark in Safari now (r42's no-tile rule for wide SVG charts).
+### Fixed
+- **White and grey boxes behind icons and logos (`planImage()`, `planSvg()`, `effective()`, new `markSized()`):** the run
+  still showed tiles behind airbnb's category icons in the compact search pill, figma's marquee logos (NETFLIX, zoom,
+  GitHub), wikipedia's wordmark, wordle's gear and mayo's logo; the r39 log names them (`plate`/`stage` on airbnb's
+  48 px PNGs, chase's and mayo's SVG logos, wikipedia's wordmark). r37/r40 outlined only marks under 48x48 or in
+  `logoSized()` bands; a 48 px icon or a 120x60 mark fell through to a plate, and a mark whose row had readable peers was
+  plated with them. Marks (up to 64 px, or wide up to 80 px tall and 400 px wide) now take the light outline whether
+  their pixels can be read or not; unreadable 64 px icons that the format rules called photos are outlined too (dark
+  glyph on a dark pill); a row never plates an unreadable mark. Square pictures over 64 px (product thumbnails) keep
+  their tiles.
+- **weather.com's dew point gauge: a white pill on the dark card (`trackSurface()`):** the gauge is an inline SVG whose
+  first shape is a light #f3f4f6 capsule filling the box, the coloured value drawn over it; Core keeps light fills
+  light. A light near-neutral shape filling a text-free inline SVG under other shapes gets a dark surface fill; the
+  value keeps its colour.
+### Added
+- `fixtures/gates/r43.html` + `probe-r43.js` + `assets/r43/`; `runR43Gates()` (3 gates; `mac_update.sh` runs r43).
+  WebKitGTK: r42 build 0/3, r43 3/3. JSC Suite 36 (S1-S2); Suite 29 M5 and Suite 35 R4 follow the no-plate policy.
+- WebKitGTK harness note: after this session's VM restart the web process crashed on every page until
+  `WEBKIT_DISABLE_DMABUF_RENDERER=1` (runners export it; no product change).
+### Open (needs the r42 logs, which the next Mac command copies to .txt)
+- Dim dark text on black: the Google Maps place title (#242424 on black, author colour kept) and its subtitles; Northwell
+  category labels; USPS tracking heading and accordions; Student Aid and NIH wordmarks; Etsy "Get inspired"; Stripe's
+  hero subtitle; Best Buy "My"; Reddit "Following". None reproduces on the saved pages in WebKitGTK; the Safari logs
+  (Capture on this time) say which rule kept each colour.
+- Light boxes: Student Aid's "Hi! Need help?" chat pill, verified.usps "Create New Account", Northwell's black inputs
+  and white photo ring, Best Buy's opaque menu scrim, CVS extracare card, Google's Wikipedia favicon.
+
 ## [2026.3.2-r42] - 2026-12-27
 The r39 Safari report (61 sites) gone through again, finding by finding, with Gemini's Safari screenshots.
 ### Fixed
