@@ -7,7 +7,7 @@
  */
 var BUILD = arguments[0];
 var chrome;   // r35: set by Suite 29 L6 only
-var NOIR_VERSION = "2026.3.2-r42";   // the one version every suite checks (r33: was repeated literally in each suite)
+var NOIR_VERSION = "2026.3.2-r43";   // the one version every suite checks (r33: was repeated literally in each suite)
 var passes = 0;
 function assert(cond, msg) { if (!cond) throw new Error("ASSERT FAILED: " + msg); }
 function pass(msg) { passes++; print("PASS " + passes + ": " + msg); }
@@ -1612,10 +1612,10 @@ function r37check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) {
   r37check("M5 an unreadable logo or icon gets a light outline, not a white tile; a readable peer still decides for its row; nothing moving is outlined", function () {
     var E = window.__noirEnhance;
     assert(E.resolveTimg("unread-mark", null, false, "smart", false) === "outline", "an unreadable mark alone must be outlined");
-    assert(E.resolveTimg("unread-mark", { level: 2, readable: true, members: new Set([1, 2]) }, false, "smart", false) === "plate", "a row whose readable peer was plated stays consistent");
+    assert(E.resolveTimg("unread-mark", { level: 2, readable: true, members: new Set([1, 2]) }, false, "smart", false) === "outline", "r42: a row whose readable peer was plated outlines the mark (no white tile)");
     assert(E.resolveTimg("unread-mark", null, true, "smart", false) === null, "a moving mark is left alone");
     assert(E.resolveTimg("unknown", null, false, "smart", false) === "plate", "a large unreadable picture keeps the plate");
-    assert(src.indexOf('else if (kind === "unknown" && stats && stats.tainted && !L.motion && (logoSized(rect) || iconSized(rect))) kind = "unread-mark";') >= 0, "the unread-mark verdict is not given");
+    assert(src.indexOf('else if (kind === "unknown" && stats && stats.tainted && !L.motion && markSized(rect)) kind = "unread-mark";') >= 0, "the unread-mark verdict is not given (r42: markSized)");
     assert(readFile(BUILD + "/noir-prepaint.js").indexOf('img[data-noir-timg=\\"outline\\"]') >= 0, "Stage-0 prepaint lacks the outline rule");
   });
   r37check("M4 background-clip:text gradients Core darkened get the author gradient back, stop by stop", function () {
@@ -1682,7 +1682,7 @@ function r40check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) {
     assert(src.indexOf('img[data-noir-timg=\\"dim\\"] { filter: brightness(0.84) var(--noir-img-filter, brightness(1)) !important; }') >= 0 && pre.indexOf('img[data-noir-timg=\\"dim\\"]{filter:brightness(0.84) var(--noir-img-filter,brightness(1))!important}') >= 0, "dim rule in enhance and Stage-0");
   });
   r40check("P2 a readable mark that would be plated or staged (dark lettering beside a colour emblem) is outlined", function () {
-    assert(src.indexOf('((kind === "plate" && (logoSized(rect) || iconSized(rect))) || (kind === "stage" && logoSized(rect)))) kind = "unread-mark";') >= 0, "readable marks -> unread-mark");
+    assert(src.indexOf('((kind === "plate" && markSized(rect)) || (kind === "stage" && markSized(rect)))) kind = "unread-mark";') >= 0, "readable marks -> unread-mark (r42: markSized)");
     assert(E.resolveTimg("unread-mark", null, false, "smart", false) === "outline", "outline");
   });
   r40check("P3 copy that hit testing skips (pointer-events: none over a stretched link) is judged over the art", function () {
@@ -1767,6 +1767,13 @@ function r42check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) {
     assert(src.indexOf("if (r.width < Math.min(320, vw * 0.3) || r.height < 40) return null;") >= 0, "40 px floor");
     assert(src.indexOf("if (r.height < 120 && !white) return null;") >= 0, "white-only below 120 px");
   });
+  r42check("R4 no white plate behind a mark: mark-sized plates become outlines (pictures and inline SVG), wide SVG charts get no tile", function () {
+    assert(src.indexOf('if ((kind === "plate" || kind === "unknown") && !over && !L.motion && markSized(rect)) kind = "unread-mark";') >= 0, "picture plates");
+    assert(src.indexOf('else if (kind === "unknown" && stats && stats.tainted && !L.motion && markSized(rect)) kind = "unread-mark";') >= 0, "48 px unreadable icons");
+    assert(src.indexOf('else if (sk === "plate" && !L.motion && markSized(rect)) sk = "unread-mark";') >= 0, "SVG plates");
+    assert(src.indexOf("(rect.width > 800 || rect.width > 0.6 * (window.innerWidth || 1280))) sk = \"none\";") >= 0 || src.indexOf('(rect.width > 800 || rect.width > 0.6 * (window.innerWidth || 1280))) sk = "none";') >= 0, "wide SVG");
+    ["smart", "studio-gray"].forEach(function (m) { assert(E.resolveTimg("unread-mark", { level: 2, readable: true, members: new Set([1, 2]) }, false, m, false) !== "plate", m); });
+  });
   r42check("R3 Core Patch 27: the inverted-picture matrix takes its offset from alpha, so a transparent pixel stays transparent", function () {
     var NEW = "0.333 -0.667 -0.667 1.000 0.000 -0.667 0.333 -0.667 1.000 0.000 -0.667 -0.667 0.333 1.000 0.000 0.000 0.000 0.000 1.000 0.000";
     assert(core.indexOf('values="' + NEW + '"') >= 0 && core.indexOf("0.000 1.000 -0.667 0.333") < 0, "patched matrix in the Core");
@@ -1783,5 +1790,22 @@ function r42check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) {
 })();
 assert(r42Checks.length === 0, r42Checks.length + " r42 check(s) failed:\n    " + r42Checks.join("\n    "));
 pass("r42: header fades in modern colour syntax, short sticky header fades, white squares behind CSS pictures (r39 Safari run)");
+
+// Suite 36: r43: the r42 Safari run (Gemini, Dec 27): no tiles behind marks, gauge tracks.
+var r43Checks = [];
+function r43check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) { r43Checks.push(name + ": " + (e && e.message || e)); print("  FAIL " + name + ": " + (e && e.message || e)); } }
+(function () {
+  var src = readFile(BUILD + "/noir-enhance.js");
+  r43check("S1 mark sizes: 48 px icons and wide marks up to 80 px tall are marks; square pictures over 64 px are not", function () {
+    assert(src.indexOf("(rect.width <= 64 && rect.height <= 64) || (rect.height <= 80 && rect.width >= 1.8 * rect.height && rect.width <= 400)") >= 0, "markSized");
+    assert(src.indexOf('else if (kind === "none-light" && stats && stats.tainted && !over && !L.motion && rect.width <= 64 && rect.height <= 64) kind = "unread-mark";') >= 0, "unreadable small icons outlined");
+  });
+  r43check("S2 a gauge track (light neutral shape filling a text-free SVG, shapes over it) gets a dark surface; it is kept by the other shape passes", function () {
+    assert(src.indexOf("function trackSurface(svg, rect)") >= 0 && src.indexOf("if (!themeVars.isLightTheme) trackSurface(svg, rect);") >= 0, "track pass");
+    assert(src.indexOf("&& !inkOwned.has(had[h]) && !trackOwned.has(had[h]))") >= 0, "labelSurfaces leaves the track alone");
+  });
+})();
+assert(r43Checks.length === 0, r43Checks.length + " r43 check(s) failed:\n    " + r43Checks.join("\n    "));
+pass("r43: no tiles behind marks (48 px icons, wide readable marks), gauge tracks dark (r42 Safari run)");
 
 print("ALL " + passes + " JSC v4 SUITES PASSED");

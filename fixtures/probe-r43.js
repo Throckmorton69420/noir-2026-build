@@ -1,0 +1,2 @@
+(function(){function R(e){var r=e.getBoundingClientRect();return [Math.round(r.left),Math.round(r.top),Math.round(r.width),Math.round(r.height)]}
+var o={};["ic","lg1","lg2","lg3"].forEach(function(i){var e=document.getElementById(i);o[i]={r:R(e),timg:e.getAttribute("data-noir-timg"),bg:getComputedStyle(e).backgroundColor}});var g=document.getElementById("gauge"),tk=document.getElementById("track");o.gauge={r:R(g),fill:getComputedStyle(tk).fill,surf:tk.getAttribute("data-noir-surface")};return JSON.stringify(o)})()

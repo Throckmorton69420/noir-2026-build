@@ -2041,6 +2041,27 @@ final class Harness {
         return r
     }
 
+    func runR43Gates() async throws -> [String: Any] {
+        print("== r43 gates (no tile behind a 48 px unreadable icon or a wide readable mark, gauge track)")
+        _ = try newWebView(noir: true, config: config(theme: "black"), width: 1280, height: 900)
+        try await load(html: try read((buildDir as NSString).appendingPathComponent("fixtures/gates/r43.html")), base: "http://\(siteHost)/r43.html")
+        await sleep(2500)
+        var r = try await call("return " + (try read((buildDir as NSString).appendingPathComponent("fixtures/probe-r43.js"))), world: .page)
+        let v = try await vis()
+        func rect(_ id: String) -> [Double] { ((r[id] as? [String: Any])?["r"] as? [Double]) ?? [0, 0, 0, 0] }
+        func timg(_ id: String) -> String { ((r[id] as? [String: Any])?["timg"] as? String) ?? "none" }
+        func ring(_ q: [Double]) -> (bg: Double, ink: Double, mean: Double, lo: Double, hi: Double) { v.box([q[0] - 3, q[1] - 3, q[2] + 6, q[3] + 6]) }
+        let ic = ring(rect("ic")), marks = ["lg1", "lg2", "lg3"].map { ring(rect($0)) }
+        let g = rect("gauge"), tb = v.box([g[0] + g[2] * 0.5, g[1] + 3, g[2] * 0.4, g[3] - 6]), fb = v.box([g[0] + 4, g[1] + 6, g[2] * 0.12, g[3] - 12])
+        let tiles = ["plate", "stage", "merge"]
+        r["px"] = ["icon": ["bg": ic.bg, "ink": ic.ink], "marks": marks.map { ["bg": $0.bg, "ink": $0.ink] }, "track": tb.bg, "value": fb.bg]
+        print("   r43 values: icon \(timg("ic")) \(String(format: "%.3f ink %.2f", ic.bg, ic.ink)), marks \(["lg1", "lg2", "lg3"].map { timg($0) }) \(marks.map { String(format: "%.3f ink %.2f", $0.bg, $0.ink) }), track \(String(format: "%.3f value %.3f", tb.bg, fb.bg))")
+        gate("r43/icon-48px-unreadable-no-tile", !tiles.contains(timg("ic")) && ic.bg >= 0 && ic.bg < 0.1 && ic.ink >= 3, r)
+        gate("r43/readable-mark-outside-logo-size-no-tile", ["lg1", "lg2", "lg3"].allSatisfy { !tiles.contains(timg($0)) } && marks.allSatisfy { $0.bg >= 0 && $0.bg < 0.1 && $0.ink >= 3 }, r)
+        gate("r43/gauge-track-dark-value-kept", tb.bg >= 0 && tb.bg < 0.08 && fb.bg > 0.15, r)
+        return r
+    }
+
     /// Viewport snapshot as RGBA bytes + scale (device px per CSS px).
     func snapRGBA() async throws -> (buf: [UInt8], w: Int, h: Int, scale: Double, cg: CGImage) {
         guard let wv = webView else { throw HarnessError.badResult("no webview") }
@@ -2409,6 +2430,7 @@ final class Harness {
                 if want.contains("r40") { report["r40"] = try await runR40Gates() }
                 if want.contains("r41") { report["r41"] = try await runR41Gates() }
                 if want.contains("r42") { report["r42"] = try await runR42Gates() }
+                if want.contains("r43") { report["r43"] = try await runR43Gates() }
                 if want.contains("gemini") { report["gemini"] = try await runGeminiGates() }
                 if want.contains("lifecycle") { report["lifecycle"] = try await runLifecycle() }
                 if want.contains("closedShadow") { try await runClosedShadowSepia() }
@@ -2469,6 +2491,7 @@ final class Harness {
             report["r40"] = try await runR40Gates()
             report["r41"] = try await runR41Gates()
             report["r42"] = try await runR42Gates()
+            report["r43"] = try await runR43Gates()
             report["gemini"] = try await runGeminiGates()
             report["legibilityQuick"] = try await runLegibility(full: false, filter: nil, gate: true)
             report["lifecycle"] = try await runLifecycle()

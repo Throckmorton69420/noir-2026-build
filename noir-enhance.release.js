@@ -1,4 +1,4 @@
-/* Noir Enhance v4 — lazy geometry / pixel / motion engine (2026.3.2-r42).
+/* Noir Enhance v4 — lazy geometry / pixel / motion engine (2026.3.2-r43).
  * Core Noir owns every colour (and, Patch 19, exposes the author's originals as --noir-o-bg / --noir-o-fg).
  * This layer decides only what CSS cannot: text that Core left below min(author contrast, WCAG AA), transparent
  * images whose backdrop flipped light -> dark (pixels decide invert vs. author plate, one verdict per visual group),
@@ -159,7 +159,7 @@
     var host = "";
     try { host = String(location.hostname || ""); } catch (_) {}
     return {
-      version: "2026.3.2-r42",
+      version: "2026.3.2-r43",
       exportedAt: new Date().toISOString(),
       enabled: diagEnabled,
       host: host,
@@ -2803,12 +2803,20 @@
     // macOS Safari App Extension) was plated: a white tile behind each mark (the user's 61-site Mac run: stripe, wegmans,
     // usps, espn, amazon, walmart, chase, ...). It now gets a light outline instead: dark ink reads on black through
     // its edge, colour and light marks keep their look, and no tile is drawn. A readable peer still decides for a row.
-    else if (kind === "unknown" && stats && stats.tainted && !L.motion && (logoSized(rect) || iconSized(rect))) kind = "unread-mark";
+    else if (kind === "unknown" && stats && stats.tainted && !L.motion && markSized(rect)) kind = "unread-mark";   // r42: markSized (a 48 px icon was not iconSized)
     // r40: a readable wordmark whose lettering is dark (a blue emblem beside dark grey "Zillow", a colourful hash beside
     // black "slack") was plated white or staged grey: the r39 Safari run still saw a tile, or dark lettering on black,
     // in those headers. Marks take the same light outline as unreadable ones; product pictures keep their tiles.
     else if ((kind === "unknown" || kind === "none" || kind === "none-light") && stats && stats.tainted && !over && !L.motion && thumbSized(rect) && relativeLuminance(L.auth) > 0.6) kind = "dim-photo";
-    else if (!over && stats && !stats.tainted && !L.motion && ((kind === "plate" && (logoSized(rect) || iconSized(rect))) || (kind === "stage" && logoSized(rect)))) kind = "unread-mark";
+    else if (!over && stats && !stats.tainted && !L.motion && ((kind === "plate" && markSized(rect)) || (kind === "stage" && markSized(rect)))) kind = "unread-mark";   // r42: markSized (figma's 120x60 marquee marks)
+    // r42: no white plate behind a mark at all. The r42 Safari run still found plates: structuralKind() answers "plate"
+    // for unreadable art (airbnb's category icons on a grey tile in the sticky search pill, wikipedia's and mayo's
+    // wordmarks, chase's logo), and readable marks outside logoSized/iconSized (figma's marquee logos: NETFLIX, zoom,
+    // GitHub as white boxes). A mark-sized picture with no copy over it takes the light outline instead.
+    if ((kind === "plate" || kind === "unknown") && !over && !L.motion && markSized(rect)) kind = "unread-mark";
+    // r42: an unreadable icon up to 64 px (airbnb's 48 px category icons; iconSized stops below 48x48) that the format
+    // rules call a photo ("none-light") stayed as drawn: dark ink on the dark pill. It is outlined like other marks.
+    else if (kind === "none-light" && stats && stats.tainted && !over && !L.motion && rect.width <= 64 && rect.height <= 64) kind = "unread-mark";
     decide(img, kind, L, rect);
     if (over && mediaIO) { mediaScanned.delete(img); try { mediaIO.unobserve(img); mediaIO.observe(img); } catch (_) {} }
   }
@@ -2885,6 +2893,7 @@
     var V = paintedBackdrop(svg, L, rect);
     if (V === "defer") return;
     L = V;
+    if (!themeVars.isLightTheme) trackSurface(svg, rect);
     try { if (svg.closest(MATH_SELECTOR)) return; } catch (_) {}
     // A shape copy is laid on (badge, sticker, speech bubble) is that copy's SURFACE. Core recolours SVG fills as ink
     // (light on dark themes): in a dark theme the surface is kept dark — the same polarity Core gives backgrounds — and
@@ -2991,7 +3000,38 @@
     // r42: a tile (plate / product tile) is for a mark or an object. An inline SVG wider than most of the viewport or
     // 800 px is a chart, a map or a band of art (weather.com's 2336 px hourly chart): its strokes are judged, never tiled.
     if ((sk === "plate" || sk === "stage" || sk === "merge" || sk === "unknown") && (rect.width > 800 || rect.width > 0.6 * (window.innerWidth || 1280))) sk = "none";
+    // r42: a mark-sized inline SVG whose shapes vanish on the dark page takes the outline, not a white plate
+    // (airbnb, stripe and walmart icons in the r39/r42 Safari runs).
+    else if (sk === "plate" && !L.motion && markSized(rect)) sk = "unread-mark";
     decide(svg, sk, L, rect);
+  }
+  // r42: a gauge's track (weather.com's dew point capsule: a light #f3f4f6 rect filling the whole SVG, the value bar
+  // drawn over it, no text) is a surface, not ink: Core keeps a light fill light, so the track was a white pill on the
+  // dark card. A light, near-neutral shape covering most of a text-free inline SVG with other shapes over it takes a
+  // dark surface fill (the shape-surface attribute); colour fills and lone shapes keep their paint.
+  var trackOwned = new WeakSet();
+  function trackSurface(svg, rect) {
+    if (rect.width < 24 || rect.height < 4) return;
+    try {
+      if (svg.querySelector("text, foreignObject, image")) return;
+      var shapes = svg.querySelectorAll("rect, path, circle, ellipse, polygon"), first = null, after = 0;
+      for (var i = 0; i < shapes.length && i < 40; i++) {
+        var sh = shapes[i];
+        if (sh.closest("defs, symbol, mask, clipPath, pattern, marker")) continue;
+        if (!first) { first = sh; continue; }
+        after++;
+      }
+      if (!first || !after) return;
+      var r = first.getBoundingClientRect();
+      if (r.width * r.height < 0.85 * rect.width * rect.height) return;
+      var c = first.getAttribute("data-noir-surface") === "shape" && trackOwned.has(first) ? null : parseColor(getComputedStyle(first).fill);
+      if (!c) return;
+      var chroma = Math.max(c.r, c.g, c.b) - Math.min(c.r, c.g, c.b);
+      if (c.a < 0.9 || chroma > 24 || relativeLuminance(c) < 0.6) return;
+      trackOwned.add(first);
+      var d = liftToward(flipRGB(c), 0.035);
+      writes.push({ el: first, attr: "data-noir-surface", val: "shape", prop: "--noir-enh-bg", pval: rgbStr({ r: d.r, g: d.g, b: d.b, a: 1 }) });
+    } catch (_) {}
   }
   // r36: the per-shape ink fix above, on the shape-surface attribute (fill from --noir-enh-bg) that diagram label
   // surfaces use; labelSurfaces leaves the shapes this owns alone.
@@ -3056,7 +3096,7 @@
         }
       }
     }
-    for (var h = 0; h < had.length; h++) if ((!now || !now.has(had[h])) && !inkOwned.has(had[h])) writes.push({ el: had[h], attr: "data-noir-surface", val: null, prop: "--noir-enh-bg", pval: null });
+    for (var h = 0; h < had.length; h++) if ((!now || !now.has(had[h])) && !inkOwned.has(had[h]) && !trackOwned.has(had[h])) writes.push({ el: had[h], attr: "data-noir-surface", val: null, prop: "--noir-enh-bg", pval: null });
     if (now) now.forEach(function (c, el) { shapeAuth.set(el, c); writes.push({ el: el, attr: "data-noir-surface", val: "shape", prop: "--noir-enh-bg", pval: rgbStr(flipRGB(c)) }); });
   }
   // The ink a diagram label paints: a <text>'s fill, or the colour of the first text in a foreignObject's HTML.
@@ -3511,6 +3551,8 @@
   // r40: a product thumbnail's box: larger than a mark, smaller than a hero or a page-wide picture.
   function thumbSized(rect) { return !!rect && rect.width >= 56 && rect.height >= 56 && rect.width <= 640 && rect.height <= 640 && !logoSized(rect); }
   function iconSized(rect) { return !!rect && rect.width * rect.height < 48 * 48; }
+  // r42: the size of a mark (logo, wordmark, icon), never of a product thumbnail: square-ish pictures over 64 px stay photos.
+  function markSized(rect) { return !!rect && (logoSized(rect) || iconSized(rect) || (rect.width <= 64 && rect.height <= 64) || (rect.height <= 80 && rect.width >= 1.8 * rect.height && rect.width <= 400)); }
   // The author blended the image into its page with multiply (its white WAS the page): one read of the image's own
   // computed style and its parent's, both already in the layer cache for this generation (r10 walked three ancestors
   // with fresh getComputedStyle calls on every plan).
@@ -3642,7 +3684,7 @@
     if (own === "none") return gl >= 1 && g.members.size > 1 ? (gl >= 2 ? "plate" : "invert") : "none";
     if (own === "unknown") return g && g.readable ? (gl >= 2 ? "plate" : gl >= 1 ? "invert" : "none") : "plate";
     if (own === "dim-photo") return g && g.cutout ? "stage" : "dim";
-    if (own === "unread-mark") return g && g.readable ? (gl >= 2 ? "plate" : gl >= 1 ? "invert" : "none") : "outline";
+    if (own === "unread-mark") return g && g.readable ? (gl >= 2 ? "outline" : gl >= 1 ? "invert" : "none") : "outline";   // r42: never a plate
     return "none";
   }
   function decide(el, own, L, rect) {
