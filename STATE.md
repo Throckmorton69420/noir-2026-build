@@ -41,6 +41,13 @@ skipped r8-r32 and now restarts at r33).
   uses the Mac's computed values. Open: why Core maps `#0a84ff` (border) to 2.99:1 on Apple WebKit and 3.31:1 on
   WebKitGTK, and `#2a2a2a` to a lighter grey on the Mac; the Mac command prints the tags and raw computed sides.
 
+## r44
+- clippedRect(M, r): media rect intersected with up to 10 ancestors whose overflow is not visible (stops at body or a
+  fixed ancestor); mostlyOver() and copyOver() judge copy against it (Google Maps title below a clipped hero photo).
+- planImage: readable `stage` cutout <=160x160, not over copy, not moving, off product pages and outside product grid
+  slots -> unread-mark (NIH topic icons, Chase offer art).
+- r44 gates live in fixtures/gates/r43.html (ids ph/pt/ps/ct) and run as runR44Gates().
+
 ## r43
 - markSized(): logoSized || iconSized || <=64x64 || (h<=80 && w>=1.8h && w<=400). plate/unknown/stage marks (readable or
   tainted) -> unread-mark; tainted none-light <=64px -> unread-mark; effective(unread-mark) never plate (gl>=2 -> outline).

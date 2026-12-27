@@ -11,6 +11,26 @@ All notable changes to the patched Noir Safari extension (macOS WebExtension, ma
 
 ---
 
+## [2026.3.2-r44] - 2026-12-27
+From the logs of Gemini's r42 Safari run (Capture on; `*-diag.json` read through the .txt copies the r43 Mac command
+made). r43 installed and passed every check on the Mac (37 suites after this release; all WebKit gates through r43).
+### Fixed
+- **Dark copy below a clipped photo kept its dark author colour (`clippedRect()`, `mostlyOver()`, `copyOver()`):** the
+  log for Google Maps names it: the place title (`h1.DUwDvf`, #1f1f1f), its subtitle, the category button and the rating
+  row got `data-noir-fg` with reason `media`. The hero photo sits in a fixed-height header with `overflow: hidden`, but
+  its own box runs far below the clip, over the copy; Noir judged the copy as lying on the photo and kept the author's
+  dark grey on black. The picture's box is now cut to every clipping ancestor (up to 10, stopping at a fixed layer)
+  before copy is judged over it. The same rule covers carousels whose off-screen slides overlap the cards beside them;
+  the Northwell category labels and the Student Aid cards carry the same `media` reason in the log.
+- **Grey studio tile behind small illustrations on pages that sell nothing (`planImage()`):** NIH's topic icons
+  (`property-microscope.png`) and Chase's offer art got `stage` (#c4c8ce) in the log. A readable cutout up to 160 px is
+  now outlined instead of staged unless the page is a product page or the picture sits in a product grid slot. Product
+  cutouts keep the tile (r33 gates unchanged).
+### Added
+- `fixtures/gates/r43.html` gains a clipped header photo with copy below it and a 100 px readable cutout;
+  `runR44Gates()` (2 gates; `mac_update.sh` runs r44). WebKitGTK: r43 build fails copy-below-clipped-photo (title 1.22:1),
+  r44 passes both (15.24:1 / 7.42:1). JSC Suite 37 (T1-T2).
+
 ## [2026.3.2-r43] - 2026-12-27
 From Gemini's r42 targeted Safari run (21 sites, Capture kept on; report.md and screenshots in noir-test-r42 on the
 Desktop). weather.com's hourly chart card is dark in Safari now (r42's no-tile rule for wide SVG charts).

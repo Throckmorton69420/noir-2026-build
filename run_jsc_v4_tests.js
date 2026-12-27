@@ -7,7 +7,7 @@
  */
 var BUILD = arguments[0];
 var chrome;   // r35: set by Suite 29 L6 only
-var NOIR_VERSION = "2026.3.2-r43";   // the one version every suite checks (r33: was repeated literally in each suite)
+var NOIR_VERSION = "2026.3.2-r44";   // the one version every suite checks (r33: was repeated literally in each suite)
 var passes = 0;
 function assert(cond, msg) { if (!cond) throw new Error("ASSERT FAILED: " + msg); }
 function pass(msg) { passes++; print("PASS " + passes + ": " + msg); }
@@ -1807,5 +1807,23 @@ function r43check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) {
 })();
 assert(r43Checks.length === 0, r43Checks.length + " r43 check(s) failed:\n    " + r43Checks.join("\n    "));
 pass("r43: no tiles behind marks (48 px icons, wide readable marks), gauge tracks dark (r42 Safari run)");
+
+// Suite 37: r44: the r42 Safari run logs (Gemini, Dec 27): Google Maps place title, NIH and Chase illustration tiles.
+var r44Checks = [];
+function r44check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) { r44Checks.push(name + ": " + (e && e.message || e)); print("  FAIL " + name + ": " + (e && e.message || e)); } }
+(function () {
+  var src = readFile(BUILD + "/noir-enhance.js");
+  r44check("T1 a picture's box is cut to its clipping ancestors before copy is judged over it (copy below a clipped hero keeps Core's colour)", function () {
+    assert(src.indexOf("function clippedRect(M, r)") >= 0, "clippedRect");
+    assert(src.indexOf("b = clippedRect(M, imgContentRect(M, M.getBoundingClientRect()))") >= 0, "mostlyOver uses the clipped box");
+    assert(src.indexOf("r = clippedRect(M, r);   // r44") >= 0, "copyOver uses the clipped box");
+    assert(src.indexOf('if (cs.position === "fixed") break;') >= 0, "stops at a fixed layer");
+  });
+  r44check("T2 a readable cutout up to 160 px on a page that sells nothing is outlined, not staged on the studio tile", function () {
+    assert(src.indexOf('else if (kind === "stage" && stats && !stats.tainted && !over && !L.motion && rect.width <= 160 && rect.height <= 160 && !pageIsProduct(document) && gridSlot(img) !== "product") kind = "unread-mark";') >= 0, "stage to outline off product pages");
+  });
+})();
+assert(r44Checks.length === 0, r44Checks.length + " r44 check(s) failed:\n    " + r44Checks.join("\n    "));
+pass("r44: copy below clipped photos keeps Core's colour, small illustrations off product pages get no studio tile (r42 Safari logs)");
 
 print("ALL " + passes + " JSC v4 SUITES PASSED");

@@ -2062,6 +2062,25 @@ final class Harness {
         return r
     }
 
+    func runR44Gates() async throws -> [String: Any] {
+        print("== r44 gates (copy below a clipped photo, small illustration off a product page)")
+        _ = try newWebView(noir: true, config: config(theme: "black"), width: 1280, height: 1300)
+        try await load(html: try read((buildDir as NSString).appendingPathComponent("fixtures/gates/r43.html")), base: "http://\(siteHost)/r43.html")
+        await sleep(2500)
+        var r = try await call("return " + (try read((buildDir as NSString).appendingPathComponent("fixtures/probe-r43.js"))), world: .page)
+        let v = try await vis()
+        func rect(_ id: String) -> [Double] { ((r[id] as? [String: Any])?["r"] as? [Double]) ?? [0, 0, 0, 0] }
+        func timg(_ id: String) -> String { ((r[id] as? [String: Any])?["timg"] as? String) ?? "none" }
+        let tiles = ["plate", "stage", "merge"]
+        let copy = ["pt", "ps"].map { v.box(rect($0)) }
+        let c = rect("ct"), ct = v.box([c[0] - 3, c[1] - 3, c[2] + 6, c[3] + 6])
+        r["px"] = ["copy": copy.map { ["bg": $0.bg, "ink": $0.ink] }, "cutout": ct.bg]
+        print("   r44 values: photo \(timg("ph")) copy \(copy.map { String(format: "%.2f on %.3f", $0.ink, $0.bg) }), cutout \(timg("ct")) \(String(format: "%.3f", ct.bg))")
+        gate("r44/copy-below-clipped-photo-reads", timg("ph") != "plate" && copy.allSatisfy { $0.bg >= 0 && $0.bg < 0.1 && $0.ink >= 4.5 }, r)
+        gate("r44/illustration-cutout-off-product-page-no-tile", !tiles.contains(timg("ct")) && ct.bg >= 0 && ct.bg < 0.1, r)
+        return r
+    }
+
     /// Viewport snapshot as RGBA bytes + scale (device px per CSS px).
     func snapRGBA() async throws -> (buf: [UInt8], w: Int, h: Int, scale: Double, cg: CGImage) {
         guard let wv = webView else { throw HarnessError.badResult("no webview") }
@@ -2431,6 +2450,7 @@ final class Harness {
                 if want.contains("r41") { report["r41"] = try await runR41Gates() }
                 if want.contains("r42") { report["r42"] = try await runR42Gates() }
                 if want.contains("r43") { report["r43"] = try await runR43Gates() }
+                if want.contains("r44") { report["r44"] = try await runR44Gates() }
                 if want.contains("gemini") { report["gemini"] = try await runGeminiGates() }
                 if want.contains("lifecycle") { report["lifecycle"] = try await runLifecycle() }
                 if want.contains("closedShadow") { try await runClosedShadowSepia() }
@@ -2492,6 +2512,7 @@ final class Harness {
             report["r41"] = try await runR41Gates()
             report["r42"] = try await runR42Gates()
             report["r43"] = try await runR43Gates()
+            report["r44"] = try await runR44Gates()
             report["gemini"] = try await runGeminiGates()
             report["legibilityQuick"] = try await runLegibility(full: false, filter: nil, gate: true)
             report["lifecycle"] = try await runLifecycle()

@@ -1,4 +1,4 @@
-/* Noir Enhance v4 — lazy geometry / pixel / motion engine (2026.3.2-r43).
+/* Noir Enhance v4 — lazy geometry / pixel / motion engine (2026.3.2-r44).
  * Core Noir owns every colour (and, Patch 19, exposes the author's originals as --noir-o-bg / --noir-o-fg).
  * This layer decides only what CSS cannot: text that Core left below min(author contrast, WCAG AA), transparent
  * images whose backdrop flipped light -> dark (pixels decide invert vs. author plate, one verdict per visual group),
@@ -159,7 +159,7 @@
     var host = "";
     try { host = String(location.hostname || ""); } catch (_) {}
     return {
-      version: "2026.3.2-r43",
+      version: "2026.3.2-r44",
       exportedAt: new Date().toISOString(),
       enabled: diagEnabled,
       host: host,
@@ -2814,6 +2814,9 @@
     // wordmarks, chase's logo), and readable marks outside logoSized/iconSized (figma's marquee logos: NETFLIX, zoom,
     // GitHub as white boxes). A mark-sized picture with no copy over it takes the light outline instead.
     if ((kind === "plate" || kind === "unknown") && !over && !L.motion && markSized(rect)) kind = "unread-mark";
+    // r44: a readable cutout up to 160 px on a page that sells nothing (nih.gov's topic icons, chase's offer art: the r42
+    // log names "stage" for both) is an illustration, not a product: no studio tile, the outline when it needs one.
+    else if (kind === "stage" && stats && !stats.tainted && !over && !L.motion && rect.width <= 160 && rect.height <= 160 && !pageIsProduct(document) && gridSlot(img) !== "product") kind = "unread-mark";
     // r42: an unreadable icon up to 64 px (airbnb's 48 px category icons; iconSized stops below 48x48) that the format
     // rules call a photo ("none-light") stayed as drawn: dark ink on the dark pill. It is outlined like other marks.
     else if (kind === "none-light" && stats && stats.tainted && !over && !L.motion && rect.width <= 64 && rect.height <= 64) kind = "unread-mark";
@@ -2842,6 +2845,8 @@
   function copyOver(M, r) {
     var host = mediaHost(M, r), out = [], Mh = outerHost(M);
     if (!host) return out;
+    r = clippedRect(M, r);   // r44: only copy over the painted (unclipped) part of the media
+    if (r.width < 1 || r.height < 1) return out;
     var all = host.querySelectorAll("*");
     for (var q = 0; q < all.length && q < 400 && out.length < 4; q++) {
       var T = all[q];
@@ -4311,8 +4316,29 @@
     var w = nw * sc, h = nh * sc, l = b.left + (b.width - w) / 2, t = b.top + (b.height - h) / 2;
     return { left: l, top: t, right: l + w, bottom: t + h, width: w, height: h };
   }
+  // r43: the part of a media box that is actually painted: its box cut by every ancestor that clips (overflow other than
+  // visible). Google Maps' place photo is a tall image in a short clipping header; its unclipped box reached over the
+  // title, the rating and the action buttons below it, so they were judged as copy over the photo: the photo got the
+  // author's white ground and the copy kept Google's dark grey (#1f1f1f on black, the r42 Safari run's dim title).
+  function clippedRect(M, r) {
+    var L = r.left, T = r.top, R = r.right, B = r.bottom;
+    for (var a = parentOf(M), d = 0; a && a !== document.body && a !== document.documentElement && d < 10; a = parentOf(a), d++) {
+      var cs = layerOf(a).cs;
+      if (!cs) continue;
+      var ox = cs.overflowX || cs.overflow, oy = cs.overflowY || cs.overflow;
+      if ((ox && ox !== "visible") || (oy && oy !== "visible")) {
+        var ar = a.getBoundingClientRect();
+        if (ox && ox !== "visible") { L = Math.max(L, ar.left); R = Math.min(R, ar.right); }
+        if (oy && oy !== "visible") { T = Math.max(T, ar.top); B = Math.min(B, ar.bottom); }
+      }
+      if (cs.position === "fixed") break;
+    }
+    if (R < L) R = L;
+    if (B < T) B = T;
+    return { left: L, top: T, right: R, bottom: B, width: R - L, height: B - T };
+  }
   function mostlyOver(T, M) {
-    var a = textRect(T), b = imgContentRect(M, M.getBoundingClientRect());
+    var a = textRect(T), b = clippedRect(M, imgContentRect(M, M.getBoundingClientRect()));
     var ow = Math.min(a.right, b.right) - Math.max(a.left, b.left), oh = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
     return ow > 0 && oh > 0 && ow * oh >= 0.5 * a.width * a.height;
   }
