@@ -11,6 +11,40 @@ All notable changes to the patched Noir Safari extension (macOS WebExtension, ma
 
 ---
 
+## [2026.3.2-r45] - 2026-12-27
+From Gemini's r44 targeted Safari run (16 pages, Capture on; report, screenshots and the exported log in noir-test-r44
+on the Desktop). r44 installed and passed every check on the Mac. Fixed in Safari by r44: the Google Maps place title and
+the text under the photo, NIH's topic icons, Google's Wikipedia icons, Mayo's logo, Student Aid's cards, the
+armconverter underline and Reddit's "Following" tab.
+### Fixed
+- **A page that replaces its `<body>` after load was never planned (`startObservers()`, `activate()`):** the
+  tools.usps.com tracking page logged no plan at all (no flip, no picture), and its navy "USPS Tracking" heading,
+  accordion titles and wordmark stayed dark on black. The body observer and the regions belonged to the body the page
+  loaded with; the results came in as a new body. The observer now follows `document.body` (a root observer notices the
+  swap) and the new body is planned from scratch.
+- **Dark copy over a see-through CSS background picture (`seeThroughBg()`, `planTextOverMedia()`):** jobs.northwell.edu's
+  category labels sit over a map pattern layer behind a translucent column; with no pixels to read, the author's dark
+  grey came back (reason `media`) on the black page. As r41 did for pictures, copy drawn dark over a CSS background
+  picture whose page is now dark takes Core's light colour (with the halo when no author layer is between).
+- **Decorative strips on the grey studio tile (`planImage()`):** cvs.com's confetti band was staged as a light slab. A
+  readable cutout three times as wide as tall (or tall), outside product grids, is shown as drawn.
+- **White promo pictures (`planImage()`):** cvs.com's ExtraCare card (a readable opaque picture with a white edge) stood
+  as a pure white box; it is dimmed like r40's unreadable white thumbnails.
+- **Dark icons among dimmed thumbnails (new `dim-rim`):** Best Buy's star and "My" icons in its deal strip, dark ink on
+  black. Dimmed thumbnails in a strip of 3 or more slots also get a faint 1 px light rim; a lone dimmed picture is
+  dimmed only (the r37 colour-mark gate caught the rim on a lone mark).
+### Added
+- `fixtures/gates/r45.html`, `r45b.html`, `probe-r45.js`, `assets/r45/`; `runR45Gates()` (5 gates; `mac_update.sh`
+  runs r45). WebKitGTK: r44 build 0/5, r45 5/5. JSC Suite 38 (U1-U4). The r40 thumbnail gate accepts `dim-rim`.
+### By design (no change)
+- Chase's three offer cards and its credit-card tile are pictures with their text drawn in; they are dimmed, not
+  recoloured. armconverter's current breadcrumb is the author's faded "current page" style, and the white line under
+  the focused code box is its focus underline.
+### Open (needs element details from Safari; the next Gemini run reads them in Web Inspector)
+- verified.usps.com's white "Create New Account" button (Noir wrote a dark fill that does not show), Etsy's "Get
+  inspired" text, Stripe's white "Accept and optimize payments" card, Reddit's search border, Student Aid's chat pill
+  and header logo, NIH's header wordmark, Wordle's gear tile, Northwell's search inputs and photo ring.
+
 ## [2026.3.2-r44] - 2026-12-27
 From the logs of Gemini's r42 Safari run (Capture on; `*-diag.json` read through the .txt copies the r43 Mac command
 made). r43 installed and passed every check on the Mac (37 suites after this release; all WebKit gates through r43).

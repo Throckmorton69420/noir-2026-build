@@ -1,0 +1,13 @@
+<!doctype html><html><head><meta charset="utf-8"><title>r45b: the page replaces its body after load</title>
+<link rel="stylesheet" href="noir-ext://fixtures/r40/xo.css">
+<style>body{margin:0;padding:40px;font:16px -apple-system,Helvetica,Arial,sans-serif;background:#fff;color:#222}</style>
+</head><body><p id="ld">Loading</p>
+<script>
+// tools.usps.com pattern: the tracking results arrive as a new <body> swapped in after load, then the address changes.
+setTimeout(function () {
+  var nb = document.createElement("body");
+  nb.innerHTML = '<h1 class="xo-h" id="xh">Package Tracking</h1><div class="xo-card"><span class="xo-cat" id="xc">Text and Email Updates</span><p id="xp">Ordinary paragraph.</p></div>';
+  document.documentElement.replaceChild(nb, document.body);
+  try { history.replaceState(null, "", location.pathname + "#results"); } catch (_) {}
+}, 1500);
+</script></body></html>

@@ -1,4 +1,4 @@
-/* Noir Enhance v4 — lazy geometry / pixel / motion engine (2026.3.2-r44).
+/* Noir Enhance v4 — lazy geometry / pixel / motion engine (2026.3.2-r45).
  * Core Noir owns every colour (and, Patch 19, exposes the author's originals as --noir-o-bg / --noir-o-fg).
  * This layer decides only what CSS cannot: text that Core left below min(author contrast, WCAG AA), transparent
  * images whose backdrop flipped light -> dark (pixels decide invert vs. author plate, one verdict per visual group),
@@ -159,7 +159,7 @@
     var host = "";
     try { host = String(location.hostname || ""); } catch (_) {}
     return {
-      version: "2026.3.2-r44",
+      version: "2026.3.2-r45",
       exportedAt: new Date().toISOString(),
       enabled: diagEnabled,
       host: host,
@@ -611,6 +611,7 @@
   var regions = new Set();       // { el, deep, gen, near, dist, patch: Set|null }
   var regionOf = new WeakMap();  // region root -> region
   var regionIO = null, mediaIO = null, verifyIO = null, bodyObserver = null, headObserver = null, pruneIntervalId = 0;
+  var observedBody = null, rootObserver = null, bodySwapped = false;   // r45: the <body> the observer watches
   var queue = [];                // regions waiting to be planned (near the viewport)
   var cursor = null;             // in-flight region plan { region, stack }
   var earlyMedia = new Set();      // media scanned ahead of the on-screen walk: re-judged once when the walk is done
@@ -846,6 +847,9 @@
       // light: most are shot on white, and that white glared on OLED black (the r39 Safari run: Amazon, Target, Best
       // Buy, Walmart, Home Depot, eBay, Etsy, CVS). It is dimmed, colours kept.
       "html body img[data-noir-timg=\"dim\"], " + pre + "img[data-noir-timg=\"dim\"] { filter: brightness(0.84) var(--noir-img-filter, brightness(1)) !important; }\n" +
+      // r45: in a strip of such thumbnails (3 or more in a row) each also gets a faint 1 px light rim, so a see-through
+      // icon among the photos (Best Buy's star and "My" in its deal strip, r44 Safari run) still shows its dark ink.
+      "html body img[data-noir-timg=\"dim-rim\"], " + pre + "img[data-noir-timg=\"dim-rim\"] { filter: brightness(0.84) drop-shadow(1px 0 0 rgba(255, 255, 255, 0.5)) drop-shadow(-1px 0 0 rgba(255, 255, 255, 0.5)) drop-shadow(0 1px 0 rgba(255, 255, 255, 0.5)) drop-shadow(0 -1px 0 rgba(255, 255, 255, 0.5)) var(--noir-img-filter, brightness(1)) !important; }\n" +
       pre + "[data-noir-timg=\"ink\"] { filter: brightness(0) invert(0.85) !important; }\n" +
       "html body img[data-noir-timg=\"outline\"], " + pre + "[data-noir-timg=\"outline\"] { filter: drop-shadow(1px 0 0 #fff) drop-shadow(-1px 0 0 #fff) drop-shadow(0 1px 0 #fff) drop-shadow(0 -1px 0 #fff) var(--noir-img-filter, brightness(1)) !important; background-color: transparent !important; }\n" +
       "html body img[data-noir-timg=\"halo\"], " + pre + "[data-noir-timg=\"halo\"] { filter: drop-shadow(0 0 0.75px rgba(255, 255, 255, 0.55)) var(--noir-img-filter, brightness(1)) !important; background-color: transparent !important; }\n" +
@@ -1028,7 +1032,7 @@
     if (tv.isLightTheme) restoreDarkSources(); else syncDarkSources(document);
     if (changed) shadowCssSync(false);
     startObservers();
-    if (changed || !regions.size) { gen++; buildRegionsFor(document.body); requeueNear(); }
+    if (changed || !regions.size || bodySwapped) { bodySwapped = false; gen++; buildRegionsFor(document.body); requeueNear(); }
     if (!wasActive || changed) diagSnapshot(wasActive ? "theme-change" : "activate");
     schedule();
     } catch (err) {
@@ -2185,7 +2189,7 @@
       if (e !== el && layerOf(e).curOwn.a >= 0.995) break;
       for (var s = e.previousElementSibling, k = 0; s && k < 6; s = s.previousElementSibling, k++) {
         var m = /^(IMG|VIDEO|PICTURE|CANVAS)$/.test(s.tagName) ? s : (s.querySelector ? s.querySelector("img, video, canvas") : null);
-        if (!m || (m.hasAttribute("data-noir-timg") && m.getAttribute("data-noir-timg") !== "dim")) continue;   // a treated cutout: the page is its backdrop (a dimmed photo is still the photo)
+        if (!m || (m.hasAttribute("data-noir-timg") && m.getAttribute("data-noir-timg") !== "dim" && m.getAttribute("data-noir-timg") !== "dim-rim")) continue;   // a treated cutout: the page is its backdrop (a dimmed photo is still the photo)
         var mrec = record.get(m);
         if (mrec && mrec.opaqueShare != null && mrec.opaqueShare < 0.9) continue;
         var mr = m.getBoundingClientRect();
@@ -2820,6 +2824,13 @@
     // r42: an unreadable icon up to 64 px (airbnb's 48 px category icons; iconSized stops below 48x48) that the format
     // rules call a photo ("none-light") stayed as drawn: dark ink on the dark pill. It is outlined like other marks.
     else if (kind === "none-light" && stats && stats.tainted && !over && !L.motion && rect.width <= 64 && rect.height <= 64) kind = "unread-mark";
+    // r45: a readable cutout three times as wide as tall (or tall), off product grids: a decorative strip (cvs.com's
+    // confetti band above a section heading, staged on the grey studio tile as a light slab in the r44 Safari run), not
+    // a product. It is shown as drawn on the dark page.
+    else if ((kind === "stage" || kind === "merge") && stats && !stats.tainted && !over && !L.motion && (rect.width >= 3 * rect.height || rect.height >= 3 * rect.width) && gridSlot(img) !== "product") kind = "none";
+    // r45: a readable opaque picture with a white edge (a logo or a promo shot on white: cvs.com's ExtraCare card stood
+    // as a pure white box on the dark page) glares like the unreadable white thumbnails r40 dims; it is dimmed too.
+    else if (kind === "none-light" && stats && !stats.tainted && stats.opaqueShare > 0.94 && stats.edgeLight > 0.8 && !over && !L.motion && thumbSized(rect)) kind = "dim-photo";
     decide(img, kind, L, rect);
     if (over && mediaIO) { mediaScanned.delete(img); try { mediaIO.unobserve(img); mediaIO.observe(img); } catch (_) {} }
   }
@@ -2873,9 +2884,19 @@
   function seeThroughAsDrawn(M) {
     if (!M || M.tagName !== "IMG" || opaqueArt(M)) return false;
     var t = M.getAttribute("data-noir-timg");
-    return !t || t === "dim";
+    return !t || t === "dim" || t === "dim-rim";
   }
   var NO_ALPHA = /\.(?:jpe?g|jfif|bmp)(?:[?#;]|$)|^data:image\/(?:jpe?g|bmp)/i;
+  // r45: a CSS background picture that may be see-through, over a page Noir made dark (no light ground under it).
+  function seeThroughBg(M) {
+    if (!M || M.nodeType !== 1 || /^(?:IMG|VIDEO|CANVAS|svg|SVG|PICTURE)$/.test(M.tagName) || M.hasAttribute("data-noir-timg")) return false;
+    try {
+      var u = glyphUrl(getComputedStyle(M).backgroundImage) || "";
+      if (!u || NO_ALPHA.test(u)) return false;
+      var ML = layerOf(M);
+      return relativeLuminance(ML.curBase || ML.cur) < 0.2 && ML.curOwn.a < 0.5;
+    } catch (_) { return false; }
+  }
   function darkCopyOverUnreadable(img, src, rect, copies) {
     if (!copies.length || themeVars.isLightTheme || NO_ALPHA.test(String(src || ""))) return false;   // callers: pixels unreadable
     // r41: nor under a hero-wide one (60% of the window or more): the outlook.com product hero, a see-through PNG as wide
@@ -3671,7 +3692,7 @@
           var m = groups.get(p);
           if (!m) { m = new Map(); groups.set(p, m); }
           var g = m.get(key);
-          if (!g) { g = { level: 0, readable: false, members: new Set() }; m.set(key, g); }
+          if (!g) { g = { level: 0, readable: false, members: new Set(), slots: same }; m.set(key, g); }
           return g;
         }
       }
@@ -3688,7 +3709,7 @@
     if (own === "invert") return gl >= 2 ? "plate" : "invert";
     if (own === "none") return gl >= 1 && g.members.size > 1 ? (gl >= 2 ? "plate" : "invert") : "none";
     if (own === "unknown") return g && g.readable ? (gl >= 2 ? "plate" : gl >= 1 ? "invert" : "none") : "plate";
-    if (own === "dim-photo") return g && g.cutout ? "stage" : "dim";
+    if (own === "dim-photo") return g && g.cutout ? "stage" : (g && Math.max(g.slots || 0, g.members ? g.members.size : 0) >= 3 ? "dim-rim" : "dim");   // r45: dim-rim in a strip of 3+ slots
     if (own === "unread-mark") return g && g.readable ? (gl >= 2 ? "outline" : gl >= 1 ? "invert" : "none") : "outline";   // r42: never a plate
     return "none";
   }
@@ -4551,6 +4572,12 @@
       // (outlook.com's product hero in the r39 Safari run). Core's light colour with the halo reads on black and on the
       // light parts of the art alike.
       choice = "cur"; halo = true;
+    } else if (darkTheme && ownClear && readsOnBlack(fgCur) && relativeLuminance(fgAuth) < 0.18 && seeThroughBg(M)) {
+      // r45: the same for a CSS background picture under the copy (a map pattern layer behind jobs.northwell.edu's job
+      // list in the r44 Safari run: the category labels kept their dark grey on the black page, reason "media"). Its
+      // see-through parts show Noir's dark page, so the author's dark pairing is gone; Core's light colour reads there,
+      // with the halo for the lines of the picture (none under translucent author layers, which carry their own edge).
+      choice = "cur"; halo = !scr.length;
     } else if (darkTheme && !scr.length && ownClear && readsOnBlack(fgCur) && relativeLuminance(fgAuth) >= 0.3) {
       // r36: an unreadable picture under copy the author drew light too: Core's light colour with the halo.
       // r40: not over a picture that has no see-through pixels (a JPEG hero): the author's light copy was made for
@@ -4735,6 +4762,22 @@
       bodyObserver = new MutationObserver(onMutations);
       // No style/class across the body: animation and hover churn must never re-plan anything.
       bodyObserver.observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: OBSERVED_ATTRS });
+      observedBody = document.body;
+    } else if (bodyObserver && document.body && observedBody !== document.body) {
+      // r45: the page replaced <body> itself (a results page swapped in after load: tools.usps.com's tracking page in the
+      // r44 Safari run logged no plan at all). The observer still watched the detached old body and the regions were
+      // the old body's, so nothing on the new one was ever judged. Watch the new body and plan it from scratch.
+      try { bodyObserver.disconnect(); } catch (_) {}
+      bodyObserver.observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: OBSERVED_ATTRS });
+      observedBody = document.body; bodySwapped = true;
+    }
+    if (!rootObserver && document.documentElement && typeof MutationObserver !== "undefined") {
+      rootObserver = new MutationObserver(function () {
+        if (!active || !document.body || document.body === observedBody) return;
+        startObservers();
+        if (bodySwapped) { bodySwapped = false; gen++; buildRegionsFor(document.body); requeueNear(); diagRecord("lifecycle", { ev: "body-swap" }, "body-swap"); schedule(); }
+      });
+      rootObserver.observe(document.documentElement, { childList: true });
     }
     startArtWatch();
     if (!window.__noirEnhListenersHooked) {

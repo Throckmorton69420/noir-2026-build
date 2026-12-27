@@ -7,7 +7,7 @@
  */
 var BUILD = arguments[0];
 var chrome;   // r35: set by Suite 29 L6 only
-var NOIR_VERSION = "2026.3.2-r44";   // the one version every suite checks (r33: was repeated literally in each suite)
+var NOIR_VERSION = "2026.3.2-r45";   // the one version every suite checks (r33: was repeated literally in each suite)
 var passes = 0;
 function assert(cond, msg) { if (!cond) throw new Error("ASSERT FAILED: " + msg); }
 function pass(msg) { passes++; print("PASS " + passes + ": " + msg); }
@@ -1825,5 +1825,32 @@ function r44check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) {
 })();
 assert(r44Checks.length === 0, r44Checks.length + " r44 check(s) failed:\n    " + r44Checks.join("\n    "));
 pass("r44: copy below clipped photos keeps Core's colour, small illustrations off product pages get no studio tile (r42 Safari logs)");
+
+// Suite 38: r45: the r44 Safari run (Gemini, Dec 27): swapped bodies, pattern layers, strips, white promo pictures, icons among thumbnails.
+var r45Checks = [];
+function r45check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) { r45Checks.push(name + ": " + (e && e.message || e)); print("  FAIL " + name + ": " + (e && e.message || e)); } }
+(function () {
+  var src = readFile(BUILD + "/noir-enhance.js"), pre = readFile(BUILD + "/noir-prepaint.js");
+  r45check("U1 a page that replaces its <body> is watched and planned again (observer and regions follow the new body)", function () {
+    assert(src.indexOf("} else if (bodyObserver && document.body && observedBody !== document.body) {") >= 0, "observer follows the body");
+    assert(src.indexOf("rootObserver.observe(document.documentElement, { childList: true });") >= 0, "body replacement noticed");
+    assert(src.indexOf("if (changed || !regions.size || bodySwapped) { bodySwapped = false; gen++; buildRegionsFor(document.body); requeueNear(); }") >= 0, "activation re-plans a swapped body");
+  });
+  r45check("U2 dark copy over a see-through CSS background picture on the dark page gets Core's colour", function () {
+    assert(src.indexOf("function seeThroughBg(M)") >= 0 && src.indexOf("relativeLuminance(fgAuth) < 0.18 && seeThroughBg(M)) {") >= 0, "seeThroughBg branch");
+  });
+  r45check("U3 a readable strip three times as wide as tall is shown as drawn; a readable white-edged opaque picture is dimmed", function () {
+    assert(src.indexOf('(rect.width >= 3 * rect.height || rect.height >= 3 * rect.width) && gridSlot(img) !== "product") kind = "none";') >= 0, "strip");
+    assert(src.indexOf('stats.opaqueShare > 0.94 && stats.edgeLight > 0.8 && !over && !L.motion && thumbSized(rect)) kind = "dim-photo";') >= 0, "white picture dimmed");
+  });
+  r45check("U4 dimmed thumbnails in a strip of 3 or more carry a faint 1 px light rim (enhance and Stage-0 alike); a lone one is dimmed only", function () {
+    assert(src.indexOf('img[data-noir-timg=\\"dim-rim\\"] { filter: brightness(0.84) drop-shadow(1px 0 0 rgba(255, 255, 255, 0.5)) drop-shadow(-1px 0 0 rgba(255, 255, 255, 0.5))') >= 0, "enhance");
+    assert(pre.indexOf('img[data-noir-timg=\\"dim-rim\\"]{filter:brightness(0.84) drop-shadow(1px 0 0 rgba(255,255,255,0.5)) drop-shadow(-1px 0 0 rgba(255,255,255,0.5))') >= 0, "Stage-0");
+    assert(E.resolveTimg("dim-photo", { level: 0, readable: false, size: 3 }, false, "smart", false) === "dim-rim", "strip: dim-rim");
+    assert(E.resolveTimg("dim-photo", null, false, "smart", false) === "dim", "alone: dim");
+  });
+})();
+assert(r45Checks.length === 0, r45Checks.length + " r45 check(s) failed:\n    " + r45Checks.join("\n    "));
+pass("r45: swapped bodies planned, copy over pattern layers, decorative strips and white promo pictures, icons among dimmed thumbnails (r44 Safari run)");
 
 print("ALL " + passes + " JSC v4 SUITES PASSED");

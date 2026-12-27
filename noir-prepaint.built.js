@@ -99,6 +99,7 @@
         "html body img[data-noir-timg=\"stage\"]{background-color:var(--noir-enh-bg,#c4c8ce)!important;background-image:none!important;border-radius:10px!important;box-shadow:inset 0 0 0 1px rgba(0,0,0,0.08)!important;filter:var(--noir-img-filter,none)!important;mix-blend-mode:normal!important}" +
         "html body img[data-noir-timg=\"merge\"]{background-color:#d8dce2!important;background-image:none!important;border-radius:10px!important;box-shadow:inset 0 0 0 1px rgba(0,0,0,0.08)!important;filter:var(--noir-img-filter,none)!important;mix-blend-mode:normal!important}" +
         "html body img[data-noir-timg=\"dim\"]{filter:brightness(0.84) var(--noir-img-filter,brightness(1))!important}" +
+        "html body img[data-noir-timg=\"dim-rim\"]{filter:brightness(0.84) drop-shadow(1px 0 0 rgba(255,255,255,0.5)) drop-shadow(-1px 0 0 rgba(255,255,255,0.5)) drop-shadow(0 1px 0 rgba(255,255,255,0.5)) drop-shadow(0 -1px 0 rgba(255,255,255,0.5)) var(--noir-img-filter,brightness(1))!important}" +
         "html body img[data-noir-timg=\"outline\"]{filter:drop-shadow(1px 0 0 #fff) drop-shadow(-1px 0 0 #fff) drop-shadow(0 1px 0 #fff) drop-shadow(0 -1px 0 #fff) var(--noir-img-filter,brightness(1))!important;background-color:transparent!important}" +
         "html body img[data-noir-timg=\"halo\"]{filter:drop-shadow(0 0 0.75px rgba(255,255,255,0.55)) var(--noir-img-filter,brightness(1))!important;background-color:transparent!important}" +
         "}";

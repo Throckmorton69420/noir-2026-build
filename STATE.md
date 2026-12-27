@@ -41,6 +41,16 @@ skipped r8-r32 and now restarts at r33).
   uses the Mac's computed values. Open: why Core maps `#0a84ff` (border) to 2.99:1 on Apple WebKit and 3.31:1 on
   WebKitGTK, and `#2a2a2a` to a lighter grey on the Mac; the Mac command prints the tags and raw computed sides.
 
+## r45
+- startObservers: observedBody; a rootObserver (documentElement childList) notices a swapped <body>; the body observer
+  moves to it and activate()/the root observer rebuild regions (bodySwapped).
+- seeThroughBg(M): non-media element with a non-JPEG CSS background url, curBase dark, own fill < 0.5 alpha; dark author
+  copy over it -> Core colour (halo only without scrims).
+- planImage: readable stage/merge with aspect >= 3 off product grids -> none; readable opaque (opaqueShare > 0.94) with
+  edgeLight > 0.8, thumbSized -> dim-photo.
+- effective(dim-photo): group slots (groupFor's sibling count) >= 3 -> dim-rim (dim + four 1 px rgba(255,255,255,.5)
+  drop-shadows); enhance and Stage-0 both carry the rule.
+
 ## r44
 - clippedRect(M, r): media rect intersected with up to 10 ancestors whose overflow is not visible (stops at body or a
   fixed ancestor); mostlyOver() and copyOver() judge copy against it (Google Maps title below a clipped hero photo).
