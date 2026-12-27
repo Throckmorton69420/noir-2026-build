@@ -11,6 +11,39 @@ All notable changes to the patched Noir Safari extension (macOS WebExtension, ma
 
 ---
 
+## [2026.3.2-r42] - 2026-12-27
+The r39 Safari report (61 sites) gone through again, finding by finding, with Gemini's Safari screenshots.
+### Fixed
+- **airbnb.com header: dark top, white bottom; the sticky header on scroll white with a pale "Become a host"
+  (`lightWashFill()`):** the header's search band is a var() fallback holding
+  `linear-gradient(in srgb, var(--a) 39.9%, color-mix(in srgb, var(--b) 54%, var(--a)) 100%)`. Core leaves it (a var()
+  inside a var() fallback with color-mix) and Noir's own light-wash fill rewrote only `rgb()` stops, while Safari keeps
+  the color-mix() stop as `color(srgb ...)`: the top went dark, the bottom stayed white (Gemini's screenshot 1). The fill
+  also needed 120 px of height, so the compact sticky header (80-96 px) stayed white (screenshots 2 and 3). Every colour
+  form a computed stop can hold is now rewritten (rgb, hsl, oklch, oklab, lab, lch, color(), hex), and white or
+  near-white fades 40-119 px tall are covered; short coloured gradients (buttons, badges) are left as drawn.
+  Reproduced in WebKitGTK by the new fixture: r41 1/3, r42 3/3.
+- **White squares behind icons and glyphs that Core shows as a negative (Core Patch 27):** Core draws its negative of a
+  CSS picture as an SVG wrapper whose feColorMatrix added +1 from the bias column. Safari filters premultiplied pixels,
+  so every transparent pixel came out (1,1,1,0) and the whole filter region painted white: espn.com's play glyph as a
+  solid white square in Gemini's screenshot, and the same box behind any dark CSS icon Core inverts. The +1 now comes
+  from the alpha column (R' = A - ...): the same result for opaque pixels, and transparent pixels stay transparent in
+  premultiplied and straight-alpha pipelines alike. WebKitGTK filters straight alpha, so the square never showed here;
+  the new Mac gate `r42/css-picture-negative-no-white-square` checks it in WKWebView.
+- **No picture tile on page-wide SVG charts:** an inline SVG wider than 800 px or 60% of the window (weather.com's
+  2336 px hourly chart) is never given a plate or product tile; its strokes are judged as before.
+### Added
+- `fixtures/gates/r42.html` + `probe-r42.js`; `test_webkit.swift` `runR42Gates()` (4 gates); `mac_update.sh` runs r42
+  by default. JSC Suite 35 (R1-R3, including the matrix arithmetic). `verify_all.py` Patch 27 contract.
+- **Evidence:** JSC 35/35; cloud verify; WebKitGTK r33 10/10, r36 9/9, r36b 7/7, r37 3/3, r40 4/4, r41 3/3 (system
+  light and dark), r42 4/4 (r41 build 2/4). 65-site scroll-through matrix against r41: unchanged except shopify.com,
+  whose hero words animate (a second run of both builds gave identical results).
+### Not reproduced here (needs one Safari visit with Capture on)
+- weather.com's hourly chart card is a flat grey (196,199,206, square corners) in Safari only. The live markup and CSS
+  render it dark under Noir in WebKitGTK at 1280 and 1920 px, in view and scrolled to; the grey matches Noir's product
+  tile colour, which Noir gives only to pictures and inline SVG (r42 now keeps it off wide charts). The r39 log for that
+  tab has no entries because Export JSON turned Capture off (fixed in r40), so the element is not named anywhere.
+
 ## [2026.3.2-r41] - 2026-12-26
 The four r39 Safari findings r40 left open, worked from the live pages (espn.com, weather.com), the outlook.com page's
 saved copy (the live address now answers 404), and new fixtures that reproduce three of them in WebKitGTK.
