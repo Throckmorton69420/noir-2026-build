@@ -1,4 +1,4 @@
-# STATE — Noir 2026.3.2 patched build   (updated 2026-12-27, 2026.3.2-r43)
+# STATE — Noir 2026.3.2 patched build   (updated 2026-12-27, 2026.3.2-r46)
 
 ## Goal
 Zero-lag, zero-pop-in OLED dark mode across macOS Extension.appex, Mac Extension.appex and the unsigned iOS .ipa,
@@ -40,6 +40,13 @@ skipped r8-r32 and now restarts at r33).
 - `darkBorderLift()` floor 3:1 (2.4:1 disabled), up from 2.6:1: the Mac WKWebView tab underline sat at 2.99:1. Suite 28
   uses the Mac's computed values. Open: why Core maps `#0a84ff` (border) to 2.99:1 on Apple WebKit and 3.31:1 on
   WebKitGTK, and `#2a2a2a` to a lighter grey on the Mac; the Mac command prints the tags and raw computed sides.
+
+## r46
+- First-principles pass: `treatPicture()` (4 picture rules), one copy-over-unknown-pixels rule, `auditCoverage()`.
+- Unread-stylesheet fallbacks: nested same-colour boxes, `missedLightBorder()`, SVG text floor, `elevated()` step,
+  `lightSolidLayers()`, re-judge under new lifts, `overlayMediaUnder()`, `coreMissedCopyOver()`, pill copy floor.
+- Gates: r46 (5) on Mac and WebKitGTK; JSC Suite 39. Corpus: XO (cross-origin sheets via background fetch) and NF
+  (no fetch) runs in /home/claude/sites (not in the repo).
 
 ## r45
 - startObservers: observedBody; a rootObserver (documentElement childList) notices a swapped <body>; the body observer

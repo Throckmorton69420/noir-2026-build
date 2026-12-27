@@ -1,4 +1,4 @@
-/* Noir Enhance v4 — lazy geometry / pixel / motion engine (2026.3.2-r45).
+/* Noir Enhance v4 — lazy geometry / pixel / motion engine (2026.3.2-r46).
  * Core Noir owns every colour (and, Patch 19, exposes the author's originals as --noir-o-bg / --noir-o-fg).
  * This layer decides only what CSS cannot: text that Core left below min(author contrast, WCAG AA), transparent
  * images whose backdrop flipped light -> dark (pixels decide invert vs. author plate, one verdict per visual group),
@@ -159,7 +159,7 @@
     var host = "";
     try { host = String(location.hostname || ""); } catch (_) {}
     return {
-      version: "2026.3.2-r45",
+      version: "2026.3.2-r46",
       exportedAt: new Date().toISOString(),
       enabled: diagEnabled,
       host: host,
@@ -1035,6 +1035,7 @@
     if (changed || !regions.size || bodySwapped) { bodySwapped = false; gen++; buildRegionsFor(document.body); requeueNear(); }
     if (!wasActive || changed) diagSnapshot(wasActive ? "theme-change" : "activate");
     schedule();
+    setTimeout(auditCoverage, 2500);   // r46: whatever arrived outside the observer's view during load
     } catch (err) {
       try { diagRecord("error", { ev: "activate-err", msg: String(err && err.message || err).slice(0, 120) }, "act-err"); } catch (_) {}
     }
@@ -1201,6 +1202,26 @@
   }
   function enqueue(r) { if (!r.queued) { r.queued = true; queue.push(r); } }
   function requeueNear() { regions.forEach(function (r) { if (r.near && r.el.isConnected) enqueue(r); }); }
+  // r46: coverage audit. Mutation records are the fast path for new content, but a page can bring content in ways the
+  // observer never reports to us (a swapped <body>, a subtree adopted from a template or another document, a shadow
+  // root attached after its host was planned). A few points across the window are checked: what is painted there must
+  // belong to a region, or a region is built for it and planned. Cheap (16 hit tests), run after activation, on scroll
+  // idle and with the periodic prune.
+  function auditCoverage() {
+    if (!active || !document.body || typeof document.elementFromPoint !== "function") return;
+    if (document.body !== observedBody) startObservers();
+    var w = window.innerWidth || 0, h = window.innerHeight || 0, added = 0;
+    for (var yi = 1; yi <= 4 && added < 8; yi++) for (var xi = 1; xi <= 4 && added < 8; xi++) {
+      var e = null;
+      try { e = document.elementFromPoint(w * xi / 5, h * yi / 5); } catch (_) {}
+      if (!e || e === document.documentElement || e === document.body || SKIP_TAGS[e.tagName] || regionContaining(e)) continue;
+      var top = e;
+      for (var p = parentOf(top); p && p !== document.body && p !== document.documentElement && !regionOf.get(p); p = parentOf(p)) top = p;
+      if (!top.isConnected) continue;
+      buildRegionsFor(top); added++;
+    }
+    if (added) { gen++; requeueNear(); diagRecord("lifecycle", { ev: "coverage", n: added }, "coverage"); schedule(); }
+  }
   function pruneRegions() {
     regions.forEach(function (r) {
       if (!r.el.isConnected) { regions.delete(r); regionOf.delete(r.el); if (regionIO) { try { regionIO.unobserve(r.el); } catch (_) {} } }
@@ -1645,7 +1666,7 @@
     }
     try { if (el.matches(SKIP_SUBTREE_SELECTOR)) return; } catch (_) {}
     var tag = el.tagName;
-    if (tag === "IMG") { planImage(el, L); return; }
+    if (tag === "IMG") { planImage(el, L); if (missedLightBorder(el, L, null) || (record.get(el) || {}).inkBd) planInk(el, L); return; }
     if (tag === "svg" || tag === "SVG") { planSvg(el, L); return; }
     if (tag === "VIDEO" || tag === "CANVAS") { registerMedia(el); return; }
     if (L.media === el) { var mr = el.getBoundingClientRect(); if (mr.width >= 160 && mr.height >= 90) registerMedia(el); }
@@ -1719,6 +1740,38 @@
     if (off && N.getAttribute("data-noir-timg") !== "uninvert") writes.push({ el: N, attr: "data-noir-timg", val: "uninvert" });
     return off;
   }
+  // r46: overlay copy (positioned above its surface) can sit over a picture that is neither its ancestor nor a near
+  // sibling: apple.com's Vision Pro headline is in an absolute layer beside the wrapper of the hero art, four levels up,
+  // past where the DOM searches look. Where the copy is positioned out of flow, the renderer is asked what lies under
+  // its centre down to its own surface; a picture there makes it copy over media.
+  function overlayMediaUnder(el, L) {
+    if (!themeVars || themeVars.isLightTheme || !document.elementsFromPoint) return null;
+    var stop = L.opaqueEl, positioned = false;
+    for (var a = el, d = 0; a && a !== stop && a.nodeType === 1 && d < 8; a = parentOf(a), d++) {
+      var ps = (layerOf(a).cs || {}).position;
+      if (ps === "absolute" || ps === "fixed") { positioned = true; break; }
+    }
+    if (!positioned) return null;
+    var tr = textRect(el);
+    if (!(tr.width >= 1 && tr.height >= 1)) return null;
+    var cx = tr.left + tr.width / 2, cy = tr.top + tr.height / 2;
+    if (cx < 0 || cy < 0 || cx >= (window.innerWidth || 0) || cy >= (window.innerHeight || 0)) return null;
+    var st; try { st = document.elementsFromPoint(cx, cy); } catch (_) { return null; }
+    for (var i = 0; i < st.length && i < 24; i++) {
+      var E = st[i];
+      if (E === el || el.contains(E)) continue;
+      if (E.tagName === "HTML" || E.tagName === "BODY" || E === stop) return null;
+      if (E.contains(el)) { if (layerOf(E).curOwn.a >= 0.995) return null; continue; }
+      var EL = layerOf(E), tg = E.tagName;
+      if (tg === "IMG" && !(E.complete && E.naturalWidth > 0)) continue;   // a broken picture paints nothing
+      if (tg === "IMG" || tg === "VIDEO" || tg === "CANVAS" || EL.media === E) {
+        var mr = E.getBoundingClientRect();
+        return mr.width >= 80 && mr.height >= 60 ? E : null;
+      }
+      if (EL.curOwn.a >= 0.995) return null;   // an opaque surface first: the copy sits on it
+    }
+    return null;
+  }
   function planText(el, L) {
     var cs = L.cs, rec = record.get(el);
     var negA = invertedAncestor(el);
@@ -1744,6 +1797,8 @@
       if (rec && rec.fg && !rec.over) queueFg(el, null);
       return;   // over a background image: media model / Core
     }
+    var om = overlayMediaUnder(el, L);
+    if (om) { planTextOverMedia(el, om, []); return; }
     var bgEl = L.opaqueEl, bg = L.cur, aBg = L.auth, bgs = L.stops && L.stops.length ? L.stops : null;
     var sib = siblingBackdrop(el, L);
     if (sib) { bgEl = sib.el; bg = sib.L.cur; aBg = sib.L.auth; bgs = null; }
@@ -1981,7 +2036,7 @@
     } else if (rec && rec.scrim) { /* the media model owns this layer (author scrim over media) */ }
     else if (themeVars && themeVars.isLightTheme && !isSwatchLike(el)) { /* light themes: Core's light poles stand; only swatches are restored */ }
     else if ((val = clipTextGradient(el, L, p, rec))) { want = "gtext"; reason = "clip-text-gradient"; }
-    else if (missed) { want = "lift"; val = missed; reason = "core-missed"; }
+    else if (missed) { want = (rec && rec.bg === "mark" && rec.missMark) || lightSolidLayers(L.cs.backgroundImage) ? "mark" : "lift"; val = missed; reason = "core-missed"; }
     else if (fpGround) { want = "lift"; val = fpGround; reason = "floating-pill"; }
     else if (fill) { want = "fill"; val = fill.bi; reason = "core-missed-fill"; }
     // Gradient-only swatch: the author's own image. Keyed on the author gradient (Patch 19), not on Core's current
@@ -2093,12 +2148,16 @@
     if (want && !r2.ovBg) { r2.baseBg = L.curOwn; }
     r2.baseBi = want === "fill" ? fill.base : null;
     r2.fillAnim = want === "fill" && (r2.fillAnim !== false || prev !== "fill") && finiteAnimRunning(el);
-    r2.bg = want; r2.bgVal = val; r2.ovBg = !!want || !!r2.timgBg;
+    r2.bg = want; r2.bgVal = val; r2.ovBg = !!want || !!r2.timgBg; r2.missMark = want === "mark" && reason === "core-missed";
     record.set(el, r2);
     if (want === "flat") L.cur = P ? P.cur : L.cur;
     else if (want === "fill") { L.cur = blend(fill.c, layerOf(p).cur); L.stops = null; }
-    else if (want && want !== "edge" && want !== "gtext") L.cur = blend(parseColor(val), layerOf(p).cur);
+    else if (want && want !== "edge" && want !== "gtext") { L.cur = blend(parseColor(val), layerOf(p).cur); if (want === "mark") { L.stops = null; L.curBase = L.cur; } }
     else L.cur = L.curBase;
+    // r46: a backdrop Core missed turned dark under copy that was already judged against its light paint (the copy of a
+    // page whose stylesheets Core could not read at all: jobs.northwell.edu's job list stayed dark grey on black). What
+    // is inside is judged again against the new backdrop.
+    if ((reason === "core-missed" || (isBody && want === "lift")) && prev !== "lift" && prev !== "mark" && el.querySelector) rejudgeSubtree(el);
     if (reason === "core-missed" && el.querySelectorAll) {
       try {
         var dImgs = el.querySelectorAll("img");
@@ -2166,6 +2225,38 @@
       if (c) return c;
     }
     return null;
+  }
+  // r46: a border still drawn light where Core darkened the page around it, from a rule Core never read (a stylesheet it
+  // could not fetch, a rule inserted by script, a shadow root's own styles): a card's #d2d2d7 edge became a bright line
+  // and a photo's white 6px ring (white on the white page, so invisible as designed) a glaring circle on black
+  // (Northwell's portraits). The author drew it against a light backdrop: it keeps that contrast against the dark one
+  // Core gave, never more than the 3:1 a control edge needs (a white-on-white ring disappears, a light divider stays
+  // a quiet one). A border whose recorded author colour is dark was lightened by Core on purpose and stays.
+  function missedLightBorder(el, L, prev) {
+    if (!themeVars || themeVars.isLightTheme || !L.cs || L.media || L.motion) return null;
+    var cs = L.cs, sides = ["Top", "Right", "Bottom", "Left"], cols = [], cur = [], any = false;
+    var pe = parentOf(el), P = pe ? layerOf(pe) : null;   // the edge separates the box from what is around it
+    if (!P || !P.cs || P.media) return null;
+    var bg = P.cur, ab = P.auth;
+    if (!bg || !ab || relativeLuminance(bg) >= 0.2 || relativeLuminance(ab) < 0.5) return null;
+    var ob = (cs.getPropertyValue("--noir-o-bd") || "").trim();
+    if (ob) { var oa = authorBorder(el, cs); if (!oa || relativeLuminance(blend(oa, WHITE)) < 0.5) return null; }
+    try { if (siblingMediaUnder(el)) return null; } catch (_) {}
+    for (var i = 0; i < 4; i++) {
+      var sd = sides[i], c = parseColor(cs["border" + sd + "Color"]), st = cs["border" + sd + "Style"];
+      cur.push(c ? rgbStr(c) : "transparent");
+      var vis = !!(c && st && st !== "none" && st !== "hidden" && (parseFloat(cs["border" + sd + "Width"]) || 0) >= 0.75 && c.a >= 0.08);
+      if (!vis) { cols.push(c ? rgbStr(c) : "transparent"); continue; }
+      var shown = blendOver(c, c.a, bg);
+      if (relativeLuminance(shown) < 0.35) { cols.push(rgbStr(c)); continue; }
+      any = true;
+      var tgt = Math.max(1, Math.min(contrastRatio(blendOver(c, c.a, ab), ab), 3)), pl = relativeLuminance(bg);
+      var v = Math.round(255 * linearToSrgb(clamp01(tgt * (pl + 0.05) - 0.05)));
+      cols.push(tgt <= 1.02 ? rgbStr(bg) : rgbStr({ r: v, g: v, b: v, a: 1 }));
+    }
+    function sideList(a) { return a[0] === a[1] && a[1] === a[2] && a[2] === a[3] ? a[0] : a.join(" "); }
+    if (prev && sideList(cur) === prev) return prev;
+    return any ? sideList(cols) : null;
   }
   function borderOverMedia(el, L) {
     var cs = L.cs;
@@ -2281,6 +2372,7 @@
     if (!vbd && (isRadioOrCheckControl(el) || (r.width >= 8 && r.height >= 8 && Math.max(r.width, r.height) <= 40))) {
       vbd = darkBorderLift(el, L.cs, L.curBase, pbd);
     }
+    if (!vbd) vbd = missedLightBorder(el, L, pbd);
     if (vb === pb && va === pa && gb === pgb && ga === pga && vbdB === pbdB && vbdA === pbdA && vbd === pbd && vkb === pkb && vka === pka) return;
     var r2 = rec || {};
     r2.keepB = vkb; r2.keepA = vka;
@@ -2531,6 +2623,15 @@
     var role = el.getAttribute && el.getAttribute("role");
     return role !== "progressbar";
   }
+  function elevated(cs) {
+    if (!cs) return false;
+    if (cs.position === "fixed" || cs.position === "sticky") return true;
+    var sh = cs.boxShadow || "";
+    if (!sh || sh === "none" || /inset/.test(sh)) return false;
+    // a drop shadow with real blur: "rgba(0, 0, 0, .25) 0px 2px 10px 0px"
+    var m = sh.replace(/\([^)]*\)/g, "").match(/-?[\d.]+px/g);
+    return !!(m && m.length >= 3 && Math.abs(parseFloat(m[2])) >= 4);
+  }
   function coreMissedSurface(el, L, p, isBody) {
     if (!themeVars || themeVars.isLightTheme || L.media || (L.motion && !placeholderPulse(el, L)) || L.curOwn.a < 0.5) return null;
     if (relativeLuminance(L.curBase) <= 0.35) return null;
@@ -2541,7 +2642,10 @@
     var P = layerOf(p);
     if (relativeLuminance(P.cur) >= 0.2 || P.media) return null;
     var po = P.opaqueEl, prc = po ? record.get(po) : null;
-    if (prc && (prc.bg === "lift" || prc.bg === "mark") && contrastRatio(L.auth, P.auth) < 1.06) return null;
+    // r46: a light box inside a surface we lifted, drawn in the same author colour (the outlined "Create New Account"
+    // button on USPS's white sign-in card, both from a stylesheet Core could not read): r31 skipped it, so it stayed a
+    // white slab inside the dark card. It is still light and paints its own box: it takes the lifted parent's colour.
+    if (prc && (prc.bg === "lift" || prc.bg === "mark") && contrastRatio(L.auth, P.auth) < 1.06) return rgbStr(P.cur);
     if (isSwatchLike(el)) return null;
     if (!isBody) {
       try {
@@ -2552,6 +2656,11 @@
     var r = el.getBoundingClientRect();
     if (r.width < 6 || r.height < 6) return null;
     var tgt = Math.max(1, Math.min(contrastRatio(L.auth, P.auth), 1.35)), pl = relativeLuminance(P.cur);
+    // r46: a surface the author lifted off the page by its shadow alone (a fixed chat pill, a popover, a raised card:
+    // white on white with a soft shadow) would melt into the black page, its shadow invisible there: it takes the
+    // smallest visible step of lightness instead (dark-theme elevation). Studentaid.gov's "chat" pill, r44 Safari run.
+    // Near-black pages only: on a grey theme a shadow still shows, and a lighter fill would cost the muted copy (r15).
+    if (tgt < 1.3 && pl < 0.03 && elevated(L.cs)) tgt = 1.3;
     var v = Math.round(255 * linearToSrgb(clamp01(tgt * (pl + 0.05) - 0.05)));
     return rgbStr({ r: v, g: v, b: v, a: 1 });
   }
@@ -2579,6 +2688,14 @@
       if (Math.abs(st[i].r - st[0].r) > 2 || Math.abs(st[i].g - st[0].g) > 2 || Math.abs(st[i].b - st[0].b) > 2 || Math.abs(st[i].a - st[0].a) > 0.02) return null;
     }
     return st[0];
+  }
+  // r46: a box painted light by BOTH its colour and solid gradient layers (linear-gradient(#fff, #fff), a common way to
+  // keep a button white under a framework's colour): lifting the colour alone left the white layer showing over it.
+  function lightSolidLayers(bi) {
+    if (!bi || bi === "none" || bi.indexOf("gradient(") === -1 || bi.indexOf("url(") !== -1) return false;
+    var ls = bgLayers(bi);
+    for (var i = 0; i < ls.length; i++) { var c = solidLayerColor(ls[i]); if (!c || c.a < 0.5 || relativeLuminance(c) < 0.5) return false; }
+    return true;
   }
   function finiteAnimRunning(el) {
     try {
@@ -2802,37 +2919,43 @@
     if (stats === "defer") { decide(img, "pending", L, rect); return; }
     if (stats && !stats.tainted) { var orc = record.get(img) || {}; orc.opaqueShare = stats.opaqueShare; record.set(img, orc); }
     var kind = (stats && !stats.tainted) ? classify(stats, L.motion, rect) : structuralKind(img, src, rect, L.motion, L);
-    if (over && kind !== "stage" && kind !== "merge") kind = (stats && stats.tainted && darkCopyOverUnreadable(img, src, rect, copyOver(img, rect))) ? "plate" : "none";
-    // r37: a logo or icon whose pixels this world cannot read (cross-origin, no CORS: every third-party logo in the
-    // macOS Safari App Extension) was plated: a white tile behind each mark (the user's 61-site Mac run: stripe, wegmans,
-    // usps, espn, amazon, walmart, chase, ...). It now gets a light outline instead: dark ink reads on black through
-    // its edge, colour and light marks keep their look, and no tile is drawn. A readable peer still decides for a row.
-    else if (kind === "unknown" && stats && stats.tainted && !L.motion && markSized(rect)) kind = "unread-mark";   // r42: markSized (a 48 px icon was not iconSized)
-    // r40: a readable wordmark whose lettering is dark (a blue emblem beside dark grey "Zillow", a colourful hash beside
-    // black "slack") was plated white or staged grey: the r39 Safari run still saw a tile, or dark lettering on black,
-    // in those headers. Marks take the same light outline as unreadable ones; product pictures keep their tiles.
-    else if ((kind === "unknown" || kind === "none" || kind === "none-light") && stats && stats.tainted && !over && !L.motion && thumbSized(rect) && relativeLuminance(L.auth) > 0.6) kind = "dim-photo";
-    else if (!over && stats && !stats.tainted && !L.motion && ((kind === "plate" && markSized(rect)) || (kind === "stage" && markSized(rect)))) kind = "unread-mark";   // r42: markSized (figma's 120x60 marquee marks)
-    // r42: no white plate behind a mark at all. The r42 Safari run still found plates: structuralKind() answers "plate"
-    // for unreadable art (airbnb's category icons on a grey tile in the sticky search pill, wikipedia's and mayo's
-    // wordmarks, chase's logo), and readable marks outside logoSized/iconSized (figma's marquee logos: NETFLIX, zoom,
-    // GitHub as white boxes). A mark-sized picture with no copy over it takes the light outline instead.
-    if ((kind === "plate" || kind === "unknown") && !over && !L.motion && markSized(rect)) kind = "unread-mark";
-    // r44: a readable cutout up to 160 px on a page that sells nothing (nih.gov's topic icons, chase's offer art: the r42
-    // log names "stage" for both) is an illustration, not a product: no studio tile, the outline when it needs one.
-    else if (kind === "stage" && stats && !stats.tainted && !over && !L.motion && rect.width <= 160 && rect.height <= 160 && !pageIsProduct(document) && gridSlot(img) !== "product") kind = "unread-mark";
-    // r42: an unreadable icon up to 64 px (airbnb's 48 px category icons; iconSized stops below 48x48) that the format
-    // rules call a photo ("none-light") stayed as drawn: dark ink on the dark pill. It is outlined like other marks.
-    else if (kind === "none-light" && stats && stats.tainted && !over && !L.motion && rect.width <= 64 && rect.height <= 64) kind = "unread-mark";
-    // r45: a readable cutout three times as wide as tall (or tall), off product grids: a decorative strip (cvs.com's
-    // confetti band above a section heading, staged on the grey studio tile as a light slab in the r44 Safari run), not
-    // a product. It is shown as drawn on the dark page.
-    else if ((kind === "stage" || kind === "merge") && stats && !stats.tainted && !over && !L.motion && (rect.width >= 3 * rect.height || rect.height >= 3 * rect.width) && gridSlot(img) !== "product") kind = "none";
-    // r45: a readable opaque picture with a white edge (a logo or a promo shot on white: cvs.com's ExtraCare card stood
-    // as a pure white box on the dark page) glares like the unreadable white thumbnails r40 dims; it is dimmed too.
-    else if (kind === "none-light" && stats && !stats.tainted && stats.opaqueShare > 0.94 && stats.edgeLight > 0.8 && !over && !L.motion && thumbSized(rect)) kind = "dim-photo";
+    kind = treatPicture(img, src, kind, stats, rect, L, over);
     decide(img, kind, L, rect);
     if (over && mediaIO) { mediaScanned.delete(img); try { mediaIO.unobserve(img); mediaIO.observe(img); } catch (_) {} }
+  }
+  // r46: one decision for every picture, from what the page shows and what is known of its pixels. It replaces the
+  // r37-r45 chain of exceptions, each written for one Safari run (white tiles behind marks, grey tiles behind
+  // illustrations and strips, white promo pictures, dark ink on black). The rules:
+  //  1. A light ground is drawn under a picture only as a backdrop that the author's copy over it needs, or under a
+  //     product object on a page that presents products (the studio tile). Never as a fix for lost ink.
+  //  2. Ink that the dark page swallows (lost marks, lettering, objects drawn for white) keeps a light outline.
+  //  3. A light opaque picture (shot on white) is dimmed, never boxed; one that cannot be read and is sized like a
+  //     thumbnail on a page drawn light is assumed shot on white.
+  //  4. Everything else is shown as drawn, and classify() keeps inverting flat dark ink.
+  function treatPicture(img, src, kind, stats, rect, L, over) {
+    if (L.motion) return kind;                       // moving pictures: classify() already chose, never boxed
+    var readable = !!(stats && !stats.tainted), object = kind === "stage" || kind === "merge";
+    var mark = markSized(rect), strip = rect.width >= 3 * rect.height || rect.height >= 3 * rect.width;
+    var product = object && !mark && !strip && (gridSlot(img) === "product" || productContext(img, rect));
+    if (over) {
+      // Copy over the picture: the picture is that copy's backdrop (rule 1).
+      if (product) return kind;
+      return (!readable && stats && darkCopyOverUnreadable(img, src, rect, copyOver(img, rect))) ? "plate" : "none";
+    }
+    if (object) {
+      if (product) return kind;                                                   // a presented product: studio tile
+      if (kind === "merge") return readable && stats.edgeLight > 0.8 && thumbSized(rect) ? "dim-photo" : "none";   // rule 3
+      return readable && stats.vanish < 0.1 && !mark ? "none" : "unread-mark";    // an object as art (rule 2 / 4)
+    }
+    if (kind === "plate") return "unread-mark";                                  // rule 2: no tile for lost ink
+    var lightPage = relativeLuminance(L.auth) > 0.6;
+    if (!readable) {
+      if (kind === "unknown") return thumbSized(rect) && !mark && lightPage && !FMT_FLAT.test(String(src || "")) ? "dim-photo" : "unread-mark";
+      if (kind === "none-light" || kind === "none") return thumbSized(rect) && lightPage ? "dim-photo" : mark ? "unread-mark" : kind;
+      return kind;
+    }
+    if (kind === "none-light" && stats.opaqueShare > 0.94 && stats.edgeLight > 0.8 && thumbSized(rect)) return "dim-photo";   // rule 3
+    return kind;
   }
   // Direct-text elements of the media's own container whose text box mostly lies on M and that paint after it
   // (document order; positioned copy in the same host). Layout reads only — usable off-screen, unlike hit-testing.
@@ -2881,21 +3004,19 @@
   // author's pairing). Unreadable pixels on the author's own ground are exactly the author's design, so the media model
   // keeps the author's copy colour. Light copy (drawn for a dark picture or for black) gets nothing: it reads on black.
   // Never for a page-wide picture (a page-wide light slab).
-  function seeThroughAsDrawn(M) {
-    if (!M || M.tagName !== "IMG" || opaqueArt(M)) return false;
-    var t = M.getAttribute("data-noir-timg");
-    return !t || t === "dim" || t === "dim-rim";
-  }
   var NO_ALPHA = /\.(?:jpe?g|jfif|bmp)(?:[?#;]|$)|^data:image\/(?:jpe?g|bmp)/i;
-  // r45: a CSS background picture that may be see-through, over a page Noir made dark (no light ground under it).
-  function seeThroughBg(M) {
-    if (!M || M.nodeType !== 1 || /^(?:IMG|VIDEO|CANVAS|svg|SVG|PICTURE)$/.test(M.tagName) || M.hasAttribute("data-noir-timg")) return false;
-    try {
-      var u = glyphUrl(getComputedStyle(M).backgroundImage) || "";
-      if (!u || NO_ALPHA.test(u)) return false;
-      var ML = layerOf(M);
-      return relativeLuminance(ML.curBase || ML.cur) < 0.2 && ML.curOwn.a < 0.5;
-    } catch (_) { return false; }
+  // r46: what lies under copy over a picture is the author's own: opaque art shown as drawn, or a restored light ground.
+  var GROUND_TIMG = { plate: 1, stage: 1, merge: 1, "studio-gray": 1, "white-mat": 1, "light-pill": 1, "neutral-pad": 1 };
+  function authorGround(M) {
+    var t = M && M.getAttribute ? M.getAttribute("data-noir-timg") : null;
+    if (t && GROUND_TIMG[t]) return true;
+    return opaqueArt(M) && (!t || t === "dim" || t === "dim-rim");
+  }
+  // Author scrims between the picture and the copy that together make a light ground of their own (a frosted panel).
+  function scrimSolid(scr) {
+    var a = 0, lum = 0;
+    for (var i = 0; i < scr.length; i++) { var c = scr[i].auth; if (!c || c.a < 0.03) continue; lum = lum * (1 - c.a) + relativeLuminance(c) * c.a; a = a + c.a * (1 - a); }
+    return a >= 0.85 && lum / Math.max(a, 0.01) > 0.5;
   }
   function darkCopyOverUnreadable(img, src, rect, copies) {
     if (!copies.length || themeVars.isLightTheme || NO_ALPHA.test(String(src || ""))) return false;   // callers: pixels unreadable
@@ -2962,7 +3083,7 @@
       if (hasText) floorSvgText(svg, plate ? plate.el : null, plate ? plate.fill : null, L);
       return;
     }
-    var n = 0, vanish = 0, colour = 0, visible = 0, ext = 0, fillLost = [], otherLost = 0, urlPaint = 0, darkFills = [], darkOther = 0;
+    var n = 0, vanish = 0, colour = 0, visible = 0, ext = 0, fillLost = [], otherLost = 0, urlPaint = 0, darkFills = [], darkOther = 0, nText = 0;
     for (var i = 0; i < shapes.length && i < 40; i++) {
       if (shapes[i].closest("defs, symbol, mask, clipPath, pattern, marker")) continue;   // not painted where declared
       var scs = getComputedStyle(shapes[i]);
@@ -2983,6 +3104,7 @@
         var c = (k === 0 && inkAuth.has(shapes[i]) && shapes[i].getAttribute("data-noir-surface") === "shape") ? inkAuth.get(shapes[i]) : parseColor(pv);
         if (!c || c.a < 0.2) continue;
         n++;
+        if (shapes[i].localName === "text") nText++;
         var px = blendOver(c, c.a * (parseFloat(scs.opacity) || 1), L.curBase);
         var cc = contrastRatio(px, L.curBase);
         var ca = contrastRatio(blendOver(c, c.a, L.auth), L.auth), chrom = chromaOf(c) > 0.25;
@@ -3016,19 +3138,28 @@
     // colour says. Marks only (logo / icon sized); decorative art keeps its paint.
     if (!themeVars.isLightTheme && !fillLost.length && darkFills.length && !darkOther && !urlPaint && shapes.length <= 40 && (logoSized(rect) || iconSized(rect) || rect.height <= 80)
         && !svg.querySelector("image, foreignObject") && (darkFills.length === n || (visible > 0 && colour > 0 && visible + darkFills.length === n))) fillLost = darkFills;
+    // r46: <text> in an inline SVG is copy. Whatever the shapes' verdict, each label meets the same floor as HTML copy
+    // against the page it now sits on (a wordmark set in SVG text from a stylesheet Core could not read stayed dark
+    // blue on black: NIH). An SVG drawn only in text is judged as copy alone, never as a picture.
+    var inked = [];
     if (!themeVars.isLightTheme && fillLost.length && !otherLost && !urlPaint && shapes.length <= 40 && !svg.querySelector("image, foreignObject")) {
       inkShapes(svg, fillLost);
       decide(svg, "none-light", L, rect);
+      for (var fi = 0; fi < fillLost.length; fi++) inked.push(fillLost[fi].el);
+      if (hasText) floorSvgText(svg, null, null, L, inked);
       return;
     }
     inkShapes(svg, null);
+    if (hasText) floorSvgText(svg, null, null, L, inked);
+    if (nText && nText === n) { decide(svg, "none-light", L, rect); return; }
     var sk = classify({ opaqueShare: 0, vanish: vanish / n, visible: visible / n, colour: colour / n, edgeLight: 0, tainted: false }, L.motion, rect);
     // r42: a tile (plate / product tile) is for a mark or an object. An inline SVG wider than most of the viewport or
     // 800 px is a chart, a map or a band of art (weather.com's 2336 px hourly chart): its strokes are judged, never tiled.
     if ((sk === "plate" || sk === "stage" || sk === "merge" || sk === "unknown") && (rect.width > 800 || rect.width > 0.6 * (window.innerWidth || 1280))) sk = "none";
     // r42: a mark-sized inline SVG whose shapes vanish on the dark page takes the outline, not a white plate
     // (airbnb, stripe and walmart icons in the r39/r42 Safari runs).
-    else if (sk === "plate" && !L.motion && markSized(rect)) sk = "unread-mark";
+    else if (sk === "plate" && !L.motion) sk = "unread-mark";   // r46 (treatPicture rule 2): an outline, never a tile, at any size
+    else if ((sk === "stage" || sk === "merge") && !L.motion && !productContext(svg, rect)) sk = "unread-mark";
     decide(svg, sk, L, rect);
   }
   // r42: a gauge's track (weather.com's dew point capsule: a light #f3f4f6 rect filling the whole SVG, the value bar
@@ -3231,13 +3362,15 @@
   }
   // Text floor inside a self-backed SVG: labels against the SVG's own plate (author colours from the fill= attributes
   // Core leaves in place).
-  function floorSvgText(svg, plate, plateFill, L) {
+  function floorSvgText(svg, plate, plateFill, L, skip) {
     var texts = svg.querySelectorAll("text");
     if (!texts.length) return;
     var bg = plate ? blend(plateFill, L.curBase) : L.curBase;
     var aBg = plate ? blend(legacyColorAttr(plate, "fill") || plateFill, L.auth) : L.auth;
     for (var i = 0; i < texts.length && i < 24; i++) {
       var t = texts[i], tcs = getComputedStyle(t), rec = record.get(t);
+      if (skip && skip.indexOf(t) !== -1) { if (rec && rec.fg) queueFg(t, null); continue; }
+      if (t.closest("defs, symbol, mask, clipPath, pattern, marker")) continue;
       var fg = (rec && rec.fg) ? rec.baseFg : parseColor(tcs.fill);
       if (!fg || fg.a < 0.05) continue;
       var aFg = legacyColorAttr(t, "fill") || fg, aa = aaTarget(tcs);
@@ -3706,9 +3839,11 @@
     if (own === "unknown" && g && g.stage) return "stage";   // an unreadable member of a product row: as its readable peers
     if (own === "none-light" || own === "pending") return "none";
     if (own === "plate") return "plate";
-    if (own === "invert") return gl >= 2 ? "plate" : "invert";
-    if (own === "none") return gl >= 1 && g.members.size > 1 ? (gl >= 2 ? "plate" : "invert") : "none";
-    if (own === "unknown") return g && g.readable ? (gl >= 2 ? "plate" : gl >= 1 ? "invert" : "none") : "plate";
+    // r46: a row whose members need more than an inversion takes the outline together (treatPicture rule 2): the row
+    // stays consistent and no member is boxed. Only "plate" itself (the backdrop of the author's copy) is a tile.
+    if (own === "invert") return gl >= 2 ? "outline" : "invert";
+    if (own === "none") return gl >= 1 && g.members.size > 1 ? (gl >= 2 ? "outline" : "invert") : "none";
+    if (own === "unknown") return g && g.readable ? (gl >= 2 ? "outline" : gl >= 1 ? "invert" : "none") : "outline";
     if (own === "dim-photo") return g && g.cutout ? "stage" : (g && Math.max(g.slots || 0, g.members ? g.members.size : 0) >= 3 ? "dim-rim" : "dim");   // r45: dim-rim in a strip of 3+ slots
     if (own === "unread-mark") return g && g.readable ? (gl >= 2 ? "outline" : gl >= 1 ? "invert" : "none") : "outline";   // r42: never a plate
     return "none";
@@ -4147,7 +4282,16 @@
     var sv0 = parseColor(themeVars.bg) || BLACK, sv = rgbStr({ r: sv0.r, g: sv0.g, b: sv0.b, a: 0.85 });
     var srcP = record.get(T) || {};
     if (srcP.scrim !== sv) { srcP.scrim = sv; record.set(T, srcP); writes.push({ el: T, attr: "data-noir-scrim", val: "1", prop: "--noir-enh-bg", pval: sv }); }
-    overMedia.set(T, gen); if (rec && rec.fg) queueFg(T, null);
+    overMedia.set(T, gen);
+    // r46: the copy on that ground is Core's colour; where Core never recoloured it (an unread stylesheet), it is lifted to
+    // the floor over the ground (apple.com's outlined "Book a demo", dark on the dark pill).
+    var tcs = getComputedStyle(T), fg = (rec && rec.fg) ? baseFgOf(T, rec) : (parseColor(tcs.webkitTextFillColor) || parseColor(tcs.color));
+    var tg = aaTarget(tcs);
+    if (fg && fg.a >= 0.05 && minContrastOver(fg, fg.a, [sv0]) + 0.02 < tg) {
+      var lf = adaptiveContrastColor(fg, fg.a, [sv0], tg + 0.05, true);
+      if (lf) { queueFg(T, rgbStr({ r: lf.r, g: lf.g, b: lf.b, a: fg.a }), fg, true); return; }
+    }
+    if (rec && rec.fg) queueFg(T, null);
   }
   // A control the author drew as a box over media: a visible border or a pill / rounded radius on an interactive tag.
   function el_isPill(T, cs) {
@@ -4263,7 +4407,9 @@
   var scrollIdleTimer = 0;
   function onScrollIdle() {
     scrollIdleTimer = 0;
-    if (!active || !mediaIO) return;
+    if (!active) return;
+    auditCoverage();
+    if (!mediaIO) return;
     var vh = window.innerHeight, any = false;
     judgedMedia = judgedMedia.filter(function (j) { return j.m.isConnected && j.t.isConnected; });
     for (var i = 0; i < judgedMedia.length; i++) {
@@ -4276,7 +4422,7 @@
     if (any) schedule();
   }
   function onScrollForMedia() {
-    if (!active || !judgedMedia.length) return;
+    if (!active) return;
     if (scrollIdleTimer) clearTimeout(scrollIdleTimer);
     scrollIdleTimer = setTimeout(onScrollIdle, 160);
   }
@@ -4426,6 +4572,15 @@
       return !!u && NO_ALPHA.test(u);
     } catch (_) { return false; }
   }
+  // r46: dark copy Core never recoloured (its rule was in a stylesheet Core could not read) over a picture whose page
+  // is now dark (the backdrop under the picture turned dark, by Core or by Noir's own lift of a missed surface):
+  // apple.com's Vision Pro hero line stayed #1d1d1f over its see-through hero art once the section behind it went
+  // dark. It is judged as if Core had given it the theme's light colour (the halo path lifts it to the floor).
+  function coreMissedCopyOver(M, fgCur, fgAuth) {
+    if (!fgCur || !fgAuth || contrastRatio(fgCur, fgAuth) > 1.15 || relativeLuminance(fgAuth) >= 0.18) return false;
+    var mp = parentOf(M), U = mp ? layerOf(mp) : null;
+    return !!(U && U.cs && relativeLuminance(U.cur) < 0.2 && relativeLuminance(U.auth) > 0.5);
+  }
   function planTextOverMedia(T, M, between) {
     
     // Hit-testing reaches an element through its pseudo boxes too (a stretched-link ::after covering a whole card), and
@@ -4566,24 +4721,17 @@
       // over a mostly see-through canvas, so its navy headline sat on the black page beside the band (1.1:1) and the
       // Google button's light glass came back as a grey slab. Core's colours stay; light plain copy gets the halo.
       choice = "cur"; halo = !scr.length && ownClear && readsOnBlack(fgCur);
-    } else if (darkTheme && !scr.length && ownClear && readsOnBlack(fgCur) && relativeLuminance(fgAuth) < 0.18 && seeThroughAsDrawn(M)) {
-      // r41: copy drawn dark over a picture this world cannot read, that may be see-through and is shown as drawn (no
-      // ground under it: hero-wide art). Its transparent parts show the black page, where the author's dark copy vanished
-      // (outlook.com's product hero in the r39 Safari run). Core's light colour with the halo reads on black and on the
-      // light parts of the art alike.
-      choice = "cur"; halo = true;
-    } else if (darkTheme && ownClear && readsOnBlack(fgCur) && relativeLuminance(fgAuth) < 0.18 && seeThroughBg(M)) {
-      // r45: the same for a CSS background picture under the copy (a map pattern layer behind jobs.northwell.edu's job
-      // list in the r44 Safari run: the category labels kept their dark grey on the black page, reason "media"). Its
-      // see-through parts show Noir's dark page, so the author's dark pairing is gone; Core's light colour reads there,
-      // with the halo for the lines of the picture (none under translucent author layers, which carry their own edge).
-      choice = "cur"; halo = !scr.length;
-    } else if (darkTheme && !scr.length && ownClear && readsOnBlack(fgCur) && relativeLuminance(fgAuth) >= 0.3) {
-      // r36: an unreadable picture under copy the author drew light too: Core's light colour with the halo.
-      // r40: not over a picture that has no see-through pixels (a JPEG hero): the author's light copy was made for
-      // that picture and the page never shows through it; the halo there read as a harsh black outline (r39 Safari run:
-      // dropbox, chase, cloudflare heroes).
-      choice = "cur"; halo = !opaqueArt(M);
+    } else if (darkTheme && ownClear && (readsOnBlack(fgCur) || coreMissedCopyOver(M, fgCur, fgAuth))) {
+      // r46: unknown pixels under the copy, one rule for pictures and CSS background pictures alike (it replaces the
+      // r36/r40/r41/r45 branches). The author's pairing holds only where everything under the glyphs is the author's:
+      // an opaque picture shown as drawn (JPEG, video frame), a picture standing on its restored light ground (plate,
+      // studio tile), or an author scrim light and solid enough to be the copy's ground by itself. Wherever the page can
+      // show through, the page is now dark and the author's dark copy vanishes there (outlook's hero, northwell's map
+      // layer): Core's light colour, with the halo for the picture's light parts (none under author scrims). Light copy
+      // over opaque art keeps Core's (light) colour without the halo, which read as a black outline on photos.
+      var ground = authorGround(M), solid = scrimSolid(scr);
+      if (!ground && !solid) { choice = "cur"; halo = !scr.length; }
+      else if (!solid && relativeLuminance(fgAuth) >= 0.3) { choice = "cur"; halo = false; }
     }
     overMedia.set(T, gen);
     if (smp) noteJudgedMedia(M, T);
@@ -4812,7 +4960,7 @@
       window.addEventListener("pagehide", freeSampler, { passive: true });
     }
     if (!pruneIntervalId) {
-      pruneIntervalId = setInterval(function () { if (active) pruneRegions(); }, 15000);
+      pruneIntervalId = setInterval(function () { if (active) { pruneRegions(); auditCoverage(); } }, 15000);
     }
   }
   function freeSampler() {
@@ -5379,6 +5527,8 @@
     layerMediaClearAt: layerMediaClearAt, // r36: a mark over a see-through decorative canvas has the page as its backdrop
     hasCopyText: hasCopyText,           // r36: one-glyph tickers and invisible measuring copy are not judged over media
     readsOnBlack: readsOnBlack,         // r36: halo copy must read on the theme's black by itself
+    elevated: elevated,                 // r46: a surface lifted off the page by its shadow alone (or fixed/sticky)
+    lightSolidLayers: lightSolidLayers, // r46: a box also painted light by solid gradient layers
     resolveTimg: function (kind, group, motion, mode, isSvg) {
       return resolveTimg(kind, group ? { level: group.level || 0, readable: !!group.readable, stage: !!group.stage, cutout: !!group.cutout, members: { size: group.size || 0 } } : null, !!motion, mode || getActiveTransparentMode(), !!isSvg);
     },

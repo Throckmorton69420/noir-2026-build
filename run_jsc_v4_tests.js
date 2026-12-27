@@ -7,7 +7,7 @@
  */
 var BUILD = arguments[0];
 var chrome;   // r35: set by Suite 29 L6 only
-var NOIR_VERSION = "2026.3.2-r45";   // the one version every suite checks (r33: was repeated literally in each suite)
+var NOIR_VERSION = "2026.3.2-r46";   // the one version every suite checks (r33: was repeated literally in each suite)
 var passes = 0;
 function assert(cond, msg) { if (!cond) throw new Error("ASSERT FAILED: " + msg); }
 function pass(msg) { passes++; print("PASS " + passes + ": " + msg); }
@@ -209,16 +209,16 @@ var R = E.resolveTimg;
 assert(R("invert", null, false, "smart") === "invert", "solo invert");
 assert(R("plate", null, false, "smart") === "plate", "solo plate");
 assert(R("none-light", null, false, "smart") === null, "readable never touched");
-assert(R("unknown", null, false, "smart") === "plate", "cross-origin solo static -> author plate (legible whatever the ink)");
+assert(R("unknown", null, false, "smart") === "outline", "r46: cross-origin solo static -> light outline (legible whatever the ink, no tile)");
 assert(R("unknown", { level: 1, readable: true, size: 6 }, false, "smart") === "invert", "cross-origin follows its readable group (invert)");
 assert(R("unknown", { level: 0, readable: true, size: 6 }, false, "smart") === null, "cross-origin in a readable-light group stays untouched");
-assert(R("invert", { level: 2, readable: true, size: 6 }, false, "smart") === "plate", "group escalated to plate: every member plates");
+assert(R("invert", { level: 2, readable: true, size: 6 }, false, "smart") === "outline", "r46: group escalated past inversion: every member outlined (no tiles)");
 assert(R("none", { level: 1, readable: true, size: 6 }, false, "smart") === "invert", "faint member follows its inverted siblings");
 assert(R("none-light", { level: 1, readable: true, size: 6 }, false, "smart") === null, "white-ink member never inverted by its group");
 assert(R("plate", null, true, "smart") === null, "no plate behind motion");
 assert(R("unknown", null, true, "smart") === null, "no plate behind unknown motion");
 assert(R("invert", null, true, "smart") === "invert", "moving dark spinner inverts (no box)");
-pass("verdict policy: groups monotonic & consistent, cross-origin -> plate/group, motion never boxed");
+pass("verdict policy: groups monotonic & consistent, cross-origin -> outline/group, motion never boxed");
 
 // ---- 5. All 7 user modes ----
 assert(R("invert", null, false, "original") === null && R("plate", null, false, "original") === null, "original = untouched");
@@ -1565,7 +1565,7 @@ function r36check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) {
     assert(/choice = "cur"; halo = !scr\.length && ownClear && readsOnBlack\(fgCur\)/.test(src), "an unread canvas/video keeps Core's colours (r15 restored the author pairing)");
   });
   r36check("C6 logo strips: lost plain fills recoloured per shape, never a whole-row plate; label surfaces leave them alone", function () {
-    assert(src.indexOf("inkShapes(svg, fillLost);") >= 0 && /decide\(svg, "none-light", L, rect\);\s*return;\s*\}\s*inkShapes\(svg, null\);/.test(src), "per-shape ink path missing");
+    assert(src.indexOf("inkShapes(svg, fillLost);") >= 0 && /decide\(svg, "none-light", L, rect\);\s*for \(var fi = 0; fi < fillLost\.length; fi\+\+\) inked\.push\(fillLost\[fi\]\.el\);\s*if \(hasText\) floorSvgText\(svg, null, null, L, inked\);\s*return;\s*\}\s*inkShapes\(svg, null\);/.test(src), "per-shape ink path missing");
     assert(src.indexOf("!inkOwned.has(had[h])") >= 0, "labelSurfaces must not remove the ink shapes");
     assert(E.resolveTimg("none-light", { level: 2, readable: true, size: 6 }, false, "smart", true) === null, "an inked mark stays untouched when a sibling is plated");
   });
@@ -1614,8 +1614,8 @@ function r37check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) {
     assert(E.resolveTimg("unread-mark", null, false, "smart", false) === "outline", "an unreadable mark alone must be outlined");
     assert(E.resolveTimg("unread-mark", { level: 2, readable: true, members: new Set([1, 2]) }, false, "smart", false) === "outline", "r42: a row whose readable peer was plated outlines the mark (no white tile)");
     assert(E.resolveTimg("unread-mark", null, true, "smart", false) === null, "a moving mark is left alone");
-    assert(E.resolveTimg("unknown", null, false, "smart", false) === "plate", "a large unreadable picture keeps the plate");
-    assert(src.indexOf('else if (kind === "unknown" && stats && stats.tainted && !L.motion && markSized(rect)) kind = "unread-mark";') >= 0, "the unread-mark verdict is not given (r42: markSized)");
+    assert(E.resolveTimg("unknown", null, false, "smart", false) === "outline", "r46: a large unreadable picture is outlined, not plated (no tile without copy over it)");
+    assert(src.indexOf('if (kind === "unknown") return thumbSized(rect) && !mark && lightPage && !FMT_FLAT.test(String(src || "")) ? "dim-photo" : "unread-mark";') >= 0, "r46 treatPicture: an unreadable picture with no copy is outlined or dimmed, never plated");
     assert(readFile(BUILD + "/noir-prepaint.js").indexOf('img[data-noir-timg=\\"outline\\"]') >= 0, "Stage-0 prepaint lacks the outline rule");
   });
   r37check("M4 background-clip:text gradients Core darkened get the author gradient back, stop by stop", function () {
@@ -1682,14 +1682,15 @@ function r40check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) {
     assert(src.indexOf('img[data-noir-timg=\\"dim\\"] { filter: brightness(0.84) var(--noir-img-filter, brightness(1)) !important; }') >= 0 && pre.indexOf('img[data-noir-timg=\\"dim\\"]{filter:brightness(0.84) var(--noir-img-filter,brightness(1))!important}') >= 0, "dim rule in enhance and Stage-0");
   });
   r40check("P2 a readable mark that would be plated or staged (dark lettering beside a colour emblem) is outlined", function () {
-    assert(src.indexOf('((kind === "plate" && markSized(rect)) || (kind === "stage" && markSized(rect)))) kind = "unread-mark";') >= 0, "readable marks -> unread-mark (r42: markSized)");
+    assert(src.indexOf('if (kind === "plate") return "unread-mark";') >= 0, "r46 treatPicture: readable lost ink -> outline at any size");
     assert(E.resolveTimg("unread-mark", null, false, "smart", false) === "outline", "outline");
   });
   r40check("P3 copy that hit testing skips (pointer-events: none over a stretched link) is judged over the art", function () {
     assert(src.indexOf('if (!tcs || tcs.pointerEvents !== "none" || px < r.left || px > r.right || py < r.top || py > r.bottom || !paintsAbove(T, M)) continue;') >= 0, "pointer-events path");
   });
   r40check("P4 no halo over a picture without see-through pixels; marks whose every paint vanished are inked", function () {
-    assert(src.indexOf('choice = "cur"; halo = !opaqueArt(M);') >= 0 && src.indexOf("function opaqueArt(M)") >= 0, "opaque art: no halo");
+    assert(src.indexOf('else if (!solid && relativeLuminance(fgAuth) >= 0.3) { choice = "cur"; halo = false; }') >= 0, "r46: light copy over opaque art: Core colour, no halo");
+    assert(src.indexOf("function opaqueArt(M)") >= 0 && src.indexOf("function authorGround(M)") >= 0, "opaque art is the author's ground");
     assert(src.indexOf("(darkFills.length === n || (visible > 0 && colour > 0 && visible + darkFills.length === n))) fillLost = darkFills;") >= 0, "vanished marks inked");
   });
   r40check("P5 coloured copy lifted to the same crisp floor as grey copy", function () {
@@ -1730,7 +1731,7 @@ function r41check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) {
   });
   r41check("Q3 no light ground under hero-wide see-through art; dark copy over it gets Core's colour with the halo", function () {
     assert(src.indexOf("if (rect.width >= 0.6 * (window.innerWidth || 1)) return false;") >= 0, "60% limit");
-    assert(src.indexOf("relativeLuminance(fgAuth) < 0.18 && seeThroughAsDrawn(M)) {") >= 0, "halo branch");
+    assert(src.indexOf('if (!ground && !solid) { choice = "cur"; halo = !scr.length; }') >= 0, "r46: copy over pictures the page shows through: Core colour with the halo");
   });
   r41check("Q4 an empty overlay on a picture keeps its pseudo disc and glyph as drawn; Core's negative of the glyph is undone", function () {
     assert(src.indexOf('var overArt = Math.min(r.width, r.height) > 64 && L.cs && L.cs.position === "absolute"') >= 0, "overlay path");
@@ -1768,9 +1769,9 @@ function r42check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) {
     assert(src.indexOf("if (r.height < 120 && !white) return null;") >= 0, "white-only below 120 px");
   });
   r42check("R4 no white plate behind a mark: mark-sized plates become outlines (pictures and inline SVG), wide SVG charts get no tile", function () {
-    assert(src.indexOf('if ((kind === "plate" || kind === "unknown") && !over && !L.motion && markSized(rect)) kind = "unread-mark";') >= 0, "picture plates");
-    assert(src.indexOf('else if (kind === "unknown" && stats && stats.tainted && !L.motion && markSized(rect)) kind = "unread-mark";') >= 0, "48 px unreadable icons");
-    assert(src.indexOf('else if (sk === "plate" && !L.motion && markSized(rect)) sk = "unread-mark";') >= 0, "SVG plates");
+    assert(src.indexOf('if (kind === "plate") return "unread-mark";') >= 0, "picture plates (r46: any size)");
+    assert(src.indexOf('if (kind === "unknown") return thumbSized(rect) && !mark && lightPage && !FMT_FLAT.test(String(src || "")) ? "dim-photo" : "unread-mark";') >= 0, "unreadable icons and marks");
+    assert(src.indexOf('else if (sk === "plate" && !L.motion) sk = "unread-mark";') >= 0, "SVG plates (r46: any size)");
     assert(src.indexOf("(rect.width > 800 || rect.width > 0.6 * (window.innerWidth || 1280))) sk = \"none\";") >= 0 || src.indexOf('(rect.width > 800 || rect.width > 0.6 * (window.innerWidth || 1280))) sk = "none";') >= 0, "wide SVG");
     ["smart", "studio-gray"].forEach(function (m) { assert(E.resolveTimg("unread-mark", { level: 2, readable: true, members: new Set([1, 2]) }, false, m, false) !== "plate", m); });
   });
@@ -1798,7 +1799,7 @@ function r43check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) {
   var src = readFile(BUILD + "/noir-enhance.js");
   r43check("S1 mark sizes: 48 px icons and wide marks up to 80 px tall are marks; square pictures over 64 px are not", function () {
     assert(src.indexOf("(rect.width <= 64 && rect.height <= 64) || (rect.height <= 80 && rect.width >= 1.8 * rect.height && rect.width <= 400)") >= 0, "markSized");
-    assert(src.indexOf('else if (kind === "none-light" && stats && stats.tainted && !over && !L.motion && rect.width <= 64 && rect.height <= 64) kind = "unread-mark";') >= 0, "unreadable small icons outlined");
+    assert(src.indexOf('if (kind === "none-light" || kind === "none") return thumbSized(rect) && lightPage ? "dim-photo" : mark ? "unread-mark" : kind;') >= 0, "unreadable small icons outlined, thumbnails dimmed");
   });
   r43check("S2 a gauge track (light neutral shape filling a text-free SVG, shapes over it) gets a dark surface; it is kept by the other shape passes", function () {
     assert(src.indexOf("function trackSurface(svg, rect)") >= 0 && src.indexOf("if (!themeVars.isLightTheme) trackSurface(svg, rect);") >= 0, "track pass");
@@ -1820,7 +1821,8 @@ function r44check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) {
     assert(src.indexOf('if (cs.position === "fixed") break;') >= 0, "stops at a fixed layer");
   });
   r44check("T2 a readable cutout up to 160 px on a page that sells nothing is outlined, not staged on the studio tile", function () {
-    assert(src.indexOf('else if (kind === "stage" && stats && !stats.tainted && !over && !L.motion && rect.width <= 160 && rect.height <= 160 && !pageIsProduct(document) && gridSlot(img) !== "product") kind = "unread-mark";') >= 0, "stage to outline off product pages");
+    assert(src.indexOf('var product = object && !mark && !strip && (gridSlot(img) === "product" || productContext(img, rect));') >= 0, "r46: the studio tile only for a presented product (not a mark, not a strip)");
+    assert(src.indexOf('return readable && stats.vanish < 0.1 && !mark ? "none" : "unread-mark";') >= 0, "an object as art: outlined where lost");
   });
 })();
 assert(r44Checks.length === 0, r44Checks.length + " r44 check(s) failed:\n    " + r44Checks.join("\n    "));
@@ -1837,11 +1839,12 @@ function r45check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) {
     assert(src.indexOf("if (changed || !regions.size || bodySwapped) { bodySwapped = false; gen++; buildRegionsFor(document.body); requeueNear(); }") >= 0, "activation re-plans a swapped body");
   });
   r45check("U2 dark copy over a see-through CSS background picture on the dark page gets Core's colour", function () {
-    assert(src.indexOf("function seeThroughBg(M)") >= 0 && src.indexOf("relativeLuminance(fgAuth) < 0.18 && seeThroughBg(M)) {") >= 0, "seeThroughBg branch");
+    assert(src.indexOf('if (!ground && !solid) { choice = "cur"; halo = !scr.length; }') >= 0, "r46: CSS background pictures under the same copy rule");
+    assert(src.indexOf("function scrimSolid(scr)") >= 0, "solid author scrims keep the author's pairing");
   });
   r45check("U3 a readable strip three times as wide as tall is shown as drawn; a readable white-edged opaque picture is dimmed", function () {
-    assert(src.indexOf('(rect.width >= 3 * rect.height || rect.height >= 3 * rect.width) && gridSlot(img) !== "product") kind = "none";') >= 0, "strip");
-    assert(src.indexOf('stats.opaqueShare > 0.94 && stats.edgeLight > 0.8 && !over && !L.motion && thumbSized(rect)) kind = "dim-photo";') >= 0, "white picture dimmed");
+    assert(src.indexOf('var product = object && !mark && !strip && (gridSlot(img) === "product" || productContext(img, rect));') >= 0, "strip: no tile");
+    assert(src.indexOf('if (kind === "none-light" && stats.opaqueShare > 0.94 && stats.edgeLight > 0.8 && thumbSized(rect)) return "dim-photo";') >= 0, "white picture dimmed");
   });
   r45check("U4 dimmed thumbnails in a strip of 3 or more carry a faint 1 px light rim (enhance and Stage-0 alike); a lone one is dimmed only", function () {
     assert(src.indexOf('img[data-noir-timg=\\"dim-rim\\"] { filter: brightness(0.84) drop-shadow(1px 0 0 rgba(255, 255, 255, 0.5)) drop-shadow(-1px 0 0 rgba(255, 255, 255, 0.5))') >= 0, "enhance");
@@ -1852,5 +1855,55 @@ function r45check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) {
 })();
 assert(r45Checks.length === 0, r45Checks.length + " r45 check(s) failed:\n    " + r45Checks.join("\n    "));
 pass("r45: swapped bodies planned, copy over pattern layers, decorative strips and white promo pictures, icons among dimmed thumbnails (r44 Safari run)");
+
+// Suite 39: r46: first-principles pass (the r44 Safari run's open items reasoned from general rules) and styles Core cannot read.
+var r46Checks = [];
+function r46check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) { r46Checks.push(name + ": " + (e && e.message || e)); print("  FAIL " + name + ": " + (e && e.message || e)); } }
+(function () {
+  var src = readFile(BUILD + "/noir-enhance.js");
+  r46check("V1 one picture rule set replaces the r37-r45 chain: a light ground only behind copy or a presented product, lost ink an outline, light opaque pictures dimmed", function () {
+    assert(src.indexOf("kind = treatPicture(") >= 0 && src.indexOf("function treatPicture(img, src, kind, stats, rect, L, over)") >= 0, "treatPicture");
+    assert(src.indexOf('else if (sk === "plate" && !L.motion) sk = "unread-mark";') >= 0, "inline SVG: an outline, never a tile");
+  });
+  r46check("V2 one copy rule over pictures whose pixels are unknown: Core's colour unless the author's own ground or a solid scrim is under the copy", function () {
+    assert(src.indexOf("function authorGround(M)") >= 0 && src.indexOf("function scrimSolid(scr)") >= 0, "ground and scrim");
+    assert(src.indexOf("seeThroughBg") < 0 && src.indexOf("seeThroughAsDrawn") < 0, "the per-run exceptions are gone");
+  });
+  r46check("V3 coverage audit: painted content the observers missed is found by sampling the viewport (prune, scroll idle, after activation)", function () {
+    assert(src.indexOf("function auditCoverage()") >= 0, "auditCoverage");
+  });
+  r46check("V4 a light box inside a surface Noir lifted, in the same author colour, takes the lifted colour (USPS Create New Account)", function () {
+    assert(src.indexOf('if (prc && (prc.bg === "lift" || prc.bg === "mark") && contrastRatio(L.auth, P.auth) < 1.06) return rgbStr(P.cur);') >= 0, "nested box");
+  });
+  r46check("V5 light borders Core never read keep the author's contrast against the dark backdrop, at most 3:1 (white photo rings vanish, dividers stay quiet)", function () {
+    assert(src.indexOf("function missedLightBorder(el, L, prev)") >= 0 && src.indexOf("if (!vbd) vbd = missedLightBorder(el, L, pbd);") >= 0, "border rule wired");
+    assert(/if \(tag === "IMG"\) \{ planImage\(el, L\); if \(missedLightBorder\(el, L, null\)/.test(src), "pictures' rings too");
+  });
+  r46check("V6 SVG <text> is copy: the copy floor applies whatever the shapes' verdict; an SVG drawn only in text is never treated as a picture", function () {
+    assert(src.indexOf("if (hasText) floorSvgText(svg, null, null, L, inked);") >= 0, "floor in the flipped path");
+    assert(src.indexOf('if (nText && nText === n) { decide(svg, "none-light", L, rect); return; }') >= 0, "text-only SVG");
+  });
+  r46check("V7 a surface lifted off a near-black page by its shadow alone takes a visible step of lightness; a light gradient layer is cleared with the colour", function () {
+    assert(E.elevated({ position: "fixed", boxShadow: "none" }) === true, "fixed");
+    assert(E.elevated({ position: "static", boxShadow: "rgba(0, 0, 0, 0.25) 0px 2px 10px 0px" }) === true, "soft drop shadow");
+    assert(E.elevated({ position: "static", boxShadow: "rgba(0, 0, 0, 0.1) 0px 1px 1px 0px" }) === false, "hairline shadow");
+    assert(E.elevated({ position: "static", boxShadow: "rgb(0, 0, 0) 0px 0px 10px 0px inset" }) === false, "inset");
+    assert(src.indexOf("if (tgt < 1.3 && pl < 0.03 && elevated(L.cs)) tgt = 1.3;") >= 0, "near-black pages only");
+    assert(E.lightSolidLayers("linear-gradient(rgb(255, 255, 255), rgb(255, 255, 255))") === true, "solid white layer");
+    assert(E.lightSolidLayers("linear-gradient(rgb(255, 255, 255), rgb(0, 0, 0))") === false, "a real gradient");
+    assert(E.lightSolidLayers('url("a.png"), linear-gradient(rgb(255, 255, 255), rgb(255, 255, 255))') === false, "pictures stay");
+  });
+  r46check("V8 a backdrop Core missed that turns dark under copy already judged: what is inside is judged again (pages whose stylesheets Core could not read)", function () {
+    assert(src.indexOf('if ((reason === "core-missed" || (isBody && want === "lift")) && prev !== "lift" && prev !== "mark" && el.querySelector) rejudgeSubtree(el);') >= 0, "re-judge on a new lift");
+  });
+  r46check("V9 overlay copy over a picture the DOM searches miss is found by asking the renderer; dark copy Core never recoloured over a picture on a now-dark page takes the theme's light colour; copy on Noir's pill ground meets the floor", function () {
+    assert(src.indexOf("function overlayMediaUnder(el, L)") >= 0 && src.indexOf("var om = overlayMediaUnder(el, L);") >= 0, "overlay copy");
+    assert(src.indexOf('if (tg === "IMG" && !(E.complete && E.naturalWidth > 0)) continue;') >= 0, "a broken picture is no media");
+    assert(src.indexOf("(readsOnBlack(fgCur) || coreMissedCopyOver(M, fgCur, fgAuth))") >= 0, "copy Core missed");
+    assert(/function pillGround\(T, rec\) \{[\s\S]{0,900}adaptiveContrastColor\(fg, fg\.a, \[sv0\], tg \+ 0\.05, true\)/.test(src), "pill copy floor");
+  });
+})();
+assert(r46Checks.length === 0, r46Checks.length + " r46 check(s) failed:\n    " + r46Checks.join("\n    "));
+pass("r46: one picture rule set, one copy-over-picture rule, coverage audit, unread stylesheets (nested boxes, borders, SVG text, elevation, gradient layers)");
 
 print("ALL " + passes + " JSC v4 SUITES PASSED");

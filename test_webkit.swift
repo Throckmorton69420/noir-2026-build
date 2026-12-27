@@ -97,7 +97,7 @@ final class ExtResourceHandler: NSObject, WKURLSchemeHandler {
         if let data = FileManager.default.contents(atPath: file) {
             served.append(url.path)
             let ext = (url.path as NSString).pathExtension.lowercased()
-            let ctype = ext == "png" ? "image/png" : (ext == "svg" ? "image/svg+xml" : "text/javascript; charset=utf-8")
+            let ctype = ext == "png" ? "image/png" : (ext == "svg" ? "image/svg+xml" : (ext == "css" ? "text/css; charset=utf-8" : "text/javascript; charset=utf-8"))
             var headers = ["Content-Type": ctype]
             if !isFixture { headers["Access-Control-Allow-Origin"] = "*" }
             let resp = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1",
@@ -2113,6 +2113,32 @@ final class Harness {
         return r
     }
 
+    /// r46: styles Core cannot read — rules inserted by script, a shadow root's own styles, a late stylesheet whose fetch
+    /// fails (served from noir-ext://, which the native fetch cannot load), inline styles set by script.
+    func runR46Gates() async throws -> [String: Any] {
+        print("== r46 gates (unread stylesheets: nested white button, photo ring, SVG text wordmark, floating pill, CSS-in-JS / shadow / inline)")
+        _ = try newWebView(noir: true, config: config(theme: "black"), width: 1280, height: 1100)
+        let html = try read((buildDir as NSString).appendingPathComponent("fixtures/gates/r46.html"))
+            .replacingOccurrences(of: "{{XO}}/cdn/assets/r46/late", with: "noir-ext://fixtures/r46/late.css")
+        try await load(html: html, base: "http://\(siteHost)/r46.html")
+        await sleep(5000)
+        let probe = try read((buildDir as NSString).appendingPathComponent("fixtures/probe-r46.js"))
+        let r = try await call("return " + probe, world: .page)
+        let v = try await vis()
+        func rect(_ id: String) -> [Double] { ((r[id] as? [String: Any])?["r"] as? [Double]) ?? [0, 0, 0, 0] }
+        let surf = ["lc", "lcb", "gb"].map { v.box(rect($0)) }, copy = ["t_lcb", "t_gb"].map { v.box(rect($0)) }
+        let rr = rect("lcr"), ring = v.box([rr[0] + 1, rr[1] + rr[3] / 2 - 8, 4, 16])
+        let wm = v.box(rect("lcw")), pill = v.box(rect("lcp")), pillText = v.box(rect("t_lcp"))
+        let other = ["ja", "jab", "wcc", "ia"].map { v.box(rect($0)) }
+        print("   r46 values: surfaces \(surf.map { String(format: "%.3f", $0.bg) }) copy \(copy.map { String(format: "%.2f", $0.ink) }) ring \(String(format: "%.3f", ring.bg)) wordmark \(String(format: "%.2f", wm.ink)) pill \(String(format: "%.4f ink %.2f", pill.bg, pillText.ink)) other \(other.map { String(format: "%.3f", $0.bg) })")
+        gate("r46/unread-sheet-card-and-buttons-dark-copy-reads", surf.allSatisfy { $0.bg >= 0 && $0.bg < 0.1 } && copy.allSatisfy { $0.ink >= 4.5 }, r)
+        gate("r46/white-photo-ring-from-unread-sheet-not-glaring", ring.bg >= 0 && ring.bg < 0.2, r)
+        gate("r46/svg-text-wordmark-meets-large-text-floor", wm.ink >= 2.9, r)
+        gate("r46/floating-pill-elevated-step-copy-reads", pill.bg > 0.004 && pill.bg < 0.05 && pillText.ink >= 4.5, r)
+        gate("r46/script-rules-shadow-and-inline-styles-dark", other.allSatisfy { $0.bg >= 0 && $0.bg < 0.1 }, r)
+        return r
+    }
+
     /// Viewport snapshot as RGBA bytes + scale (device px per CSS px).
     func snapRGBA() async throws -> (buf: [UInt8], w: Int, h: Int, scale: Double, cg: CGImage) {
         guard let wv = webView else { throw HarnessError.badResult("no webview") }
@@ -2484,6 +2510,7 @@ final class Harness {
                 if want.contains("r43") { report["r43"] = try await runR43Gates() }
                 if want.contains("r44") { report["r44"] = try await runR44Gates() }
                 if want.contains("r45") { report["r45"] = try await runR45Gates() }
+                if want.contains("r46") { report["r46"] = try await runR46Gates() }
                 if want.contains("gemini") { report["gemini"] = try await runGeminiGates() }
                 if want.contains("lifecycle") { report["lifecycle"] = try await runLifecycle() }
                 if want.contains("closedShadow") { try await runClosedShadowSepia() }
@@ -2547,6 +2574,7 @@ final class Harness {
             report["r43"] = try await runR43Gates()
             report["r44"] = try await runR44Gates()
             report["r45"] = try await runR45Gates()
+            report["r46"] = try await runR46Gates()
             report["gemini"] = try await runGeminiGates()
             report["legibilityQuick"] = try await runLegibility(full: false, filter: nil, gate: true)
             report["lifecycle"] = try await runLifecycle()

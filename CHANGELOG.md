@@ -11,6 +11,49 @@ All notable changes to the patched Noir Safari extension (macOS WebExtension, ma
 
 ---
 
+## [2026.3.2-r46] - 2026-12-27
+A first-principles pass over the enhance layer instead of more per-site patches. Every heuristic added since r33 was
+reviewed; the special cases were folded into a few general rules, and the r44 Safari run's open items were reasoned
+from those rules against a wider corpus (65 saved sites served with their stylesheets on another origin, read through
+the background fetch as Safari does, plus a stress run where no cross-site stylesheet can be read).
+### Changed (design)
+- **One picture rule set (`treatPicture()`)** replaces the r37-r45 chain of picture exceptions: (1) a light ground only
+  under copy that needs it or under a presented product; (2) ink that vanished gets an outline; (3) light opaque
+  pictures are dimmed; (4) everything else is shown as drawn. Inline SVG and group escalation give an outline, never a
+  white tile (only a copy backdrop keeps its plate).
+- **One rule for copy over pictures whose pixels are unknown** (`planTextOverMedia()`, `authorGround()`,
+  `scrimSolid()`): the author's pairing only where everything under the copy is the author's (opaque art, a restored
+  ground, a solid light scrim); elsewhere Core's light colour, with the halo where the picture can be light. Replaces the
+  r36/r40/r41/r45 branches (`seeThroughBg`, `seeThroughAsDrawn` removed).
+- **Coverage audit (`auditCoverage()`)**: 16 viewport samples on the prune timer, on scroll idle and after activation
+  find painted content no observer planned (swapped bodies, late subtrees) and plan it.
+### Fixed (styles Core cannot read: script-inserted rules, shadow styles, late or unfetchable sheets, script-set inline styles)
+- **A light box inside a surface Noir lifted, in the same author colour** (USPS "Create New Account" on the white
+  sign-in card) was skipped and stayed a white slab; it now takes the lifted colour (`coreMissedSurface()`).
+- **Light borders Core never read** (`missedLightBorder()`): a card's light edge became a bright line and a photo's white
+  ring (white on the white page) a glaring circle (Northwell portraits). The border keeps the author's contrast against
+  the dark backdrop, at most 3:1; a white-on-white ring disappears.
+- **SVG `<text>` is copy** (`floorSvgText()` in every path): an SVG wordmark from an unread rule stayed dark blue on
+  black (NIH). Labels meet the copy floor whatever the shapes' verdict; an SVG drawn only in text is never a picture.
+- **Surfaces lifted off the page by a shadow alone** (`elevated()`): a white chat pill with a soft shadow melted into
+  the black page (Student Aid). On near-black pages it takes the smallest visible step of lightness.
+- **White gradient layers** (`lightSolidLayers()`): a box painted white by its colour and a solid gradient layer kept the
+  layer over the lifted colour; the write now clears both.
+- **Copy judged before its backdrop turned dark** is judged again when Noir lifts a missed surface (`rejudgeSubtree()`):
+  with no readable stylesheet, jobs.northwell.edu's job list stayed dark grey on black.
+- **Overlay copy over a picture the DOM searches miss** (`overlayMediaUnder()`): positioned copy asks the renderer what
+  lies under it; dark copy Core never recoloured over a picture on a now-dark page takes the theme's light colour
+  (`coreMissedCopyOver()`); copy on Noir's pill ground meets the floor (`pillGround()`).
+### Added
+- `fixtures/gates/r46.html`, `probe-r46.js`, `assets/r46/late.css`; `runR46Gates()` (5 gates; `mac_update.sh` runs
+  r46). WebKitGTK: r45 build 1/5, r46 5/5. JSC Suite 39 (V1-V9). `ExtResourceHandler` serves `.css` as `text/css`.
+### Results
+- Every WebKitGTK gate r33-r46 passes; 25 older fixture pages unchanged; JSC 39/39; cloud verify OK.
+- Corpus with readable cross-site sheets: no site worse than r45 (animated Stripe and Shopify mock-ups vary run to run).
+- Stress run, no cross-site sheet readable (light share r45 -> r46): Northwell 0.86 -> 0.01, ESPN 0.58 -> 0.01, Best Buy
+  0.45 -> 0.01, CVS pharmacy 0.11 -> 0.01, Stripe 0.53 -> 0.17; text legibility equal or better except Apple Vision Pro,
+  whose snapshot has dead hero images and scroll-driven layers (unchanged with readable sheets).
+
 ## [2026.3.2-r45] - 2026-12-27
 From Gemini's r44 targeted Safari run (16 pages, Capture on; report, screenshots and the exported log in noir-test-r44
 on the Desktop). r44 installed and passed every check on the Mac. Fixed in Safari by r44: the Google Maps place title and
