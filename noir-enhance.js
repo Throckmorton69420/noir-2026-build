@@ -1,4 +1,4 @@
-/* Noir Enhance v4 — lazy geometry / pixel / motion engine (2026.3.2-r41).
+/* Noir Enhance v4 — lazy geometry / pixel / motion engine (2026.3.2-r42).
  * Core Noir owns every colour (and, Patch 19, exposes the author's originals as --noir-o-bg / --noir-o-fg).
  * This layer decides only what CSS cannot: text that Core left below min(author contrast, WCAG AA), transparent
  * images whose backdrop flipped light -> dark (pixels decide invert vs. author plate, one verdict per visual group),
@@ -159,7 +159,7 @@
     var host = "";
     try { host = String(location.hostname || ""); } catch (_) {}
     return {
-      version: "2026.3.2-r41",
+      version: "2026.3.2-r42",
       exportedAt: new Date().toISOString(),
       enabled: diagEnabled,
       host: host,
@@ -2987,7 +2987,11 @@
       return;
     }
     inkShapes(svg, null);
-    decide(svg, classify({ opaqueShare: 0, vanish: vanish / n, visible: visible / n, colour: colour / n, edgeLight: 0, tainted: false }, L.motion, rect), L, rect);
+    var sk = classify({ opaqueShare: 0, vanish: vanish / n, visible: visible / n, colour: colour / n, edgeLight: 0, tainted: false }, L.motion, rect);
+    // r42: a tile (plate / product tile) is for a mark or an object. An inline SVG wider than most of the viewport or
+    // 800 px is a chart, a map or a band of art (weather.com's 2336 px hourly chart): its strokes are judged, never tiled.
+    if ((sk === "plate" || sk === "stage" || sk === "merge" || sk === "unknown") && (rect.width > 800 || rect.width > 0.6 * (window.innerWidth || 1280))) sk = "none";
+    decide(svg, sk, L, rect);
   }
   // r36: the per-shape ink fix above, on the shape-surface attribute (fill from --noir-enh-bg) that diagram label
   // surfaces use; labelSurfaces leaves the shapes this owns alone.
@@ -5259,6 +5263,7 @@
     darkCopyOverUnreadable: darkCopyOverUnreadable,   // r35: author ground under unreadable see-through media with dark copy on it
     darkSourceMedia: darkSourceMedia,   // r41: which media a dark-scheme / light-only <source> gets while Noir keeps the page dark
     authorGlyph: authorGlyph,           // r41: the author's own glyph behind Core's negative of a CSS picture
+    gradColorRe: GRAD_COLOR_RE,         // r42: every colour form a computed gradient stop can hold
     mediaSample: mediaSample,           // r36: canvas grid with see-through cells shows the page under the copy
     layerMediaClearAt: layerMediaClearAt, // r36: a mark over a see-through decorative canvas has the page as its backdrop
     hasCopyText: hasCopyText,           // r36: one-glyph tickers and invisible measuring copy are not judged over media

@@ -2016,6 +2016,31 @@ final class Harness {
         return r
     }
 
+    func runR42Gates() async throws -> [String: Any] {
+        print("== r42 gates (header fades in modern colour syntax, short sticky header fade, Core's negative of CSS pictures)")
+        _ = try newWebView(noir: true, config: config(theme: "black"), width: 1280, height: 900)
+        try await load(html: try read((buildDir as NSString).appendingPathComponent("fixtures/gates/r42.html")), base: "http://\(siteHost)/r42.html")
+        await sleep(2500)
+        var r = try await call("return " + (try read((buildDir as NSString).appendingPathComponent("fixtures/probe-r42.js"))), world: .page)
+        let v = try await vis()
+        func rect(_ id: String) -> [Double] { ((r[id] as? [String: Any])?["r"] as? [Double]) ?? [0, 0, 0, 0] }
+        func band(_ q: [Double], _ f0: Double, _ f1: Double) -> (bg: Double, ink: Double, mean: Double, lo: Double, hi: Double) {
+            v.box([q[0] + 300, q[1] + q[3] * f0, q[2] - 340, max(2, q[3] * (f1 - f0))])
+        }
+        let h = rect("hdr"), top = band(h, 0.05, 0.3), bot = band(h, 0.8, 0.97), ht = v.box(rect("ht"))
+        let s = rect("sticky"), sb = band(s, 0.1, 0.9), st = v.box(rect("st"))
+        let b = rect("btn"), bb = v.box([b[0] + 4, b[1] + 4, 20, b[3] - 8])
+        let bi = ((r["btn"] as? [String: Any])?["bi"] as? String) ?? ""
+        let gl = ["g1", "g2", "g3"].map { (k: String) -> (bg: Double, ink: Double, mean: Double, lo: Double, hi: Double) in let q = rect(k); return v.box([q[0] - 4, q[1] - 4, q[2] + 8, q[3] + 8]) }
+        r["px"] = ["top": top.bg, "bottom": bot.bg, "title": ht.ink, "sticky": sb.bg, "link": st.ink, "btn": bb.bg, "glyphs": gl.map { ["bg": $0.bg, "ink": $0.ink] }]
+        print("   r42 values: header \(String(format: "%.3f/%.3f title %.2f", top.bg, bot.bg, ht.ink)), sticky \(String(format: "%.3f link %.2f", sb.bg, st.ink)), button \(String(format: "%.3f", bb.bg)), glyphs \(gl.map { String(format: "%.3f ink %.2f", $0.bg, $0.ink) })")
+        gate("r42/header-fade-modern-colour-stops-all-dark", top.bg < 0.06 && bot.bg < 0.06 && ht.ink >= 4.5, r)
+        gate("r42/short-sticky-header-fade-dark-copy-reads", sb.bg < 0.06 && st.ink >= 4.5, r)
+        gate("r42/coloured-short-gradient-button-not-flattened", (bi.contains("oklch") || bi.contains("color(") || bi.contains("rgb(")) && bb.bg > 0.02, r)
+        gate("r42/css-picture-negative-no-white-square", gl.allSatisfy { $0.bg >= 0 && $0.bg < 0.1 && $0.ink >= 3 }, r)
+        return r
+    }
+
     /// Viewport snapshot as RGBA bytes + scale (device px per CSS px).
     func snapRGBA() async throws -> (buf: [UInt8], w: Int, h: Int, scale: Double, cg: CGImage) {
         guard let wv = webView else { throw HarnessError.badResult("no webview") }
@@ -2383,6 +2408,7 @@ final class Harness {
                 if want.contains("r37") { report["r37"] = try await runR37Gates() }
                 if want.contains("r40") { report["r40"] = try await runR40Gates() }
                 if want.contains("r41") { report["r41"] = try await runR41Gates() }
+                if want.contains("r42") { report["r42"] = try await runR42Gates() }
                 if want.contains("gemini") { report["gemini"] = try await runGeminiGates() }
                 if want.contains("lifecycle") { report["lifecycle"] = try await runLifecycle() }
                 if want.contains("closedShadow") { try await runClosedShadowSepia() }
@@ -2442,6 +2468,7 @@ final class Harness {
             report["r37"] = try await runR37Gates()
             report["r40"] = try await runR40Gates()
             report["r41"] = try await runR41Gates()
+            report["r42"] = try await runR42Gates()
             report["gemini"] = try await runGeminiGates()
             report["legibilityQuick"] = try await runLegibility(full: false, filter: nil, gate: true)
             report["lifecycle"] = try await runLifecycle()

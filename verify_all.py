@@ -6,8 +6,8 @@ import zipfile
 
 bdir = os.path.dirname(os.path.abspath(__file__))
 app = "/Applications/Patched-Noir.app"
-ipa = os.path.join(bdir, "Noir-2026.3.2-r41-Fixed-iOS.ipa")
-mac_zip = os.path.join(bdir, "Noir-2026.3.2-r41-Fixed-macOS.zip")
+ipa = os.path.join(bdir, "Noir-2026.3.2-r42-Fixed-iOS.ipa")
+mac_zip = os.path.join(bdir, "Noir-2026.3.2-r42-Fixed-macOS.zip")
 jsc = "/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Helpers/jsc"
 
 def sha(data): return hashlib.sha256(data).hexdigest()
@@ -152,6 +152,7 @@ for label, core in (("shared.js", shared_rel), ("standalone.js", standalone_rel)
     assert re.search(r'\w\.shared\.registerUpdateHandler\(\(\)=>\{this\.__noirDead\|\|this\.handleConfigManagerUpdate\(\)\}\)', core), f"Patch 25 dead-config guard missing from {label}"
     assert "async updateState(){if(!this.pageConfig||!this.pageConfig.config)return;" in core, f"Patch 26 config-arrival guard missing from {label}"
     assert "shouldBeEnabled(){if(this.destroyed)return!1;if(!this.pageConfig||!this.pageConfig.config)return!!this.enabled;" in core, f"Patch 26 shouldBeEnabled guard missing from {label}"
+    assert 'values="0.333 -0.667 -0.667 1.000 0.000 -0.667 0.333 -0.667 1.000 0.000 -0.667 -0.667 0.333 1.000 0.000 0.000 0.000 0.000 1.000 0.000"' in core and "0.000 1.000 -0.667 0.333" not in core, f"Patch 27 alpha-offset inverted-image matrix missing from {label}"
     assert 'static DefaultIgnoredSelectors=["[data-noir-timg]","[data-noir-qr]","[data-noir-qr] *","[data-noir-swatch]",' in core, f"Patch 9 ignored selectors missing from {label}"
     assert "window.__noirCoreLifecycle?.onSubContainer?.(" in core, f"Patch 10 sub-container hand-off missing from {label}"
     assert re.search(r'_makeCanvasIfNeeded\(\)\{if\(this\.canvasElement\)return;const \w+=256,\w+=256,', core), f"Patch 11 256x256 canvas cap missing from {label}"
@@ -168,7 +169,7 @@ for leak in ("__noirDevHooks", "devPassLog", "data-noir-dev-watch"):
 assert "queueMicrotask(applyLater)" in bridge_src, "Bridge must defer closed-root sheet past root.innerHTML templates"
 assert 'if (currentShadowCss && !sr.querySelector("style[data-noir-enhance]"))' in bridge_src, "Bridge must re-ensure closed-root sheet after re-renders"
 print("STATIC CONTRACT (v4 engine), ATTRIBUTE LEDGER & TELEMETRY STRIP OK")
-print("CORE PATCH CONTRACTS 4b/4c/6/7/8/8b/9/25/10/11/12/13/15/16/19/20 + QR GUARD OK")
+print("CORE PATCH CONTRACTS 4b/4c/6/7/8/8b/9/25/26/27/10/11/12/13/15/16/19/20 + QR GUARD OK")
 
 # 3b. Manifest, background.js CSP handler, popup.html wiring & standalone.js fault-injection checks
 import json

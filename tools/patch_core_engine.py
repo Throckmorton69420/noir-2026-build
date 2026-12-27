@@ -60,6 +60,12 @@ Patches:
      disabledUntilTimestamp` of a fresh WNPageConfig (first load, or the new one Patch 25 makes on an in-app
      navigation) and threw: a TypeError on each early recheck (load, OS appearance, theme-class change), seen on
      adobe.com and justflipacoin.com in WebKitGTK under r34 and r36
+ 27. Inverted background images keep their transparent pixels transparent (r42): the wrapper SVG's feColorMatrix
+     took its +1 offset from the bias column (R' = 1 - ...). Safari's filter pipeline works on premultiplied pixels, so
+     a transparent pixel came out (1,1,1,0) and the whole filter region of a glyph or logo painted as a solid white
+     square (the r39 Safari run: espn.com's play button, icons and wordmarks on white tiles). The offset now comes
+     from the alpha column (R' = A - ...): identical for opaque pixels, transparent stays transparent in both
+     premultiplied and straight-alpha pipelines.
 """
 import os
 import re
@@ -878,6 +884,13 @@ def patch_core_js(src, label):
     if patched.count('shouldBeEnabled(){if(this.destroyed)return!1;') != 1:
         raise RuntimeError(f"[{label}] Patch 26 failed: shouldBeEnabled anchor not found")
     patched = patched.replace('shouldBeEnabled(){if(this.destroyed)return!1;', 'shouldBeEnabled(){if(this.destroyed)return!1;if(!this.pageConfig||!this.pageConfig.config)return!!this.enabled;', 1)
+
+    # --- PATCH 27 (r42): the inverted-image matrix takes its offset from alpha, not the bias column ---
+    _m_old = '<feColorMatrix type="matrix" values="0.333 -0.667 -0.667 0.000 1.000 -0.667 0.333 -0.667 0.000 1.000 -0.667 -0.667 0.333 0.000 1.000 0.000 0.000 0.000 1.000 0.000" />'
+    _m_new = '<feColorMatrix type="matrix" values="0.333 -0.667 -0.667 1.000 0.000 -0.667 0.333 -0.667 1.000 0.000 -0.667 -0.667 0.333 1.000 0.000 0.000 0.000 0.000 1.000 0.000" />'
+    if patched.count(_m_old) != 1:
+        raise RuntimeError(f"[{label}] Patch 27 failed: inverted-image matrix found {patched.count(_m_old)}x")
+    patched = patched.replace(_m_old, _m_new, 1)
 
     # Prepend the WeakMap-cached multi-color brand SVG helper
     patched = OWNER_HELPER + "\n" + MULTI_COLOR_SVG_HELPER + "\n" + BG_LONGHAND_HELPER + "\n" + OUT_OF_BODY_HELPER + "\n" + ORIG_PROPS_HELPER + "\n" + ALIAS_VAR_HELPER + "\n" + patched

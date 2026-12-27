@@ -1,2 +1,2 @@
 (function(){function R(e){var r=e.getBoundingClientRect();return [Math.round(r.left),Math.round(r.top),Math.round(r.width),Math.round(r.height)]}
-var o={};["hdr","sticky","btn","ht","st"].forEach(function(i){var e=document.getElementById(i),c=getComputedStyle(e);o[i]={r:R(e),bi:c.backgroundImage.slice(0,220),bg:c.backgroundColor,c:c.color,bgattr:e.getAttribute("data-noir-bg")}});return JSON.stringify(o)})()
+var o={};["hdr","sticky","btn","ht","st","g1","g2","g3"].forEach(function(i){var e=document.getElementById(i),c=getComputedStyle(e);o[i]={r:R(e),bi:c.backgroundImage.slice(0,220),bg:c.backgroundColor,c:c.color,bgattr:e.getAttribute("data-noir-bg")}});return JSON.stringify(o)})()

@@ -7,7 +7,7 @@
  */
 var BUILD = arguments[0];
 var chrome;   // r35: set by Suite 29 L6 only
-var NOIR_VERSION = "2026.3.2-r41";   // the one version every suite checks (r33: was repeated literally in each suite)
+var NOIR_VERSION = "2026.3.2-r42";   // the one version every suite checks (r33: was repeated literally in each suite)
 var passes = 0;
 function assert(cond, msg) { if (!cond) throw new Error("ASSERT FAILED: " + msg); }
 function pass(msg) { passes++; print("PASS " + passes + ": " + msg); }
@@ -1746,5 +1746,42 @@ function r41check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) {
 })();
 assert(r41Checks.length === 0, r41Checks.length + " r41 check(s) failed:\n    " + r41Checks.join("\n    "));
 pass("r41: dark-scheme picture sources, hero-wide see-through art, overlay marks on pictures (r39 Safari run leftovers)");
+
+// Suite 35: r42: the r39 Safari run's airbnb.com header fades and the white squares behind CSS pictures.
+var r42Checks = [];
+function r42check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) { r42Checks.push(name + ": " + (e && e.message || e)); print("  FAIL " + name + ": " + (e && e.message || e)); } }
+(function () {
+  var src = readFile(BUILD + "/noir-enhance.js");
+  var core = readFile(BUILD + "/standalone.core.patched.js");
+  var E = window.__noirEnhance;
+  r42check("R1 a header fade's stops are found in every colour form Safari keeps (color(), lab, oklch, hsl, hex, rgb)", function () {
+    var g = "linear-gradient(rgb(255, 255, 255) 39.9%, color(srgb 0.972471 0.972471 0.972471) 100%)";
+    var m = g.match(E.gradColorRe);
+    assert(m && m.length === 2 && m[1] === "color(srgb 0.972471 0.972471 0.972471)", "color() stop found: " + m);
+    ["lab(96.5% 0 0)", "oklch(0.97 0 0)", "hsl(0 0% 97%)", "#f7f7f7", "rgba(247, 247, 247, 1)"].forEach(function (c) {
+      var mm = ("linear-gradient(#fff, " + c + ")").match(E.gradColorRe); assert(mm && mm.length === 2 && mm[1] === c, c);
+    });
+    assert(src.indexOf("out.push(ly.replace(GRAD_COLOR_RE,") >= 0, "the fill rewrites every form");
+  });
+  r42check("R2 short white fades (40-119 px: compact sticky headers) are covered; short coloured gradients are not", function () {
+    assert(src.indexOf("if (r.width < Math.min(320, vw * 0.3) || r.height < 40) return null;") >= 0, "40 px floor");
+    assert(src.indexOf("if (r.height < 120 && !white) return null;") >= 0, "white-only below 120 px");
+  });
+  r42check("R3 Core Patch 27: the inverted-picture matrix takes its offset from alpha, so a transparent pixel stays transparent", function () {
+    var NEW = "0.333 -0.667 -0.667 1.000 0.000 -0.667 0.333 -0.667 1.000 0.000 -0.667 -0.667 0.333 1.000 0.000 0.000 0.000 0.000 1.000 0.000";
+    assert(core.indexOf('values="' + NEW + '"') >= 0 && core.indexOf("0.000 1.000 -0.667 0.333") < 0, "patched matrix in the Core");
+    var M = NEW.split(" ").map(Number);
+    function apply(px) { var o = []; for (var r = 0; r < 4; r++) { var v = M[r * 5] * px[0] + M[r * 5 + 1] * px[1] + M[r * 5 + 2] * px[2] + M[r * 5 + 3] * px[3] + M[r * 5 + 4]; o.push(Math.max(0, Math.min(1, v))); } return o; }
+    var OLD = "0.333 -0.667 -0.667 0.000 1.000 -0.667 0.333 -0.667 0.000 1.000 -0.667 -0.667 0.333 0.000 1.000 0.000 0.000 0.000 1.000 0.000".split(" ").map(Number);
+    function applyOld(px) { var o = []; for (var r = 0; r < 4; r++) { var v = OLD[r * 5] * px[0] + OLD[r * 5 + 1] * px[1] + OLD[r * 5 + 2] * px[2] + OLD[r * 5 + 3] * px[3] + OLD[r * 5 + 4]; o.push(Math.max(0, Math.min(1, v))); } return o; }
+    var clear = apply([0, 0, 0, 0]); assert(clear.join() === "0,0,0,0", "transparent stays transparent: " + clear);
+    var was = applyOld([0, 0, 0, 0]); assert(was.join() === "1,1,1,0", "before: colour without alpha (painted white by a premultiplied pipeline)");
+    [[0, 0, 0, 1], [1, 1, 1, 1], [0.28, 0.29, 0.29, 1], [0.8, 0.2, 0.1, 1]].forEach(function (px) { assert(apply(px).join() === applyOld(px).join(), "opaque pixel unchanged: " + px); });
+    var pm = apply([0.14, 0.145, 0.145, 0.5]), st = applyOld([0.28, 0.29, 0.29, 0.5]);
+    assert(Math.abs(pm[0] - st[0] * 0.5) < 0.01 && pm[3] === 0.5, "premultiplied half-alpha pixel: the premultiplied form of the straight result");
+  });
+})();
+assert(r42Checks.length === 0, r42Checks.length + " r42 check(s) failed:\n    " + r42Checks.join("\n    "));
+pass("r42: header fades in modern colour syntax, short sticky header fades, white squares behind CSS pictures (r39 Safari run)");
 
 print("ALL " + passes + " JSC v4 SUITES PASSED");

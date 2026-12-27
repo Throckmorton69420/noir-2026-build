@@ -1,14 +1,14 @@
-# STATE — Noir 2026.3.2 patched build   (updated 2026-12-26, 2026.3.2-r41)
+# STATE — Noir 2026.3.2 patched build   (updated 2026-12-27, 2026.3.2-r42)
 
 ## Goal
 Zero-lag, zero-pop-in OLED dark mode across macOS Extension.appex, Mac Extension.appex and the unsigned iOS .ipa,
 never less legible than without Noir. Invariants: CLAUDE.md. History: CHANGELOG.md (r8-r32 entries are there; this file
 skipped r8-r32 and now restarts at r33).
 
-## Current build: 2026.3.2-r41 (branch `duet/2026.3.2-r31`; r41 on top of r40; r33 code commit `b194073` on top of `aa1ba78`, r34 `c3cdc12`, r35 `f435df1`, r36 `da0fbb9` + `08aa925` and docs)
-- Version string `2026.3.2-r41` in `noir-enhance.js`, `patch_noir_all.py` (payload, `IOS_IPA_OUT`, `MAC_ZIP_OUT`),
-  `verify_all.py` and `run_jsc_v4_tests.js` (`NOIR_VERSION`). Outputs: `Noir-2026.3.2-r41-Fixed-iOS.ipa` (reproducible since r34),
-  `Noir-2026.3.2-r41-Fixed-macOS.zip` (ditto; carries file times, not byte-reproducible).
+## Current build: 2026.3.2-r42 (branch `duet/2026.3.2-r31`; r42 on top of r41; r33 code commit `b194073` on top of `aa1ba78`, r34 `c3cdc12`, r35 `f435df1`, r36 `da0fbb9` + `08aa925` and docs)
+- Version string `2026.3.2-r42` in `noir-enhance.js`, `patch_noir_all.py` (payload, `IOS_IPA_OUT`, `MAC_ZIP_OUT`),
+  `verify_all.py` and `run_jsc_v4_tests.js` (`NOIR_VERSION`). Outputs: `Noir-2026.3.2-r42-Fixed-iOS.ipa` (reproducible since r34),
+  `Noir-2026.3.2-r42-Fixed-macOS.zip` (ditto; carries file times, not byte-reproducible).
 - Upstream base: Noir 2026.3.2 (`base_core/shared.core.js`, `base_core/standalone.core.js`), patched by
   `tools/patch_core_engine.py`. Lineage: `main` (r7) -> r8..r31 (`d248472`) -> r32 (`563fa99`, `aa1ba78`) -> r33.
   The paused `duet/2026.3-r8` branch (r8-r15b, PR #1) is a separate lineage; its Core Patches 25-34 are NOT in this
@@ -40,6 +40,17 @@ skipped r8-r32 and now restarts at r33).
 - `darkBorderLift()` floor 3:1 (2.4:1 disabled), up from 2.6:1: the Mac WKWebView tab underline sat at 2.99:1. Suite 28
   uses the Mac's computed values. Open: why Core maps `#0a84ff` (border) to 2.99:1 on Apple WebKit and 3.31:1 on
   WebKitGTK, and `#2a2a2a` to a lighter grey on the Mac; the Mac command prints the tags and raw computed sides.
+
+## r42
+- lightWashFill rewrites every colour form in gradient stops (GRAD_COLOR_RE: rgb/hsl/oklch/oklab/lab/lch/color()/hex);
+  white near-achromatic fades 40-119 px tall are covered (compact sticky headers); coloured short gradients are not.
+- Core Patch 27: inverted-picture feColorMatrix offset from the alpha column (R' = A - ...), not the bias column; the
+  bias form gave (1,1,1,0) on transparent pixels, painted white by a premultiplied pipeline (Safari). Contract in
+  verify_all.py / verify_cloud.py; JSC Suite 35 R3 does the arithmetic. WebKitGTK filters straight alpha, so the
+  white square only shows on the Mac: r42 gate css-picture-negative-no-white-square checks it in WKWebView.
+- Inline SVG wider than 800 px or 60% of the viewport never gets a tile (plate/stage/merge); charts are not objects.
+- weather.com's grey chart card (Safari only, 196/199/206 ~ the product-tile grey) is not reproduced in WebKitGTK
+  with the live markup and CSS; the r39 log for that tab has no entries (Capture was turned off by Export JSON).
 
 ## r41
 - Dark-scheme <picture> sources (media or data-media) applied while Noir is dark (darkSrcs map, restored on teardown /
