@@ -1,0 +1,4 @@
+.lt-emb{background:#fff url(lines.svg) no-repeat right center;border-radius:12px;padding:20px;width:420px;height:120px;color:#0a2540}
+.lt-iss{background:#f0f0f2;border-radius:12px;padding:20px;width:420px;height:150px;color:#30313d;position:relative}
+.lt-band{background:#dfe5e9 url(chevron.svg) repeat-x;height:40px;width:700px}
+.lt-tool{display:inline-flex;width:40px;height:40px;align-items:center;justify-content:center;background:#fff;border:0}

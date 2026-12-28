@@ -2139,6 +2139,32 @@ final class Harness {
         return r
     }
 
+    /// r47: where Noir's colours lose (r46 Safari run): an inline !important button (USPS), a control under a page negative
+    /// (Wordle's gear), a fill-only search pill (Reddit), cards with their own picture or a small canvas and a repeated
+    /// texture band from a sheet Core cannot read (Stripe, Student Aid), layered !important and adopted shadow styles.
+    func runR47Gates() async throws -> [String: Any] {
+        print("== r47 gates (inline !important, page negative, fill-only pill, unread cards and texture, layered and adopted styles)")
+        _ = try newWebView(noir: true, config: config(theme: "black"), width: 1280, height: 1300)
+        let html = try read((buildDir as NSString).appendingPathComponent("fixtures/gates/r47.html"))
+            .replacingOccurrences(of: "{{XO}}/cdn/assets/r47/late", with: "noir-ext://fixtures/r47/late.css")
+        try await load(html: html, base: "http://\(siteHost)/r47.html")
+        await sleep(5000)
+        let probe = try read((buildDir as NSString).appendingPathComponent("fixtures/probe-r47.js"))
+        let r = try await call("return " + probe, world: .page)
+        let v = try await vis()
+        func rect(_ id: String) -> [Double] { ((r[id] as? [String: Any])?["r"] as? [Double]) ?? [0, 0, 0, 0] }
+        let ib = v.box(rect("ib")), ibt = v.box(rect("t_ib")), tb = v.box(rect("tb")), pl = v.box(rect("pl")), hd = v.box(rect("hd"))
+        let cards = ["em", "is", "bd"].map { v.box(rect($0)) }, cardText = ["t_emt", "t_ist"].map { v.box(rect($0)) }
+        let other = ["ly", "xa"].map { v.box(rect($0)) }
+        print("   r47 values: button \(String(format: "%.3f ink %.2f", ib.bg, ibt.ink)) negative \(String(format: "%.3f ink %.2f", tb.bg, tb.ink)) pill \(String(format: "%.4f bar %.4f", pl.bg, hd.bg)) cards \(cards.map { String(format: "%.3f", $0.bg) }) copy \(cardText.map { String(format: "%.2f", $0.ink) }) other \(other.map { String(format: "%.3f", $0.bg) })")
+        gate("r47/inline-important-button-dark-label-reads", ib.bg >= 0 && ib.bg < 0.1 && ibt.ink >= 4.5, r)
+        gate("r47/control-under-negative-no-light-square-icon-visible", tb.bg >= 0 && tb.bg < 0.1 && tb.ink >= 3, r)
+        gate("r47/fill-only-search-pill-keeps-a-visible-step", pl.bg - hd.bg >= 0.006, r)
+        gate("r47/cards-with-own-picture-or-small-media-and-texture-band-dark", cards.allSatisfy { $0.bg >= 0 && $0.bg < 0.1 } && cardText.allSatisfy { $0.ink >= 4.5 }, r)
+        gate("r47/layered-important-and-adopted-shadow-styles-dark", other.allSatisfy { $0.bg >= 0 && $0.bg < 0.1 }, r)
+        return r
+    }
+
     /// Viewport snapshot as RGBA bytes + scale (device px per CSS px).
     func snapRGBA() async throws -> (buf: [UInt8], w: Int, h: Int, scale: Double, cg: CGImage) {
         guard let wv = webView else { throw HarnessError.badResult("no webview") }
@@ -2511,6 +2537,7 @@ final class Harness {
                 if want.contains("r44") { report["r44"] = try await runR44Gates() }
                 if want.contains("r45") { report["r45"] = try await runR45Gates() }
                 if want.contains("r46") { report["r46"] = try await runR46Gates() }
+                if want.contains("r47") { report["r47"] = try await runR47Gates() }
                 if want.contains("gemini") { report["gemini"] = try await runGeminiGates() }
                 if want.contains("lifecycle") { report["lifecycle"] = try await runLifecycle() }
                 if want.contains("closedShadow") { try await runClosedShadowSepia() }
@@ -2575,6 +2602,7 @@ final class Harness {
             report["r44"] = try await runR44Gates()
             report["r45"] = try await runR45Gates()
             report["r46"] = try await runR46Gates()
+            report["r47"] = try await runR47Gates()
             report["gemini"] = try await runGeminiGates()
             report["legibilityQuick"] = try await runLegibility(full: false, filter: nil, gate: true)
             report["lifecycle"] = try await runLifecycle()

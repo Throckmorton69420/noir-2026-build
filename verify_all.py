@@ -6,8 +6,8 @@ import zipfile
 
 bdir = os.path.dirname(os.path.abspath(__file__))
 app = "/Applications/Patched-Noir.app"
-ipa = os.path.join(bdir, "Noir-2026.3.2-r46-Fixed-iOS.ipa")
-mac_zip = os.path.join(bdir, "Noir-2026.3.2-r46-Fixed-macOS.zip")
+ipa = os.path.join(bdir, "Noir-2026.3.2-r47-Fixed-iOS.ipa")
+mac_zip = os.path.join(bdir, "Noir-2026.3.2-r47-Fixed-macOS.zip")
 jsc = "/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Helpers/jsc"
 
 def sha(data): return hashlib.sha256(data).hexdigest()
@@ -121,7 +121,10 @@ for needle, why in (
     ("color-scheme: light only !important;", "light-theme color-scheme opt-out against Safari 27.3 Adaptive Dark Mode"),
 ):
     assert needle in enh_rel, f"noir-enhance release missing: {why}"
-assert "-webkit-text-fill-color: var(--noir-enh-fg" not in enh_rel, "floor must not pin -webkit-text-fill-color (leaks onto descendants)"
+# r47: the floor pins -webkit-text-fill-color only for copy whose colour is held by an inline !important ("i"), and then
+# every descendant without its own floor goes back to currentColor (no leak onto descendants).
+assert "[data-noir-fg][data-noir-fg] { color: var(--noir-enh-fg) !important; -webkit-text-fill-color: currentColor !important; }" in enh_rel, "floor must not pin -webkit-text-fill-color (leaks onto descendants)"
+assert enh_rel.count("-webkit-text-fill-color: var(--noir-enh-fg") == enh_rel.count('[data-noir-fg=\\"i\\"] :not([data-noir-fg]) { -webkit-text-fill-color: currentColor !important; }'), "a pinned text fill must reset its descendants"
 assert "/*__NOIR_OLED_CORE_V3__*/" in shared_rel
 assert "/*__NOIR_OLED_CORE_V3__*/" in standalone_rel
 assert "const _isDark=" in shared_rel, "Patch 7 _modifyTextHSL WCAG floor missing from shared.js!"

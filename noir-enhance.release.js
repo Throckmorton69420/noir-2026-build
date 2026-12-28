@@ -1,4 +1,4 @@
-/* Noir Enhance v4 — lazy geometry / pixel / motion engine (2026.3.2-r46).
+/* Noir Enhance v4 — lazy geometry / pixel / motion engine (2026.3.2-r47).
  * Core Noir owns every colour (and, Patch 19, exposes the author's originals as --noir-o-bg / --noir-o-fg).
  * This layer decides only what CSS cannot: text that Core left below min(author contrast, WCAG AA), transparent
  * images whose backdrop flipped light -> dark (pixels decide invert vs. author plate, one verdict per visual group),
@@ -159,7 +159,7 @@
     var host = "";
     try { host = String(location.hostname || ""); } catch (_) {}
     return {
-      version: "2026.3.2-r46",
+      version: "2026.3.2-r47",
       exportedAt: new Date().toISOString(),
       enabled: diagEnabled,
       host: host,
@@ -790,13 +790,22 @@
   function fgRules(pre) {
     return pre + "[data-noir-fg], " + pre + "[data-noir-fg][data-noir-fg] { color: var(--noir-enh-fg) !important; -webkit-text-fill-color: currentColor !important; }\n" +
       pre + "text[data-noir-fg], " + pre + "tspan[data-noir-fg] { fill: var(--noir-enh-fg) !important; }\n" +
+      pre + "[data-noir-fg=\"i\"][data-noir-fg=\"i\"] { -webkit-text-fill-color: var(--noir-enh-fg) !important; text-decoration-color: var(--noir-enh-fg) !important; }\n" +
+      pre + "[data-noir-fg=\"i\"] :not([data-noir-fg]) { -webkit-text-fill-color: currentColor !important; }\n" +
       // r36: light copy over media no single colour reads on (half of it on the black page, half on a bright wave): a
       // dark halo of the theme's black around Core's light glyphs. Invisible on black, an outline on bright pixels.
       pre + "[data-noir-fg=\"h\"] { text-shadow: 1px 0 0 #000, -1px 0 0 #000, 0 1px 0 #000, 0 -1px 0 #000, 1px 1px 0 #000, -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 0 0 2px #000, 0 0 4px rgba(0, 0, 0, 0.95), 0 0 9px rgba(0, 0, 0, 0.85), 0 0 18px rgba(0, 0, 0, 0.65) !important; mix-blend-mode: normal !important; }\n";
   }
   // The legibility floor duplicated into @layer noir-floor (declared first by noir-prepaint): an author's layered
   // !important (Tailwind v4 "!text-*") outranks every unlayered !important.
-  function floorLayerCSS() { return "@layer noir-floor {\n" + fgRules("") + "}\n"; }
+  // r47: Noir's surface colours too: a layered !important background (Tailwind v4 "!bg-*", any @layer the page declares)
+  // outranks the unlayered surface rule exactly as it did the colour rule.
+  function surfaceFloorRules() {
+    return "[data-noir-surface=\"lift\"] { background-color: var(--noir-enh-bg) !important; }\n" +
+      "[data-noir-surface=\"mark\"] { background: linear-gradient(var(--noir-enh-bg), var(--noir-enh-bg)) var(--noir-enh-bg) !important; }\n" +
+      "[data-noir-scrim=\"1\"], [data-noir-swatch=\"1\"] { background-color: var(--noir-enh-bg) !important; }\n";
+  }
+  function floorLayerCSS() { return "@layer noir-floor {\n" + fgRules("") + surfaceFloorRules() + "}\n"; }
 
   function matCSS(sel, bg, ring) {
     return sel + " { background-color: " + bg + " !important; background-image: none !important; border-radius: 10px !important; box-shadow: inset 0 0 0 1px " + ring + " !important; filter: var(--noir-img-filter, none) !important; }\n";
@@ -814,8 +823,11 @@
       pre + "[data-noir-swatch=\"g\"] { background-image: var(--noir-o-bi) !important; filter: none !important; }\n" +
       pre + "[data-noir-scrim=\"1\"] { background-color: var(--noir-enh-bg) !important; }\n" +
       pre + "[data-noir-surface=\"lift\"] { background-color: var(--noir-enh-bg) !important; }\n" +
-      pre + "[data-noir-surface=\"mark\"] { background: var(--noir-enh-bg) !important; }\n" +
+      pre + "[data-noir-surface=\"mark\"] { background: linear-gradient(var(--noir-enh-bg), var(--noir-enh-bg)) var(--noir-enh-bg) !important; }\n" +
       pre + "[data-noir-surface=\"fill\"] { background-image: var(--noir-enh-fill) !important; }\n" +
+      // r47: a light repeating texture (a decorative pattern tile) is multiplied into the dark surface colour: its
+      // pattern stays, dark on dark, whatever its pixels (Student Aid's chevron band, r46 Safari run).
+      pre + "[data-noir-surface=\"texture\"] { background-color: var(--noir-enh-bg) !important; background-blend-mode: multiply !important; }\n" +
       pre + "[data-noir-surface=\"gtext\"] { background-image: var(--noir-enh-fill) !important; }\n" +
       pre + "[data-noir-ink~=\"b\"]::before { background-color: var(--noir-enh-ink-b) !important; }\n" +
       pre + "[data-noir-ink~=\"a\"]::after { background-color: var(--noir-enh-ink-a) !important; }\n" +
@@ -1114,6 +1126,12 @@
     document.addEventListener("visibilitychange", function () {
       if (document.visibilityState !== "hidden" && restylePendingHidden && active) { restylePendingHidden = false; restyled(false); }
     }, { passive: true });
+    // r47: a stylesheet that arrives after activation (a late <link>, possibly one Core cannot fetch) restyles the page
+    // with no DOM change in the body: what is near is planned again once it has loaded.
+    document.addEventListener("load", function (ev) {
+      var t = ev && ev.target;
+      if (t && t.tagName === "LINK" && /stylesheet/i.test(t.rel || "") && !(t.classList && t.classList.contains("noir"))) restyled(false);
+    }, true);
   } catch (_) {}
 
   // =====================================================================================================
@@ -1505,7 +1523,7 @@
       curOwn = (rec && rec.ovBg) ? rec.baseBg : (parseColor(cs.backgroundColor) || TRANSPARENT);
       // Our colour write is not what paints (a layered !important rule — Core's own site rules — owns the cascade, or
       // the base was taken mid-transition): the real paint is the surface, and the write is dropped for good (latch).
-      if (rec && rec.ovBg && rec.bgVal && (rec.bg === "lift" || rec.bg === "mark" || rec.bg === "swatch") && !finiteAnimRunning(el)) {
+      if (rec && rec.ovBg && rec.bgVal && (rec.bg === "lift" || rec.bg === "mark" || rec.bg === "swatch") && !finiteAnimRunning(el) && !inlineImportant(el, "background-color")) {
         var shown = parseColor(cs.backgroundColor), meant = parseColor(rec.bgVal);
         if (shown && meant && (Math.abs(shown.r - meant.r) > 6 || Math.abs(shown.g - meant.g) > 6 || Math.abs(shown.b - meant.b) > 6 || Math.abs(shown.a - meant.a) > 0.05)) {
           if (!scrollBusy()) {
@@ -1526,7 +1544,7 @@
         if (bu && !be && bgImage(bu, null, null)) { be = glyphImgs.get(bu); if (be) be.probe = true; }
         if (!(be && be.state === 2)) media = el;
       }
-      else if (cs.backgroundImage && cs.backgroundImage.indexOf("gradient(") !== -1) gstops = gradientStops(cs.backgroundImage);
+      else if (cs.backgroundImage && cs.backgroundImage.indexOf("gradient(") !== -1 && !(rec && rec.ovBg && rec.bg === "mark")) gstops = gradientStops(cs.backgroundImage);   // r47: a mark's solid layer is ours
       motion = ownMotion(el, cs);
     }
     var base = under ? under.cur : (themeVars ? themeVars.bgRgb : BLACK);
@@ -1545,7 +1563,7 @@
     var cur = curBase;
     if (rec && rec.ovBg) {
       if (rec.bg === "flat") cur = base;
-      else if ((rec.bg === "lift" || rec.bg === "mark" || rec.bg === "swatch") && rec.bgVal) cur = blend(parseColor(rec.bgVal) || curOwn, base);
+      else if ((rec.bg === "lift" || rec.bg === "mark" || rec.bg === "swatch" || rec.bg === "texture") && rec.bgVal) cur = blend(parseColor(rec.bgVal) || curOwn, base);
       else if (rec.timgBg) cur = blend(parseColor(rec.timgBg) || curOwn, base);
     }
     if (under) {
@@ -1693,6 +1711,10 @@
   // Copy inside an inverting filter (Core's site rules invert card overlays so its light text reads dark over light
   // art): every colour we pick there is flipped on screen, and Core chose that subtree's polarity. Hands off.
   var INVERT_RE = /invert\(\s*(1|100%|0?\.[6-9]\d*|[6-9]\d%)\s*\)/;
+  // r47: a declaration in the element's own style attribute marked !important: no stylesheet rule can replace it.
+  function inlineImportant(el, prop) {
+    try { return !!(el.style && el.style.getPropertyPriority(prop) === "important" && el.style.getPropertyValue(prop)); } catch (_) { return false; }
+  }
   function invertedAncestor(el) {
     for (var e = el, d = 0; e && d < 12 && e !== document.body; e = parentOf(e), d++) {
       if (e.hasAttribute && e.hasAttribute("data-noir-timg")) continue;   // our own flips
@@ -1733,6 +1755,10 @@
           var Bn = inside ? flipRGB(B) : B, neg = contrastRatio(blendOver(flipRGB(fg), fg.a, Bn), Bn);
           if (neg < 1.6 && plain >= 3) lost++; else kept++;
         }
+        // r47: an icon control with no copy and no picture under a full negative: Core already recolours its inline SVG
+        // ink and its surfaces for the dark page, so the negative only flips that work back (Wordle's toolbar gear: a
+        // black gear on a white square, r44/r46 Safari runs). The negative goes.
+        if (!lost && !kept && N.querySelector("svg path, svg circle, svg rect, svg polygon, svg ellipse, svg line, svg polyline, svg use")) lost = 1;
         off = lost > kept;
       }
     } catch (_) { off = false; }
@@ -1749,7 +1775,7 @@
     var stop = L.opaqueEl, positioned = false;
     for (var a = el, d = 0; a && a !== stop && a.nodeType === 1 && d < 8; a = parentOf(a), d++) {
       var ps = (layerOf(a).cs || {}).position;
-      if (ps === "absolute" || ps === "fixed") { positioned = true; break; }
+      if (ps === "absolute" || ps === "fixed" || ps === "sticky") { positioned = true; break; }
     }
     if (!positioned) return null;
     var tr = textRect(el);
@@ -1938,7 +1964,9 @@
     rec.fg = val; rec.over = !!(val && over); rec.halo = halo;
     record.set(el, rec);
     var _fl = layerCache.get(el);
-    writes.push({ el: el, attr: "data-noir-fg", val: val ? (halo ? "h" : "1") : null, prop: "--noir-enh-fg", pval: val, _r: over ? "media" : "contrast", _ab: (_fl && _fl.auth) ? rgbStr(_fl.auth) : (baseFg ? rgbStr(baseFg) : null), _cb: (_fl && _fl.curOwn) ? rgbStr(_fl.curOwn) : null });
+    // r47: an inline color with !important outranks the colour rule: the glyphs are painted through -webkit-text-fill-color
+    // instead ("i"), which that inline colour does not set (USPS's "Create New Account" label, r46 Safari run).
+    writes.push({ el: el, attr: "data-noir-fg", val: val ? (halo ? "h" : (inlineImportant(el, "color") ? "i" : "1")) : null, prop: "--noir-enh-fg", pval: val, _r: over ? "media" : "contrast", _ab: (_fl && _fl.auth) ? rgbStr(_fl.auth) : (baseFg ? rgbStr(baseFg) : null), _cb: (_fl && _fl.curOwn) ? rgbStr(_fl.curOwn) : null });
   }
 
   // ---------------------------------------------------------------------------------------------------
@@ -2023,9 +2051,13 @@
     var isBody = el.tagName === "BODY";
     // An opaque surface still rendered light on a backdrop Core darkened: a colour Core's parser missed (color-mix(),
     // relative colours, typed @property values, ...). Core's job, finished here as a neutral lift.
-    var missed = rec && rec.scrim ? null : coreMissedSurface(el, L, p, isBody);
-    var fpGround = (!isBody && !missed && !(rec && rec.scrim)) ? floatingPillGround(el, L) : null;
-    var fill = missed || fpGround || (rec && rec.scrim) ? null : coreMissedFill(el, L, p, rec);
+    // r47: under a negative (a filter: invert() on the element or an ancestor, from Core's site data or the page) any colour
+    // written here is shown flipped: a 41-grey lift came out as a white square behind Wordle's gear (r46 Safari run).
+    var negS = !isBody && !(rec && rec.scrim) ? invertedAncestor(el) : null;
+    if (negS && negativeLosesCopy(negS)) negS = null;   // the negative goes (uninvert): plan as Core drew it
+    var missed = rec && rec.scrim || negS ? null : coreMissedSurface(el, L, p, isBody);
+    var fpGround = (!isBody && !missed && !(rec && rec.scrim) && !negS) ? floatingPillGround(el, L) : null;
+    var fill = missed || fpGround || (rec && rec.scrim) || negS ? null : coreMissedFill(el, L, p, rec);
     var want = null, val = null, reason = null;
     if (isBody) {
       if (themeVars && !themeVars.isLightTheme) {
@@ -2034,6 +2066,8 @@
       }
       if (!want && !(rec && rec.bg)) return;
     } else if (rec && rec.scrim) { /* the media model owns this layer (author scrim over media) */ }
+    else if (negS) { /* under a negative: no surface of ours */ }
+    else if ((val = textureGround(el, L, p, missed))) { want = "texture"; reason = "texture"; }
     else if (themeVars && themeVars.isLightTheme && !isSwatchLike(el)) { /* light themes: Core's light poles stand; only swatches are restored */ }
     else if ((val = clipTextGradient(el, L, p, rec))) { want = "gtext"; reason = "clip-text-gradient"; }
     else if (missed) { want = (rec && rec.bg === "mark" && rec.missMark) || lightSolidLayers(L.cs.backgroundImage) ? "mark" : "lift"; val = missed; reason = "core-missed"; }
@@ -2105,7 +2139,7 @@
             tgt = 0;
             if (el.matches(INTERACTIVE_FILL_SELECTOR) && curD < 1.15) { want = "edge"; val = themeVars && themeVars.text ? "color-mix(in srgb, " + themeVars.text + " 34%, transparent)" : "rgba(255, 255, 255, 0.34)"; }
           }
-        } else if ((authD >= 1.01 && L.authOwn.a > 0.5 && el.matches(INTERACTIVE_FILL_SELECTOR)) || authorElevated(el, L, rec)) {
+        } else if ((authD >= 1.01 && L.authOwn.a > 0.5 && el.matches(INTERACTIVE_FILL_SELECTOR)) || authorElevated(el, L, rec) || (authD >= 1.04 && L.authOwn.a > 0.5 && fieldShape(el))) {
           tgt = 1.2;
         }
         if (tgt && curD < tgt * 0.97) {
@@ -2139,6 +2173,10 @@
       var lvCheck = parseColor(val);
       if (!lvCheck || relativeLuminance(lvCheck) > 0.35) { want = null; val = null; reason = null; }
     }
+    // r47: an inline background-color with !important outranks every stylesheet rule (USPS's "Create New Account":
+    // background-color: #fff !important in its style attribute, r46 Safari run): the colour goes in as a solid image layer
+    // over it ("mark" paints both), which the inline colour does not reach.
+    if (want === "lift" && inlineImportant(el, "background-color") && (!L.cs || !L.cs.backgroundImage || L.cs.backgroundImage === "none" || (rec && rec.bg === "mark"))) want = "mark";
     if (rec && rec.bgLost && (want === "lift" || want === "mark" || want === "swatch")) want = null;   // cascade not ours
     var prev = (rec && rec.bg) || null;
     // r26/r27: keep an existing edge on a fixed/sticky floating bar or button during transient ab:null or light-on-dark restyles.
@@ -2632,11 +2670,54 @@
     var m = sh.replace(/\([^)]*\)/g, "").match(/-?[\d.]+px/g);
     return !!(m && m.length >= 3 && Math.abs(parseFloat(m[2])) >= 4);
   }
+  // r47: a field or pill the author set apart from its bar by fill alone (Reddit's search pill, #eaedef on its white
+  // header, r46 Safari run): control-sized and rounded, or holding a text field. Like an interactive fill it keeps the
+  // 1.2:1 surface tier; Core's near-black twins of both colours left it invisible on the black header.
+  function fieldShape(el) {
+    try {
+      var r = el.getBoundingClientRect();
+      if (r.height < 24 || r.height > 72 || r.width < 48 || r.width > (window.innerWidth || 1280) * 0.9) return false;
+      var cs = layerOf(el).cs, rad = cs ? parseFloat(cs.borderTopLeftRadius) || 0 : 0;
+      if (rad >= Math.min(8, r.height / 2 - 1)) return true;
+      return !!el.querySelector("input:not([type=hidden]):not([type=checkbox]):not([type=radio]), textarea, [contenteditable=true], [role=searchbox], [role=textbox], [role=combobox]");
+    } catch (_) { return false; }
+  }
+  // r47: a background picture repeated as a tile is decoration, never content. On a dark page a light tile glares as a
+  // band; it is multiplied into a dark surface colour (Core's own when Core darkened the box, else the colour a missed
+  // surface takes), so light pixels become that colour and darker ones darker still. Pixels need not be readable.
+  function textureGround(el, L, p, missed) {
+    if (!themeVars || themeVars.isLightTheme || L.media !== el || !L.cs) return null;
+    var bi = L.cs.backgroundImage || "", rp = L.cs.backgroundRepeat || "";
+    if (bi.indexOf("url(") === -1 || !/repeat|round|space/.test(rp.replace(/no-repeat/g, ""))) return null;
+    var r = el.getBoundingClientRect();
+    if (r.width < 200 || r.height < 24) return null;
+    var P = layerOf(p);
+    if (!P || relativeLuminance(P.cur) >= 0.2) return null;
+    if (relativeLuminance(blend(L.authOwn, P.auth)) < 0.5 && L.authOwn.a > 0.05) return null;   // drawn for a dark box
+    var own = blend(L.curOwn, P.cur);
+    var c = missed ? parseColor(missed) : (relativeLuminance(own) < 0.2 ? own : P.cur);
+    return c ? rgbStr({ r: c.r, g: c.g, b: c.b, a: 1 }) : null;
+  }
+  function mediaCovers(el) {
+    var ms = el.querySelectorAll("video, canvas, iframe, object, embed");
+    if (!ms.length) return false;
+    var r = el.getBoundingClientRect(), a = Math.max(1, r.width * r.height);
+    for (var i = 0; i < ms.length && i < 8; i++) {
+      var q = ms[i].getBoundingClientRect();
+      var w = Math.max(0, Math.min(q.right, r.right) - Math.max(q.left, r.left)), h = Math.max(0, Math.min(q.bottom, r.bottom) - Math.max(q.top, r.top));
+      if (w * h >= 0.85 * a) return true;
+    }
+    return false;
+  }
   function coreMissedSurface(el, L, p, isBody) {
-    if (!themeVars || themeVars.isLightTheme || L.media || (L.motion && !placeholderPulse(el, L)) || L.curOwn.a < 0.5) return null;
+    // r47: the box's own background picture does not stop it: the colour shows only where the picture is see-through,
+    // and there it glared (stripe.com's "Embed payments" card, white under a line pattern, r46 Safari run).
+    if (!themeVars || themeVars.isLightTheme || (L.media && L.media !== el) || (L.motion && !placeholderPulse(el, L)) || L.curOwn.a < 0.5) return null;
     if (relativeLuminance(L.curBase) <= 0.35) return null;
-    // Core's deliberate light paints are author-DARK fills (mask/glyph polarity); a miss is light in both.
-    if (relativeLuminance(blend(L.authOwn, WHITE)) <= 0.35) return null;
+    // Core's deliberate light paints are author-DARK fills (mask/glyph polarity); a miss is light in both. r47: unless the
+    // light colour is the author's own inline !important one, which Core never painted (USPS: Core's record holds the
+    // framework's blue while the style attribute paints the button white).
+    if (relativeLuminance(blend(L.authOwn, WHITE)) <= 0.35 && !inlineImportant(el, "background-color")) return null;
     var mk = L.cs.webkitMaskImage || L.cs.maskImage;
     if (mk && mk !== "none") return null;
     var P = layerOf(p);
@@ -2650,7 +2731,10 @@
     if (!isBody) {
       try {
         if (el.getAttribute && el.getAttribute("data-noir-qr") === "1") return null;
-        if (el.querySelector("[data-noir-qr='1'], video, canvas, iframe, object, embed")) return null;
+        if (el.querySelector("[data-noir-qr='1']")) return null;
+        // r47: media inside only stops the lift when it covers the box (then the colour never shows); around a smaller
+        // video or canvas the surface glared (stripe.com's "issuing program" card, r46 Safari run).
+        if (mediaCovers(el)) return null;
       } catch (_) { return null; }
     }
     var r = el.getBoundingClientRect();
@@ -3036,6 +3120,8 @@
   function planSvg(svg, L) {
     var rect = svg.getBoundingClientRect();
     if (rect.width < 8 || rect.height < 8) return;
+    var negV = !themeVars.isLightTheme ? invertedAncestor(svg) : null;
+    if (negV && negV !== svg) negativeLosesCopy(negV);   // r47: an icon under a negative that loses it
     if (!themeVars.isLightTheme && qrLike(svg)) { if (svg.getAttribute("data-noir-qr") !== "1") writes.push({ el: svg, attr: "data-noir-qr", val: "1" }); return; }
     var V = paintedBackdrop(svg, L, rect);
     if (V === "defer") return;
@@ -3517,8 +3603,10 @@
           var hue = mx === r ? ((g - b) / diff + (g < b ? 6 : 0)) : mx === g ? ((b - r) / diff + 2) : ((r - g) / diff + 4);
           hueBins |= 1 << Math.min(11, (hue * 2) | 0);
         }
-        lum = lum * a + curL * (1 - a);
+        // r47: the author composite is taken from the pixel's own luminance (r10-r46 blended it twice: the over-black value
+        // went into the author composite, so anti-aliased ink read low against the light page it was drawn for).
         var lumA = lum * a + authL * (1 - a);
+        lum = lum * a + curL * (1 - a);
         var cC = (Math.max(lum, curL) + 0.05) / (Math.min(lum, curL) + 0.05);
         var cA = (Math.max(lumA, authL) + 0.05) / (Math.min(lumA, authL) + 0.05);
         // Lost ink: gone (< 1.6:1) where it was visible, or - achromatic only, where inverting is hue-lossless - below
@@ -4578,7 +4666,8 @@
   // dark. It is judged as if Core had given it the theme's light colour (the halo path lifts it to the floor).
   function coreMissedCopyOver(M, fgCur, fgAuth) {
     if (!fgCur || !fgAuth || contrastRatio(fgCur, fgAuth) > 1.15 || relativeLuminance(fgAuth) >= 0.18) return false;
-    var mp = parentOf(M), U = mp ? layerOf(mp) : null;
+    var U = layerOf(M);   // the media's own colour (lifted when Core missed it) over what is under it
+    if (!(U && U.cs) || !(U.curOwn.a >= 0.5)) { var mp = parentOf(M); U = mp ? layerOf(mp) : null; }
     return !!(U && U.cs && relativeLuminance(U.cur) < 0.2 && relativeLuminance(U.auth) > 0.5);
   }
   function planTextOverMedia(T, M, between) {
@@ -4720,7 +4809,7 @@
       // no bridge) or a video. r15 restored the author's pairing, made for the light page; stripe.com's wave is a band
       // over a mostly see-through canvas, so its navy headline sat on the black page beside the band (1.1:1) and the
       // Google button's light glass came back as a grey slab. Core's colours stay; light plain copy gets the halo.
-      choice = "cur"; halo = !scr.length && ownClear && readsOnBlack(fgCur);
+      choice = "cur"; halo = !scr.length && ownClear && (readsOnBlack(fgCur) || coreMissedCopyOver(M, fgCur, fgAuth));
     } else if (darkTheme && ownClear && (readsOnBlack(fgCur) || coreMissedCopyOver(M, fgCur, fgAuth))) {
       // r46: unknown pixels under the copy, one rule for pictures and CSS background pictures alike (it replaces the
       // r36/r40/r41/r45 branches). The author's pairing holds only where everything under the glyphs is the author's:
@@ -4900,7 +4989,12 @@
           var m = muts[i];
           if (m.target && m.target.nodeType === 1 && m.target.hasAttribute && m.target.hasAttribute(STYLE_ATTR)) continue;
           if (isNoirLifecycleStyle(m.target) && m.attributeName === "disabled") { scheduleActivate(); return; }
-          for (var j = 0; j < (m.addedNodes ? m.addedNodes.length : 0); j++) if (isNoirLifecycleStyle(m.addedNodes[j])) { scheduleActivate(); return; }
+          for (var j = 0; j < (m.addedNodes ? m.addedNodes.length : 0); j++) {
+            var an = m.addedNodes[j];
+            if (isNoirLifecycleStyle(an)) { scheduleActivate(); return; }
+            // r47: a page <style> added late (CSS-in-JS) restyles without a body mutation.
+            if (an && an.nodeType === 1 && an.tagName === "STYLE" && !an.hasAttribute(STYLE_ATTR) && !(an.classList && an.classList.contains("noir"))) restyled(false);
+          }
           for (var k = 0; k < (m.removedNodes ? m.removedNodes.length : 0); k++) if (isNoirLifecycleStyle(m.removedNodes[k])) { scheduleActivate(); return; }
         }
       });
@@ -4956,6 +5050,19 @@
           setTimeout(function () { if (active && p.isConnected) { patchNode(p); schedule(); } }, 0);
         }, { capture: true, passive: true });
       });
+      // r47: hover and focus states restyle a control without a DOM change or a transition (Wordle's toolbar gear, r44/r46
+      // Safari runs): the control is planned again once the state has settled, entering and leaving it.
+      var STATE_HOST = "a, button, input, select, textarea, summary, label, [role=button], [role=tab], [role=menuitem], [role=link], [tabindex]";
+      var stateTimers = new WeakMap();
+      var replanState = function (ev) {
+        var t = ev && ev.target;
+        if (!active || !t || t.nodeType !== 1 || !t.closest) return;
+        var host = t.closest(STATE_HOST);
+        if (!host) return;
+        var old = stateTimers.get(host); if (old) clearTimeout(old);
+        stateTimers.set(host, setTimeout(function () { stateTimers.delete(host); if (active && host.isConnected) { animTargetsAt = 0; patchNode(host); schedule(); } }, 140));
+      };
+      ["focusin", "focusout", "pointerover", "pointerout"].forEach(function (name) { document.addEventListener(name, replanState, { capture: true, passive: true }); });
       window.addEventListener("pageshow", function (ev) { if (ev && ev.persisted) { themeKey = ""; activateRetryCount = 0; diagSnapshot("pageshow"); scheduleActivate(); } }, { passive: true });
       window.addEventListener("pagehide", freeSampler, { passive: true });
     }
@@ -5529,6 +5636,7 @@
     readsOnBlack: readsOnBlack,         // r36: halo copy must read on the theme's black by itself
     elevated: elevated,                 // r46: a surface lifted off the page by its shadow alone (or fixed/sticky)
     lightSolidLayers: lightSolidLayers, // r46: a box also painted light by solid gradient layers
+    inlineImportant: inlineImportant,   // r47: a declaration the style attribute marks !important
     resolveTimg: function (kind, group, motion, mode, isSvg) {
       return resolveTimg(kind, group ? { level: group.level || 0, readable: !!group.readable, stage: !!group.stage, cutout: !!group.cutout, members: { size: group.size || 0 } } : null, !!motion, mode || getActiveTransparentMode(), !!isSvg);
     },

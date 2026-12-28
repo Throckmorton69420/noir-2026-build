@@ -7,7 +7,7 @@
  */
 var BUILD = arguments[0];
 var chrome;   // r35: set by Suite 29 L6 only
-var NOIR_VERSION = "2026.3.2-r46";   // the one version every suite checks (r33: was repeated literally in each suite)
+var NOIR_VERSION = "2026.3.2-r47";   // the one version every suite checks (r33: was repeated literally in each suite)
 var passes = 0;
 function assert(cond, msg) { if (!cond) throw new Error("ASSERT FAILED: " + msg); }
 function pass(msg) { passes++; print("PASS " + passes + ": " + msg); }
@@ -758,8 +758,9 @@ pass("r25 transient disable grace window, sheet flicker guard, form-control cont
     "planSurface() must enforce final dark-theme lift/mark luminance <= 0.35 invariant");
 
   // 5. coreMissedSurface img container support (QR/video/canvas/iframe/object/embed still vetoed) + img requeue
-  assert(enh.indexOf("el.querySelector(\"[data-noir-qr='1'], video, canvas, iframe, object, embed\")") !== -1,
-    "coreMissedSurface() must allow img/picture containers while keeping QR/video/canvas/iframe/object/embed vetoes");
+  // r47: media inside vetoes the lift only when it covers the box (mediaCovers); QR codes always do.
+  assert(enh.indexOf("el.querySelector(\"[data-noir-qr='1']\")") !== -1 && enh.indexOf("if (mediaCovers(el)) return null;") !== -1,
+    "coreMissedSurface() must allow img/picture containers, veto QR codes and media that covers the box");
   assert(enh.indexOf('if (reason === "core-missed" && el.querySelectorAll)') !== -1 && enh.indexOf("if (qrLike(dImg)) continue;") !== -1 && enh.indexOf("if (!dupJob) imageJobs.push({ el: dImg, inView: true });") !== -1,
     "planSurface() must requeue descendant <img> elements when core-missed darkens their container");
 
@@ -1561,8 +1562,8 @@ function r36check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) {
   r36check("C5 the halo: its own attribute value, a black outline, the author's blend turned to normal", function () {
     assert(/\[data-noir-fg=\\"h\\"\] \{ text-shadow: 1px 0 0 #000, -1px 0 0 #000, 0 1px 0 #000, 0 -1px 0 #000/.test(src), "halo rule missing");
     assert(/\[data-noir-fg=\\"h\\"\][^}]*mix-blend-mode: normal !important/.test(src), "halo rule must neutralise the author blend");
-    assert(src.indexOf('val: val ? (halo ? "h" : "1") : null') >= 0, "queueFg must write h for halo copy");
-    assert(/choice = "cur"; halo = !scr\.length && ownClear && readsOnBlack\(fgCur\)/.test(src), "an unread canvas/video keeps Core's colours (r15 restored the author pairing)");
+    assert(src.indexOf('val: val ? (halo ? "h" : (inlineImportant(el, "color") ? "i" : "1")) : null') >= 0, "queueFg must write h for halo copy");
+    assert(/choice = "cur"; halo = !scr\.length && ownClear && \(readsOnBlack\(fgCur\) \|\| coreMissedCopyOver\(M, fgCur, fgAuth\)\)/.test(src), "an unread canvas/video keeps Core's colours (r15 restored the author pairing)");
   });
   r36check("C6 logo strips: lost plain fills recoloured per shape, never a whole-row plate; label surfaces leave them alone", function () {
     assert(src.indexOf("inkShapes(svg, fillLost);") >= 0 && /decide\(svg, "none-light", L, rect\);\s*for \(var fi = 0; fi < fillLost\.length; fi\+\+\) inked\.push\(fillLost\[fi\]\.el\);\s*if \(hasText\) floorSvgText\(svg, null, null, L, inked\);\s*return;\s*\}\s*inkShapes\(svg, null\);/.test(src), "per-shape ink path missing");
@@ -1905,5 +1906,44 @@ function r46check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) {
 })();
 assert(r46Checks.length === 0, r46Checks.length + " r46 check(s) failed:\n    " + r46Checks.join("\n    "));
 pass("r46: one picture rule set, one copy-over-picture rule, coverage audit, unread stylesheets (nested boxes, borders, SVG text, elevation, gradient layers)");
+
+// Suite 40: r47: the r46 Safari run (Gemini, Dec 27): where Noir's colours lose, and surfaces the r46 rules still skipped.
+var r47Checks = [];
+function r47check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) { r47Checks.push(name + ": " + (e && e.message || e)); print("  FAIL " + name + ": " + (e && e.message || e)); } }
+(function () {
+  var src = readFile(BUILD + "/noir-enhance.js");
+  r47check("W1 an inline !important background or colour: the surface goes in as a solid image layer, the label through text-fill (USPS)", function () {
+    var d = { style: { getPropertyPriority: function (p) { return p === "background-color" ? "important" : ""; }, getPropertyValue: function () { return "rgb(255, 255, 255)"; } } };
+    assert(E.inlineImportant(d, "background-color") === true && E.inlineImportant(d, "color") === false, "inlineImportant");
+    assert(src.indexOf('[data-noir-surface=\\"mark\\"] { background: linear-gradient(var(--noir-enh-bg), var(--noir-enh-bg)) var(--noir-enh-bg) !important; }') >= 0, "mark paints a solid layer");
+    assert(src.indexOf('(inlineImportant(el, "color") ? "i" : "1")') >= 0 && src.indexOf('[data-noir-fg=\\"i\\"][data-noir-fg=\\"i\\"] { -webkit-text-fill-color: var(--noir-enh-fg) !important;') >= 0, "fg i");
+    assert(src.indexOf('&& !inlineImportant(el, "background-color")) return null;') >= 0, "Core's record of a dark fill does not veto an inline white");
+    assert(src.indexOf('!(rec && rec.ovBg && rec.bg === "mark")) gstops') >= 0, "a mark's own layer is not read back as the author's gradient");
+  });
+  r47check("W2 Noir's surface colours are in the floor layer too (layered !important pages)", function () {
+    assert(src.indexOf("function floorLayerCSS() { return \"@layer noir-floor {\\n\" + fgRules(\"\") + surfaceFloorRules() + \"}\\n\"; }") >= 0, "surfaces in the floor layer");
+  });
+  r47check("W3 under a full negative no surface of Noir's is painted; an icon control's negative goes (Wordle's gear)", function () {
+    assert(src.indexOf("else if (negS) { /* under a negative: no surface of ours */ }") >= 0, "no surface under a negative");
+    assert(src.indexOf('if (!lost && !kept && N.querySelector("svg path, svg circle') >= 0, "icon negatives removed");
+  });
+  r47check("W4 hover and focus re-plan the control; a late stylesheet or page style re-plans what is near", function () {
+    assert(src.indexOf('["focusin", "focusout", "pointerover", "pointerout"].forEach') >= 0, "state re-plan");
+    assert(src.indexOf('t.tagName === "LINK" && /stylesheet/i.test(t.rel || "")') >= 0, "late link");
+  });
+  r47check("W5 fill-only pills and fields keep the 1.2:1 tier; a box's own picture and smaller media inside no longer stop a missed lift; light textures are multiplied", function () {
+    assert(src.indexOf("function fieldShape(el)") >= 0 && src.indexOf("(authD >= 1.04 && L.authOwn.a > 0.5 && fieldShape(el))") >= 0, "field shape");
+    assert(src.indexOf("(L.media && L.media !== el)") >= 0 && src.indexOf("if (mediaCovers(el)) return null;") >= 0, "own picture, covering media");
+    assert(src.indexOf('[data-noir-surface=\\"texture\\"] { background-color: var(--noir-enh-bg) !important; background-blend-mode: multiply !important; }') >= 0 && src.indexOf("function textureGround(el, L, p, missed)") >= 0, "texture");
+  });
+  r47check("W6 dark copy Core never recoloured over a canvas or video on a now-dark page gets the halo path; sticky overlays are asked too", function () {
+    assert(src.indexOf('ps === "absolute" || ps === "fixed" || ps === "sticky"') >= 0, "sticky");
+  });
+  r47check("W7 pixel classifier: the author composite uses the pixel's own luminance (anti-aliased ink was blended twice)", function () {
+    assert(src.indexOf("var lumA = lum * a + authL * (1 - a);\n        lum = lum * a + curL * (1 - a);") >= 0, "order");
+  });
+})();
+assert(r47Checks.length === 0, r47Checks.length + " r47 check(s) failed:\n    " + r47Checks.join("\n    "));
+pass("r47: inline and layered !important, negatives, hover and focus, late sheets, fill-only pills, own-picture cards, textures (r46 Safari run)");
 
 print("ALL " + passes + " JSC v4 SUITES PASSED");

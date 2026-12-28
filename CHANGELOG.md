@@ -11,6 +11,46 @@ All notable changes to the patched Noir Safari extension (macOS WebExtension, ma
 
 ---
 
+## [2026.3.2-r47] - 2026-12-28
+From Gemini's r46 Safari run (8 pages, Capture on; report and screenshots in noir-test-r46 on the Desktop). r46 installed
+and passed every check on the Mac. Clean in Safari: Northwell (home, search, inputs, photo frame) and NIH (wordmark,
+topic icons). The rest traced to a few general causes, each fixed as a rule.
+### Fixed: where Noir's colours lost the cascade
+- **Inline `!important`** (`inlineImportant()`): USPS's "Create New Account" has `background-color: #fff !important;
+  color: rgb(0, 75, 135) !important` in its style attribute, which outranks every stylesheet rule. Noir's lift was
+  written and never painted. The surface now goes in as a solid image layer over the inline colour ("mark" paints colour
+  and a same-colour gradient layer) and the label through `-webkit-text-fill-color` (`data-noir-fg="i"`, descendants
+  reset to `currentColor`). Core's record of the framework's dark fill no longer vetoes the lift, the "cascade not ours"
+  latch no longer drops it, and a mark's own layer is not read back as the author's gradient.
+- **Layered `!important`**: Noir's surface rules are duplicated into the first-declared `@layer noir-floor`, as the
+  text floor already was.
+- **Negatives** (`invertedAncestor()` in `planSurface()`, `negativeLosesCopy()`): a lift under a `filter: invert()` is
+  shown flipped (Wordle's gear: a white square with a black gear). No Noir surface is painted under a negative, and an
+  icon control's negative with no picture inside is removed (Core already themes its SVG ink).
+- **Hover and focus**: controls are planned again 140 ms after `focusin`/`focusout`/`pointerover`/`pointerout`.
+- **Late stylesheets**: a `<link rel=stylesheet>` that loads, or a page `<style>` added, after activation re-plans what
+  is near (`restyled()`); a late sheet Core cannot fetch used to stay unplanned until the 15 s audit.
+### Fixed: surfaces the r46 rules still skipped
+- **Fill-only pills and fields** (`fieldShape()`): Reddit's search pill (#eaedef on a white header) vanished into the
+  black header; control-sized rounded boxes and boxes holding a text field keep the 1.2:1 surface tier.
+- **Cards with their own picture or smaller media** (`coreMissedSurface()`, `mediaCovers()`): Stripe's "Embed payments"
+  (white under a line pattern) and "issuing program" (light grey around its visual) stayed light. A box's own background
+  picture no longer stops a missed lift, and media inside stops it only when it covers the box.
+- **Light repeating textures** (`textureGround()`, surface `texture`): Student Aid's light chevron band. A repeated
+  background tile is multiplied into a dark surface colour (`background-blend-mode: multiply`): the pattern stays, dark
+  on dark, whatever its pixels.
+- **Dark copy Core never recoloured over a canvas or video** (Stripe's "Resources" and "Pricing" over the wave): the halo
+  path lifts it, as for pictures; sticky overlays are hit-tested too.
+- **Pixel classifier**: the author composite of a translucent pixel used the already-blended value (anti-aliased ink read
+  low against the page it was drawn for); it now uses the pixel's own luminance.
+### Added
+- `fixtures/gates/r47.html`, `probe-r47.js`, `assets/r47/`; `runR47Gates()` (5 gates; `mac_update.sh` runs r47).
+  WebKitGTK: r46 build 1/5, r47 5/5. JSC Suite 40 (W1-W7). `verify_all.py`: a pinned text fill must reset descendants.
+### Needs element details from the next Safari run
+- Etsy "Get inspired" (inside `clg-button`'s shadow root): not reproduced by constructed or variable-driven shadow
+  styles, which Noir handles.
+- Student Aid's "Hi! Need help?" pill sits in a chat service's own frame, painted black around a white button.
+
 ## [2026.3.2-r46] - 2026-12-27
 A first-principles pass over the enhance layer instead of more per-site patches. Every heuristic added since r33 was
 reviewed; the special cases were folded into a few general rules, and the r44 Safari run's open items were reasoned
