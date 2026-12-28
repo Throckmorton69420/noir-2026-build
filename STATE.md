@@ -1,4 +1,4 @@
-# STATE — Noir 2026.3.2 patched build   (updated 2026-12-28, 2026.3.2-r47)
+# STATE — Noir 2026.3.2 patched build   (updated 2026-12-28, 2026.3.2-r48)
 
 ## Goal
 Zero-lag, zero-pop-in OLED dark mode across macOS Extension.appex, Mac Extension.appex and the unsigned iOS .ipa,
@@ -40,6 +40,14 @@ skipped r8-r32 and now restarts at r33).
 - `darkBorderLift()` floor 3:1 (2.4:1 disabled), up from 2.6:1: the Mac WKWebView tab underline sat at 2.99:1. Suite 28
   uses the Mac's computed values. Open: why Core maps `#0a84ff` (border) to 2.99:1 on Apple WebKit and 3.31:1 on
   WebKitGTK, and `#2a2a2a` to a lighter grey on the Mac; the Mac command prints the tags and raw computed sides.
+
+## r48
+- Shadow roots: cap 600, `ensureShadowSheet()` on every write into a root, sheet restored after a re-render removes it.
+- Pictures: `<input type="image">` planned as a picture (`isImageInput`, pixels via `bgImage`); rule 5 flat light controls
+  and marks invert; `judgeBackdrop()` dims light decorative pictures under copy or filling their card (timg `backdrop`,
+  0.32, Stage-0 parity); `lightFillPicture()` extends `textureGround()` to light cover pictures.
+- Diagnostics: `diagAudit()` (kind `audit`), lifecycle `bg-lost`, `csp-style`, `shadow-sheet-restored/blocked`, `backdrop`.
+- Gates: r48 (5) on Mac and WebKitGTK; JSC Suite 41; r36/r40/r41 accept dimmed decorative art.
 
 ## r47
 - Cascade: inline !important (mark layer + text-fill "i"), layered !important (floor layer), negatives, hover/focus,

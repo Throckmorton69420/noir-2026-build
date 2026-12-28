@@ -11,6 +11,52 @@ All notable changes to the patched Noir Safari extension (macOS WebExtension, ma
 
 ---
 
+## [2026.3.2-r48] - 2026-12-28
+From Gemini's r47 Safari run (6 pages, Capture on; report, screenshots and a 2,803-entry log in noir-test-r47 on the
+Desktop). r47 installed and passed every check on the Mac. Fixed in Safari: USPS "Create New Account" and Wordle's gear.
+The four pages still wrong traced to four general causes; each is fixed as a rule, not a site case.
+### Fixed
+- **Web components past the 40th** (`MAX_SHADOW_ROOTS`, `ensureShadowSheet()`): r20 put Noir's sheet in at most 40 shadow
+  roots per page. Component-built pages (Reddit, Etsy) have hundreds, so from root 41 on copy was planned through its
+  `<slot>` and surfaces were written with no Noir sheet in their root: nothing showed, and the "cascade not ours" latch
+  then dropped the write. This is the likely cause of Reddit's search bar (written dark grey, dropped again, five times in
+  the log) and Etsy's "Get inspired" (a colour written on its slot, faint text on screen); the new `bg-lost` record
+  names the root and its sheet, so the next run confirms it. The cap is 600 (WebKit parses identical `<style>` text in many roots once), every root Noir
+  writes into is given its sheet at the write even past the cap, and a component re-render that removes the sheet gets
+  it back.
+- **Buttons drawn as pictures** (`isImageInput()`, `planImage()`): `<input type="image">` was never planned (Student Aid's
+  "Hi! Need help?" chat pill: a white pill, black outline and lettering, no Noir attribute on it or its parents). It is
+  now a picture like `<img>`; its file is sampled through the page's cache like a CSS background picture, and the
+  input's own box is cleared under a filter.
+- **Flat light controls and marks** (`flatLightArt()`, `treatPicture()` rule 5): a picture that is a control (an image
+  input, the only content of a link or button) or a mark, drawn as light flat art with dark ink, is inverted like flat
+  ink instead of left a white slab. Products, photos and pictures with copy over them are excluded.
+- **Decorative backgrounds** (`judgeBackdrop()`, timg `backdrop`, brightness 0.32 in enhance and Stage-0): stripe.com's
+  wave behind its nav and headline, and the "Embed payments" and issuing bento cards' background pictures, were shown as
+  drawn (bright slabs; "Pricing" white on the light wave). A picture the markup calls decoration (alt="", aria-hidden,
+  role=presentation, a muted looping clip) that lies under copy, or is laid as its card's background layer (taken out of
+  the flow, covering the card) under painted content, is darkened
+  when it is light (pixels where readable, the bridge's WebGL grid for canvases, else the author's own pairing) and the
+  card's copy is judged again over it. Pictures with a verdict of their own and copy on the author's own light ground
+  (frosted panels, stacked washes) keep theirs. The verdict written in a slice counts before its flush (`authorGround()`).
+- **Light background pictures that fill their box** (`lightFillPicture()`, surface `texture`): Student Aid's light band
+  under its hero is one non-repeating picture (r47's texture rule took tiled ones only). A light picture sized to cover
+  its box is multiplied into a dark surface like a texture.
+### Added
+- **Audit diagnostics** (`diagAudit()`, local only, off with Capture): after load, on scroll idle and every 15 s, a grid
+  across the window is resolved to the deepest element (through open shadow roots); a light box, a large picture left as
+  drawn, or copy under 3:1 is logged with its ancestor chain (tag, classes, computed background, picture, colour, filter,
+  opacity, Noir's attributes) and whether Noir's sheet is in its shadow root. Also logged: why a surface write was dropped
+  (`bg-lost`), a page policy refusing inline styles (`csp-style`), a sheet a component removed or the page refused. The
+  next Safari run no longer needs Web Inspector (Gemini cannot use it).
+- `fixtures/gates/r48.html`, `probe-r48.js`, `assets/r48/`; `runR48Gates()` (5 gates; `mac_update.sh` runs r48).
+  WebKitGTK: r47 build 0/5, r48 5/5. JSC Suite 41 (X1-X6).
+### Changed gates
+- r36 (wave copy), r40 (dark copy on light art) and r41 (hero-wide art): decorative art under copy is now shown dimmed with
+  Core's light copy. The gates still require every line to read (4.5:1); they accept the art dimmed as well as drawn.
+
+---
+
 ## [2026.3.2-r47] - 2026-12-28
 From Gemini's r46 Safari run (8 pages, Capture on; report and screenshots in noir-test-r46 on the Desktop). r46 installed
 and passed every check on the Mac. Clean in Safari: Northwell (home, search, inputs, photo frame) and NIH (wordmark,

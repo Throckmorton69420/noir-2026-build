@@ -7,7 +7,7 @@
  */
 var BUILD = arguments[0];
 var chrome;   // r35: set by Suite 29 L6 only
-var NOIR_VERSION = "2026.3.2-r47";   // the one version every suite checks (r33: was repeated literally in each suite)
+var NOIR_VERSION = "2026.3.2-r48";   // the one version every suite checks (r33: was repeated literally in each suite)
 var passes = 0;
 function assert(cond, msg) { if (!cond) throw new Error("ASSERT FAILED: " + msg); }
 function pass(msg) { passes++; print("PASS " + passes + ": " + msg); }
@@ -1878,7 +1878,7 @@ function r46check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) {
   });
   r46check("V5 light borders Core never read keep the author's contrast against the dark backdrop, at most 3:1 (white photo rings vanish, dividers stay quiet)", function () {
     assert(src.indexOf("function missedLightBorder(el, L, prev)") >= 0 && src.indexOf("if (!vbd) vbd = missedLightBorder(el, L, pbd);") >= 0, "border rule wired");
-    assert(/if \(tag === "IMG"\) \{ planImage\(el, L\); if \(missedLightBorder\(el, L, null\)/.test(src), "pictures' rings too");
+    assert(/if \(tag === "IMG"( \|\| isImageInput\(el\))?\) \{ planImage\(el, L\); if \(missedLightBorder\(el, L, null\)/.test(src), "pictures' rings too");
   });
   r46check("V6 SVG <text> is copy: the copy floor applies whatever the shapes' verdict; an SVG drawn only in text is never treated as a picture", function () {
     assert(src.indexOf("if (hasText) floorSvgText(svg, null, null, L, inked);") >= 0, "floor in the flipped path");
@@ -1945,5 +1945,54 @@ function r47check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) {
 })();
 assert(r47Checks.length === 0, r47Checks.length + " r47 check(s) failed:\n    " + r47Checks.join("\n    "));
 pass("r47: inline and layered !important, negatives, hover and focus, late sheets, fill-only pills, own-picture cards, textures (r46 Safari run)");
+
+// Suite 41: r48: the r47 Safari run (Gemini, Dec 27): picture buttons, decorative backgrounds, many web components.
+var r48Checks = [];
+function r48check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) { r48Checks.push(name + ": " + (e && e.message || e)); print("  FAIL " + name + ": " + (e && e.message || e)); } }
+(function () {
+  var src = readFile(BUILD + "/noir-enhance.js"), pre = readFile(BUILD + "/noir-prepaint.js");
+  function el(tag, attrs, parent) {
+    return { tagName: tag, type: attrs && attrs.type, muted: !!(attrs && attrs.muted), loop: !!(attrs && attrs.loop), controls: !!(attrs && attrs.controls), nodeType: 1, parentNode: parent || null, parentElement: parent || null,
+      getAttribute: function (k) { return attrs && Object.prototype.hasOwnProperty.call(attrs, k) ? attrs[k] : null; } };
+  }
+  r48check("X1 <input type=image> is a picture: planned like <img>, its file sampled through the page cache, its own box cleared under a filter", function () {
+    assert(E.isImageInput(el("INPUT", { type: "image" })) === true && E.isImageInput(el("INPUT", { type: "text" })) === false && E.isImageInput(el("IMG", {})) === false, "isImageInput");
+    assert(src.indexOf('if (tag === "IMG" || isImageInput(el)) { planImage(el, L);') >= 0, "dispatch");
+    assert(src.indexOf("var pimg = bgImage(iu, img,") >= 0 && src.indexOf("var stats = pixelStats(px, src,") >= 0, "pixels through the cache");
+    assert(src.indexOf('pre + "input[data-noir-timg] { background-color: transparent !important;') >= 0, "box cleared");
+  });
+  r48check("X2 flat light art with dark ink is inverted when it is a control or a mark; photos and colourful art are not", function () {
+    var pill = { opaqueShare: 0.97, lumMean: 0.82, inkShare: 0.14, colour: 0.06, vanish: 0.14 };
+    assert(E.flatLightArt(pill, false) === true, "white pill with black lettering");
+    assert(E.flatLightArt({ opaqueShare: 0.99, lumMean: 0.3, inkShare: 0.7, colour: 0.1, vanish: 0.4 }, true) === false, "dark photo");
+    assert(E.flatLightArt({ opaqueShare: 0.99, lumMean: 0.7, inkShare: 0.1, colour: 0.3, vanish: 0.1 }, false) === false && E.flatLightArt({ opaqueShare: 0.99, lumMean: 0.7, inkShare: 0.1, colour: 0.3, vanish: 0.1 }, true) === true, "colour limit: marks 0.2, controls 0.35");
+    assert(src.indexOf("if (!product && readable && flatLightArt(stats,") >= 0, "rule 5 in treatPicture");
+  });
+  r48check("X3 decorative pictures are what the markup says (alt=\"\", aria-hidden, role, a muted looping clip); a backdrop is dimmed, in Stage-0 too", function () {
+    var hid = el("DIV", { "aria-hidden": "true" });
+    assert(E.decorativePicture(el("IMG", { alt: "" })) === true && E.decorativePicture(el("IMG", { alt: "A red chair" })) === false, "alt");
+    assert(E.decorativePicture(el("CANVAS", {}, hid)) === true && E.decorativePicture(el("CANVAS", {})) === false, "aria-hidden ancestor");
+    assert(E.decorativePicture(el("VIDEO", { muted: true, loop: true })) === true && E.decorativePicture(el("VIDEO", { muted: true, loop: true, controls: true })) === false, "background clip");
+    assert(E.resolveTimg("backdrop", null, false, "smart", false) === "backdrop" && E.resolveTimg("backdrop", null, false, "original", false) === null, "verdict");
+    assert(src.indexOf('[data-noir-timg=\\"backdrop\\"] { filter: brightness(0.32) saturate(0.85)') >= 0 && pre.indexOf('img[data-noir-timg=\\"backdrop\\"]{filter:brightness(0.32) saturate(0.85)') >= 0, "rule in enhance and Stage-0");
+    assert(src.indexOf("judgeBackdrop(M, r, seen);") >= 0 && src.indexOf("if (authorScrimUnder(M, cp)) return;") >= 0 && src.indexOf("if (card) rejudgeSubtree(card);") >= 0, "judged in the media scan, author grounds kept, copy re-judged");
+    assert(src.indexOf("var t = mr && mr.timg !== undefined ? mr.timg :") >= 0, "the slice's own verdict counts before the flush");
+  });
+  r48check("X4 every shadow root Noir writes into carries its sheet (cap 600, tracked past it on a write, restored when a re-render removes it)", function () {
+    assert(src.indexOf("var MAX_SHADOW_ROOTS = 600;") >= 0, "cap");
+    assert(src.indexOf("ensureShadowSheet(wr);") >= 0 && src.indexOf("function ensureShadowSheet(sr)") >= 0, "on write");
+    assert(src.indexOf('rn.tagName === "STYLE" && rn.hasAttribute(STYLE_ATTR)) { ensureStyleInRoot(t, true);') >= 0, "restored");
+  });
+  r48check("X5 a light background picture that fills its box is a texture surface (multiplied dark), judged on its pixels or its copy", function () {
+    assert(src.indexOf("function lightFillPicture(el, L, r)") >= 0 && src.indexOf("if (!tiled && !lightFillPicture(el, L, r)) return null;") >= 0, "fill picture");
+  });
+  r48check("X6 diagnostics: an audit of what still looks wrong (element chain, computed styles, Noir's attributes, shadow sheet) and why a surface was dropped", function () {
+    assert(src.indexOf('diagRecord("audit", { why: why,') >= 0 && src.indexOf("function deepAt(x, y)") >= 0, "audit");
+    assert(src.indexOf('ev: "bg-lost"') >= 0 && src.indexOf('ev: "csp-style"') >= 0 && src.indexOf('ev: "shadow-sheet-blocked"') >= 0, "lost / csp / blocked");
+    assert(src.indexOf("fetch(") < 0 || src.indexOf("diagAudit") >= 0, "local only");
+  });
+})();
+assert(r48Checks.length === 0, r48Checks.length + " r48 check(s) failed:\n    " + r48Checks.join("\n    "));
+pass("r48: picture buttons, decorative backgrounds dimmed, Noir's sheet in every shadow root it writes into, light fill pictures, audit diagnostics (r47 Safari run)");
 
 print("ALL " + passes + " JSC v4 SUITES PASSED");

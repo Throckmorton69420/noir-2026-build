@@ -1908,8 +1908,10 @@ final class Harness {
         for l in logos { if let id = l["id"] as? String { lg[id] = ["timg": l["timg"] ?? NSNull(), "ink": l["ink"] ?? 0, "ground": v.box(l["r"]).bg] } }
         r36["px"] = ["mainWave": mainS.wave, "mainBlack": mainS.black, "copyWave": copyS.wave, "copyBlack": copyS.black, "pricing": pricing.ink, "signin": signin.ink, "logos": lg]
         print("   r36 values: headline on wave \(String(format: "%.2f", mainS.wave)) / on black \(String(format: "%.2f", mainS.black)), copy on wave \(String(format: "%.2f", copyS.wave)) / on black \(String(format: "%.2f", copyS.black)), Pricing \(String(format: "%.2f", pricing.ink)), Sign in \(String(format: "%.2f", signin.ink))")
-        gate("r36/headline-over-wave-readable", mainS.nw > 0 && mainS.wave >= 4.5, r36)
-        gate("r36/copy-over-wave-readable", copyS.nw > 0 && copyS.wave >= 4.5, r36)
+        // r48: the decorative wave is a backdrop now (shown dimmed under its copy): the lines are judged wherever they lie,
+        // on what is left of the wave or on the black page, and every stretch must read.
+        gate("r36/headline-over-wave-readable", mainS.nw + mainS.nb > 0 && min(mainS.wave, mainS.black) >= 4.5, r36)
+        gate("r36/copy-over-wave-readable", copyS.nw + copyS.nb > 0 && min(copyS.wave, copyS.black) >= 4.5, r36)
         gate("r36/headline-on-black-readable", mainS.nb > 0 && mainS.black >= 4.5, r36)
         gate("r36/copy-on-black-readable", copyS.nb > 0 && copyS.black >= 4.5, r36)
         gate("r36/nav-link-over-wave-readable", pricing.ink >= 4.5, r36)
@@ -1978,7 +1980,8 @@ final class Harness {
         }
         r["px"] = ["copy": copy.map { ["bg": $0.bg, "ink": $0.ink] }, "marks": marks.map { ["timg": $0.0, "bg": $0.1.bg, "ink": $0.1.ink] }, "thumbs": thumbs.map { ["timg": $0.0, "bg": $0.1] }]
         print("   r40 values: copy \(copy.map { String(format: "%.2f on %.2f", $0.ink, $0.bg) }), marks \(marks.map { "\($0.0) ink \(String(format: "%.2f", $0.1.ink)) ground \(String(format: "%.3f", $0.1.bg))" }), thumbs \(thumbs.map { "\($0.0) \(String(format: "%.3f", $0.1))" })")
-        gate("r40/dark-copy-on-light-unreadable-art-reads", copy.allSatisfy { $0.ink >= 4.5 && $0.bg > 0.5 }, r)
+        // r48: decorative light art under copy is shown dimmed (a backdrop) with Core's light copy, or as drawn with the dark copy.
+        gate("r40/dark-copy-on-light-unreadable-art-reads", copy.allSatisfy { $0.ink >= 4.5 && ($0.bg > 0.5 || ($0.bg >= 0 && $0.bg < 0.2)) }, r)
         gate("r40/two-colour-marks-outlined-no-tile", marks.allSatisfy { $0.0 == "outline" && $0.1.bg >= 0 && $0.1.bg < 0.05 && $0.1.ink >= 3 }, r)
         gate("r40/unreadable-white-thumbs-dimmed", thumbs.allSatisfy { ($0.0 == "dim" || $0.0 == "dim-rim") && $0.1 > 0.4 && $0.1 < 0.8 }, r)
         _ = try newWebView(noir: true, config: config(theme: "black"), width: 1280, height: 900)
@@ -2011,7 +2014,7 @@ final class Harness {
         r["px"] = ["copy": copy.map { ["bg": $0.bg, "ink": $0.ink] }, "disc": ["bg": disc.bg, "ink": disc.ink]]
         print("   r41 values: sources \(srcs) timg \(timgs), hero \(hx) copy \(copy.map { String(format: "%.2f on %.3f", $0.ink, $0.bg) }), disc \(bbg) \(String(format: "%.3f ink %.2f", disc.bg, disc.ink))")
         gate("r41/dark-scheme-art-shown-as-drawn", srcs.allSatisfy { $0 == "icon-white.png" } && timgs.allSatisfy { $0 == "none" }, r)
-        gate("r41/hero-wide-see-through-art-no-slab-copy-reads", hx == "none" && copy.allSatisfy { $0.ink >= 4.5 && $0.bg >= 0 && $0.bg < 0.1 }, r)
+        gate("r41/hero-wide-see-through-art-no-slab-copy-reads", (hx == "none" || hx == "backdrop") && copy.allSatisfy { $0.ink >= 4.5 && $0.bg >= 0 && $0.bg < 0.1 }, r)
         gate("r41/play-disc-and-glyph-as-drawn-over-photo", bbg.replacingOccurrences(of: " ", with: "") == "rgba(255,255,255,0.48)" && disc.bg > 0.2 && disc.ink >= 3, r)
         return r
     }
@@ -2162,6 +2165,34 @@ final class Harness {
         gate("r47/fill-only-search-pill-keeps-a-visible-step", pl.bg - hd.bg >= 0.006, r)
         gate("r47/cards-with-own-picture-or-small-media-and-texture-band-dark", cards.allSatisfy { $0.bg >= 0 && $0.bg < 0.1 } && cardText.allSatisfy { $0.ink >= 4.5 }, r)
         gate("r47/layered-important-and-adopted-shadow-styles-dark", other.allSatisfy { $0.bg >= 0 && $0.bg < 0.1 }, r)
+        return r
+    }
+
+    func runR48Gates() async throws -> [String: Any] {
+        print("== r48 gates (picture buttons, decorative backgrounds, sixty web components, a light band picture)")
+        _ = try newWebView(noir: true, config: config(theme: "black"), width: 1280, height: 1300)
+        try await load(html: try read((buildDir as NSString).appendingPathComponent("fixtures/gates/r48.html")), base: "http://\(siteHost)/r48.html")
+        await sleep(5000)
+        let probe = try read((buildDir as NSString).appendingPathComponent("fixtures/probe-r48.js"))
+        let r = try await call("return " + probe, world: .page)
+        let v = try await vis()
+        func obj(_ id: String) -> [String: Any] { (r[id] as? [String: Any]) ?? [:] }
+        func rect(_ id: String) -> [Double] { (obj(id)["r"] as? [Double]) ?? [0, 0, 0, 0] }
+        func st(_ id: String) -> String { (obj(id)["s"] as? String) ?? "none" }
+        let c1 = v.box(rect("ci")), c2 = v.box(rect("ci2"))
+        let k1 = v.box([rect("ci")[0] + 1, rect("ci")[1] + 1, 5, 5]), k2 = v.box([rect("ci2")[0] + 1, rect("ci2")[1] + 1, 5, 5])
+        let hero = ["t_nv1", "t_nv2", "t_hh"].map { v.box(rect($0)) }
+        let cz = v.box((r["cdz"] as? [Double]) ?? [0, 0, 0, 0]), ct = v.box(rect("t_cdt"))
+        let bar = v.box((r["brz"] as? [Double]) ?? [0, 0, 0, 0])
+        let pills = [5, 30, 57].map { obj("p\($0)") }
+        let pv = pills.map { v.box(($0["r"] as? [Double]) ?? [0, 0, 0, 0]) }, tv = pills.map { v.box(($0["t"] as? [Double]) ?? [0, 0, 0, 0]) }
+        let band = v.box(rect("bd"))
+        print("   r48 values: buttons \(st("ci"))/\(st("ci2")) \(String(format: "%.3f/%.3f ink %.2f/%.2f corners %.3f/%.3f", c1.bg, c2.bg, c1.ink, c2.ink, k1.bg, k2.bg)) hero \(st("wv")) \(hero.map { String(format: "%.2f on %.3f", $0.ink, $0.bg) }) card \(st("cdi")) \(String(format: "%.3f title %.2f", cz.bg, ct.ink)) pills \(pv.map { String(format: "%.4f", $0.bg) }) bar \(String(format: "%.4f", bar.bg)) band \(String(format: "%.3f", band.bg))")
+        gate("r48/picture-buttons-not-white-slabs", st("ci") == "invert" && st("ci2") == "invert" && [c1, c2, k1, k2].allSatisfy { $0.bg >= 0 && $0.bg < 0.1 } && c1.ink >= 4.5 && c2.ink >= 4.5, r)
+        gate("r48/decorative-hero-picture-dimmed-nav-and-headline-read", st("wv") == "backdrop" && hero.allSatisfy { $0.ink >= 4.5 && $0.bg >= 0 && $0.bg < 0.2 }, r)
+        gate("r48/card-background-picture-dimmed-title-reads", st("cdi") == "backdrop" && cz.bg >= 0 && cz.bg < 0.12 && ct.ink >= 4.5, r)
+        gate("r48/sixty-web-components-every-pill-styled", pills.allSatisfy { ($0["sheet"] as? Bool) == true } && pv.allSatisfy { $0.bg - bar.bg >= 0.006 && $0.bg < 0.1 } && tv.allSatisfy { $0.ink >= 4.5 }, r)
+        gate("r48/light-band-picture-dark", band.bg >= 0 && band.bg < 0.1, r)
         return r
     }
 
@@ -2538,6 +2569,7 @@ final class Harness {
                 if want.contains("r45") { report["r45"] = try await runR45Gates() }
                 if want.contains("r46") { report["r46"] = try await runR46Gates() }
                 if want.contains("r47") { report["r47"] = try await runR47Gates() }
+                if want.contains("r48") { report["r48"] = try await runR48Gates() }
                 if want.contains("gemini") { report["gemini"] = try await runGeminiGates() }
                 if want.contains("lifecycle") { report["lifecycle"] = try await runLifecycle() }
                 if want.contains("closedShadow") { try await runClosedShadowSepia() }
@@ -2603,6 +2635,7 @@ final class Harness {
             report["r45"] = try await runR45Gates()
             report["r46"] = try await runR46Gates()
             report["r47"] = try await runR47Gates()
+            report["r48"] = try await runR48Gates()
             report["gemini"] = try await runGeminiGates()
             report["legibilityQuick"] = try await runLegibility(full: false, filter: nil, gate: true)
             report["lifecycle"] = try await runLifecycle()
