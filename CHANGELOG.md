@@ -11,6 +11,43 @@ All notable changes to the patched Noir Safari extension (macOS WebExtension, ma
 
 ---
 
+## [2026.3.2-r49] - 2026-12-28
+From Gemini's r48 Safari run (6 pages, Capture on; screenshots and a 783-entry log in noir-test-r48 on the Desktop).
+r48 installed and passed every check on the Mac. Fixed in Safari: USPS "Create New Account", Wordle's gear, stripe.com's
+wave (dimmed behind its nav and headline). The log's new records (bg-lost, backdrop) named the causes of the rest.
+### Fixed
+- **Copy over a picture Noir darkened** (`mediaSample()`): the copy-over-picture rule judged the picture as drawn, not as
+  shown. Student Aid's band (r48 made it a dark texture) kept its heading, paragraph and links in the author's near-black
+  (new in r48), and stripe.com's "Resources" kept the author's navy over the dimmed wave. A texture's pixels are now
+  taken times its dark surface colour, a canvas's luminance grid is dimmed by its backdrop verdict and its wrappers'
+  filters, and a picture turned into a texture has its copy judged again.
+- **Pictures in a fixed layer** (`inFixedLayer()` in `paintedBackdrop()`): Student Aid's chat button was inverted, then
+  turned back into a white slab once the teal hero scrolled under the fixed widget and a hover re-planned it. The page
+  passing under a fixed layer is no longer taken for its backdrop.
+- **Rules that outrank Noir's surface colour** (Reddit's search bar: written dark grey, shown black, log `bg-lost` with
+  Noir's sheet present):
+  - An element slotted into a component is styled by the component's `::slotted()` rules, and for `!important` the
+    component's context wins over the page's whatever the specificity, even over an inline `!important`. Noir's
+    attributes are now honoured from inside every component it styles (`slottedRules()`, in the floor layer too), and
+    the component a slotted element is shown in gets Noir's sheet on the write.
+  - In a shadow root, Noir's floor layer is now declared first (`style.noir-layer-order`), as noir-prepaint does in the
+    document, so a component's own layered `!important` no longer outranks it.
+  - A surface write that still does not paint goes in once as an inline `!important` declaration (`escalateBg()`),
+    only where the author's inline style sets no background; it follows the surface's value and is removed with it and
+    at teardown. `bg-lost` now records whether Noir's rule matches, its variable, transitions, animations, the inline
+    style and what the inline test showed.
+### Added
+- **Copy audit** (`auditCopy()`, diagnostics only): every visible line of copy in the window, not only the 7x5 grid: copy
+  under 3:1 on its opaque ground, dark copy over a picture or canvas on the dark page, and a control whose light author
+  fill became the page (`flat-control`) or whose outline vanished (`lost-outline`). For Etsy's "Get inspired", which
+  r48's log did not reach.
+- `fixtures/gates/r49.html`, `probe-r49.js`; `runR49Gates()` (4 gates; `mac_update.sh` runs r49). WebKitGTK: r48 build
+  0/4, r49 4/4. JSC Suite 42 (Y1-Y6).
+### Still open
+- Etsy "Get inspired": no Noir record in the r48 log; the copy audit reports it in the next run.
+
+---
+
 ## [2026.3.2-r48] - 2026-12-28
 From Gemini's r47 Safari run (6 pages, Capture on; report, screenshots and a 2,803-entry log in noir-test-r47 on the
 Desktop). r47 installed and passed every check on the Mac. Fixed in Safari: USPS "Create New Account" and Wordle's gear.

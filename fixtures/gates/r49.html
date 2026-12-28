@@ -1,0 +1,40 @@
+<!doctype html><html><head><meta charset="utf-8"><title>r49: chat button in a fixed widget, copy on a darkened band, copy over a dimmed canvas, layered important in a component</title>
+<style>
+body{margin:0;padding:20px 40px;font:16px -apple-system,Helvetica,Arial,sans-serif;background:#fff;color:#222}
+section{margin:0 0 16px} h2.l{font-size:14px;color:#555;margin:0 0 6px}
+#chat{position:fixed;right:40px;top:30px;z-index:50}
+.top{position:relative;z-index:1;height:110px;background:#2b6a80;color:#fff;padding:16px 40px;margin:-20px -40px 16px;font-size:22px}
+#chat .panel{display:none;width:300px;height:400px;background:#fff;border:1px solid #ccc}
+.band{width:1100px;padding:30px 40px;box-sizing:border-box;background:url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAlgAAABaCAIAAADrU7+pAAADfElEQVR4nO3dvWrjQACF0ZFeIZAu7/9UqQwuDH6BkMAWCrHwyFpbf1Pcc4qQwppvVV0ig7b7PF8KAKTqW/8DAKAlQwhANEMIQDRDCEA0QwhANEMIQDRDCEA0QwhAtL6U8vH+tuDKZVetP0FXV1dXV3fDbvf1/TP8drpcF1Rfumr9Cbq6urq6utt2b49Gn1/U8SfXr7eurq6urm6rbhn/RfhnZlTrzPrl19XV1dXVbdjthpdu3504edwzn3mVrq6urq5u224/eUq9tHvcra6urq6ubvPu7TvCmfZOd6urq6urq9u82939f4T//bJx27vV1dXV1dVt270fwpn8Treqq6urq6vbsDv9Zpm6ccDd6urq6urqHt99+Iq1oTT+eQxdXV1dXd0ju9OPRgEghJduAxDNEAIQzRACEM0QAhDNEAIQzRACEM0QAhDNEAIQzRACEM0QAhDNEAIQzRACEM0QAhDNEAIQzRACEM0QAhDNEAIQzRACEK0vpXy8vy24ctlV60/Q1dXV1dXdsNt9ff8Mv50u1wXVl65af4Kurq6uru623duj0ecXdfzJ9eutq6urq6vbqlvGfxH+mRnVOrN++XV1dXV1dRt2u8/zpT5x8rhnPvMqXV1dXV3dtt1+8pR6afe4W11dXV1d3ebd23eEM+2d7lZXV1dXV7d59/fR6KNGbdu71dXV1dXVbdu9H8KZ/E63qqurq6ur27A7/WaZunHA3erq6urq6h7fffiKtaE0/nkMXV1dXV3dI7vTj0YBIISXbgMQzRACEM0QAhDNEAIQzRACEM0QAhDNEAIQzRACEM0QAhDNEAIQzRACEM0QAhDNEAIQzRACEM0QAhDNEAIQzRACEM0QAhCtL6V8vL8tuHLZVetP0NXV1dXV3bDbfX3/DL+dLtcF1ZeuWn+Crq6urq7utt3bo9HnF3X8yfXrraurq6ur26pbxn8R/pkZ1Tqzfvl1dXV1dXUbdrvP86U+cfK4Zz7zKl1dXV1d3bbdfvKUemn3uFtdXV1dXd3m3dt3hDPtne5WV1dXV1e3eff30eijRm3bu9XV1dXV1W3bvR/CmfxOt6qrq6urq9uwO/1mmbpxwN3q6urq6uoe3334irWhNP55DF1dXV1d3SO7049GASCEl24DEM0QAhDNEAIQzRACEM0QAhDNEAIQzRACEM0QAhDNEAIQ7R+NqTZ8hPXNEwAAAABJRU5ErkJggg==) center/cover no-repeat}
+.band h3{font-size:30px;color:#1d2939;margin:0 0 10px;width:600px}
+.band p{font-size:16px;color:#344054;margin:0;width:600px}
+.band a{color:#0064a8}
+.hero{position:relative;height:220px;background:#fff;width:1100px;overflow:hidden}
+.hero canvas{position:absolute;right:0;top:0;width:900px;height:220px}
+.hero nav{position:relative;z-index:2;display:flex;gap:28px;padding:14px 24px;justify-content:flex-end}
+.hero nav a{color:#0a2540;text-decoration:none;font-weight:600}
+.bar2{display:inline-block;background:#eaedef;border-radius:999px;padding:8px 16px;color:#576f76}
+</style>
+<style>@layer pagebase { form.bar2 { background-color:#eaedef !important } }</style>
+</head><body>
+<div id="chat"><div class="panel"><textarea></textarea></div><input type="image" id="ci" class="init-chat-icon" alt="Initiate Chat" width="162" height="50" src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIxNjIiIGhlaWdodD0iNTAiIHZpZXdCb3g9IjAgMCAxNjIgNTAiPjxyZWN0IHg9IjEuNSIgeT0iMS41IiB3aWR0aD0iMTU5IiBoZWlnaHQ9IjQ3IiByeD0iMjMuNSIgZmlsbD0iI2ZmZiIgc3Ryb2tlPSIjMDAwIiBzdHJva2Utd2lkdGg9IjMiLz48Y2lyY2xlIGN4PSIyNSIgY3k9IjI1IiByPSIxMSIgZmlsbD0iIzRjYWY1MCIvPjx0ZXh0IHg9IjQ0IiB5PSIzMSIgZm9udC1mYW1pbHk9IkhlbHZldGljYSwgQXJpYWwiIGZvbnQtc2l6ZT0iMTYiIGZvbnQtd2VpZ2h0PSI3MDAiIGZpbGw9IiMwMDAiPkhpISBOZWVkIGhlbHA/PC90ZXh0Pjwvc3ZnPg=="></div>
+<div class="top" id="tp">Manage and repay your loans</div>
+<section><h2 class="l">Copy on a light band picture</h2><div class="band" id="bd"><h3 id="bh">We're here to help you manage your aid.</h3><p id="bp">If you filled out the form, you may have been offered grants. <a id="ba" href="#">Learn more</a></p></div></section>
+<section><h2 class="l">Nav copy over a decorative canvas</h2><div class="hero" id="hr"><canvas id="cw" aria-hidden="true" width="900" height="220" data-noir-canvas-lum="eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"></canvas><nav><a id="nv1" href="#">Resources</a><a id="nv2" href="#">Pricing</a></nav></div></section>
+<section><h2 class="l">Search bars whose own layered !important wins over unlayered rules</h2><x-lay id="xl"></x-lay> <form class="bar2" id="fb"><span id="fbt">Search the doc</span></form> <x-slot id="xs"><form class="sb" id="sf"><span id="sft">Search slotted</span></form></x-slot></section>
+<script>
+(function(){
+  // a re-plan of the chat button after load (Safari: hover), with the teal header under the fixed widget
+  setTimeout(function(){ var b=document.getElementById("ci"); try { b.dispatchEvent(new PointerEvent("pointerover",{bubbles:true})); b.dispatchEvent(new Event("focusin",{bubbles:true})); } catch(e){} }, 3500);
+  var c=document.getElementById("cw").getContext("2d"); var g=c.createLinearGradient(0,0,900,220); g.addColorStop(0,"#ffd6a5"); g.addColorStop(1,"#ffc6ff"); c.fillStyle=g; c.fillRect(0,0,900,220);
+  customElements.define("x-slot", class extends HTMLElement {
+    connectedCallback(){ if (this.shadowRoot) return; var r=this.attachShadow({mode:"open"});
+      r.innerHTML='<style>::slotted(.sb) { background-color:#eaedef !important; border-radius:999px; padding:8px 16px; display:inline-block; color:#576f76 }</style><slot></slot>'; }
+  });
+  customElements.define("x-lay", class extends HTMLElement {
+    connectedCallback(){ if (this.shadowRoot) return; var r=this.attachShadow({mode:"open"});
+      r.innerHTML='<style>@layer reset, base; @layer base { .bar { background-color:#eaedef !important; border-radius:999px; padding:8px 16px; display:inline-block; color:#576f76 } }</style><div class="bar" id="p">Search Reddit</div>'; }
+  });
+})();
+</script>
+</body></html>

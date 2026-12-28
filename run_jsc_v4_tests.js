@@ -7,7 +7,7 @@
  */
 var BUILD = arguments[0];
 var chrome;   // r35: set by Suite 29 L6 only
-var NOIR_VERSION = "2026.3.2-r48";   // the one version every suite checks (r33: was repeated literally in each suite)
+var NOIR_VERSION = "2026.3.2-r49";   // the one version every suite checks (r33: was repeated literally in each suite)
 var passes = 0;
 function assert(cond, msg) { if (!cond) throw new Error("ASSERT FAILED: " + msg); }
 function pass(msg) { passes++; print("PASS " + passes + ": " + msg); }
@@ -1917,11 +1917,11 @@ function r47check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) {
     assert(E.inlineImportant(d, "background-color") === true && E.inlineImportant(d, "color") === false, "inlineImportant");
     assert(src.indexOf('[data-noir-surface=\\"mark\\"] { background: linear-gradient(var(--noir-enh-bg), var(--noir-enh-bg)) var(--noir-enh-bg) !important; }') >= 0, "mark paints a solid layer");
     assert(src.indexOf('(inlineImportant(el, "color") ? "i" : "1")') >= 0 && src.indexOf('[data-noir-fg=\\"i\\"][data-noir-fg=\\"i\\"] { -webkit-text-fill-color: var(--noir-enh-fg) !important;') >= 0, "fg i");
-    assert(src.indexOf('&& !inlineImportant(el, "background-color")) return null;') >= 0, "Core's record of a dark fill does not veto an inline white");
+    assert(src.indexOf('&& !authorInlineImportant(el, "background-color")) return null;') >= 0, "Core's record of a dark fill does not veto an inline white");
     assert(src.indexOf('!(rec && rec.ovBg && rec.bg === "mark")) gstops') >= 0, "a mark's own layer is not read back as the author's gradient");
   });
   r47check("W2 Noir's surface colours are in the floor layer too (layered !important pages)", function () {
-    assert(src.indexOf("function floorLayerCSS() { return \"@layer noir-floor {\\n\" + fgRules(\"\") + surfaceFloorRules() + \"}\\n\"; }") >= 0, "surfaces in the floor layer");
+    assert(src.indexOf("function floorLayerCSS(isShadow) { return \"@layer noir-floor {\\n\" + fgRules(\"\") + surfaceFloorRules() + (isShadow ? slottedRules() : \"\") + \"}\\n\"; }") >= 0, "surfaces in the floor layer");
   });
   r47check("W3 under a full negative no surface of Noir's is painted; an icon control's negative goes (Wordle's gear)", function () {
     assert(src.indexOf("else if (negS) { /* under a negative: no surface of ours */ }") >= 0, "no surface under a negative");
@@ -1994,5 +1994,42 @@ function r48check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) {
 })();
 assert(r48Checks.length === 0, r48Checks.length + " r48 check(s) failed:\n    " + r48Checks.join("\n    "));
 pass("r48: picture buttons, decorative backgrounds dimmed, Noir's sheet in every shadow root it writes into, light fill pictures, audit diagnostics (r47 Safari run)");
+
+// Suite 42: r49: the r48 Safari run (Gemini, Dec 28): copy over pictures Noir darkened, fixed pictures, writes that lose.
+var r49Checks = [];
+function r49check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) { r49Checks.push(name + ": " + (e && e.message || e)); print("  FAIL " + name + ": " + (e && e.message || e)); } }
+(function () {
+  var src = readFile(BUILD + "/noir-enhance.js");
+  r49check("Y1 copy over a picture is judged against the picture as Noir shows it: a texture multiplied dark, a canvas grid dimmed by its backdrop verdict", function () {
+    assert(src.indexOf('mrec.bg === "texture" && mrec.bgVal') >= 0 && src.indexOf("k *= Math.max(tc.r, tc.g, tc.b) / 255") >= 0, "texture factor");
+    assert(src.indexOf('crec.kind === "backdrop"') >= 0 && src.indexOf("lo *= cl; hi *= cl;") >= 0 && src.indexOf("alt: cdim") >= 0, "canvas dim");
+    assert(src.indexOf('(want === "texture") !== (prev === "texture") && mediaIO) rejudgeSubtree(el)') >= 0, "texture re-judges its copy");
+  });
+  r49check("Y2 a picture in a fixed layer keeps its own layer as backdrop (not what scrolls under it)", function () {
+    assert(src.indexOf("if (inFixedLayer(el)) return L;") >= 0 && src.indexOf("function inFixedLayer(el)") >= 0, "fixed layer");
+  });
+  r49check("Y3 a surface write another rule outranks goes in inline !important once, follows its value, and leaves with the surface and at teardown", function () {
+    var d = { style: { getPropertyPriority: function (p) { return p === "background-color" ? "important" : ""; }, getPropertyValue: function () { return "rgb(40, 40, 40)"; } } };
+    assert(E.authorInlineImportant(d, "background-color") === true, "author inline important still seen");
+    assert(src.indexOf("function escalateBg(el, rec, cs, shown, meant)") >= 0 && src.indexOf('st.setProperty("background-color", v, "important")') >= 0, "escalate");
+    assert(src.indexOf('if (!st || st.getPropertyValue("background-color") || st.getPropertyValue("background-image") || st.getPropertyValue("background"))') >= 0, "never over an author inline background");
+    assert(src.indexOf("if (inlineBgEls.has(el)) dropInlineBg(el);") >= 0 && src.indexOf("inlineBgEls.size && inlineBgEls.has(el)") >= 0, "follows and leaves");
+    assert(src.indexOf("var ib = !(orec && orec.bgInl) && el.style") >= 0, "Noir's inline write is not read back as the author's");
+  });
+  r49check("Y4 shadow roots: Noir's floor layer is declared first; the declaration goes at teardown", function () {
+    assert(src.indexOf('ord.textContent = "@layer noir-floor;"') >= 0 && src.indexOf("root.insertBefore(ord, root.firstChild)") >= 0, "layer order");
+    assert(src.indexOf('svg[" + STYLE_ATTR + "], style.noir-layer-order"') >= 0, "teardown");
+  });
+  r49check("Y5 audit: every visible line of copy (low contrast, dark copy over media, controls that lost their fill or outline); bg-lost says what won", function () {
+    assert(src.indexOf("function auditCopy(w, h, seen, budget)") >= 0 && src.indexOf('why = "dark-copy-over-media"') >= 0 && src.indexOf('why = "flat-control"') >= 0 && src.indexOf('why = "lost-outline"') >= 0, "copy audit");
+    assert(src.indexOf("function bgLostDiag(el, rec, cs, shown, test)") >= 0 && src.indexOf("match: m,") >= 0, "bg-lost details");
+  });
+  r49check("Y6 slotted elements: Noir's attributes are honoured from inside the component (::slotted rules, layered too), whose root gets the sheet on a write", function () {
+    assert(src.indexOf("function slottedRules()") >= 0 && src.indexOf('::slotted([data-noir-surface=\\"mark\\"])') >= 0 && src.indexOf("(isShadow ? slottedRules() : \"\")") >= 0, "slotted rules");
+    assert(src.indexOf("var asl = el.assignedSlot") >= 0, "slot root sheet");
+  });
+})();
+assert(r49Checks.length === 0, r49Checks.length + " r49 check(s) failed:\n    " + r49Checks.join("\n    "));
+pass("r49: copy over pictures Noir darkened, pictures in fixed layers, writes another rule outranks, shadow layer order, copy audit (r48 Safari run)");
 
 print("ALL " + passes + " JSC v4 SUITES PASSED");

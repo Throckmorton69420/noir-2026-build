@@ -2196,6 +2196,31 @@ final class Harness {
         return r
     }
 
+    func runR49Gates() async throws -> [String: Any] {
+        print("== r49 gates (a chat button in a fixed widget, copy on a darkened band, copy over a dimmed canvas, layered and slotted !important search bars)")
+        _ = try newWebView(noir: true, config: config(theme: "black"), width: 1280, height: 900)
+        try await load(html: try read((buildDir as NSString).appendingPathComponent("fixtures/gates/r49.html")), base: "http://\(siteHost)/r49.html")
+        await sleep(6000)
+        let probe = try read((buildDir as NSString).appendingPathComponent("fixtures/probe-r49.js"))
+        let r = try await call("return " + probe, world: .page)
+        let v = try await vis()
+        func obj(_ id: String) -> [String: Any] { (r[id] as? [String: Any]) ?? [:] }
+        func rect(_ id: String) -> [Double] { (obj(id)["r"] as? [Double]) ?? [0, 0, 0, 0] }
+        func st(_ id: String) -> String { (obj(id)["s"] as? String) ?? "none" }
+        let c = v.box(rect("ci")), k = v.box([rect("ci")[0] + 1, rect("ci")[1] + 1, 5, 5])
+        let band = v.box(rect("bd")), bt = ["t_bh", "t_bp", "t_ba"].map { v.box(rect($0)) }
+        let nv = ["t_nv1", "t_nv2"].map { v.box(rect($0)) }
+        let fb = rect("fb"), sf = rect("sf"), page = v.box([sf[0] + sf[2] + 40, sf[1] + 10, 30, 10])
+        let xp = obj("xp"), bars = [v.box((xp["r"] as? [Double]) ?? [0, 0, 0, 0]), v.box(fb), v.box(sf)]
+        let bts = [v.box((xp["t"] as? [Double]) ?? [0, 0, 0, 0]), v.box(rect("t_fbt")), v.box(rect("t_sft"))]
+        print("   r49 values: chat \(st("ci")) \(String(format: "%.3f ink %.2f corner %.3f", c.bg, c.ink, k.bg)) band \(st("bd")) \(String(format: "%.3f", band.bg)) copy \(bt.map { String(format: "%.2f", $0.ink) }) canvas \(st("cw")) nav \(nv.map { String(format: "%.2f on %.3f", $0.ink, $0.bg) }) page \(String(format: "%.4f", page.bg)) bars \(bars.map { String(format: "%.4f", $0.bg) }) text \(bts.map { String(format: "%.2f", $0.ink) })")
+        gate("r49/fixed-chat-button-stays-inverted", st("ci") == "invert" && c.bg >= 0 && c.bg < 0.1 && c.ink >= 4.5 && k.bg >= 0 && k.bg < 0.1, r)
+        gate("r49/copy-on-darkened-band-reads", st("bd") == "texture" && band.bg >= 0 && band.bg < 0.1 && bt.allSatisfy { $0.ink >= 4.5 }, r)
+        gate("r49/nav-over-dimmed-canvas-reads", st("cw") == "backdrop" && nv.allSatisfy { $0.ink >= 4.5 }, r)
+        gate("r49/layered-and-slotted-important-search-bars-keep-a-visible-step", bars.allSatisfy { $0.bg - page.bg >= 0.006 && $0.bg < 0.1 } && bts.allSatisfy { $0.ink >= 4.5 }, r)
+        return r
+    }
+
     /// Viewport snapshot as RGBA bytes + scale (device px per CSS px).
     func snapRGBA() async throws -> (buf: [UInt8], w: Int, h: Int, scale: Double, cg: CGImage) {
         guard let wv = webView else { throw HarnessError.badResult("no webview") }
@@ -2570,6 +2595,7 @@ final class Harness {
                 if want.contains("r46") { report["r46"] = try await runR46Gates() }
                 if want.contains("r47") { report["r47"] = try await runR47Gates() }
                 if want.contains("r48") { report["r48"] = try await runR48Gates() }
+                if want.contains("r49") { report["r49"] = try await runR49Gates() }
                 if want.contains("gemini") { report["gemini"] = try await runGeminiGates() }
                 if want.contains("lifecycle") { report["lifecycle"] = try await runLifecycle() }
                 if want.contains("closedShadow") { try await runClosedShadowSepia() }
@@ -2636,6 +2662,7 @@ final class Harness {
             report["r46"] = try await runR46Gates()
             report["r47"] = try await runR47Gates()
             report["r48"] = try await runR48Gates()
+            report["r49"] = try await runR49Gates()
             report["gemini"] = try await runGeminiGates()
             report["legibilityQuick"] = try await runLegibility(full: false, filter: nil, gate: true)
             report["lifecycle"] = try await runLifecycle()

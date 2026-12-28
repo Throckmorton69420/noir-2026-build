@@ -1,4 +1,4 @@
-/* Noir Enhance v4 — lazy geometry / pixel / motion engine (2026.3.2-r48).
+/* Noir Enhance v4 — lazy geometry / pixel / motion engine (2026.3.2-r49).
  * Core Noir owns every colour (and, Patch 19, exposes the author's originals as --noir-o-bg / --noir-o-fg).
  * This layer decides only what CSS cannot: text that Core left below min(author contrast, WCAG AA), transparent
  * images whose backdrop flipped light -> dark (pixels decide invert vs. author plate, one verdict per visual group),
@@ -159,7 +159,7 @@
     var host = "";
     try { host = String(location.hostname || ""); } catch (_) {}
     return {
-      version: "2026.3.2-r48",
+      version: "2026.3.2-r49",
       exportedAt: new Date().toISOString(),
       enabled: diagEnabled,
       host: host,
@@ -812,7 +812,16 @@
       "[data-noir-surface=\"mark\"] { background: linear-gradient(var(--noir-enh-bg), var(--noir-enh-bg)) var(--noir-enh-bg) !important; }\n" +
       "[data-noir-scrim=\"1\"], [data-noir-swatch=\"1\"] { background-color: var(--noir-enh-bg) !important; }\n";
   }
-  function floorLayerCSS() { return "@layer noir-floor {\n" + fgRules("") + surfaceFloorRules() + "}\n"; }
+  function floorLayerCSS(isShadow) { return "@layer noir-floor {\n" + fgRules("") + surfaceFloorRules() + (isShadow ? slottedRules() : "") + "}\n"; }
+  // r49: an element slotted into a component is styled by the component's ::slotted() rules too, and for !important
+  // declarations the shadow tree's context wins over the page's, whatever their specificity, even over an inline
+  // !important (Reddit's search form inside its search component: Noir's colour written, the component's shown, r48
+  // Safari run). In every shadow root Noir styles, its own attributes are honoured on slotted elements from inside.
+  function slottedRules() {
+    return "::slotted([data-noir-surface=\"lift\"]), ::slotted([data-noir-scrim=\"1\"]), ::slotted([data-noir-swatch=\"1\"]), ::slotted([data-noir-surface=\"texture\"]) { background-color: var(--noir-enh-bg) !important; }\n" +
+      "::slotted([data-noir-surface=\"mark\"]) { background: linear-gradient(var(--noir-enh-bg), var(--noir-enh-bg)) var(--noir-enh-bg) !important; }\n" +
+      "::slotted([data-noir-fg]) { color: var(--noir-enh-fg) !important; -webkit-text-fill-color: currentColor !important; }\n";
+  }
 
   function matCSS(sel, bg, ring) {
     return sel + " { background-color: " + bg + " !important; background-image: none !important; border-radius: 10px !important; box-shadow: inset 0 0 0 1px " + ring + " !important; filter: var(--noir-img-filter, none) !important; }\n";
@@ -887,7 +896,7 @@
     // Bridge-owned closed-root tags map onto the active theme's poles (light themes too: Core cannot reach closed roots).
     var closedTags = isShadow && tv ? "[data-noir-surface=\"card\"] { background-color: " + tv.bg + " !important; }\n[data-noir-text=\"base\"] { color: " + tv.text + " !important; -webkit-text-fill-color: " + tv.text + " !important; }\n" : "";
     if (tv && tv.isLightTheme) {
-      return props + "@media screen {\n" + rootSel + " { color-scheme: light only !important; }\n" + closedTags + common + floorLayerCSS() + "}\n";
+      return props + "@media screen {\n" + rootSel + " { color-scheme: light only !important; }\n" + closedTags + common + (isShadow ? slottedRules() : "") + floorLayerCSS(isShadow) + "}\n";
     }
     var varPrefix = isShadow && tv ? rootSel + " { --noir-base-bg: " + tv.bg + "; --noir-base-text: " + tv.text + "; --noir-base-border: " + tv.border + "; }\n" : "";
     var antiSmear = (tv.isTrueBlack && prefs.antiSmear);
@@ -927,7 +936,8 @@
       "canvas[data-noir-canvas-adapt=\"1\"] { filter: invert(0.92) hue-rotate(180deg) brightness(0.94) contrast(1.06) !important; }\n" +
       closedTags +
       common +
-      floorLayerCSS() +
+      (isShadow ? slottedRules() : "") +
+      floorLayerCSS(isShadow) +
       "}\n";
   }
 
@@ -942,6 +952,19 @@
     var css = getCss(isShadow);
     if (!isShadow && root === document && cspBlockedInlineStyle && typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.sendMessage) {
       try { chrome.runtime.sendMessage({ destination: "noirCsp", type: "insertCSS", css: css }, function () { void chrome.runtime.lastError; }); } catch (_) {}
+    }
+    // r49: in a shadow root Noir's floor layer is declared before the component's own layers (as noir-prepaint does
+    // for the document): a component's layered !important (Tailwind v4 "!bg-*" in its shadow styles) no longer
+    // outranks Noir's layered surface rules because its layer came first.
+    if (isShadow) {
+      var ord = null;
+      try { ord = root.querySelector("style.noir-layer-order"); } catch (_) {}
+      if (!ord || ord !== root.firstChild) {
+        try {
+          if (!ord) { ord = (root.ownerDocument || document).createElement("style"); ord.className = "noir-layer-order"; ord.textContent = "@layer noir-floor;"; }
+          root.insertBefore(ord, root.firstChild);
+        } catch (_) {}
+      }
     }
     if (existing) { if (existing.textContent !== css) existing.textContent = css; return; }
     var doc = root.ownerDocument || root;
@@ -1340,6 +1363,51 @@
         diagRecord("audit", { why: why, at: Math.round(x) + "," + Math.round(y), box: Math.round(pr.width) + "x" + Math.round(pr.height), hit: auditChain(e, 5), painter: painter === e ? null : auditChain(painter, 3) }, "aud:" + why + ":" + diagSel(e) + ":" + diagSel(painter));
       } catch (_) {}
     }
+    if (logged < 10) auditCopy(w, h, seen, 10 - logged);
+  }
+  // r49: the grid above misses copy between its points (Student Aid's dark paragraph on its darkened band, r48 Safari
+  // run). Every visible line of copy in the window is checked once: copy under 3:1 on its opaque ground, dark copy over a
+  // picture or canvas on the dark page, and a control whose light author fill became the page (no shape left).
+  function auditCopy(w, h, seen, budget) {
+    var tw = null;
+    try { tw = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); } catch (_) { return; }
+    var n, visited = 0, done = new Set(), out = [];
+    while ((n = tw.nextNode()) && visited < 2500 && out.length < budget) {
+      visited++;
+      var e = n.parentElement;
+      if (!e || done.has(e) || seen.has(e) || SKIP_TAGS[e.tagName] || !/\S\S/.test(n.nodeValue || "")) continue;
+      done.add(e);
+      try {
+        var r = e.getBoundingClientRect();
+        if (r.bottom < 0 || r.top > h || r.right < 0 || r.left > w || r.width < 4 || r.height < 4) continue;
+        var ecs = getComputedStyle(e);
+        if (ecs.visibility !== "visible" || parseFloat(ecs.opacity) < 0.3) continue;
+        var fg = parseColor(ecs.webkitTextFillColor && ecs.webkitTextFillColor !== ecs.color ? ecs.webkitTextFillColor : ecs.color);
+        if (!fg || fg.a < 0.3) continue;
+        var painter = null, pcs = null, ctrl = null;
+        for (var a = e, d = 0; a && a.nodeType === 1 && d < 14 && a !== document.documentElement; a = flatParent(a), d++) {
+          var acs = getComputedStyle(a), bc = parseColor(acs.backgroundColor);
+          if (!ctrl && (a.tagName === "BUTTON" || a.tagName === "A" || (a.getAttribute && a.getAttribute("role") === "button"))) ctrl = { el: a, cs: acs };
+          if (/^(IMG|VIDEO|CANVAS)$/.test(a.tagName) || (acs.backgroundImage && acs.backgroundImage.indexOf("url(") >= 0) || (bc && bc.a >= 0.5)) { painter = a; pcs = acs; break; }
+        }
+        var why = null;
+        var pbc = pcs ? parseColor(pcs.backgroundColor) : null;
+        var media = painter && (/^(IMG|VIDEO|CANVAS)$/.test(painter.tagName) || (pcs.backgroundImage && pcs.backgroundImage.indexOf("url(") >= 0));
+        if (pbc && pbc.a >= 0.9 && contrastRatio(blendOver(fg, fg.a, pbc), pbc) < 3) why = "low-contrast";
+        else if (media && relativeLuminance(fg) < 0.18) why = "dark-copy-over-media";
+        else if (ctrl && ctrl.el !== painter) {
+          var ob = parseColor((ctrl.cs.getPropertyValue("--noir-o-bg") || "").trim()), cb = parseColor(ctrl.cs.backgroundColor);
+          var bw = parseFloat(ctrl.cs.borderTopWidth) || 0, bcol = parseColor(ctrl.cs.borderTopColor);
+          if (ob && ob.a >= 0.5 && relativeLuminance(ob) > 0.6 && (!cb || cb.a < 0.1) && !(bw >= 1 && bcol && bcol.a > 0.3 && relativeLuminance(bcol) > 0.05)) why = "flat-control";
+          // An outlined control whose author outline read on the author's page and now vanishes on the dark page.
+          var obd = parseColor((ctrl.cs.getPropertyValue("--noir-o-bd") || "").trim());
+          if (!why && bw >= 1 && obd && obd.a > 0.3 && contrastRatio(blendOver(obd, obd.a, WHITE), WHITE) >= 3 && (!bcol || bcol.a < 0.3 || contrastRatio(blendOver(bcol, bcol.a, BLACK), BLACK) < 1.5)) why = "lost-outline";
+        }
+        if (!why) continue;
+        out.push(e);
+        diagRecord("audit", { why: why, at: Math.round(r.left) + "," + Math.round(r.top), box: Math.round(r.width) + "x" + Math.round(r.height), c: rgbStr(fg), hit: auditChain(e, 5), painter: painter && painter !== e ? auditChain(painter, 3) : null, ctrl: why === "flat-control" ? auditChain(ctrl.el, 2) : null }, "aud:" + why + ":" + diagSel(e));
+      } catch (_) {}
+    }
   }
   function pruneRegions() {
     regions.forEach(function (r) {
@@ -1521,7 +1589,8 @@
   // Returns { c, unknown }: unknown = an opaque computed background with no author record (UA control defaults, a
   // sheet Core could not read, a shorthand with url()): assumed unchanged, and never used to infer a lost distinction.
   function authorOwnBg(el, cs, cur) {
-    var ib = el.style && (el.style.backgroundColor || (el.style.background && el.style.background.indexOf("url(") < 0 ? el.style.background : ""));
+    var orec = record.get(el);
+    var ib = !(orec && orec.bgInl) && el.style && (el.style.backgroundColor || (el.style.background && el.style.background.indexOf("url(") < 0 ? el.style.background : ""));
     if (ib) { var ic = parseColor(ib) || firstColorIn(ib); if (ic) return { c: ic }; }
     var lc = legacyColorAttr(el, "bgcolor");   // HTML-email tables: Core moves bgcolor into its own inline variable
     if (lc) return { c: lc };
@@ -1608,6 +1677,49 @@
     return !!cn && MOTION_HINT_RE.test(cn);
   }
 
+  // r49: the strongest author channel for a surface write that did not paint. Only where the author's own inline style
+  // sets no background (teardown then only removes what Noir wrote). Returns true when the colour now shows.
+  var inlineBgEls = new Set();
+  function escalateBg(el, rec, cs, shown, meant) {
+    rec.bgInlTried = true;
+    var st = el.style;
+    if (!st || st.getPropertyValue("background-color") || st.getPropertyValue("background-image") || st.getPropertyValue("background")) { bgLostDiag(el, rec, cs, shown, "author-inline"); return false; }
+    var v = rec.bgVal, mark = rec.bg === "mark";
+    try {
+      st.setProperty("background-color", v, "important");
+      if (mark) st.setProperty("background-image", "linear-gradient(" + v + ", " + v + ")", "important");
+      var now2 = parseColor(getComputedStyle(el).backgroundColor);
+      if (now2 && Math.abs(now2.r - meant.r) <= 6 && Math.abs(now2.g - meant.g) <= 6 && Math.abs(now2.b - meant.b) <= 6) {
+        rec.bgInl = true; inlineBgEls.add(el);
+        bgLostDiag(el, rec, cs, shown, "inline-paints");
+        return true;
+      }
+      st.removeProperty("background-color"); if (mark) st.removeProperty("background-image");
+      bgLostDiag(el, rec, cs, shown, "inline-lost:" + (now2 ? rgbStr(now2) : "?"));
+    } catch (_) {}
+    return false;
+  }
+  function dropInlineBg(el) {
+    var r = record.get(el);
+    if (!inlineBgEls.has(el) && !(r && r.bgInl)) return;
+    inlineBgEls.delete(el);
+    if (r) { r.bgInl = false; r.bgInlTried = false; }
+    try { el.style.removeProperty("background-color"); el.style.removeProperty("background-image"); } catch (_) {}
+  }
+  // What the log needs to tell why a surface write did not show: does Noir's rule match, is its variable there, is a
+  // transition or animation running, and whether an inline declaration painted.
+  function bgLostDiag(el, rec, cs, shown, test) {
+    if (!diagEnabled) return;
+    var lr = el.getRootNode ? el.getRootNode() : null, lst = null;
+    try { lst = lr && lr.querySelector ? lr.querySelector("style[" + STYLE_ATTR + "]") : null; } catch (_) {}
+    var sel = rec.bg === "swatch" ? "[data-noir-swatch=\"1\"]" : "[data-noir-surface=\"" + rec.bg + "\"]", m = false;
+    try { m = el.matches(sel); } catch (_) {}
+    diagRecord("lifecycle", { ev: "bg-lost", el: diagSel(el), meant: rec.bgVal, shown: rgbStr(shown), w: rec.bg, test: test, match: m,
+      v: (cs.getPropertyValue("--noir-enh-bg") || "").trim() || null, tr: cs.transitionProperty && cs.transitionProperty !== "all" ? cs.transitionProperty : (cs.transitionDuration && cs.transitionDuration !== "0s" ? "all " + cs.transitionDuration : null),
+      an: cs.animationName && cs.animationName !== "none" ? cs.animationName : null, inl: (el.getAttribute("style") || "").slice(0, 160) || null,
+      root: lr && lr.nodeType === 11 ? "shadow" : "doc", sheet: lr === document ? 1 : (lst ? (lst.sheet ? 1 : 0) : -1), host: lr && lr.host ? diagSel(lr.host) : null }, "bgl:" + test + ":" + diagSel(el));
+  }
+
   // Layer model of `el`: the composited backdrop BEHIND el's content (el's own background included), current and
   // author, plus the nearest media layer (background-image url) when the composite is not yet opaque.
   function layerOf(el) {
@@ -1624,17 +1736,19 @@
       curOwn = (rec && rec.ovBg) ? rec.baseBg : (parseColor(cs.backgroundColor) || TRANSPARENT);
       // Our colour write is not what paints (a layered !important rule — Core's own site rules — owns the cascade, or
       // the base was taken mid-transition): the real paint is the surface, and the write is dropped for good (latch).
-      if (rec && rec.ovBg && rec.bgVal && (rec.bg === "lift" || rec.bg === "mark" || rec.bg === "swatch") && !finiteAnimRunning(el) && !inlineImportant(el, "background-color")) {
+      if (rec && rec.ovBg && rec.bgVal && (rec.bg === "lift" || rec.bg === "mark" || rec.bg === "swatch") && !finiteAnimRunning(el) && !authorInlineImportant(el, "background-color")) {
         var shown = parseColor(cs.backgroundColor), meant = parseColor(rec.bgVal);
         if (shown && meant && (Math.abs(shown.r - meant.r) > 6 || Math.abs(shown.g - meant.g) > 6 || Math.abs(shown.b - meant.b) > 6 || Math.abs(shown.a - meant.a) > 0.05)) {
           if (!scrollBusy()) {
             rec.bgMiss = (rec.bgMiss || 0) + 1;
+            // r49: before giving the write up, Noir's colour goes in as an inline !important declaration, which outranks
+            // every stylesheet rule (a component's layered !important declared before Noir's layer, Reddit's search bar in
+            // the r48 Safari run: written twice, shown black). Kept when it paints; the log records what won either way.
+            if (rec.bgMiss >= 2 && !rec.bgInl && !rec.bgInlTried && escalateBg(el, rec, cs, shown, meant)) { rec.bgMiss = 0; shown = meant; }
             if (rec.bgMiss >= 2) {
               rec.bgLost = true; rec.ovBg = !!rec.timgBg; curOwn = shown;
-              // r48: why a surface write did not paint (another rule owns the cascade, or Noir's sheet is not in this root).
-              var lr = el.getRootNode ? el.getRootNode() : null, lst = null;
-              try { lst = lr && lr.querySelector ? lr.querySelector("style[" + STYLE_ATTR + "]") : null; } catch (_) {}
-              diagRecord("lifecycle", { ev: "bg-lost", el: diagSel(el), meant: rec.bgVal, shown: rgbStr(shown), w: rec.bg, root: lr && lr.nodeType === 11 ? "shadow" : "doc", sheet: lr === document ? 1 : (lst ? (lst.sheet ? 1 : 0) : -1), host: lr && lr.host ? diagSel(lr.host) : null }, "bgl:" + diagSel(el));
+              bgLostDiag(el, rec, cs, shown, rec.bgInl ? "inline-lost" : (rec.bgInlTried ? "latched" : "no-inline"));
+              if (rec.bgInl) dropInlineBg(el);
             }
           }
         } else { rec.bgMiss = 0; }
@@ -1821,6 +1935,11 @@
   // r47: a declaration in the element's own style attribute marked !important: no stylesheet rule can replace it.
   function inlineImportant(el, prop) {
     try { return !!(el.style && el.style.getPropertyPriority(prop) === "important" && el.style.getPropertyValue(prop)); } catch (_) { return false; }
+  }
+  // The author's own inline !important (not Noir's r49 escalation of a surface write that another rule kept from painting).
+  function authorInlineImportant(el, prop) {
+    if (prop === "background-color" || prop === "background-image") { var r = record.get(el); if (r && r.bgInl) return false; }
+    return inlineImportant(el, prop);
   }
   function invertedAncestor(el) {
     for (var e = el, d = 0; e && d < 12 && e !== document.body; e = parentOf(e), d++) {
@@ -2283,7 +2402,7 @@
     // r47: an inline background-color with !important outranks every stylesheet rule (USPS's "Create New Account":
     // background-color: #fff !important in its style attribute, r46 Safari run): the colour goes in as a solid image layer
     // over it ("mark" paints both), which the inline colour does not reach.
-    if (want === "lift" && inlineImportant(el, "background-color") && (!L.cs || !L.cs.backgroundImage || L.cs.backgroundImage === "none" || (rec && rec.bg === "mark"))) want = "mark";
+    if (want === "lift" && authorInlineImportant(el, "background-color") && (!L.cs || !L.cs.backgroundImage || L.cs.backgroundImage === "none" || (rec && rec.bg === "mark"))) want = "mark";
     if (rec && rec.bgLost && (want === "lift" || want === "mark" || want === "swatch")) want = null;   // cascade not ours
     var prev = (rec && rec.bg) || null;
     // r26/r27: keep an existing edge on a fixed/sticky floating bar or button during transient ab:null or light-on-dark restyles.
@@ -2295,6 +2414,8 @@
     r2.fillAnim = want === "fill" && (r2.fillAnim !== false || prev !== "fill") && finiteAnimRunning(el);
     r2.bg = want; r2.bgVal = val; r2.ovBg = !!want || !!r2.timgBg; r2.missMark = want === "mark" && reason === "core-missed";
     record.set(el, r2);
+    // r49: a picture turned into a dark texture changes the ground of the copy on it: judged again over the new ground.
+    if ((want === "texture") !== (prev === "texture") && mediaIO) rejudgeSubtree(el);
     if (want === "flat") L.cur = P ? P.cur : L.cur;
     else if (want === "fill") { L.cur = blend(fill.c, layerOf(p).cur); L.stops = null; }
     else if (want && want !== "edge" && want !== "gtext") { L.cur = blend(parseColor(val), layerOf(p).cur); if (want === "mark") { L.stops = null; L.curBase = L.cur; } }
@@ -2855,7 +2976,7 @@
     // Core's deliberate light paints are author-DARK fills (mask/glyph polarity); a miss is light in both. r47: unless the
     // light colour is the author's own inline !important one, which Core never painted (USPS: Core's record holds the
     // framework's blue while the style attribute paints the button white).
-    if (relativeLuminance(blend(L.authOwn, WHITE)) <= 0.35 && !inlineImportant(el, "background-color")) return null;
+    if (relativeLuminance(blend(L.authOwn, WHITE)) <= 0.35 && !authorInlineImportant(el, "background-color")) return null;
     var mk = L.cs.webkitMaskImage || L.cs.maskImage;
     if (mk && mk !== "none") return null;
     var P = layerOf(p);
@@ -3650,6 +3771,10 @@
     if (!flippedBackdrop(L)) return L;
     var o = L.opaqueEl;
     if (o && o.tagName !== "BODY" && o.tagName !== "HTML") return L;
+    // r49: a picture in a fixed layer (a chat button, a floating badge) floats over whatever the page scrolls under it:
+    // the stack under it is a passing neighbour, not its backdrop (Student Aid's chat button was inverted over the dark
+    // page, then turned back to a white slab once the teal hero scrolled under it, r48 Safari run). Its own layer is.
+    if (inFixedLayer(el)) return L;
     var cx = rect.left + rect.width / 2, cy = rect.top + rect.height / 2;
     if (cx < 0 || cy < 0 || cx >= window.innerWidth || cy >= window.innerHeight) {
       if (verifyIO) { try { verifyIO.observe(el); } catch (_) {} return "defer"; }
@@ -3670,6 +3795,13 @@
       }
     }
     return L;
+  }
+  function inFixedLayer(el) {
+    for (var e = el, d = 0; e && e.nodeType === 1 && d < 16 && e !== document.body; e = parentOf(e), d++) {
+      var c = layerOf(e).cs;
+      if (c && c.position === "fixed") return true;
+    }
+    return false;
   }
   function chromaOf(c) { var mx = Math.max(c.r, c.g, c.b), mn = Math.min(c.r, c.g, c.b); return (mx - mn) / 255; }
 
@@ -4721,6 +4853,11 @@
       var grid = M.getAttribute("data-noir-canvas-lum") || "";
       if (grid.length !== 40) return null;
       var mr = M.getBoundingClientRect(), lo = 1, hi = 0, clear = 0;
+      // r49: the grid is the canvas as drawn; what shows is dimmed by its brightness filters (Noir's backdrop verdict,
+      // its wrappers' opacity). stripe.com's "Resources" kept the author's navy over the dimmed wave (r48 Safari run).
+      var crec = record.get(M), ck = mediaDim(M, T, false);
+      if (crec && crec.kind === "backdrop" && !/brightness/.test(getComputedStyle(M).filter || "")) ck *= BACKDROP_K;
+      var cl = Math.pow(Math.min(1, ck), 2.2), cdim = ck < 0.97;
       for (var c = 0; c < 40; c++) {
         var cx = c % 8, cy = (c / 8) | 0;
         var l = mr.left + cx * mr.width / 8, t = mr.top + cy * mr.height / 5;
@@ -4728,15 +4865,17 @@
         var ch = grid.charAt(c); if (ch === "-") { clear++; continue; }
         var v = parseInt(ch, 16) / 15; lo = Math.min(lo, v); hi = Math.max(hi, v);
       }
+      var alo = lo, ahi = hi;
+      if (hi >= lo && cdim) { lo *= cl; hi *= cl; }
       // r36: see-through cells under the copy show the page through the canvas: Noir's page now, the author's light page
       // as drawn. r35 skipped them, so copy half on stripe.com's wave and half on the page beside it was judged as if
       // it were all on the wave, and the author's navy came back over the black half.
       if (clear) {
         var pageNow = 0; try { pageNow = relativeLuminance(layerOf(M).curBase || BLACK); } catch (_) {}
         if (hi < lo) return { lo: pageNow, hi: pageNow, alo: 1, ahi: 1, alt: false };
-        return { lo: Math.min(lo, pageNow), hi: Math.max(hi, pageNow), alo: lo, ahi: 1, alt: false };
+        return { lo: Math.min(lo, pageNow), hi: Math.max(hi, pageNow), alo: alo, ahi: 1, alt: cdim };
       }
-      return hi >= lo ? { lo: lo, hi: hi, alo: lo, ahi: hi, alt: false } : null;
+      return hi >= lo ? { lo: lo, hi: hi, alo: alo, ahi: ahi, alt: cdim } : null;
     }
     if (tag === "svg" || tag === "SVG") {
       // Core recolours SVG fills: the rendered fill is known, the author's is not.
@@ -4789,6 +4928,9 @@
     var k = mediaDim(M, T, false), kA = mediaDim(M, T, true);
     if (mrec && mrec.kind === "wash" && !/brightness/.test(getComputedStyle(M).filter || "")) k *= 0.1;   // verdict not flushed yet
     if (mrec && mrec.kind === "backdrop" && !/brightness/.test(getComputedStyle(M).filter || "")) k *= BACKDROP_K;
+    // r49: a picture Noir multiplies into a dark surface colour (texture) shows its pixels times that colour: the band
+    // under Student Aid's "We're here to help" was made dark and its copy kept the author's near-black (r48 Safari run).
+    if (tag !== "IMG" && mrec && mrec.bg === "texture" && mrec.bgVal) { var tc = parseColor(mrec.bgVal); if (tc) k *= Math.max(tc.r, tc.g, tc.b) / 255; }
     var now = lumRange(d.data, inv, under, k), was = lumRange(d.data, false, aUnder, kA);
     if (!now) return null;
     var alt = inv || !!(mrec && mrec.timgBg) || k < kA * 0.97 || (was && Math.abs(was.lo - now.lo) + Math.abs(was.hi - now.hi) > 0.04);
@@ -5205,6 +5347,9 @@
       if (op.val != null) {
         var wr = el.getRootNode ? el.getRootNode() : null;
         if (wr && wr.nodeType === 11 && wr.host && (!rootsSeen || !rootsSeen.has(wr))) { (rootsSeen = rootsSeen || new Set()).add(wr); ensureShadowSheet(wr); }
+        // r49: the component a slotted element is shown in carries the sheet too (its ::slotted() rules are honoured there).
+        var asl = el.assignedSlot, sr2 = asl && asl.getRootNode ? asl.getRootNode() : null;
+        if (sr2 && sr2.nodeType === 11 && sr2.host && (!rootsSeen || !rootsSeen.has(sr2))) { (rootsSeen = rootsSeen || new Set()).add(sr2); ensureShadowSheet(sr2); }
       }
       try {
         var prevAttr = el.hasAttribute(op.attr) ? el.getAttribute(op.attr) : null;
@@ -5216,6 +5361,11 @@
           if (op.pval == null) { if (op.val == null && el.style.getPropertyValue(op.prop)) el.style.removeProperty(op.prop); }
           else if (el.style.getPropertyValue(op.prop) !== op.pval) el.style.setProperty(op.prop, op.pval);
           if (ownStyled) ownStyled.add(el);
+        }
+        // r49: a surface Noir had to write inline (escalateBg) follows its value, and goes with the surface.
+        if (inlineBgEls.size && inlineBgEls.has(el) && (op.attr === "data-noir-surface" || op.attr === "data-noir-swatch")) {
+          if (op.val == null || (op.val !== "lift" && op.val !== "mark" && op.val !== "1")) dropInlineBg(el);
+          else if (op.pval) { try { el.style.setProperty("background-color", op.pval, "important"); if (op.val === "mark") el.style.setProperty("background-image", "linear-gradient(" + op.pval + ", " + op.pval + ")", "important"); else el.style.removeProperty("background-image"); } catch (_) {} }
         }
         if (op.props && el.style) {
           for (var pi = 0; pi < op.props.length; pi++) {
@@ -5451,7 +5601,7 @@
   function cleanRoot(root, keepSheet) {
     if (!root) return;
     try {
-      var st = root.querySelectorAll(keepSheet ? "svg[" + STYLE_ATTR + "]" : "style[" + STYLE_ATTR + "], svg[" + STYLE_ATTR + "]");
+      var st = root.querySelectorAll(keepSheet ? "svg[" + STYLE_ATTR + "]" : "style[" + STYLE_ATTR + "], svg[" + STYLE_ATTR + "], style.noir-layer-order");
       for (var s = 0; s < st.length; s++) if (st[s].parentNode) st[s].parentNode.removeChild(st[s]);
       var tagged = root.querySelectorAll(DATA_ATTRS.map(function (a) { return "[" + a + "]"; }).join(","));
       for (var i = 0; i < tagged.length; i++) {
@@ -5462,6 +5612,7 @@
           if (el.hasAttribute(DATA_ATTRS[j])) el.removeAttribute(DATA_ATTRS[j]);
         }
         if (el.style) for (var k = 0; k < INLINE_PROPS.length; k++) el.style.removeProperty(INLINE_PROPS[k]);
+        if (inlineBgEls.has(el)) dropInlineBg(el);
       }
     } catch (_) {}
   }
@@ -5982,6 +6133,7 @@
     elevated: elevated,                 // r46: a surface lifted off the page by its shadow alone (or fixed/sticky)
     lightSolidLayers: lightSolidLayers, // r46: a box also painted light by solid gradient layers
     inlineImportant: inlineImportant,   // r47: a declaration the style attribute marks !important
+    authorInlineImportant: authorInlineImportant,   // r49: the author's own, not Noir's escalation
     isImageInput: isImageInput,         // r48: <input type="image"> is a picture
     flatLightArt: flatLightArt,         // r48: flat light UI art with dark ink (inverted when it is a control or a mark)
     decorativePicture: decorativePicture,   // r48: what the markup says is decoration

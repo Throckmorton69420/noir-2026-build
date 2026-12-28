@@ -1,4 +1,4 @@
-# STATE — Noir 2026.3.2 patched build   (updated 2026-12-28, 2026.3.2-r48)
+# STATE — Noir 2026.3.2 patched build   (updated 2026-12-28, 2026.3.2-r49)
 
 ## Goal
 Zero-lag, zero-pop-in OLED dark mode across macOS Extension.appex, Mac Extension.appex and the unsigned iOS .ipa,
@@ -40,6 +40,14 @@ skipped r8-r32 and now restarts at r33).
 - `darkBorderLift()` floor 3:1 (2.4:1 disabled), up from 2.6:1: the Mac WKWebView tab underline sat at 2.99:1. Suite 28
   uses the Mac's computed values. Open: why Core maps `#0a84ff` (border) to 2.99:1 on Apple WebKit and 3.31:1 on
   WebKitGTK, and `#2a2a2a` to a lighter grey on the Mac; the Mac command prints the tags and raw computed sides.
+
+## r49
+- mediaSample: texture factor (pixels x surface colour), canvas grid dimmed (backdrop K, wrapper filters); texture
+  flips re-judge copy. paintedBackdrop skips the stack for pictures in a fixed layer.
+- Outranked writes: slottedRules() in shadow CSS (+ floor layer), slot root gets the sheet; shadow layer order first;
+  escalateBg() inline !important once (author inline bg never touched; dropped with the surface / teardown).
+- Diagnostics: auditCopy() (low-contrast, dark-copy-over-media, flat-control, lost-outline); richer bg-lost.
+- Gates: r49 (4) on Mac and WebKitGTK; JSC Suite 42.
 
 ## r48
 - Shadow roots: cap 600, `ensureShadowSheet()` on every write into a root, sheet restored after a re-render removes it.
