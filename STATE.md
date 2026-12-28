@@ -1,4 +1,4 @@
-# STATE — Noir 2026.3.2 patched build   (updated 2026-12-28, 2026.3.2-r49)
+# STATE — Noir 2026.3.2 patched build   (updated 2026-12-28, 2026.3.2-r50)
 
 ## Goal
 Zero-lag, zero-pop-in OLED dark mode across macOS Extension.appex, Mac Extension.appex and the unsigned iOS .ipa,
@@ -40,6 +40,16 @@ skipped r8-r32 and now restarts at r33).
 - `darkBorderLift()` floor 3:1 (2.4:1 disabled), up from 2.6:1: the Mac WKWebView tab underline sat at 2.99:1. Suite 28
   uses the Mac's computed values. Open: why Core maps `#0a84ff` (border) to 2.99:1 on Apple WebKit and 3.31:1 on
   WebKitGTK, and `#2a2a2a` to a lighter grey on the Mac; the Mac command prints the tags and raw computed sides.
+
+## r50
+- Testing: cloud macgates runner (all Mac gates, Mac waits/viewports, r35/r35b async). Gemini's report checked against its
+  screenshots and log.
+- Pipeline audit: five contradiction classes, one final decision each. noirGroundBand() arbiter ends planTextOverMedia;
+  planText floor scores Noir's lift too; invertedAncestor(el, true) for copy (own negatives count, parity).
+- Surfaces: tintControl() (translucent controls get 1.2), onOwnAttrs() rewrites stripped Noir attributes (<= 6), transitions
+  finished before the inline read-back, "shade" surface (inset box-shadow) when no background declaration can win.
+- planPlaceholder() (data-noir-scrim="ph"); pictureUnderCopy() + coreNegativeBg() for small pictures under copy.
+- Gates: r50 (5) on Mac and WebKitGTK; JSC Suite 43.
 
 ## r49
 - mediaSample: texture factor (pixels x surface colour), canvas grid dimmed (backdrop K, wrapper filters); texture

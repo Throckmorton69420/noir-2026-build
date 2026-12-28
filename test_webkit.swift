@@ -2221,6 +2221,32 @@ final class Harness {
         return r
     }
 
+    func runR50Gates() async throws -> [String: Any] {
+        print("== r50 gates (copy on a lifted control, a component that strips Noir's marks, a closed component's !important host, a page-drawn placeholder, words on a badge picture)")
+        _ = try newWebView(noir: true, config: config(theme: "black"), width: 1280, height: 900)
+        try await load(html: try read((buildDir as NSString).appendingPathComponent("fixtures/gates/r50.html")), base: "http://\(siteHost)/r50.html")
+        await sleep(5000)
+        let probe = try read((buildDir as NSString).appendingPathComponent("fixtures/probe-r50.js"))
+        let r = try await call("return " + probe, world: .page)
+        let v = try await vis()
+        func obj(_ id: String) -> [String: Any] { (r[id] as? [String: Any]) ?? [:] }
+        func rect(_ id: String) -> [Double] { (obj(id)["r"] as? [Double]) ?? [0, 0, 0, 0] }
+        func st(_ id: String, _ k: String = "s") -> String { (obj(id)[k] as? String) ?? "none" }
+        let sr = rect("sr"), page = v.box([sr[0] + sr[2] + 60, sr[1] + 10, 30, 10])
+        let ch = v.box(rect("ch")), cht = v.box(rect("t_cht"))
+        let xb = obj("xb"), xbb = v.box((xb["r"] as? [Double]) ?? [0, 0, 0, 0]), xbt = v.box((xb["t"] as? [Double]) ?? [0, 0, 0, 0])
+        let sf = v.box(rect("sf")), sft = v.box(rect("t_sft"))
+        let phz = v.box((r["phz"] as? [Double]) ?? [0, 0, 0, 0]), sc = v.box(rect("t_sc"))
+        let bdt = v.box(rect("t_bdt"))
+        print("   r50 values: chip \(st("ch")) \(String(format: "%.4f ink %.2f", ch.bg, cht.ink)) stripped \((xb["n"] as? String) ?? "0") \((xb["s"] as? String) ?? "none") \(String(format: "%.4f ink %.2f", xbb.bg, xbt.ink)) closed \(st("sf")) \(String(format: "%.4f ink %.2f", sf.bg, sft.ink)) placeholder \(st("si", "sc")) \(String(format: "%.2f drawn %.2f", phz.ink, sc.ink)) badge \(String(format: "%.2f", bdt.ink)) page \(String(format: "%.4f", page.bg))")
+        gate("r50/copy-on-lifted-control-reads", ch.bg >= 0.006 && ch.bg < 0.1 && cht.ink >= 4.5, r)
+        gate("r50/component-that-drops-noir-attributes-keeps-the-lift", (xb["n"] as? String) == "2" && xbb.bg - page.bg >= 0.006 && xbb.bg < 0.1 && xbt.ink >= 4.5, r)
+        gate("r50/closed-component-host-important-control-keeps-a-dark-step", sf.bg - page.bg >= 0.006 && sf.bg < 0.1 && sft.ink >= 4.5, r)
+        gate("r50/placeholder-the-page-draws-shown-once", st("si", "sc") == "ph" && phz.ink < 1.5 && sc.ink >= 4.5, r)
+        gate("r50/words-on-a-badge-picture-read", bdt.ink >= 4.5, r)
+        return r
+    }
+
     /// Viewport snapshot as RGBA bytes + scale (device px per CSS px).
     func snapRGBA() async throws -> (buf: [UInt8], w: Int, h: Int, scale: Double, cg: CGImage) {
         guard let wv = webView else { throw HarnessError.badResult("no webview") }
@@ -2596,6 +2622,7 @@ final class Harness {
                 if want.contains("r47") { report["r47"] = try await runR47Gates() }
                 if want.contains("r48") { report["r48"] = try await runR48Gates() }
                 if want.contains("r49") { report["r49"] = try await runR49Gates() }
+                if want.contains("r50") { report["r50"] = try await runR50Gates() }
                 if want.contains("gemini") { report["gemini"] = try await runGeminiGates() }
                 if want.contains("lifecycle") { report["lifecycle"] = try await runLifecycle() }
                 if want.contains("closedShadow") { try await runClosedShadowSepia() }
@@ -2663,6 +2690,7 @@ final class Harness {
             report["r47"] = try await runR47Gates()
             report["r48"] = try await runR48Gates()
             report["r49"] = try await runR49Gates()
+            report["r50"] = try await runR50Gates()
             report["gemini"] = try await runGeminiGates()
             report["legibilityQuick"] = try await runLegibility(full: false, filter: nil, gate: true)
             report["lifecycle"] = try await runLifecycle()

@@ -1,0 +1,35 @@
+<!doctype html><html><head><meta charset="utf-8"><title>r50: copy on a lifted control, a component that drops Noir's attributes, a closed component's slotted !important, a placeholder the page draws itself</title>
+<style>
+body{margin:0;padding:20px 40px;font:16px -apple-system,Helvetica,Arial,sans-serif;background:#fff;color:#222}
+section{margin:0 0 18px} h2{font-size:14px;color:#555;margin:0 0 6px}
+.chip{display:inline-block;background:#e4e7eb;border-radius:8px;padding:10px 16px;color:#6b7280;font-size:15px}
+.sb{display:inline-block;border-radius:999px;padding:8px 16px;color:#576f76}
+.badge{display:inline-block;width:150px;height:44px;line-height:44px;box-sizing:border-box;padding-left:42px;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='150' height='44'%3E%3Crect width='150' height='44' rx='8' fill='%23f2f2f2'/%3E%3Ccircle cx='22' cy='22' r='10' fill='%23222'/%3E%3C/svg%3E") no-repeat;background-size:150px 44px;color:#111;font-size:14px;text-decoration:none}
+.srch{position:relative;width:420px;height:40px;background:#eaedef;border-radius:999px}
+.srch input{position:absolute;inset:0;width:100%;height:100%;box-sizing:border-box;border:0;background:transparent;padding:0 16px;font-size:15px;color:#111;border-radius:999px}
+.srch input::placeholder{color:transparent}
+.srch .ctr{position:absolute;left:150px;top:10px;color:#576f76;font-size:15px;pointer-events:none}
+</style></head><body>
+<section><h2>Grey copy on a light control Noir lifts</h2><span class="chip" id="ch"><span id="cht">Filter results</span></span></section>
+<section><h2>A component that takes Noir's attributes off on its re-render</h2><x-drop id="xd"></x-drop></section>
+<section><h2>A closed component painting its own host with !important</h2><x-closed class="sb" id="sf"><span id="sft">Search closed</span></x-closed></section>
+<section><h2>A search field whose page draws its placeholder itself</h2><div class="srch" id="sr"><input id="si" placeholder="Search Things"><span class="ctr" id="sc">Search Things</span></div></section>
+<section><h2>A link drawn as a dark badge picture, with its own words on it</h2><a class="badge" id="bd" href="#x"><span id="bdt">Get the app</span></a></section>
+<script>
+(function(){
+  customElements.define("x-drop", class extends HTMLElement {
+    connectedCallback(){ if (this.shadowRoot) return; var r=this.attachShadow({mode:"open"});
+      r.innerHTML='<style>.b{display:inline-block;background:rgba(51,20,0,.06);border-radius:999px;padding:10px 18px;color:#222;font-size:15px;transition:background-color .2s}</style><button class="b" id="b">Get inspired</button>';
+      var b=r.getElementById("b"), n=0, h=this;
+      // a framework reconcile: it puts its own attribute set back, twice, after Noir has written
+      var mo=new MutationObserver(function(){ if(n>=2) return; for (var i=b.attributes.length-1;i>=0;i--){var a=b.attributes[i].name; if(a.indexOf("data-noir")===0){ n++; b.removeAttribute(a); b.style.cssText=""; h.setAttribute("data-stripped", String(n)); }} });
+      mo.observe(b,{attributes:true});
+    }
+  });
+  customElements.define("x-closed", class extends HTMLElement {
+    connectedCallback(){ if (this._r) return; this._r=this.attachShadow({mode:"closed"});
+      this._r.innerHTML='<style>:host{display:inline-block;background-color:#eaedef !important;cursor:pointer}</style><slot></slot>'; this.setAttribute("role","search"); this.tabIndex=0; }
+  });
+})();
+</script>
+</body></html>

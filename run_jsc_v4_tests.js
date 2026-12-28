@@ -7,7 +7,7 @@
  */
 var BUILD = arguments[0];
 var chrome;   // r35: set by Suite 29 L6 only
-var NOIR_VERSION = "2026.3.2-r49";   // the one version every suite checks (r33: was repeated literally in each suite)
+var NOIR_VERSION = "2026.3.2-r50";   // the one version every suite checks (r33: was repeated literally in each suite)
 var passes = 0;
 function assert(cond, msg) { if (!cond) throw new Error("ASSERT FAILED: " + msg); }
 function pass(msg) { passes++; print("PASS " + passes + ": " + msg); }
@@ -2031,5 +2031,38 @@ function r49check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) {
 })();
 assert(r49Checks.length === 0, r49Checks.length + " r49 check(s) failed:\n    " + r49Checks.join("\n    "));
 pass("r49: copy over pictures Noir darkened, pictures in fixed layers, writes another rule outranks, shadow layer order, copy audit (r48 Safari run)");
+
+// Suite 43: r50: the r49 Safari run (Gemini, Dec 28) and the pipeline audit: one final judgment per line of copy, marks a
+// page strips, backgrounds no declaration can win, page-drawn placeholders, copy on a small picture or under a negative.
+var r50Checks = [];
+function r50check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) { r50Checks.push(name + ": " + (e && e.message || e)); print("  FAIL " + name + ": " + (e && e.message || e)); } }
+(function () {
+  var src = readFile(BUILD + "/noir-enhance.js");
+  r50check("Z1 copy over a picture: the last word checks the verdict against the grounds Noir itself painted under the copy (a pill scrim, a lift)", function () {
+    assert(src.indexOf("function noirGroundBand(T, M, lo, hi)") >= 0 && src.indexOf("var band = noirGroundBand(T, M, smp ? smp.lo : 0, smp ? smp.hi : 1);") >= 0, "final arbiter");
+  });
+  r50check("Z2 the text floor holds on Noir's own surface colour as well as Core's base", function () {
+    assert(src.indexOf("nr.bg === \"shade\")) nc = parseColor(nr.bgVal);") >= 0, "Noir ground in the floor");
+  });
+  r50check("Z3 a page that strips Noir's attributes gets them back (a few times), and transitions are finished before the inline test reads back", function () {
+    assert(src.indexOf("function onOwnAttrs(muts)") >= 0 && src.indexOf("attributeOldValue: true, attributeFilter: DATA_ATTRS") >= 0 && src.indexOf("(rec.reapply || 0) >= 6") >= 0, "own attributes watched");
+    assert(src.indexOf("if (ownMO) { try { ownMO.disconnect(); } catch (_) {} ownMO = null; }") >= 0, "teardown");
+    assert(src.indexOf('tp === "background-color" || tp === "background-image"') >= 0 && src.indexOf("ans[ai].finish()") >= 0, "transition finished");
+  });
+  r50check("Z4 where no background declaration can win, Noir paints the colour as an inset shade (doc, shadow, floor and slotted rules)", function () {
+    assert((src.match(/\[data-noir-surface=\\"shade\\"\]\) \{ box-shadow: inset 0 0 0 100vmax var\(--noir-enh-bg\) !important; \}|\[data-noir-surface=\\"shade\\"\] \{ box-shadow: inset 0 0 0 100vmax var\(--noir-enh-bg\) !important; \}/g) || []).length >= 3, "shade rules");
+    assert(src.indexOf('if (rec && rec.bgShade && (want === "lift" || want === "mark")) want = "shade";') >= 0, "shade kept");
+  });
+  r50check("Z5 a placeholder the page draws itself over the field is left to the author's own placeholder rule", function () {
+    assert(src.indexOf("function planPlaceholder(el)") >= 0 && src.indexOf(':not([data-noir-scrim=\\"ph\\"])::placeholder') >= 0, "placeholder");
+  });
+  r50check("Z6 a faint tinted control gets the control tier; copy on a small picture is paired with it as shown; copy under Noir's own negative keeps the author's pairing", function () {
+    assert(src.indexOf("function tintControl(el, L)") >= 0 && src.indexOf("(authD >= 1.04 && tintControl(el, L))") >= 0, "tint control");
+    assert(src.indexOf("function pictureUnderCopy(ME, T)") >= 0 && src.indexOf("function coreNegativeBg(ME)") >= 0, "picture under copy");
+    assert(src.indexOf("function invertedAncestor(el, withOwn)") >= 0 && src.indexOf('negA.hasAttribute("data-noir-timg")') >= 0, "negatives");
+  });
+})();
+assert(r50Checks.length === 0, r50Checks.length + " r50 check(s) failed:\n    " + r50Checks.join("\n    "));
+pass("r50: one final judgment per line of copy, stripped marks, background shade, page-drawn placeholders, small pictures and negatives (r49 Safari run)");
 
 print("ALL " + passes + " JSC v4 SUITES PASSED");

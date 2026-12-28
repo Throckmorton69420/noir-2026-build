@@ -11,6 +11,51 @@ All notable changes to the patched Noir Safari extension (macOS WebExtension, ma
 
 ---
 
+## [2026.3.2-r50] - 2026-12-28
+From the r49 Mac run (every check passed except two r35b wave-copy checks: 1.34 and 2.67, down from 15.55 and 9.96)
+and Gemini's r49 Safari run (log of 613 entries, screenshots in noir-test-r49 on the Desktop).
+### Changed in how the work is done
+- **The cloud now runs every Mac gate the way the Mac runs it.** r49's regression was missed because the cloud gate
+  script never ran r35, r35b or r44, and waited 7 s after load where the Mac harness waits 0.6 to 6 s. The new cloud
+  runner takes each gate's own wait and viewport from `test_webkit.swift` and runs all of them on every build. On r49 it
+  shows the same two failures as the Mac (1.32 and 2.66).
+- **One final judgment per line of copy.** Before fixing more cases, every path that picks a text colour or a surface
+  colour was mapped (the text floor, copy over pictures, pill grounds, shapes and labels, glyphs, clipped text; surfaces,
+  inks, scrims, picture treatments and backdrops). Five kinds of contradiction were found, and each now has one place
+  that has the last word:
+  1. a ground that changes after its copy was judged (re-judged when it flips);
+  2. a re-judgment that ignored a ground Noir itself painted (the r35b bug: fixed by the final check below);
+  3. a picture judged as drawn rather than as shown (r49);
+  4. the text floor scored only on Core's colour where Noir had lifted the surface;
+  5. copy judged without the negatives (invert filters) above it, Noir's own included.
+- Gemini's report is no longer taken as the result: the screenshots and the log were read here, and two of its "fixed"
+  items (Etsy's "Get inspired" pill, Reddit's doubled label) were not.
+### Fixed
+- **Copy over a picture after a re-judgment** (`noirGroundBand()`, last step of `planTextOverMedia()`): r49 re-judged copy
+  when a picture became a texture. The re-judgment ignored Noir's own pill ground already under the copy and put the
+  author's navy on it (stripe.com-style wave, r35b). The final check composes every ground Noir painted between the copy
+  and the picture and keeps the verdict only if it reads there; otherwise the current colour or an adapted one is used.
+- **Copy on a surface Noir lifted** (`planText()`): the contrast floor now holds on Noir's lifted colour as well as on Core's.
+- **Faint tinted controls** (`tintControl()`): a button drawn as a 5% tint of its page (Etsy's "Get inspired") keeps that
+  alpha under Core, which on a black page is no shape at all. It now gets the same 1.2:1 step as other controls.
+- **Pages that take Noir's marks off** (`onOwnAttrs()`): Etsy's button component reset its attributes on re-render, so
+  the lift and its colour went (log: bg-lost, attribute and variable gone). Noir's own attributes are watched for that
+  case only and written back, up to 6 times per element. A background transition no longer fakes a lost write either:
+  it is finished before the inline test reads the colour back.
+- **Backgrounds no declaration can win** (`shade` surface): a component's own `!important` (a closed shadow root styling
+  its host or its slotted children) beats every page rule, inline `!important` included (Reddit's search bar: black).
+  Where that happens, Noir paints the same colour as an inset box-shadow, a property those rules do not set.
+- **Reddit's "Search Reddit" shown twice** (`planPlaceholder()`): Noir's placeholder floor made visible a placeholder the
+  page hides on purpose because it draws the same words itself over the field. Such fields keep the author's rule.
+- **Copy on a small picture** (`pictureUnderCopy()`): a badge link sized in pixels to cover its words (an app-store badge
+  with text on it) was not seen as a picture under copy, so nothing judged its copy (1.07:1). The copy is now paired with
+  the picture as shown: the author's colour when Core leaves the picture as drawn, Core's when Core shows its negative.
+- **Copy under Noir's own negative** (`invertedAncestor(el, true)`): copy inside an element whose picture Noir inverts as a
+  whole flips with it, so it keeps the author's pairing. The copy audit also reads colours through those negatives (the
+  app-store badges were reported as dark copy when they render light on the flipped badge).
+### Tests
+- r50 gates (5) on the Mac and in the cloud; JSC Suite 43 (Z1 to Z6). Default Mac gate list ends with r50.
+
 ## [2026.3.2-r49] - 2026-12-28
 From Gemini's r48 Safari run (6 pages, Capture on; screenshots and a 783-entry log in noir-test-r48 on the Desktop).
 r48 installed and passed every check on the Mac. Fixed in Safari: USPS "Create New Account", Wordle's gear, stripe.com's
