@@ -1,4 +1,4 @@
-/* Noir Enhance v4 — lazy geometry / pixel / motion engine (2026.3.2-r50).
+/* Noir Enhance v4 — lazy geometry / pixel / motion engine (2026.3.2-r51).
  * Core Noir owns every colour (and, Patch 19, exposes the author's originals as --noir-o-bg / --noir-o-fg).
  * This layer decides only what CSS cannot: text that Core left below min(author contrast, WCAG AA), transparent
  * images whose backdrop flipped light -> dark (pixels decide invert vs. author plate, one verdict per visual group),
@@ -159,7 +159,7 @@
     var host = "";
     try { host = String(location.hostname || ""); } catch (_) {}
     return {
-      version: "2026.3.2-r50",
+      version: "2026.3.2-r51",
       exportedAt: new Date().toISOString(),
       enabled: diagEnabled,
       host: host,
@@ -1090,6 +1090,8 @@
     if (!wasActive || changed) diagSnapshot(wasActive ? "theme-change" : "activate");
     schedule();
     setTimeout(auditCoverage, 2500);   // r46: whatever arrived outside the observer's view during load
+    setTimeout(function () { repairSweep(true); }, 3000);   // r51: what is painted once the load settled
+    setTimeout(function () { repairSweep(true); }, 7000);
     setTimeout(diagAudit, 5000);       // r48: what still looks wrong once the load settled (diagnostics only)
     } catch (err) {
       try { diagRecord("error", { ev: "activate-err", msg: String(err && err.message || err).slice(0, 120) }, "act-err"); } catch (_) {}
@@ -1282,6 +1284,88 @@
       buildRegionsFor(top); added++;
     }
     if (added) { gen++; requeueNear(); diagRecord("lifecycle", { ev: "coverage", n: added }, "coverage"); schedule(); }
+  }
+  // r51: the last word on what is on screen. Every model above plans from what it reads at the moment it runs; on a real
+  // page that moment can be wrong (USPS's tracking page in the r50 Safari run: its headings, links and accordion bars
+  // stayed as Core left them, dark navy on black and white slabs, while the audit logged them for 45 s and nothing
+  // planned them again). Once the load settles, after each scroll and with the periodic prune, the window is read as
+  // it is painted, not as it was planned: a light opaque box on the dark page, and copy under 3:1 on its opaque ground,
+  // are planned again from fresh state; copy that is still under the floor after that takes the floor colour against
+  // the ground it is actually painted on. Bounded (1500 text nodes, 24 repairs a sweep, 3 a box), never over media.
+  var sweepSeen = new WeakMap(), lastSweep = 0;
+  function repairSweep(force) {
+    if (!active || !themeVars || themeVars.isLightTheme || !document.body) return;
+    var t = now();
+    if (!force && t - lastSweep < 1200) return;
+    lastSweep = t;
+    var w = window.innerWidth || 0, h = window.innerHeight || 0, fixes = 0, boxes = new Set();
+    var tw = null;
+    try { tw = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); } catch (_) { return; }
+    var n, visited = 0, done = new Set();
+    while ((n = tw.nextNode()) && visited < 1500 && fixes < 24) {
+      visited++;
+      var e = n.parentElement;
+      if (!e || done.has(e) || SKIP_TAGS[e.tagName] || !/\S/.test(n.nodeValue || "")) continue;
+      done.add(e);
+      try {
+        var r = e.getBoundingClientRect();
+        if (r.bottom < -h * 0.5 || r.top > h * 1.5 || r.right < 0 || r.left > w || r.width < 4 || r.height < 4) continue;
+        if (e.closest && e.closest(SKIP_SUBTREE_SELECTOR)) continue;
+        var ecs = getComputedStyle(e);
+        if (ecs.visibility !== "visible" || parseFloat(ecs.opacity) < 0.3 || ecs.display === "none") continue;
+        var fg = parseColor(ecs.webkitTextFillColor && ecs.webkitTextFillColor !== ecs.color ? ecs.webkitTextFillColor : ecs.color);
+        if (!fg || fg.a < 0.3 || invertedAncestor(e, true)) continue;
+        var painter = null, pcs = null;
+        for (var a = e, d = 0; a && a.nodeType === 1 && d < 14 && a !== document.documentElement; a = flatParent(a), d++) {
+          var acs = getComputedStyle(a), bc = parseColor(acs.backgroundColor);
+          if (/^(IMG|VIDEO|CANVAS|PICTURE|SVG|svg)$/.test(a.tagName) || (acs.backgroundImage && acs.backgroundImage !== "none") || (bc && bc.a >= 0.5)) { painter = a; pcs = acs; break; }
+        }
+        if (!painter || !pcs) continue;
+        var pbc = parseColor(pcs.backgroundColor);
+        // Where Noir painted the box itself, its own colour is what shows: a shade is an inset over a background no
+        // declaration could win (a closed component's !important host), so the computed background is not what is seen.
+        var prc = record.get(painter);
+        if (prc && prc.ovBg && prc.bgVal && !prc.bgLost && painter.hasAttribute("data-noir-surface")) { var own = parseColor(prc.bgVal); if (own && own.a >= 0.6) pbc = own; }
+        if (!pbc || pbc.a < 0.6 || (pcs.backgroundImage && pcs.backgroundImage !== "none") || /^(IMG|VIDEO|CANVAS|PICTURE|SVG|svg)$/.test(painter.tagName)) continue;
+        // A see-through ground (a price pill over a photo, Etsy r50 run) is read over both poles of whatever lies under it.
+        var grounds = pbc.a >= 0.97 ? [pbc] : [blend(pbc, BLACK), blend(pbc, WHITE)];
+        // A light box Core and Noir both left light (an unread stylesheet's white panel): planned again from fresh state.
+        if (pbc.a >= 0.97 && relativeLuminance(pbc) > 0.4 && painter !== document.body && !boxes.has(painter) && !painter.hasAttribute("data-noir-timg") && !painter.hasAttribute("data-noir-surface")) {
+          boxes.add(painter);
+          var pn = sweepSeen.get(painter) || 0;
+          if (pn < 3) { sweepSeen.set(painter, pn + 1); layerCache.delete(painter); var PL = layerOf(painter); if (PL.cs) { planSurface(painter, PL); planInk(painter, PL); } fixes++; }
+          continue;   // its copy is judged on the next sweep, against what the box became
+        }
+        var cr = minContrastOver(fg, fg.a, grounds);
+        if (cr >= 3) continue;
+        // The author's own pairing, where it is known, says whether the copy was meant to read (faint placeholders,
+        // disabled labels stay faint).
+        var aFg = authorFg(e, ecs), aBgS = (pcs.getPropertyValue("--noir-o-bg") || "").trim(), aBg = aBgS ? parseColor(aBgS) : null;
+        if (aFg && aBg && aBg.a >= 0.9 && contrastRatio(blendOver(aFg, aFg.a, aBg), aBg) < 3) continue;
+        var k = sweepSeen.get(e) || 0;
+        if (k >= 3) continue;
+        sweepSeen.set(e, k + 1);
+        fixes++;
+        var rec = record.get(e);
+        // Copy the picture model owns was judged against the ground it had then (Etsy r50 run: a cream price pill Core
+        // darkened after the verdict, black prices on it). The picture model judges it again from fresh layers; only a
+        // last try that still reads under 3:1 takes the forced colour below.
+        if (rec && rec.over && k < 2) { if (rec.overM) { try { mediaScanned.delete(rec.overM); } catch (_) {} } rec.over = false; rec.overM = null; overMedia.delete(e); releaseCopyScrims(e, rec); layerCache.delete(e); layerCache.delete(painter); patchNode(e); continue; }
+        var before = rec ? rec.fg : null;
+        layerCache.delete(e); layerCache.delete(painter);
+        if (e.shadowRoot) continue;
+        planText(e, layerOf(e));
+        rec = record.get(e);
+        if (rec && rec.fg && rec.fg !== before) { var pf = parseColor(rec.fg); if (pf && minContrastOver(pf, pf.a, grounds) >= 3) continue; }
+        var target = aaTarget(ecs);
+        // Copy the author drew crisp (>= 4.5:1) is not left at the bare floor: the text floor's dark-theme 7 / 5.5.
+        if (aFg && aBg && aBg.a >= 0.9 && contrastRatio(blendOver(aFg, aFg.a, aBg), aBg) >= 4.5 && relativeLuminance(grounds[0]) < 0.4) target = Math.max(target, target >= 4.5 ? 7 : 5.5);
+        var pick = adaptiveContrastColor(fg, 1, grounds, target + 0.1, relativeLuminance(grounds[0]) < 0.4);
+        if (pick) queueFg(e, rgbStr({ r: pick.r, g: pick.g, b: pick.b, a: 1 }), fg);
+        if (diagEnabled) diagRecord("lifecycle", { ev: "sweep-fix", el: diagSel(e), c: rgbStr(fg), on: rgbStr(pbc), to: pick ? rgbStr(pick) : null }, "swf:" + diagSel(e));
+      } catch (_) {}
+    }
+    if (fixes) { flushWrites(); schedule(); }
   }
   // r48: what the user still sees wrong, written into the diagnostics log with the element details a Web Inspector would
   // give (Gemini's Safari runs cannot open the inspector): a grid of points across the window, each resolved to the
@@ -1742,8 +1826,12 @@
       curOwn = (rec && rec.ovBg) ? rec.baseBg : (parseColor(cs.backgroundColor) || TRANSPARENT);
       // Our colour write is not what paints (a layered !important rule — Core's own site rules — owns the cascade, or
       // the base was taken mid-transition): the real paint is the surface, and the write is dropped for good (latch).
-      if (rec && rec.ovBg && rec.bgVal && (rec.bg === "lift" || rec.bg === "mark" || rec.bg === "swatch") && !finiteAnimRunning(el) && !authorInlineImportant(el, "background-color")) {
+      // r51: a mark over the author's own inline !important colour is painted by its image layer: that layer is what is
+      // checked there (a component's own !important background shorthand removes it too: Reddit's search form).
+      var markInl = rec && rec.bg === "mark" && authorInlineImportant(el, "background-color");
+      if (rec && rec.ovBg && rec.bgVal && (rec.bg === "lift" || rec.bg === "mark" || rec.bg === "swatch") && !finiteAnimRunning(el) && (markInl || !authorInlineImportant(el, "background-color"))) {
         var shown = parseColor(cs.backgroundColor), meant = parseColor(rec.bgVal);
+        if (markInl) { if (!/gradient\(/.test(cs.backgroundImage || "")) shown = shown || TRANSPARENT; else shown = meant; }
         if (shown && meant && (Math.abs(shown.r - meant.r) > 6 || Math.abs(shown.g - meant.g) > 6 || Math.abs(shown.b - meant.b) > 6 || Math.abs(shown.a - meant.a) > 0.05)) {
           if (!scrollBusy()) {
             rec.bgMiss = (rec.bgMiss || 0) + 1;
@@ -1772,6 +1860,7 @@
               if ((rec.bg === "lift" || rec.bg === "mark") && !rec.bgShade) {
                 rec.bgShade = true; rec.bg = "shade"; rec.ovBg = true; rec.bgLost = false;
                 writes.push({ el: el, attr: "data-noir-surface", val: "shade", prop: "--noir-enh-bg", pval: rec.bgVal });
+                if (el.firstElementChild) rejudgeSubtree(el);   // r51: what sits on it was judged against the lost colour
               }
             }
           }
@@ -1808,7 +1897,7 @@
     var cur = curBase;
     if (rec && rec.ovBg) {
       if (rec.bg === "flat") cur = base;
-      else if ((rec.bg === "lift" || rec.bg === "mark" || rec.bg === "swatch" || rec.bg === "texture") && rec.bgVal) cur = blend(parseColor(rec.bgVal) || curOwn, base);
+      else if ((rec.bg === "lift" || rec.bg === "mark" || rec.bg === "swatch" || rec.bg === "texture" || rec.bg === "shade") && rec.bgVal) cur = blend(parseColor(rec.bgVal) || curOwn, base);
       else if (rec.timgBg) cur = blend(parseColor(rec.timgBg) || curOwn, base);
     }
     if (under) {
@@ -2121,7 +2210,7 @@
       return;   // over a background image: media model / Core
     }
     var om = overlayMediaUnder(el, L);
-    if (om) { planTextOverMedia(el, om, []); return; }
+    if (om && floorGen.get(el) !== gen && planTextOverMedia(el, om, []) !== "floor") return;
     var bgEl = L.opaqueEl, bg = L.cur, aBg = L.auth, bgs = L.stops && L.stops.length ? L.stops : null;
     var sib = siblingBackdrop(el, L);
     if (sib) { bgEl = sib.el; bg = sib.L.cur; aBg = sib.L.auth; bgs = null; }
@@ -2396,9 +2485,12 @@
       var protectedFloat = isFixedOrSticky || hasBackdrop || floatingPillCtx(el, L) || (noAuthorBg && isInteractive);
       if (L.motion) {
         if (authD < 1.06 && curD >= 1.12 && !protectedFloat) want = "flat";
-      } else if (authD < 1.06 && curD >= 1.06 && prc && (prc.bg === "lift" || prc.bg === "mark") && !isSwatchLike(el) && !protectedFloat) {
+      } else if (authD < 1.06 && curD >= 1.06 && prc && (prc.bg === "lift" || prc.bg === "mark" || prc.bg === "shade") && prc.bgVal && !isSwatchLike(el) && !protectedFloat) {
         // One author surface split in two by our own lift of its parent (a banner and its inner row): follow the parent.
-        want = "flat";
+        // r51: with the parent's colour, not by turning see-through. A box made transparent no longer covers what lies
+        // under it: Reddit's search field showed the placeholder its own box hides ("Search Reddit" twice, r48-r50
+        // Safari runs), and showed the black of a parent whose lift a component rule outranked.
+        want = "lift"; val = prc.bgVal; reason = "follow-parent";
       } else if (isTextControl(el) && L.authOwn.a < 0.05 && curD > 1.02 && !L.media) {
         // Preserve visibility of transparent text/select controls on dark themes: only flatten if already bordered.
         var _bw = (parseFloat(L.cs.borderTopWidth) || 0) + (parseFloat(L.cs.borderBottomWidth) || 0) + (parseFloat(L.cs.borderLeftWidth) || 0) + (parseFloat(L.cs.borderRightWidth) || 0);
@@ -2502,6 +2594,9 @@
     record.set(el, r2);
     // r49: a picture turned into a dark texture changes the ground of the copy on it: judged again over the new ground.
     if ((want === "texture") !== (prev === "texture") && mediaIO) rejudgeSubtree(el);
+    // r51: any later change of a surface Noir already decided (lift to mark, a lost write cleared) changes the ground of
+    // everything planned on it since: that is judged again too. The first decision needs none (parents plan first).
+    else if (prev && prev !== want && el.firstElementChild && !(r2.rejG === gen)) { r2.rejG = gen; rejudgeSubtree(el); }
     if (want === "flat") L.cur = P ? P.cur : L.cur;
     else if (want === "fill") { L.cur = blend(fill.c, layerOf(p).cur); L.stops = null; }
     else if (want && want !== "edge" && want !== "gtext") { L.cur = blend(parseColor(val), layerOf(p).cur); if (want === "mark") { L.stops = null; L.curBase = L.cur; } }
@@ -3527,7 +3622,7 @@
     if (copy.length) {
       if (themeVars.isLightTheme) decide(svg, "none-light", L, rect);
       else { var fl = svgFill(svg, L.curBase, false); decide(svg, fl && fl.hi > 0.4 ? "flip" : "none", L, rect); }
-      for (var ci = 0; ci < copy.length; ci++) planTextOverMedia(copy[ci], svg, []);
+      for (var ci = 0; ci < copy.length; ci++) toFloor(copy[ci], planTextOverMedia(copy[ci], svg, []));
       return;
     }
     // A negative someone else put on the SVG itself (Core site data written for an older <img> logo) on top of fills
@@ -3957,7 +4052,7 @@
   var RING_STUDIO = 0.8;
   function isWash(st) { return st.opaqueShare > 0.98 && st.colour < 0.05 && st.lumMean > 0.45 && st.detail < 0.01; }
   function classifyImagePixels(data, w, h, cur, auth) {
-    var total = w * h, drift = 0, opaque = 0, vanish = 0, visible = 0, colour = 0, edge = 0, edgeLight = 0, ls = 0, ls2 = 0, dsum = 0, dn = 0, achromBins = 0, lumBins = 0, achromDark = 0, hueBins = 0;
+    var total = w * h, drift = 0, opaque = 0, vanish = 0, vanishC = 0, visible = 0, colour = 0, edge = 0, edgeLight = 0, ls = 0, ls2 = 0, dsum = 0, dn = 0, achromBins = 0, lumBins = 0, achromDark = 0, hueBins = 0;
     // r10 backdrop ring: the outer pixel ring of an opaque raster. A white-backed product photo has a ring of one
     // light, neutral, uniform colour (its studio backdrop = the page it was designed for) and ink inside it.
     var ringN = 0, ringBg = 0, ringS = 0, ringS2 = 0, inkPx = 0, inkm = new Uint8Array(w * h), avm = new Float32Array(w * h);
@@ -4006,13 +4101,17 @@
         }
         // r47: the author composite is taken from the pixel's own luminance (r10-r46 blended it twice: the over-black value
         // went into the author composite, so anti-aliased ink read low against the light page it was drawn for).
-        var lumA = lum * a + authL * (1 - a);
+        var lumA = lum * a + authL * (1 - a), inkL = lum;
         lum = lum * a + curL * (1 - a);
         var cC = (Math.max(lum, curL) + 0.05) / (Math.min(lum, curL) + 0.05);
         var cA = (Math.max(lumA, authL) + 0.05) / (Math.min(lumA, authL) + 0.05);
         // Lost ink: gone (< 1.6:1) where it was visible, or - achromatic only, where inverting is hue-lossless - below
-        // 3:1 where the author had >= 4.5:1 (dark ink on mid-dark themes such as Gray).
-        if ((cC < 1.6 && cA >= 2) || (!chromatic && cC < 3 && cA >= 4.5)) vanish++;
+        // AA where the author had AA (dark ink on mid-dark themes such as Gray; r51: Student Aid's grey wordmark and its
+        // small "An Office of..." line, drawn at 5.7:1 for white, showed 3.7 and 3:1 on black and were left as drawn).
+        // The AA test reads the ink's own colour (sampled at <= 64 x 32, thin lettering is all edge pixels, whose blend with
+        // either backdrop says nothing about the colour the author chose for that lettering).
+        var iC = (Math.max(inkL, curL) + 0.05) / (Math.min(inkL, curL) + 0.05), iA = (Math.max(inkL, authL) + 0.05) / (Math.min(inkL, authL) + 0.05);
+        if ((cC < 1.6 && cA >= 2) || (!chromatic && iC < 4.5 && iA >= 4.5 && cC < 4.5)) { vanish++; if (chromatic) vanishC++; }
         else if (cC >= 3) visible++;
         if (chromatic) colour++;
         if (isEdge) { edge++; if (lum > 0.75) edgeLight++; }
@@ -4125,6 +4224,7 @@
       opaqueShare: opaqueShare,
       drift: total ? drift / total : 0,
       vanish: opaque ? vanish / opaque : 0,
+      vanishChrom: vanish ? vanishC / vanish : 0,
       visible: opaque ? visible / opaque : 0,
       colour: opaque ? colour / opaque : 0,
       edgeLight: edge ? edgeLight / edge : 0,
@@ -4182,6 +4282,9 @@
     if (st.colour < 0.12) return "invert";
     if (st.sparseStroke && st.singleHue && st.achromDarkShare < 0.15) return "invert";
     if (motion) return "none";
+    // r51: a two-tone wordmark whose lost ink is all achromatic (grey lettering beside a brand-coloured word that still
+    // reads): inverting is lossless for the grey and keeps the brand word's hue, so the whole mark turns like flat ink.
+    if (st.vanish >= 0.02 && st.vanishChrom < 0.1 && st.colour < 0.35) return "invert";
     // Flat coloured ink: a mark whose ink is lost on the current backdrop, or a wordmark-sized one, gets its light
     // backdrop back; a larger illustration whose ink still reads is an object on black.
     // A product cutout whose dark body is lost on black is an OBJECT: staged (own colours + an object-alpha rim), never
@@ -4616,7 +4719,7 @@
               var e0 = s0 + 1;
               while (e0 < stack.length && !stack[e0].contains(M)) e0++;
               seen.add(T0);
-              planTextOverMedia(T0, M, stack.slice(s0 + 1, e0));
+              toFloor(T0, planTextOverMedia(T0, M, stack.slice(s0 + 1, e0)));
             }
             break;
           }
@@ -4638,7 +4741,7 @@
         for (var c = 0; c < cands.length; c++) {
           if (seen.has(cands[c])) continue;
           seen.add(cands[c]);
-          planTextOverMedia(cands[c], M, stack.slice(stack.indexOf(cands[c]) + 1, mi));
+          toFloor(cands[c], planTextOverMedia(cands[c], M, stack.slice(stack.indexOf(cands[c]) + 1, mi)));
         }
       }
     }
@@ -4688,7 +4791,7 @@
           var tcs = layerOf(T).cs;
           if (!tcs || tcs.pointerEvents !== "none" || px < r.left || px > r.right || py < r.top || py > r.bottom || !paintsAbove(T, M)) continue;
           seen.add(T);
-          planTextOverMedia(T, M, []);
+          toFloor(T, planTextOverMedia(T, M, []));
           continue;
         }
         if (mj < 0) {
@@ -4699,7 +4802,7 @@
           for (var z = ti + 1; z < st.length && !st[z].contains(M) && !M.contains(st[z]); z++) mj = z + 1;
         } else if (mj <= ti) continue;
         seen.add(T);
-        planTextOverMedia(T, M, st.slice(ti + 1, mj));
+        toFloor(T, planTextOverMedia(T, M, st.slice(ti + 1, mj)));
       }
     }
     judgeBackdrop(M, r, seen);
@@ -5053,6 +5156,7 @@
     scrollIdleTimer = 0;
     if (!active) return;
     auditCoverage();
+    setTimeout(repairSweep, 600);
     if (diagEnabled) setTimeout(diagAudit, 1500);
     if (!mediaIO) return;
     var vh = window.innerHeight, any = false;
@@ -5254,19 +5358,26 @@
   // surface), composed over the picture's darkest and brightest shown pixels (or black and white when unknown). Null when
   // Noir paints nothing there. The copy's colour is checked against this band whatever rule proposed it.
   function noirGroundBand(T, M, lo, hi) {
-    var layers = [];
+    var layers = [], own = false, page = 0;
     for (var e = T, d = 0; e && e.nodeType === 1 && d < 16 && e !== document.body && !composedContains(e, M); d++) {
       var r = record.get(e), c = null;
       if (r && r.scrim && e.hasAttribute && e.hasAttribute("data-noir-scrim")) c = parseColor(r.scrim);
       else if (r && r.ovBg && r.bgVal && !r.bgLost && (r.bg === "lift" || r.bg === "mark" || r.bg === "texture" || r.bg === "swatch" || r.bg === "shade")) c = parseColor(r.bgVal);
-      if (c) layers.push(c);
+      // r51: the grounds the page and Core paint there count as well, as they are shown now (Etsy's price pills: the
+      // author's cream pill, darkened by Core, took the author's near-black price over a light photo in the r50 run).
+      // Only a ground that hides most of the picture: a faint wash leaves the picture to the media model.
+      else { var ecs2 = layerOf(e).cs, bc2 = ecs2 ? parseColor(ecs2.backgroundColor) : null; if (bc2 && bc2.a > 0.02 && (!ecs2.backgroundImage || ecs2.backgroundImage === "none")) { c = bc2; page = page + (1 - page) * bc2.a; } }
+      if (c) { layers.push(c); if (r && (r.scrim || r.ovBg)) own = true; }
       e = e.assignedSlot || parentOf(e);
     }
-    if (!layers.length) return null;
+    if (!layers.length || (!own && page < 0.5)) return null;
     var a = greyOf(lo), b = greyOf(hi);
     for (var i = layers.length - 1; i >= 0; i--) { a = blend(layers[i], a); b = blend(layers[i], b); }
     return [a, b];
   }
+  // r51: copy the picture model hands back (a layer between it and the picture is a surface) is judged by the text floor.
+  var floorGen = new WeakMap();
+  function toFloor(T, res) { if (res === "floor" && T && T.isConnected) { try { var FL = layerOf(T); if (FL.cs) planText(T, FL); } catch (_) {} } }
   function planTextOverMedia(T, M, between) {
     
     // Hit-testing reaches an element through its pseudo boxes too (a stretched-link ::after covering a whole card), and
@@ -5302,7 +5413,10 @@
       // re-judge restored "transparent" over it and the outlined Buy fell back to 3.56:1).
       if (ao.a < 0.03 && ownPillGround(E)) continue;
       // An opaque layer between: the text sits on a surface, not on the media (the floor owns it).
-      if (co.a >= 0.95 || ao.a >= 0.95) return;
+      // r51: handed to the floor for real. A layer that turned opaque after the copy was judged over the picture (Etsy's
+      // price pill, painted and darkened by Core after load) left the picture model's old colour on the copy: the model
+      // declined and nothing else judged it (near-black prices on the dark pill in the r50 run).
+      if (co.a >= 0.95 || ao.a >= 0.95) { if (rec && rec.over) { rec.over = false; rec.overM = null; overMedia.delete(T); releaseCopyScrims(T, rec); } floorGen.set(T, gen); return "floor"; }
       scr.push({ el: E, cur: co, auth: ao });
     }
     var tr = textRect(T);
@@ -5674,6 +5788,8 @@
             if (isNoirLifecycleStyle(an)) { scheduleActivate(); return; }
             // r47: a page <style> added late (CSS-in-JS) restyles without a body mutation.
             if (an && an.nodeType === 1 && an.tagName === "STYLE" && !an.hasAttribute(STYLE_ATTR) && !(an.classList && an.classList.contains("noir"))) restyled(false);
+            // r51: a stylesheet <link> added late restyles once it has loaded (not when it is inserted).
+            if (an && an.nodeType === 1 && an.tagName === "LINK" && /stylesheet/i.test(an.rel || "") && !an.hasAttribute(STYLE_ATTR)) an.addEventListener("load", function () { if (active) restyled(false); }, { once: true });
           }
           for (var k = 0; k < (m.removedNodes ? m.removedNodes.length : 0); k++) if (isNoirLifecycleStyle(m.removedNodes[k])) { scheduleActivate(); return; }
         }
@@ -5747,7 +5863,7 @@
       window.addEventListener("pagehide", freeSampler, { passive: true });
     }
     if (!pruneIntervalId) {
-      pruneIntervalId = setInterval(function () { if (active) { pruneRegions(); auditCoverage(); diagAudit(); } }, 15000);
+      pruneIntervalId = setInterval(function () { if (active) { pruneRegions(); auditCoverage(); repairSweep(true); diagAudit(); } }, 15000);
     }
   }
   function freeSampler() {

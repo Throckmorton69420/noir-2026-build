@@ -1,4 +1,4 @@
-# STATE — Noir 2026.3.2 patched build   (updated 2026-12-28, 2026.3.2-r50)
+# STATE — Noir 2026.3.2 patched build   (updated 2026-12-29, 2026.3.2-r51)
 
 ## Goal
 Zero-lag, zero-pop-in OLED dark mode across macOS Extension.appex, Mac Extension.appex and the unsigned iOS .ipa,
@@ -40,6 +40,19 @@ skipped r8-r32 and now restarts at r33).
 - `darkBorderLift()` floor 3:1 (2.4:1 disabled), up from 2.6:1: the Mac WKWebView tab underline sat at 2.99:1. Suite 28
   uses the Mac's computed values. Open: why Core maps `#0a84ff` (border) to 2.99:1 on Apple WebKit and 3.31:1 on
   WebKitGTK, and `#2a2a2a` to a lighter grey on the Mac; the Mac command prints the tags and raw computed sides.
+
+## r51
+- From the r50 Safari run (Gemini) checked against its screenshots and log, each finding traced to its general cause.
+- repairSweep(): after load (3 s, 7 s), on scroll idle and in the prune timer, reads what is painted: light boxes planned
+  again, copy under 3:1 on its painter re-judged (picture-model copy by the picture model), then forced (7 / 5.5 for copy
+  the author drew crisp). Noir's own surface colour is the shown ground (a shade over a host background).
+- Late <link rel=stylesheet> restyles on load. Follow-parent boxes lift (not flat). Marks over the author's inline
+  !important are checked (shade when lost). A changed surface re-judges its subtree once per pass.
+- Picture model: noirGroundBand counts page/Core grounds covering the picture; a layer between that is a surface hands the
+  copy to the text floor (toFloor / floorGen), from every caller.
+- Pixel classifier: achromatic ink below AA where the author had AA counts as lost (by the ink's own colour); a two-tone
+  wordmark whose lost ink is grey is inverted.
+- Gates: r51 (5) on Mac and WebKitGTK (XO_NOFETCH=1 in the cloud: Core cannot read the late sheet, as in Safari); JSC Suite 44.
 
 ## r50
 - Testing: cloud macgates runner (all Mac gates, Mac waits/viewports, r35/r35b async). Gemini's report checked against its

@@ -7,7 +7,7 @@
  */
 var BUILD = arguments[0];
 var chrome;   // r35: set by Suite 29 L6 only
-var NOIR_VERSION = "2026.3.2-r50";   // the one version every suite checks (r33: was repeated literally in each suite)
+var NOIR_VERSION = "2026.3.2-r51";   // the one version every suite checks (r33: was repeated literally in each suite)
 var passes = 0;
 function assert(cond, msg) { if (!cond) throw new Error("ASSERT FAILED: " + msg); }
 function pass(msg) { passes++; print("PASS " + passes + ": " + msg); }
@@ -1940,7 +1940,7 @@ function r47check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) {
     assert(src.indexOf('ps === "absolute" || ps === "fixed" || ps === "sticky"') >= 0, "sticky");
   });
   r47check("W7 pixel classifier: the author composite uses the pixel's own luminance (anti-aliased ink was blended twice)", function () {
-    assert(src.indexOf("var lumA = lum * a + authL * (1 - a);\n        lum = lum * a + curL * (1 - a);") >= 0, "order");
+    assert(src.indexOf("var lumA = lum * a + authL * (1 - a), inkL = lum;\n        lum = lum * a + curL * (1 - a);") >= 0, "order");
   });
 })();
 assert(r47Checks.length === 0, r47Checks.length + " r47 check(s) failed:\n    " + r47Checks.join("\n    "));
@@ -2063,6 +2063,43 @@ function r50check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) {
   });
 })();
 assert(r50Checks.length === 0, r50Checks.length + " r50 check(s) failed:\n    " + r50Checks.join("\n    "));
+// Suite 44: r51: the r50 Safari run (Gemini, Dec 28): copy a page restyles after load, boxes it turns white late, a search
+// form whose author !important outranks Noir, a see-through price pill over a photo, a grey wordmark drawn for white.
+var r51Checks = [];
+function r51check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) { r51Checks.push(name + ": " + (e && e.message || e)); print("  FAIL " + name + ": " + (e && e.message || e)); } }
+(function () {
+  var src = readFile(BUILD + "/noir-enhance.js");
+  r51check("A1 a repair sweep reads what is painted once the page settles (after load, on scroll idle, in the prune timer)", function () {
+    assert(src.indexOf("function repairSweep(force)") >= 0 && src.indexOf("setTimeout(function () { repairSweep(true); }, 3000);") >= 0 && src.indexOf("setTimeout(repairSweep, 600);") >= 0, "sweep");
+    assert(src.indexOf('"sweep-fix"') >= 0, "sweep diag");
+  });
+  r51check("A2 a stylesheet link added late restyles once it has loaded", function () {
+    assert(src.indexOf('an.tagName === "LINK" && /stylesheet/i.test(an.rel || "")') >= 0 && src.indexOf('an.addEventListener("load", function () { if (active) restyled(false); }, { once: true });') >= 0, "late link");
+  });
+  r51check("A3 a box that follows its lifted parent keeps covering what lies under it, and a mark over the author's inline !important is checked", function () {
+    assert(src.indexOf('want = "lift"; val = prc.bgVal; reason = "follow-parent";') >= 0, "follow parent lift");
+    assert(src.indexOf('var markInl = rec && rec.bg === "mark" && authorInlineImportant(el, "background-color");') >= 0, "mark inline check");
+  });
+  r51check("A4 a changed surface re-judges what sits on it once per pass", function () {
+    assert(src.indexOf("else if (prev && prev !== want && el.firstElementChild && !(r2.rejG === gen)) { r2.rejG = gen; rejudgeSubtree(el); }") >= 0, "rejudge");
+  });
+  r51check("A5 copy over a picture: the final check counts page grounds that cover the picture; a see-through ground is read over both poles", function () {
+    assert(src.indexOf("var layers = [], own = false, page = 0;") >= 0 && src.indexOf("page = page + (1 - page) * bc2.a;") >= 0, "page grounds");
+    assert(src.indexOf("var grounds = pbc.a >= 0.97 ? [pbc] : [blend(pbc, BLACK), blend(pbc, WHITE)];") >= 0, "both poles");
+  });
+  r51check("A6 achromatic ink below AA where the author had AA counts as lost, by the ink's own colour; a two-tone wordmark whose lost ink is grey is inverted", function () {
+    assert(src.indexOf("(!chromatic && iC < 4.5 && iA >= 4.5 && cC < 4.5)") >= 0, "AA lost ink");
+    assert(src.indexOf('if (st.vanish >= 0.02 && st.vanishChrom < 0.1 && st.colour < 0.35) return "invert";') >= 0, "two-tone invert");
+  });
+  r51check("A7 copy the picture model hands back (a surface between) is judged by the text floor; the sweep re-judges picture-model copy and reads Noir's own surface as the shown ground", function () {
+    assert(src.indexOf("floorGen.set(T, gen); return \"floor\";") >= 0 && src.indexOf("function toFloor(T, res)") >= 0 && src.indexOf("planTextOverMedia(el, om, []) !== \"floor\") return;") >= 0, "floor handoff");
+    assert((src.match(/toFloor\(/g) || []).length >= 6, "every caller hands back");
+    assert(src.indexOf("if (rec && rec.over && k < 2) {") >= 0 && src.indexOf('painter.hasAttribute("data-noir-surface")) { var own = parseColor(prc.bgVal);') >= 0, "sweep");
+  });
+})();
+assert(r51Checks.length === 0, r51Checks.length + " r51 check(s) failed:\n    " + r51Checks.join("\n    "));
+
 pass("r50: one final judgment per line of copy, stripped marks, background shade, page-drawn placeholders, small pictures and negatives (r49 Safari run)");
+pass("r51: repair sweep, late sheets, outranked forms, see-through pills over photos, grey wordmarks drawn for white (r50 Safari run)");
 
 print("ALL " + passes + " JSC v4 SUITES PASSED");

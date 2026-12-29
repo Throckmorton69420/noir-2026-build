@@ -11,6 +11,35 @@ All notable changes to the patched Noir Safari extension (macOS WebExtension, ma
 
 ---
 
+## [2026.3.2-r51] - 2026-12-29
+From the r50 Mac run (every suite and every gate from r33 to r50 passed) and Gemini's r50 Safari run (log of 1395
+entries, screenshots in noir-test-r50 on the Desktop). Each finding was checked against the screenshots and the log, not
+against Gemini's OK or PROBLEM marks, traced to a general cause, rebuilt offline and fixed for every page that has it.
+### Fixed
+- **Copy and boxes a page restyles after load (USPS tracking).** Core did not translate a stylesheet Safari loaded late,
+  so navy headings and links stayed navy on black (1.79:1) and the accordion bars stayed white. A repair sweep now reads
+  what is actually painted once the page settles (after load, when scrolling stops, and every 15 s): light boxes are
+  planned again and copy under 3:1 on its box is judged again, and forced to a readable colour if it still fails. A
+  stylesheet link added late restyles the page once it has loaded. Offline copy: 1.79 to 5.54, boxes white to dark.
+- **A search form whose author !important background outranks Noir (Reddit).** The bar lost its grey step and its inner
+  box was made see-through, showing a hidden second "Search Reddit" under it. Marks over the author's own inline
+  !important are now checked and become a shade when lost; a box that follows its lifted parent keeps covering what lies
+  under it; a changed surface re-judges what sits on it.
+- **Prices on a cream pill over a photo (Etsy).** The pill was painted and darkened after its price had been judged over
+  the photo, and the picture model then declined the copy (a surface lies between) without handing it to anyone, so the
+  old near-black colour stayed (1.17:1 offline). Copy the picture model hands back is now judged by the text floor, from
+  every caller; the sweep re-judges picture-model copy; the final check counts page and Core grounds that cover the
+  picture. Offline: 13.4:1.
+- **Grey wordmark drawn for white (Student Aid).** The grey lettering and the small "An Office of..." line showed 3.7 and
+  3:1 on black and were left as drawn. Achromatic ink below AA where the author had AA now counts as lost (judged by the
+  ink's own colour, not its blend at the sampler's size), and a two-tone wordmark whose lost ink is all grey is inverted
+  like flat ink, keeping its brand colour's hue. Offline: 3.6 to 7.3, green kept.
+- **A closed component's !important host (r50 gate, regressed during r51 work).** The sweep read the host's computed
+  background (light) instead of Noir's shade over it and forced dark copy; Noir's own surface colour is now the ground.
+### Tests
+- New gate page fixtures/gates/r51.html (5 gates) on the Mac harness and WebKitGTK; JSC Suite 44 (A1-A7).
+- Cloud: every Mac gate r33 to r51 the Mac's way, the 14 fixtures and the 65-site corpus compared with r50.
+
 ## [2026.3.2-r50] - 2026-12-28
 From the r49 Mac run (every check passed except two r35b wave-copy checks: 1.34 and 2.67, down from 15.55 and 9.96)
 and Gemini's r49 Safari run (log of 613 entries, screenshots in noir-test-r49 on the Desktop).

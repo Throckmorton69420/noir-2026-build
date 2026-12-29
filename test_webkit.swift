@@ -2247,6 +2247,32 @@ final class Harness {
         return r
     }
 
+    func runR51Gates() async throws -> [String: Any] {
+        print("== r51 gates (a page restyled by a late sheet, boxes it turns white later, an outranked search form, a price pill on a photo, a grey and green wordmark)")
+        _ = try newWebView(noir: true, config: config(theme: "black"), width: 1280, height: 1300)
+        try await load(html: try read((buildDir as NSString).appendingPathComponent("fixtures/gates/r51.html")), base: "http://\(siteHost)/r51.html")
+        await sleep(8500)
+        let probe = try read((buildDir as NSString).appendingPathComponent("fixtures/probe-r51.js"))
+        let r = try await call("return " + probe, world: .page)
+        let v = try await vis()
+        func obj(_ id: String) -> [String: Any] { (r[id] as? [String: Any]) ?? [:] }
+        func rect(_ id: String) -> [Double] { (obj(id)["r"] as? [Double]) ?? [0, 0, 0, 0] }
+        func st(_ id: String, _ k: String = "s") -> String { (obj(id)[k] as? String) ?? "none" }
+        let cp = ["h", "lk", "ld", "lt"].map { v.box(rect($0)).ink }
+        let ab = ["a1", "a2"].map { v.box(rect($0)).bg }, at = ["a1t", "a2t"].map { v.box(rect($0)).ink }
+        let fbR = rect("fb"), page = v.box([fbR[0] + fbR[2] + 40, fbR[1] + 10, 30, 10]).bg
+        let fb = v.box(fbR), lc = v.box(rect("lc")), bh = v.box(rect("bh")), ph = v.box((r["phz"] as? [Double]) ?? [0, 0, 0, 0])
+        let pt = ["pt1", "pt2", "pt3"].map { v.box(rect($0)).ink }
+        let w = rect("wm"), gw = v.box([w[0] + 2, w[1] + 8, w[2] * 0.72, 30]).ink, sw = v.box([w[0] + 2, w[1] + 44, w[2] * 0.9, 10]).ink
+        print("   r51 values: copy \(cp.map { String(format: "%.2f", $0) }) boxes \(ab.map { String(format: "%.3f", $0) }) \(at.map { String(format: "%.2f", $0) }) form \(st("fb")) \(st("lc")) \(String(format: "%.4f %.4f page %.4f hidden %.2f placeholder %.2f", fb.bg, lc.bg, page, bh.ink, ph.ink)) price \(pt.map { String(format: "%.2f", $0) }) wordmark \(st("wm", "t")) \(String(format: "%.2f %.2f", gw, sw))")
+        gate("r51/copy-a-page-restyles-later-reads", ((r["ready"] as? String) ?? "").contains("ready") && cp.allSatisfy { $0 >= 4.5 }, r)
+        gate("r51/boxes-a-page-turns-white-later-go-dark", ab.allSatisfy { $0 < 0.1 } && at.allSatisfy { $0 >= 4.5 }, r)
+        gate("r51/search-form-outranked-keeps-its-step-and-hides-what-its-box-covers", fb.bg - page >= 0.006 && fb.bg < 0.1 && lc.bg - page >= 0.006 && bh.ink < 1.5 && ph.ink >= 3, r)
+        gate("r51/price-on-a-pill-over-a-photo-reads", pt.allSatisfy { $0 >= 4.5 }, r)
+        gate("r51/grey-and-green-wordmark-reads-and-keeps-its-green", (st("wm", "t") == "invert" || st("wm", "t") == "outline") && gw >= 4.5 && sw >= 3.5, r)
+        return r
+    }
+
     /// Viewport snapshot as RGBA bytes + scale (device px per CSS px).
     func snapRGBA() async throws -> (buf: [UInt8], w: Int, h: Int, scale: Double, cg: CGImage) {
         guard let wv = webView else { throw HarnessError.badResult("no webview") }
@@ -2623,6 +2649,7 @@ final class Harness {
                 if want.contains("r48") { report["r48"] = try await runR48Gates() }
                 if want.contains("r49") { report["r49"] = try await runR49Gates() }
                 if want.contains("r50") { report["r50"] = try await runR50Gates() }
+                if want.contains("r51") { report["r51"] = try await runR51Gates() }
                 if want.contains("gemini") { report["gemini"] = try await runGeminiGates() }
                 if want.contains("lifecycle") { report["lifecycle"] = try await runLifecycle() }
                 if want.contains("closedShadow") { try await runClosedShadowSepia() }
@@ -2691,6 +2718,7 @@ final class Harness {
             report["r48"] = try await runR48Gates()
             report["r49"] = try await runR49Gates()
             report["r50"] = try await runR50Gates()
+            report["r51"] = try await runR51Gates()
             report["gemini"] = try await runGeminiGates()
             report["legibilityQuick"] = try await runLegibility(full: false, filter: nil, gate: true)
             report["lifecycle"] = try await runLifecycle()
