@@ -2273,6 +2273,38 @@ final class Harness {
         return r
     }
 
+    func runR52Gates() async throws -> [String: Any] {
+        print("== r52 gates (a placeholder hidden in its bar's colour, titles over light photos after the repair pass, a black store badge, a logo link, outlined and below-the-fold copy)")
+        _ = try newWebView(noir: true, config: config(theme: "black"), width: 1280, height: 900)
+        try await load(html: try read((buildDir as NSString).appendingPathComponent("fixtures/gates/r52.html")), base: "http://\(siteHost)/r52.html")
+        await sleep(17000)
+        let probe = try read((buildDir as NSString).appendingPathComponent("fixtures/probe-r52.js"))
+        let r = try await call("return " + probe, world: .page)
+        let v = try await vis()
+        func obj(_ id: String) -> [String: Any] { (r[id] as? [String: Any]) ?? [:] }
+        func rect(_ id: String) -> [Double] { (obj(id)["r"] as? [Double]) ?? [0, 0, 0, 0] }
+        func st(_ id: String, _ k: String) -> String { (obj(id)[k] as? String) ?? "none" }
+        let lb = v.box(rect("lbl")).ink, ch = v.box(rect("cph")).ink
+        let tt = ["t1", "t2"].map { v.box(rect($0)).ink }
+        let bd = v.box(rect("bd")), lg = v.box(rect("lg"))
+        print("   r52 values: hidden \(String(format: "%.2f", ch)) label \(String(format: "%.2f", lb)) titles \(tt.map { String(format: "%.2f", $0) }) badge \(st("bd", "t")) \(String(format: "%.3f %.2f", bd.bg, bd.ink)) logo \(st("lg", "s")) \(st("lg", "t")) \(String(format: "%.2f", lg.ink))")
+        gate("r52/placeholder-the-author-hides-in-its-ground-colour-stays-hidden", ch < 1.3 && lb >= 4.5, r)
+        gate("r52/titles-over-light-photos-keep-reading-after-the-repair-pass", tt.allSatisfy { $0 >= 4.5 }, r)
+        gate("r52/a-black-store-badge-is-not-turned-into-a-white-box", st("bd", "t") != "invert" && bd.bg < 0.2 && bd.ink >= 4.5, r)
+        gate("r52/a-logo-link-with-hidden-words-reads-on-the-dark-footer", st("lg", "s") != "texture" && lg.ink >= 3, r)
+        func cssLum(_ c: String) -> Double {
+            let nums = c.split(whereSeparator: { !"0123456789.".contains($0) }).compactMap { Double($0) }
+            if c.hasPrefix("oklch") { return nums.isEmpty ? 0 : pow(nums[0], 3) }
+            guard nums.count >= 3 else { return 0 }
+            let v = nums.prefix(3).map { x -> Double in let y = x / 255; return y <= 0.04045 ? y / 12.92 : pow((y + 0.055) / 1.055, 2.4) }
+            return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]
+        }
+        let sk = v.box(rect("sk")).ink
+        print("   r52 outlined \(String(format: "%.2f", sk)) \(st("sk", "c")) below-fold \(st("dt", "c")) hero \(st("zt", "c"))")
+        gate("r52/copy-the-author-outlines-or-lays-over-a-picture-is-never-hidden", sk >= 3 && cssLum(st("sk", "c")) >= 0.35 && cssLum(st("dt", "c")) >= 0.35 && cssLum(st("zt", "c")) >= 0.35, r)
+        return r
+    }
+
     /// Viewport snapshot as RGBA bytes + scale (device px per CSS px).
     func snapRGBA() async throws -> (buf: [UInt8], w: Int, h: Int, scale: Double, cg: CGImage) {
         guard let wv = webView else { throw HarnessError.badResult("no webview") }
@@ -2650,6 +2682,7 @@ final class Harness {
                 if want.contains("r49") { report["r49"] = try await runR49Gates() }
                 if want.contains("r50") { report["r50"] = try await runR50Gates() }
                 if want.contains("r51") { report["r51"] = try await runR51Gates() }
+                if want.contains("r52") { report["r52"] = try await runR52Gates() }
                 if want.contains("gemini") { report["gemini"] = try await runGeminiGates() }
                 if want.contains("lifecycle") { report["lifecycle"] = try await runLifecycle() }
                 if want.contains("closedShadow") { try await runClosedShadowSepia() }
@@ -2719,6 +2752,7 @@ final class Harness {
             report["r49"] = try await runR49Gates()
             report["r50"] = try await runR50Gates()
             report["r51"] = try await runR51Gates()
+            report["r52"] = try await runR52Gates()
             report["gemini"] = try await runGeminiGates()
             report["legibilityQuick"] = try await runLegibility(full: false, filter: nil, gate: true)
             report["lifecycle"] = try await runLifecycle()

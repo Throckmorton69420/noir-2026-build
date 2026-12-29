@@ -1,4 +1,4 @@
-/* Noir Enhance v4 — lazy geometry / pixel / motion engine (2026.3.2-r51).
+/* Noir Enhance v4 — lazy geometry / pixel / motion engine (2026.3.2-r52).
  * Core Noir owns every colour (and, Patch 19, exposes the author's originals as --noir-o-bg / --noir-o-fg).
  * This layer decides only what CSS cannot: text that Core left below min(author contrast, WCAG AA), transparent
  * images whose backdrop flipped light -> dark (pixels decide invert vs. author plate, one verdict per visual group),
@@ -159,7 +159,7 @@
     var host = "";
     try { host = String(location.hostname || ""); } catch (_) {}
     return {
-      version: "2026.3.2-r51",
+      version: "2026.3.2-r52",
       exportedAt: new Date().toISOString(),
       enabled: diagEnabled,
       host: host,
@@ -1347,10 +1347,15 @@
         sweepSeen.set(e, k + 1);
         fixes++;
         var rec = record.get(e);
+        if (rec && rec.hidden) continue;   // r52: copy the author hid in its ground's colour stays hidden
         // Copy the picture model owns was judged against the ground it had then (Etsy r50 run: a cream price pill Core
         // darkened after the verdict, black prices on it). The picture model judges it again from fresh layers; only a
         // last try that still reads under 3:1 takes the forced colour below.
+        if (rec && rec.over && k >= 1) continue;   // r52: judged again once, never forced against a page it is not on
         if (rec && rec.over && k < 2) { if (rec.overM) { try { mediaScanned.delete(rec.overM); } catch (_) {} } rec.over = false; rec.overM = null; overMedia.delete(e); releaseCopyScrims(e, rec); layerCache.delete(e); layerCache.delete(painter); patchNode(e); continue; }
+        // Copy over a picture the walk above cannot see (a sibling picture under positioned copy: Etsy's interest-card titles,
+        // dark on a pink photo, were forced grey against the black page in the r51 run): the picture model's.
+        if (!(rec && rec.over)) { var omS = null; try { layerCache.delete(e); omS = overlayMediaUnder(e, layerOf(e)); } catch (_) {} if (omS) { if (k < 1) patchNode(e); continue; } }
         var before = rec ? rec.fg : null;
         layerCache.delete(e); layerCache.delete(painter);
         if (e.shadowRoot) continue;
@@ -1991,7 +1996,9 @@
     if (/^[0-9a-f]{3}([0-9a-f]{3})?$/i.test(v)) v = "#" + v;
     return parseColor(v);
   }
-  function authorFg(el, cs) {
+  function authorFg(el, cs) { return authorFgKnown(el, cs) || { r: 0, g: 0, b: 0, a: 1 }; }
+  // The author's text colour where the page states one (inline, <font>, or Core's mirrored --noir-o-fg); null when unknown.
+  function authorFgKnown(el, cs) {
     if (el.style && el.style.color) { var c0 = parseColor(el.style.color); if (c0) return c0; }
     if (el.tagName === "FONT") { var fc = legacyColorAttr(el, "color"); if (fc) return fc; }
     var ofg = (cs.getPropertyValue("--noir-o-fg") || "").trim();
@@ -2012,7 +2019,7 @@
       }
     }
     if (ofg) { var oc = parseColor(ofg) || firstColorIn(ofg); if (oc) return oc; }
-    return { r: 0, g: 0, b: 0, a: 1 };
+    return null;
   }
   function isLargeText(cs) {
     var fs = parseFloat(cs.fontSize) || 16, fw = parseInt(cs.fontWeight, 10) || 400;
@@ -2176,6 +2183,73 @@
     }
     return null;
   }
+  // r52: the first thing painted under the copy that is not its own ancestor (a sibling picture, even one still loading, or a
+  // positioned box with a surface or picture of its own). Copy laid over such a painter is judged against it, not hidden.
+  // r52: the ground an author hid copy in, proven: on screen, the first thing painted under the copy's centre is the ground
+  // itself (nothing between paints), the ground has no picture, and the copy is drawn inside a text field's own box (the
+  // field found in the ground or within three levels above it, shadow roots included).
+  function hiddenCopyProof(el, bgEl) {
+    if (!document.elementsFromPoint) return false;
+    var gcs = layerOf(bgEl).cs;
+    if (!gcs || hasUrlImage(gcs.backgroundImage) || (gcs.backgroundImage && gcs.backgroundImage.indexOf("gradient(") !== -1)) return false;
+    var tr = textRect(el);
+    if (!(tr.width >= 1 && tr.height >= 1)) return false;
+    var cx = tr.left + tr.width / 2, cy = tr.top + tr.height / 2;
+    if (cx < 0 || cy < 0 || cx >= (window.innerWidth || 0) || cy >= (window.innerHeight || 0)) return false;
+    var st; try { st = document.elementsFromPoint(cx, cy); } catch (_) { return false; }
+    var hit = false;
+    for (var i = 0; i < st.length && i < 24; i++) {
+      var E = st[i];
+      if (E === el || el.contains(E)) continue;
+      if (E === bgEl) { hit = true; break; }
+      var EL = layerOf(E);
+      // Anything stacked under the copy that paints (a surface or a picture) is a ground this pass did not measure.
+      if (EL.curOwn.a >= 0.05 || EL.media === E || /^(IMG|VIDEO|CANVAS|PICTURE|SVG)$/i.test(E.tagName)) return false;
+    }
+    if (!hit) return false;
+    var FIELD = 'input:not([type=hidden]):not([type=checkbox]):not([type=radio]), textarea, [contenteditable=""], [contenteditable=true], [role=searchbox], [role=combobox], [role=textbox]';
+    // The copy must be drawn where a text field is: its centre inside the field's own box. A hero that merely holds a
+    // search form somewhere is no proof.
+    function over(F) { var fr = F.getBoundingClientRect(); return fr.width >= 1 && fr.height >= 1 && cx >= fr.left - 4 && cx <= fr.right + 4 && cy >= fr.top - 4 && cy <= fr.bottom + 4; }
+    function anyOver(root) { var fs; try { fs = root.querySelectorAll(FIELD); } catch (_) { return false; } for (var j = 0; j < fs.length && j < 12; j++) if (over(fs[j])) return true; return false; }
+    for (var a = bgEl, d = 0; a && a.nodeType === 1 && d < 4; a = parentOf(a), d++) {
+      if (a.matches && a.matches(FIELD) && over(a)) return true;
+      if (a.querySelectorAll && anyOver(a)) return true;
+      if (a.shadowRoot && anyOver(a.shadowRoot)) return true;
+    }
+    return false;
+  }
+  function painterUnder(el, L) {
+    if (!document.elementsFromPoint) return null;
+    var tr = textRect(el);
+    if (!(tr.width >= 1 && tr.height >= 1)) return null;
+    var cx = tr.left + tr.width / 2, cy = tr.top + tr.height / 2;
+    function paints(E) { var EL = layerOf(E); return /^(IMG|VIDEO|CANVAS|PICTURE|SVG)$/i.test(E.tagName) || EL.media === E || EL.curOwn.a >= 0.3; }
+    if (cx < 0 || cy < 0 || cx >= (window.innerWidth || 0) || cy >= (window.innerHeight || 0)) {
+      // Off screen there is no hit test: look at what the copy's ancestors are stacked over — earlier siblings (and
+      // their first children) whose box covers the copy's centre.
+      var seen = 0;
+      for (var a = el, d = 0; a && a.nodeType === 1 && a !== L.opaqueEl && !/^(HTML|BODY)$/.test(a.tagName) && d < 8; a = parentOf(a), d++) {
+        for (var sb = a.previousElementSibling; sb && seen < 40; sb = sb.previousElementSibling) {
+          var cand = [sb], k1 = sb.firstElementChild; if (k1) cand.push(k1);
+          for (var c = 0; c < cand.length; c++, seen++) {
+            var rr = cand[c].getBoundingClientRect();
+            if (rr.width >= 1 && rr.height >= 1 && cx >= rr.left && cx <= rr.right && cy >= rr.top && cy <= rr.bottom && paints(cand[c])) return cand[c];
+          }
+        }
+      }
+      return null;
+    }
+    var st; try { st = document.elementsFromPoint(cx, cy); } catch (_) { return null; }
+    for (var i = 0; i < st.length && i < 24; i++) {
+      var E = st[i];
+      if (E === el || el.contains(E)) continue;
+      if (E.tagName === "HTML" || E.tagName === "BODY" || E === L.opaqueEl) return null;
+      if (E.contains(el)) { if (layerOf(E).curOwn.a >= 0.995) return null; continue; }
+      if (paints(E)) return E;
+    }
+    return null;
+  }
   function planText(el, L) {
     var cs = L.cs, rec = record.get(el);
     var negA = invertedAncestor(el, true);
@@ -2250,6 +2324,30 @@
       if (nc) { var ng = blend(nc, ne === bgEl ? (parentOf(ne) ? layerOf(parentOf(ne)).cur : bg) : bg); if (contrastRatio(ng, bg) > 1.04) bgs = (bgs || [bg]).concat([ng]); break; }
       if (ne === bgEl) break;
     }
+    // r52: copy the author drew in its own ground's colour (under 1.1:1 on a ground the page states) is hidden on purpose:
+    // a second placeholder kept for an animation, a label shown on another state (Reddit's centred "Search Reddit", same
+    // colour as its bar, which Core's separate text and background curves turned into a visible second copy). Its pairing
+    // is kept: the copy takes the colour of the ground it is shown on. Only where both author colours are stated and the
+    // author ink does not read on the box's parent either (a box record that is not what the author painted).
+    var aKnown = authorFgKnown(el, cs);
+    if (aKnown && aKnown.a >= 0.9 && aBg && aBg.a >= 0.9 && !bgL.unknown && !grp && contrastRatio(blendOver(aKnown, aKnown.a, aBg), aBg) < 1.1 && hasCopyText(el)) {
+      // Copy is hidden only when nothing else draws it: a stroke or shadow outlines the letters, and a picture or box laid
+      // between (a sibling hero image, a positioned card) is the ground the author meant, not the measured one.
+      var drawnH = parseFloat(cs.webkitTextStrokeWidth || "0") > 0 || (cs.textShadow && cs.textShadow !== "none");
+      var upH = bgEl ? parentOf(bgEl) : null, upHA = upH ? layerOf(upH).auth : null, omH = null;
+      if (!drawnH) { try { omH = painterUnder(el, L); } catch (_) { omH = null; } }
+      // Hiding copy is the one change that can lose words, so it needs proof, not a measurement: the ground must be seen
+      // painting under the copy right now (a hit test, so on screen), carry no picture of its own, and belong to a text
+      // field (the placeholder pattern). Copy anywhere else that matches its measured ground is designed over something
+      // this pass cannot see, and keeps Core's colour.
+      var proofH = !drawnH && !omH && bgEl && hiddenCopyProof(el, bgEl);
+      if (proofH && !(upHA && upHA.a >= 0.9 && contrastRatio(aKnown, upHA) >= 1.5)) {
+        var hideOn = bgs && bgs.length ? bgs[bgs.length - 1] : bg;
+        if (!(rec && rec.fg && rec.hidden && rec.fg === rgbStr(hideOn))) { var hr0 = rec || {}; hr0.hidden = true; record.set(el, hr0); queueFg(el, rgbStr({ r: hideOn.r, g: hideOn.g, b: hideOn.b, a: 1 }), fg); }
+        return;
+      }
+    }
+    if (rec && rec.hidden) rec.hidden = false;
     var liftedBg = !!(bgRec && (bgRec.bg === "lift" || bgRec.bg === "mark"));
     var unknownBg = !!bgL.unknown || liftedBg;
     var tP = unknownBg ? aa : Math.max(Math.min(aa, contrastRatio(A[0], A[1])), Math.min(1.5, aa));
@@ -2953,6 +3051,9 @@
     if (st === "defer") return null;
     if (st && st.tainted) return true;                          // unreadable: drawn for the light backdrop it lost
     if (!st || st.opaqueShare < 0.02) return false;
+    // r52: art that carries its own opaque ground with content that reads on the dark page (a black store badge with white
+    // lettering) is self-contained: inverted it became a white box on the dark footer (Etsy, r50 and r51 Safari runs).
+    if (st.opaqueShare >= 0.85 && st.visible >= 0.03) return false;
     return st.vanish >= 0.08;
   }
   function pseudoGlyphInverts(el, L, ps, prev) {
@@ -3137,6 +3238,9 @@
     var tiled = /repeat|round|space/.test(rp.replace(/no-repeat/g, ""));
     var r = el.getBoundingClientRect();
     if (r.width < 200 || r.height < 24) return null;
+    // r52: a box whose picture IS its content (a logo link with its words hidden: USPS's footer logo) is a glyph, judged
+    // as ink by planGlyph. As a texture its dark ink was laid on black (invisible in the r51 Safari run).
+    if (r.width <= 600 && r.height <= 180 && textHidden(el, L.cs) && !el.querySelector("img, svg, video, canvas, picture")) return null;
     var P = layerOf(p);
     if (!P || relativeLuminance(P.cur) >= 0.2) return null;
     if (relativeLuminance(blend(L.authOwn, P.auth)) < 0.5 && L.authOwn.a > 0.05) return null;   // drawn for a dark box

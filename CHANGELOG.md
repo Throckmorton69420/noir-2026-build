@@ -11,6 +11,37 @@ All notable changes to the patched Noir Safari extension (macOS WebExtension, ma
 
 ---
 
+## [2026.3.2-r52] - 2026-12-29
+From the r51 Mac run (every suite and every gate from r33 to r51 passed) and Gemini's r51 Safari run (log of 3675
+entries, screenshots in noir-test-r51 on the Desktop). Each finding was checked against the screenshots and the log, not
+against Gemini's marks, traced to a general cause, rebuilt offline and fixed for every page that has it.
+### Fixed
+- **Copy the author hides by drawing it in its own ground's colour (Reddit's second "Search Reddit").** Core maps text
+  and backgrounds on separate curves, so a placeholder drawn in the bar's own colour came out readable and doubled the
+  visible one. Hiding copy can lose words, so it now needs proof: both author colours stated and under 1.1:1 apart, no
+  stroke, shadow or other painter (a sibling picture, on or off screen) drawing it, the ground seen painting under it
+  on screen with no picture of its own, and the copy drawn inside a text field's own box (the placeholder pattern).
+  Offline: 15.3:1 to 1.0:1. Inferred from the log; Reddit itself cannot be loaded from the cloud. A first, looser version
+  hid real headings on 13 saved sites (Chase, Zillow, Target, Nike, USPS and others); the sweep caught it before release
+  and every one is back to its r51 result.
+- **Titles over photos greyed by the r51 repair pass (Etsy interest cards).** The pass measured copy over a sibling
+  picture against the black page and forced it to grey. Copy the picture model decided is judged again once and never
+  forced; copy over a sibling picture goes back to the picture model. Offline: 2.55:1 to 10.8:1.
+- **Black store badges turned into white boxes (Etsy footer).** Art that carries its own opaque ground with readable
+  lettering is no longer inverted.
+- **A logo link whose picture is its content laid on black as a texture (USPS footer).** A small box with hidden words and
+  no picture element inside is judged as a glyph (inverted when its pixels cannot be read). Offline: 1.0:1 to 12.7:1.
+### Checked, no change needed
+- **Student Aid logo (Gemini: PROBLEM).** Measured on Gemini's own screenshot: "Federal" is now light grey at 8.6:1 (it
+  was 3.7:1 in r50). r51 already fixed it; the mark was wrong.
+- **Stripe "Register now".** Light purple on a dark button reads at about 7:1; the saved Stripe page gives the same colour.
+### Tests
+- Gates r52 (5) on Mac and WebKitGTK, including outlined copy, copy over a picture below the fold and a white hero
+  heading beside a search field staying visible.
+  JSC Suite 45.
+
+---
+
 ## [2026.3.2-r51] - 2026-12-29
 From the r50 Mac run (every suite and every gate from r33 to r50 passed) and Gemini's r50 Safari run (log of 1395
 entries, screenshots in noir-test-r50 on the Desktop). Each finding was checked against the screenshots and the log, not

@@ -1,4 +1,4 @@
-# STATE — Noir 2026.3.2 patched build   (updated 2026-12-29, 2026.3.2-r51)
+# STATE — Noir 2026.3.2 patched build   (updated 2026-12-29, 2026.3.2-r52)
 
 ## Goal
 Zero-lag, zero-pop-in OLED dark mode across macOS Extension.appex, Mac Extension.appex and the unsigned iOS .ipa,
@@ -40,6 +40,19 @@ skipped r8-r32 and now restarts at r33).
 - `darkBorderLift()` floor 3:1 (2.4:1 disabled), up from 2.6:1: the Mac WKWebView tab underline sat at 2.99:1. Suite 28
   uses the Mac's computed values. Open: why Core maps `#0a84ff` (border) to 2.99:1 on Apple WebKit and 3.31:1 on
   WebKitGTK, and `#2a2a2a` to a lighter grey on the Mac; the Mac command prints the tags and raw computed sides.
+
+## r52
+- From the r51 Safari run (Gemini). authorFgKnown(): the author's stated colour or null (authorFg keeps black as fallback).
+- planText: copy whose stated author pair is under 1.1:1 is hidden in its ground colour (rec.hidden) only with
+  hiddenCopyProof() (on screen; hit test reaches the ground with nothing painting between; ground has no image or
+  gradient; copy centre inside a text field's box, field in the ground or 3 levels up, shadow roots included), and no
+  stroke, text-shadow or painterUnder() (non-ancestor painter; off screen, earlier siblings covering the centre).
+  Without the proof it hid hero headings on 13 corpus sites.
+- repairSweep: hidden copy skipped; rec.over copy re-judged once (k 0), never forced; copy over a sibling picture
+  (overlayMediaUnder) goes back to patchNode.
+- glyphInverts: opaqueShare >= 0.85 with visible content is not inverted. textureGround: <=600x180 box with hidden text
+  and no picture element is a glyph.
+- Gates r52 (5); JSC Suite 45.
 
 ## r51
 - From the r50 Safari run (Gemini) checked against its screenshots and log, each finding traced to its general cause.

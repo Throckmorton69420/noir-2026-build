@@ -7,7 +7,7 @@
  */
 var BUILD = arguments[0];
 var chrome;   // r35: set by Suite 29 L6 only
-var NOIR_VERSION = "2026.3.2-r51";   // the one version every suite checks (r33: was repeated literally in each suite)
+var NOIR_VERSION = "2026.3.2-r52";   // the one version every suite checks (r33: was repeated literally in each suite)
 var passes = 0;
 function assert(cond, msg) { if (!cond) throw new Error("ASSERT FAILED: " + msg); }
 function pass(msg) { passes++; print("PASS " + passes + ": " + msg); }
@@ -2098,8 +2098,37 @@ function r51check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) {
   });
 })();
 assert(r51Checks.length === 0, r51Checks.length + " r51 check(s) failed:\n    " + r51Checks.join("\n    "));
+// Suite 45: r52: the r51 Safari run (Gemini, Dec 28): a placeholder hidden in its bar's colour, copy over a picture the
+// repair pass forced against the page, a black store badge inverted to a white box, a logo link laid on black as texture.
+var r52Checks = [];
+function r52check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) { r52Checks.push(name + ": " + (e && e.message || e)); print("  FAIL " + name + ": " + (e && e.message || e)); } }
+(function () {
+  var src = readFile(BUILD + "/noir-enhance.js");
+  r52check("B1 copy the author drew in its own ground's colour stays hidden (both author colours stated; the parent check guards a wrong record)", function () {
+    assert(src.indexOf("function authorFgKnown(el, cs)") >= 0 && src.indexOf("function authorFg(el, cs) { return authorFgKnown(el, cs) || { r: 0, g: 0, b: 0, a: 1 }; }") >= 0, "known author colour");
+    assert(src.indexOf("contrastRatio(blendOver(aKnown, aKnown.a, aBg), aBg) < 1.1") >= 0 && src.indexOf("hr0.hidden = true;") >= 0, "hidden copy");
+    assert(src.indexOf("if (rec && rec.hidden) continue;") >= 0, "the sweep leaves it hidden");
+    assert(src.indexOf("function hiddenCopyProof(el, bgEl)") >= 0 && src.indexOf("var proofH = !drawnH && !omH && bgEl && hiddenCopyProof(el, bgEl);") >= 0, "hiding needs proof: hit test, no picture, a text field");
+  });
+  r52check("B2 the repair pass never forces copy over a picture against the page", function () {
+    assert(src.indexOf("if (rec && rec.over && k >= 1) continue;") >= 0 && src.indexOf("omS = overlayMediaUnder(e, layerOf(e));") >= 0, "picture copy");
+  });
+  r52check("B3 art that carries its own opaque ground with readable content is not inverted", function () {
+    assert(src.indexOf("if (st.opaqueShare >= 0.85 && st.visible >= 0.03) return false;") >= 0, "self-backed glyph");
+  });
+  r52check("B5 copy outlined by a stroke or shadow, or laid over a painter that is not its ancestor (on or off screen), is never hidden", function () {
+    assert(src.indexOf("function painterUnder(el, L)") >= 0 && src.indexOf("omH = painterUnder(el, L);") >= 0, "painter under");
+    assert(src.indexOf('var drawnH = parseFloat(cs.webkitTextStrokeWidth || "0") > 0 || (cs.textShadow && cs.textShadow !== "none");') >= 0, "outlined copy");
+  });
+  r52check("B4 a box whose picture is its content (hidden words) is a glyph, never a texture", function () {
+    assert(src.indexOf('if (r.width <= 600 && r.height <= 180 && textHidden(el, L.cs) && !el.querySelector("img, svg, video, canvas, picture")) return null;') >= 0, "logo link");
+  });
+})();
+assert(r52Checks.length === 0, r52Checks.length + " r52 check(s) failed:\n    " + r52Checks.join("\n    "));
+
 
 pass("r50: one final judgment per line of copy, stripped marks, background shade, page-drawn placeholders, small pictures and negatives (r49 Safari run)");
 pass("r51: repair sweep, late sheets, outranked forms, see-through pills over photos, grey wordmarks drawn for white (r50 Safari run)");
+pass("r52: hidden-by-colour copy kept hidden, picture copy left to the picture model, self-backed badges, logo links (r51 Safari run)");
 
 print("ALL " + passes + " JSC v4 SUITES PASSED");

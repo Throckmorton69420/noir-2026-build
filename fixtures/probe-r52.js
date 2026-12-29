@@ -1,0 +1,4 @@
+(function(){function R(e){if(!e)return null;var r=e.getBoundingClientRect();return [Math.round(r.left),Math.round(r.top),Math.round(r.width),Math.round(r.height)]}function T(e){if(!e)return null;var g=document.createRange();g.selectNodeContents(e);var r=g.getBoundingClientRect();return [Math.round(r.left),Math.round(r.top),Math.round(r.width),Math.round(r.height)]}function q(i){return document.getElementById(i)}var o={};
+["lbl","cph","t1","t2","fp","sk","dt","zt"].forEach(function(i){var e=q(i);o[i]={r:T(e),c:getComputedStyle(e).color,fg:e.getAttribute("data-noir-fg"),wf:getComputedStyle(e).webkitTextFillColor}});
+["bar","lg","bd","k1"].forEach(function(i){var e=q(i);o[i]={r:R(e),bg:getComputedStyle(e).backgroundColor,s:e.getAttribute("data-noir-surface"),t:e.getAttribute("data-noir-timg"),f:getComputedStyle(e).filter}});
+return JSON.stringify(o)})()
