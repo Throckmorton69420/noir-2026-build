@@ -7,7 +7,7 @@
  */
 var BUILD = arguments[0];
 var chrome;   // r35: set by Suite 29 L6 only
-var NOIR_VERSION = "2026.3.2-r53";   // the one version every suite checks (r33: was repeated literally in each suite)
+var NOIR_VERSION = "2026.3.2-r54";   // the one version every suite checks (r33: was repeated literally in each suite)
 var passes = 0;
 function assert(cond, msg) { if (!cond) throw new Error("ASSERT FAILED: " + msg); }
 function pass(msg) { passes++; print("PASS " + passes + ": " + msg); }
@@ -1728,7 +1728,7 @@ function r41check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) {
   });
   r41check("Q2 the author's dark art is shown as drawn in every mode (no outline, plate or tile)", function () {
     ["smart", "studio-gray", "halo", "neutral-pad", "white-mat", "original"].forEach(function (m) { assert(E.resolveTimg("dark-art", { level: 2, readable: true, stage: true, members: new Set([1, 2]) }, false, m, false) === null, m); });
-    assert(src.indexOf('if (!themeVars.isLightTheme && darkArt(img)) { decide(img, "dark-art", L, rect); return; }') >= 0, "planImage");
+    assert(src.indexOf('if (!themeVars.isLightTheme && darkArt(img)) { whyPic(img, "dark-art"); decide(img, "dark-art", L, rect); return; }') >= 0, "planImage");
   });
   r41check("Q3 no light ground under hero-wide see-through art; dark copy over it gets Core's colour with the halo", function () {
     assert(src.indexOf("if (rect.width >= 0.6 * (window.innerWidth || 1)) return false;") >= 0, "60% limit");
@@ -2149,6 +2149,31 @@ function r53check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) {
   });
 })();
 assert(r53Checks.length === 0, r53Checks.length + " r53 check(s) failed:\n    " + r53Checks.join("\n    "));
+// Suite 47: r54: the r53 Safari run (Gemini, Dec 29): the live sites the r53 fixtures missed. Safari's macOS App Extension
+// cannot read most CDN pictures, so their verdicts come from markup; nested shadow roots; flex items stacked behind cards.
+var r54Checks = [];
+function r54check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) { r54Checks.push(name + ": " + (e && e.message || e)); print("  FAIL " + name + ": " + (e && e.message || e)); } }
+(function () {
+  var src = readFile(BUILD + "/noir-enhance.js");
+  r54check("D1 a text field inside a nested shadow root counts as the placeholder's field", function () {
+    assert(src.indexOf("function anyOver(root, depth)") >= 0 && src.indexOf("anyOver(all[k].shadowRoot, (depth || 0) + 1)") >= 0, "nested shadow fields");
+  });
+  r54check("D2 a flex or grid item with a negative z-index is buried content too (no positioning needed)", function () {
+    assert(src.indexOf('if (!(fcs && /flex|grid/.test(fcs.display))) return;') >= 0, "flex item");
+  });
+  r54check("D3 an unreadable picture named a logo, laid as a wide strip on a light page, is inverted", function () {
+    assert(src.indexOf("function logoNamed(img, src)") >= 0 && src.indexOf("if (!readable && strip && rect.width >= 0.5 * (window.innerWidth || 1) && lightPage && logoNamed(img, src)) return \"invert\";") >= 0, "logo strip");
+  });
+  r54check("D4 an app store badge is shown as drawn and never takes its row's verdict", function () {
+    assert(src.indexOf("function storeBadge(img)") >= 0 && src.indexOf('whyPic(img, "store-badge"); decide(img, "none", L, rect);') >= 0, "store badge");
+    assert(src.indexOf('var g = rec.why === "store-badge" ? null : (rec.group || groupFor(el));') >= 0, "no group");
+  });
+  r54check("D5 diagnostics say which path decided each picture and whether its pixels could be read", function () {
+    assert(src.indexOf('diagRecord("img-why", {') >= 0 && src.indexOf("function whyPic(el, s)") >= 0, "img-why");
+  });
+})();
+assert(r54Checks.length === 0, r54Checks.length + " r54 check(s) failed:\n    " + r54Checks.join("\n    "));
+
 
 
 
@@ -2156,5 +2181,6 @@ pass("r50: one final judgment per line of copy, stripped marks, background shade
 pass("r51: repair sweep, late sheets, outranked forms, see-through pills over photos, grey wordmarks drawn for white (r50 Safari run)");
 pass("r52: hidden-by-colour copy kept hidden, picture copy left to the picture model, self-backed badges, logo links (r51 Safari run)");
 pass("r53: shadow-root placeholders, pictures stacked behind cards, wide flat strips, dark wordmarks (r52 Safari run)");
+pass("r54: nested shadow fields, flex items behind cards, unreadable logo strips, store badges, picture diagnostics (r53 Safari run)");
 
 print("ALL " + passes + " JSC v4 SUITES PASSED");

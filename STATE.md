@@ -1,4 +1,4 @@
-# STATE — Noir 2026.3.2 patched build   (updated 2026-12-29, 2026.3.2-r53)
+# STATE — Noir 2026.3.2 patched build   (updated 2026-12-29, 2026.3.2-r54)
 
 ## Goal
 Zero-lag, zero-pop-in OLED dark mode across macOS Extension.appex, Mac Extension.appex and the unsigned iOS .ipa,
@@ -40,6 +40,16 @@ skipped r8-r32 and now restarts at r33).
 - `darkBorderLift()` floor 3:1 (2.4:1 disabled), up from 2.6:1: the Mac WKWebView tab underline sat at 2.99:1. Suite 28
   uses the Mac's computed values. Open: why Core maps `#0a84ff` (border) to 2.99:1 on Apple WebKit and 3.31:1 on
   WebKitGTK, and `#2a2a2a` to a lighter grey on the Mac; the Mac command prints the tags and raw computed sides.
+
+## r54
+- From the r53 Safari run. The macOS App Extension reads no pixels of cross-origin <img> (log: Nike strips "kept" via
+  the unreadable path); pixel rules never run live there. Gates use tainted noir-ext:// assets for this reason.
+- hiddenCopyProof: anyOver() walks shadow roots of the searched tree (3 levels, 40 hosts).
+- exposeBuried: a static flex/grid item with z-index < 0 counts.
+- treatPicture rule 7: unreadable + strip + width >= 50% vw + light page + logoNamed (alt/title/aria/file) -> invert.
+- storeBadge(): app store badges -> "none" before any rule, never grouped.
+- diag "img-why" for every picture verdict (whyPic path).
+- Open: Nike generic white bands (unreadable, no markup clue); Zillow wordmark (no verdict logged in r53).
 
 ## r53
 - From the r52 Safari run (Gemini). hitStackOf(): elementsFromPoint of the copy's own root (shadow roots), used by

@@ -11,6 +11,41 @@ All notable changes to the patched Noir Safari extension (macOS WebExtension, ma
 
 ---
 
+## [2026.3.2-r54] - 2026-12-29
+From the r53 Mac run (every suite and every gate from r33 to r53 passed) and Gemini's r53 Safari run (log of 6637
+entries, screenshots in noir-test-r53 on the Desktop). Zillow's hero photo is fixed (r53). Four r53 fixes worked on
+their offline pages but not on the live sites; the log and the live markup show why, and each live case is rebuilt.
+### Why r53 missed
+- Safari's macOS App Extension cannot read the pixels of most pictures served from other hosts (Nike, Zillow and Etsy
+  serve theirs from CDNs). r53's Nike strip rule and Zillow wordmark rule read pixels, so they never ran live. Those
+  pictures are judged from their markup instead, and the log now says which path decided every picture.
+- Reddit's search field sits inside a component nested in the search box's own shadow root, one level deeper than r53
+  looked, so the proof that the copy sits in a text field failed.
+- Etsy's photo is a flex item. z-index works there without positioning, and r53 only looked at positioned boxes.
+### Fixed
+- **Reddit's doubled "Search Reddit".** Fields inside nested shadow roots now count. Offline (field one shadow root
+  deeper, as on Reddit): 15.3:1 to 1.0:1.
+- **Etsy's "Save big" photo.** Flex and grid items with a negative z-index are buried content too. Offline: black to
+  the photo.
+- **Nike's logo bands ("Jordan Logo", "ACG Logo").** A picture whose pixels cannot be read but whose markup says it is a
+  logo, laid as a wide strip on a light page, is inverted: the white field goes dark and the mark goes light.
+- **Zillow's white App Store and Google Play badges.** They took their row's inverted verdict (a readable icon beside
+  them). App store badges are now shown as drawn and never take their row's verdict. Offline, the same row: white boxes
+  to dark badges.
+### Still open
+- **Nike's plain white bands** (alt "Nike. Just Do It", no logo in the markup): their pixels cannot be read and nothing
+  in the page says they are blank white rather than a photo, so they are left as drawn rather than risk darkening real
+  photos.
+- **Zillow's wordmark.** No verdict was logged for it in the r53 run. The new picture log records the path for every
+  picture, so the next run shows where it stops.
+### Diagnostics
+- "img-why" entries: the verdict, the path (store badge, no flipped ground, a picture beside it, readable pixels or
+  not, and the rule that decided), the alt text (first 40 characters) and the size, for every picture.
+### Tests
+- Gates r54 (4) on Mac and WebKitGTK; JSC Suite 47.
+
+---
+
 ## [2026.3.2-r53] - 2026-12-29
 From the r52 Mac run (every suite and every gate from r33 to r52 passed) and Gemini's r52 Safari run (log of 5322
 entries, screenshots in noir-test-r52 on the Desktop). Each finding was rebuilt offline from the log and the screenshots,

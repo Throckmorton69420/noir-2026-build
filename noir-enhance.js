@@ -1,4 +1,4 @@
-/* Noir Enhance v4 — lazy geometry / pixel / motion engine (2026.3.2-r53).
+/* Noir Enhance v4 — lazy geometry / pixel / motion engine (2026.3.2-r54).
  * Core Noir owns every colour (and, Patch 19, exposes the author's originals as --noir-o-bg / --noir-o-fg).
  * This layer decides only what CSS cannot: text that Core left below min(author contrast, WCAG AA), transparent
  * images whose backdrop flipped light -> dark (pixels decide invert vs. author plate, one verdict per visual group),
@@ -159,7 +159,7 @@
     var host = "";
     try { host = String(location.hostname || ""); } catch (_) {}
     return {
-      version: "2026.3.2-r53",
+      version: "2026.3.2-r54",
       exportedAt: new Date().toISOString(),
       enabled: diagEnabled,
       host: host,
@@ -2219,7 +2219,19 @@
     // The copy must be drawn where a text field is: its centre inside the field's own box. A hero that merely holds a
     // search form somewhere is no proof.
     function over(F) { var fr = F.getBoundingClientRect(); return fr.width >= 1 && fr.height >= 1 && cx >= fr.left - 4 && cx <= fr.right + 4 && cy >= fr.top - 4 && cy <= fr.bottom + 4; }
-    function anyOver(root) { var fs; try { fs = root.querySelectorAll(FIELD); } catch (_) { return false; } for (var j = 0; j < fs.length && j < 12; j++) if (over(fs[j])) return true; return false; }
+    // Fields inside nested components count too (Reddit's input sits in a shadow root inside the search box's own shadow
+    // root): shadow roots under the searched tree are walked, a few levels and a bounded number of hosts deep.
+    var hostsSeen = 0;
+    function anyOver(root, depth) {
+      var fs; try { fs = root.querySelectorAll(FIELD); } catch (_) { return false; }
+      for (var j = 0; j < fs.length && j < 12; j++) if (over(fs[j])) return true;
+      if ((depth || 0) >= 3) return false;
+      var all; try { all = root.querySelectorAll("*"); } catch (_) { return false; }
+      for (var k = 0; k < all.length && k < 400 && hostsSeen < 40; k++) {
+        if (all[k].shadowRoot) { hostsSeen++; if (anyOver(all[k].shadowRoot, (depth || 0) + 1)) return true; }
+      }
+      return false;
+    }
     for (var a = bgEl, d = 0; a && a.nodeType === 1 && d < 4; a = parentOf(a), d++) {
       if (a.matches && a.matches(FIELD) && over(a)) return true;
       if (a.querySelectorAll && anyOver(a)) return true;
@@ -2563,7 +2575,9 @@
     return false;
   }
   function exposeBuried(el, cs) {
-    if (!themeVars || themeVars.isLightTheme || !cs || cs.position === "static" || !(parseInt(cs.zIndex, 10) < 0)) return;
+    if (!themeVars || themeVars.isLightTheme || !cs || !(parseInt(cs.zIndex, 10) < 0)) return;
+    // z-index works on a positioned box, and on a flex or grid item without positioning (Etsy's photo is a flex item).
+    if (cs.position === "static") { var fp = parentOf(el), fcs = fp && fp.nodeType === 1 ? layerOf(fp).cs : null; if (!(fcs && /flex|grid/.test(fcs.display))) return; }
     var r = el.getBoundingClientRect();
     if (!(r.width >= 24 && r.height >= 24)) return;
     var htmlAuth = layerOf(document.documentElement).authOwn;
@@ -3546,6 +3560,25 @@
   // stayed a white slab on the black page. Its pixels are read from the same file through the page's cache, exactly as
   // CSS background pictures are (bgImage): px below is the raster that is sampled, img the element that takes the verdict.
   function isImageInput(el) { return !!el && el.tagName === "INPUT" && String(el.type || "").toLowerCase() === "image"; }
+  // r54: why a picture got its verdict (diagnostics only): the path through planImage / treatPicture and whether its
+  // pixels could be read. Safari's macOS App Extension cannot read most CDN pictures, so the live log needs to say which
+  // path decided each one.
+  function whyPic(el, s) { var r = record.get(el) || {}; r.why = s; record.set(el, r); }
+  // r54: an app store badge (App Store, Google Play and the like) is self-backed artwork by its owner's rules (black or
+  // white box, lettering inside): shown as drawn, never inverted, outlined or given its row's verdict.
+  var STORE_BADGE = /(app\s*store|google\s*play|play\s*store|get\s*it\s*on|download\s*on\s*the|microsoft\s*store|amazon\s*appstore|galaxy\s*store|app\s*gallery)/i;
+  function storeBadge(img) {
+    var t = "";
+    try { t = (img.getAttribute("alt") || "") + " " + (img.getAttribute("title") || "") + " " + (img.getAttribute("aria-label") || "") + " " + String(img.getAttribute("src") || "").split(/[?#]/)[0].split("/").pop().replace(/[-_.]+/g, " "); } catch (_) {}
+    return STORE_BADGE.test(t);
+  }
+  var LOGO_WORDS = /(^|[^a-z])(logo|logotype|wordmark|brand\s*mark)([^a-z]|$)/i;
+  function logoNamed(img, src) {
+    var t = "";
+    try { t = (img.getAttribute("alt") || "") + " " + (img.getAttribute("title") || "") + " " + (img.getAttribute("aria-label") || ""); } catch (_) {}
+    var file = String(src || "").split(/[?#]/)[0].split("/").pop().replace(/[-_.]+/g, " ");
+    return LOGO_WORDS.test(t) || LOGO_WORDS.test(file);
+  }
   function planImage(img, L) {
     var rect = img.getBoundingClientRect();
     var isInput = isImageInput(img), px = img;
@@ -3565,12 +3598,13 @@
     // Once drawn as ink the computed filter is ours (brightness(0) invert(.85)): the verdict holds (no ping-pong).
     if (!themeVars.isLightTheme && Math.max(rect.width, rect.height) <= 160 && (img.getAttribute("data-noir-timg") === "ink" && (record.get(img) || {}).kind === "ink" ||
         /brightness\(\s*0*(\.0*)?%?\s*\)/.test(L.cs.filter || "") && !INVERT_RE.test(L.cs.filter || ""))) {
-      decide(img, "ink", L, rect); return;
+      whyPic(img, "ink"); decide(img, "ink", L, rect); return;
     }
     var V = paintedBackdrop(img, L, rect);
     if (V === "defer") return;
     L = V;
-    if (!themeVars.isLightTheme && darkArt(img)) { decide(img, "dark-art", L, rect); return; }
+    if (!themeVars.isLightTheme && darkArt(img)) { whyPic(img, "dark-art"); decide(img, "dark-art", L, rect); return; }
+    if (!themeVars.isLightTheme && storeBadge(img)) { whyPic(img, "store-badge"); decide(img, "none", L, rect); return; }
     // r48: a backdrop verdict is the media scan's (judgeBackdrop): it holds while the same file is shown on the flipped page.
     var bdRec = record.get(img);
     if (bdRec && bdRec.kind === "backdrop" && bdRec.bdSrc === (px.currentSrc || px.src || "") && flippedBackdrop(L)) { decide(img, "backdrop", L, rect); return; }
@@ -3579,7 +3613,8 @@
     if (!flippedBackdrop(L) && prevRec && (prevRec.kind === "invert" || prevRec.kind === "stage" || prevRec.kind === "merge") && !hasActiveCoreSheet(document)) return;
     // A positioned video / photo sibling painted under the image (card art, hero media) is its real backdrop:
     // Core leaves media as authored, so nothing flipped behind the image.
-    if (!flippedBackdrop(L) || siblingMediaUnder(img, 6)) { decide(img, "none-light", L, rect); return; }
+    if (!flippedBackdrop(L)) { whyPic(img, L.media ? "no-flip:media" : "no-flip"); decide(img, "none-light", L, rect); return; }
+    if (siblingMediaUnder(img, 6)) { whyPic(img, "sibling-media"); decide(img, "none-light", L, rect); return; }
     // Huge art (> 45% of the viewport) is never plated (a page-sized white box). A decorative WASH (opaque, near-uniform,
     // light, achromatic) is dimmed; a product hero (a gallery's main image on a phone) is staged / merged like its
     // thumbnails, so the main image and its variants never disagree.
@@ -3589,10 +3624,11 @@
       var bsrc = px.currentSrc || px.src || "";
       var big = pixelStats(px, bsrc, { cur: L.curBase, auth: L.auth });
       if (big === "defer") { decide(img, "pending", L, rect); return; }
-      if (big && !big.tainted && isWash(big)) { decide(img, "wash", L, rect); return; }
+      if (big && !big.tainted && isWash(big)) { whyPic(img, "huge:wash"); decide(img, "wash", L, rect); return; }
       var hasCopy = copyOver(img, rect).length > 0;
       var bk = (big && !big.tainted) ? classify(big, L.motion, rect) : (rect.width >= 0.96 * (window.innerWidth || 1) ? "none-light" : structuralKind(img, bsrc, rect, L.motion, L));
       if (hasCopy && bk !== "stage" && bk !== "merge") bk = (big && big.tainted && darkCopyOverUnreadable(img, bsrc, rect, copyOver(img, rect))) ? "plate" : "none-light";
+      whyPic(img, "huge:" + (big && !big.tainted ? "px" : "tainted") + ":" + bk);
       decide(img, bk === "stage" || bk === "merge" || bk === "plate" ? bk : "none-light", L, rect);
       if (hasCopy && (bk === "stage" || bk === "merge" || bk === "plate") && mediaIO) { mediaScanned.delete(img); try { mediaIO.unobserve(img); mediaIO.observe(img); } catch (_) {} }
       return;
@@ -3610,7 +3646,9 @@
     if (stats === "defer") { decide(img, "pending", L, rect); return; }
     if (stats && !stats.tainted) { var orc = record.get(img) || {}; orc.opaqueShare = stats.opaqueShare; record.set(img, orc); }
     var kind = (stats && !stats.tainted) ? classify(stats, L.motion, rect) : structuralKind(img, src, rect, L.motion, L);
+    var kind0 = kind;
     kind = treatPicture(img, src, kind, stats, rect, L, over);
+    whyPic(img, (stats && !stats.tainted ? "px:" : "tainted:") + kind0 + ">" + kind + (over ? ":over" : ""));
     decide(img, kind, L, rect);
     if (over && mediaIO) { mediaScanned.delete(img); try { mediaIO.unobserve(img); mediaIO.observe(img); } catch (_) {} }
   }
@@ -3652,6 +3690,10 @@
     }
     if (kind === "plate") return "unread-mark";                                  // rule 2: no tile for lost ink
     var lightPage = relativeLuminance(L.auth) > 0.6;
+    // r54 (rule 7): a picture whose pixels cannot be read but whose markup says it is a LOGO, laid as a wide strip across
+    // a light page (Nike's "Jordan Logo" and "ACG Logo" bands: a mark on a white field drawn for the white page). An
+    // outline would only rim the white field; inverted, the field goes dark and the mark goes light, hue kept.
+    if (!readable && strip && rect.width >= 0.5 * (window.innerWidth || 1) && lightPage && logoNamed(img, src)) return "invert";
     if (!readable) {
       if (kind === "unknown") return thumbSized(rect) && !mark && lightPage && !FMT_FLAT.test(String(src || "")) ? "dim-photo" : "unread-mark";
       if (kind === "none-light" || kind === "none") return thumbSized(rect) && lightPage ? "dim-photo" : mark ? "unread-mark" : kind;
@@ -4615,7 +4657,7 @@
     rec.kind = own; rec.motion = L.motion;
     rec.authBg = L.auth;
     record.set(el, rec);
-    var g = rec.group || groupFor(el);
+    var g = rec.why === "store-badge" ? null : (rec.group || groupFor(el));
     if (g) {
       rec.group = g; g.members.add(el);
       // Only a member judged on the same flipped backdrop vouches for unreadable siblings (a self-backed ghost logo
@@ -4631,6 +4673,10 @@
         g.level = lv;
         g.members.forEach(function (m) { if (m !== el && m.isConnected) applyVerdict(m); else if (!m.isConnected) g.members.delete(m); });
       }
+    }
+    if (diagEnabled && rec.why && rect && rect.width >= 16 && rect.height >= 12 && el && el.tagName && (String(el.tagName).toLowerCase() === "img" || isImageInput(el))) {
+      var _sw = diagSrcTail(el);
+      diagRecord("img-why", { el: diagSel(el), src: _sw || null, kind: own, why: rec.why, alt: String(el.getAttribute("alt") || "").slice(0, 40), ab: (L && L.auth) ? rgbStr(L.auth) : null, cb: (L && L.curBase) ? rgbStr(L.curBase) : null, w: Math.round(rect.width), h: Math.round(rect.height) }, "iwhy:" + diagSel(el) + ":" + _sw + ":" + own + ":" + rec.why);
     }
     if (diagEnabled && (own === "none-light" || own === "none") && rect && rect.width >= 80 && rect.height >= 80 && el && el.tagName && (String(el.tagName).toLowerCase() === "img" || isImageInput(el))) {
       var _st = diagSrcTail(el);

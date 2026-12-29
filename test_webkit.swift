@@ -2332,6 +2332,30 @@ final class Harness {
         return r
     }
 
+    func runR54Gates() async throws -> [String: Any] {
+        print("== r54 gates (a placeholder whose field is in a nested shadow root, a flex-item photo behind its card, an unreadable logo strip, store badges in a row)")
+        _ = try newWebView(noir: true, config: config(theme: "black"), width: 1280, height: 900)
+        try await load(html: try read((buildDir as NSString).appendingPathComponent("fixtures/gates/r54.html")), base: "http://\(siteHost)/r54.html")
+        await sleep(12000)
+        let probe = try read((buildDir as NSString).appendingPathComponent("fixtures/probe-r54.js"))
+        let r = try await call("return " + probe, world: .page)
+        let v = try await vis()
+        func obj(_ id: String) -> [String: Any] { (r[id] as? [String: Any]) ?? [:] }
+        func rect(_ id: String) -> [Double] { (obj(id)["r"] as? [Double]) ?? [0, 0, 0, 0] }
+        func inset(_ id: String, _ d: Double) -> [Double] { let q = rect(id); return [q[0] + d, q[1] + d, max(1, q[2] - 2 * d), max(1, q[3] - 2 * d)] }
+        func st(_ id: String, _ k: String) -> String { (obj(id)[k] as? String) ?? "none" }
+        let lb = v.box(rect("lbl")).ink, ch = v.box(rect("cph")).ink
+        let cl = v.box(inset("cimg", 20)).mean
+        let sl = v.box(inset("strip", 6)).mean, si = v.box(rect("strip")).ink
+        let bl = ["bd", "bg"].map { v.box(inset($0, 2)).mean }
+        print("   r54 values: hidden \(String(format: "%.2f", ch)) label \(String(format: "%.2f", lb)) photo \(String(format: "%.3f", cl)) strip \(st("strip", "t")) \(String(format: "%.3f %.2f", sl, si)) badges \(bl.map { String(format: "%.3f", $0) }) \(st("bd", "t")) \(st("bg", "t")) row \(st("i1", "t"))")
+        gate("r54/a-placeholder-whose-field-is-in-a-nested-shadow-root-stays-hidden", ch < 1.3 && lb >= 4.5, r)
+        gate("r54/a-photo-stacked-behind-its-card-as-a-flex-item-shows-through", cl >= 0.12, r)
+        gate("r54/an-unreadable-logo-strip-on-a-light-page-turns-dark", st("strip", "t") == "invert" && sl < 0.2 && si >= 3, r)
+        gate("r54/store-badges-are-shown-as-drawn-whatever-their-row-gets", bl.allSatisfy { $0 < 0.35 } && ["bd", "bg"].allSatisfy { st($0, "t") == "none" }, r)
+        return r
+    }
+
     /// Viewport snapshot as RGBA bytes + scale (device px per CSS px).
     func snapRGBA() async throws -> (buf: [UInt8], w: Int, h: Int, scale: Double, cg: CGImage) {
         guard let wv = webView else { throw HarnessError.badResult("no webview") }
@@ -2711,6 +2735,7 @@ final class Harness {
                 if want.contains("r51") { report["r51"] = try await runR51Gates() }
                 if want.contains("r52") { report["r52"] = try await runR52Gates() }
                 if want.contains("r53") { report["r53"] = try await runR53Gates() }
+                if want.contains("r54") { report["r54"] = try await runR54Gates() }
                 if want.contains("gemini") { report["gemini"] = try await runGeminiGates() }
                 if want.contains("lifecycle") { report["lifecycle"] = try await runLifecycle() }
                 if want.contains("closedShadow") { try await runClosedShadowSepia() }
@@ -2782,6 +2807,7 @@ final class Harness {
             report["r51"] = try await runR51Gates()
             report["r52"] = try await runR52Gates()
             report["r53"] = try await runR53Gates()
+            report["r54"] = try await runR54Gates()
             report["gemini"] = try await runGeminiGates()
             report["legibilityQuick"] = try await runLegibility(full: false, filter: nil, gate: true)
             report["lifecycle"] = try await runLifecycle()
