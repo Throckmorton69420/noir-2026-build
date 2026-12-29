@@ -1,4 +1,4 @@
-# STATE — Noir 2026.3.2 patched build   (updated 2026-12-29, 2026.3.2-r52)
+# STATE — Noir 2026.3.2 patched build   (updated 2026-12-29, 2026.3.2-r53)
 
 ## Goal
 Zero-lag, zero-pop-in OLED dark mode across macOS Extension.appex, Mac Extension.appex and the unsigned iOS .ipa,
@@ -40,6 +40,17 @@ skipped r8-r32 and now restarts at r33).
 - `darkBorderLift()` floor 3:1 (2.4:1 disabled), up from 2.6:1: the Mac WKWebView tab underline sat at 2.99:1. Suite 28
   uses the Mac's computed values. Open: why Core maps `#0a84ff` (border) to 2.99:1 on Apple WebKit and 3.31:1 on
   WebKitGTK, and `#2a2a2a` to a lighter grey on the Mac; the Mac command prints the tags and raw computed sides.
+
+## r53
+- From the r52 Safari run (Gemini). hitStackOf(): elementsFromPoint of the copy's own root (shadow roots), used by
+  hiddenCopyProof and painterUnder.
+- exposeBuried(): a positioned layer with z-index < 0 makes every ancestor up to its stacking root (formsStack) that
+  paints now but was bare for the author (body when the author's html was bare) "flat" (buriedOver -> planSurface).
+- treatPicture rule 6: wideFlatField (opaque, achromatic, light even ring, ink <= 20%, not shaded) on a strip or a picture
+  >= 60% of the viewport: invert when ink is lost, wash when blank.
+- classify: wordmark-sized with lost achromatic ink and colour < 0.5 -> invert (r51: 0.35); wordmark-sized, all ink lost
+  (visible chromatic < 0.05), parts >= 3, few tones, not an object -> invert.
+- Gates r53 (5); JSC Suite 46.
 
 ## r52
 - From the r51 Safari run (Gemini). authorFgKnown(): the author's stated colour or null (authorFg keeps black as fallback).

@@ -7,7 +7,7 @@
  */
 var BUILD = arguments[0];
 var chrome;   // r35: set by Suite 29 L6 only
-var NOIR_VERSION = "2026.3.2-r52";   // the one version every suite checks (r33: was repeated literally in each suite)
+var NOIR_VERSION = "2026.3.2-r53";   // the one version every suite checks (r33: was repeated literally in each suite)
 var passes = 0;
 function assert(cond, msg) { if (!cond) throw new Error("ASSERT FAILED: " + msg); }
 function pass(msg) { passes++; print("PASS " + passes + ": " + msg); }
@@ -2125,10 +2125,36 @@ function r52check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) {
   });
 })();
 assert(r52Checks.length === 0, r52Checks.length + " r52 check(s) failed:\n    " + r52Checks.join("\n    "));
+// Suite 46: r53: the r52 Safari run (Gemini, Dec 29): Reddit's placeholder inside a shadow root, Etsy's photo stacked
+// behind its card, Nike's wide white strips, Zillow's two-tone wordmark lost on black.
+var r53Checks = [];
+function r53check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) { r53Checks.push(name + ": " + (e && e.message || e)); print("  FAIL " + name + ": " + (e && e.message || e)); } }
+(function () {
+  var src = readFile(BUILD + "/noir-enhance.js");
+  r53check("C1 hit tests run in the copy's own tree (a shadow root's elementsFromPoint)", function () {
+    assert(src.indexOf("function hitStackOf(el, x, y)") >= 0 && src.indexOf("root.elementsFromPoint(x, y)") >= 0, "shadow-root hit test");
+    assert(src.indexOf("var st = hitStackOf(el, cx, cy);") >= 0, "used by the hidden-copy proof and painterUnder");
+  });
+  r53check("C2 content stacked below its containers keeps showing: bare containers and the body under it are see-through", function () {
+    assert(src.indexOf("function exposeBuried(el, cs)") >= 0 && src.indexOf("function formsStack(A, cs)") >= 0, "buried content");
+    assert(src.indexOf('if (buriedOver.has(el)) { want = "flat"; reason = "buried"; }') >= 0, "flat surface for buried content");
+    assert(src.indexOf('if (cs.zIndex && cs.zIndex.charAt(0) === "-") exposeBuried(el, cs);') >= 0, "every negative z-index layer");
+  });
+  r53check("C3 a wide flat light field is inverted when its ink is lost, dimmed as a wash when it has none", function () {
+    assert(src.indexOf("function wideFlatField(st)") >= 0 && src.indexOf("wideFlatField(stats)") >= 0, "wide flat field");
+  });
+  r53check("C4 a wordmark whose lost ink is dark is inverted (hue kept), not outlined", function () {
+    assert(src.indexOf("if (st.vanish >= 0.02 && st.vanishChrom < 0.1 && st.colour < 0.5 && logoSized(rect)) return \"invert\";") >= 0, "a wordmark with lost dark lettering beside a colour that reads");
+    assert(src.indexOf("if (logoSized(rect) && st.vanish >= 0.1 && visChrom < 0.05 && st.parts >= 3 && st.lumLevels <= 4 && !isObjectCutout(st) && st.achromLevels <= 3) return \"invert\";") >= 0, "wordmark");
+  });
+})();
+assert(r53Checks.length === 0, r53Checks.length + " r53 check(s) failed:\n    " + r53Checks.join("\n    "));
+
 
 
 pass("r50: one final judgment per line of copy, stripped marks, background shade, page-drawn placeholders, small pictures and negatives (r49 Safari run)");
 pass("r51: repair sweep, late sheets, outranked forms, see-through pills over photos, grey wordmarks drawn for white (r50 Safari run)");
 pass("r52: hidden-by-colour copy kept hidden, picture copy left to the picture model, self-backed badges, logo links (r51 Safari run)");
+pass("r53: shadow-root placeholders, pictures stacked behind cards, wide flat strips, dark wordmarks (r52 Safari run)");
 
 print("ALL " + passes + " JSC v4 SUITES PASSED");

@@ -11,6 +11,36 @@ All notable changes to the patched Noir Safari extension (macOS WebExtension, ma
 
 ---
 
+## [2026.3.2-r53] - 2026-12-29
+From the r52 Mac run (every suite and every gate from r33 to r52 passed) and Gemini's r52 Safari run (log of 5322
+entries, screenshots in noir-test-r52 on the Desktop). Each finding was rebuilt offline from the log and the screenshots,
+traced to a general cause and fixed for every page that has it.
+### Fixed
+- **Reddit's second "Search Reddit" (still doubled in r52).** The placeholder lives inside a shadow root, and the page's
+  hit test stops at the shadow host, so r52's proof never saw the search field. Hit tests now run in the copy's own
+  tree. Offline (the bar inside a shadow root): 15.3:1 to 1.0:1.
+- **Etsy's "Save big" card on plain black.** Its photo is stacked behind the card (z-index below 0). On the author's
+  page it shows through the bare containers and the page canvas; Core paints both the html and the body, so the body's
+  colour became a box drawn above the photo. Containers the author left bare (the body included) between such content
+  and its stacking root are now see-through; a container the author painted keeps its colour.
+- **Nike's white bands.** Wide flat light fields (banner strips, spacers: one even light colour round the edge, small
+  flat ink) are page furniture drawn for a white page: inverted when their ink is lost (the black Jumpman goes light on
+  a dark band), dimmed as a wash when blank. Shaded art and product pictures are untouched.
+- **Zillow's wordmark.** Near-black lettering beside a dark-blue house got at most a 1px outline and read as black on
+  black. A wordmark whose lost ink is dark lettering, with up to half its ink in a colour that still reads (r51 allowed a
+  third), or whose ink is all lost, is now inverted with its hue kept: the house stays blue, the lettering turns light.
+  Built with the exact colours on Gemini's screenshot: 14.2:1. A mark whose vivid colours are most of its ink (a red and
+  blue block beside a word) keeps its exact colours and the outline.
+### Not fixed here
+- **Zillow's hero photo and footer badges.** Zillow's image server is blocked from the cloud, so I could not read the
+  badge files or the hero's markup. The hero photo may be the same stacked-behind case as Etsy's (now fixed); the
+  badges did not turn white in any offline rebuild I made (black, knocked-out and padded badges all stay dark).
+### Tests
+- Gates r53 (5) on Mac and WebKitGTK. JSC Suite 46. The r40 two-colour mark gate (a Zillow-style mark) now accepts the
+  inverted mark as well as an outline; it still requires no tile and readable ink (now 14.2:1).
+
+---
+
 ## [2026.3.2-r52] - 2026-12-29
 From the r51 Mac run (every suite and every gate from r33 to r51 passed) and Gemini's r51 Safari run (log of 3675
 entries, screenshots in noir-test-r51 on the Desktop). Each finding was checked against the screenshots and the log, not

@@ -1,0 +1,6 @@
+(function(){try{return (function(){function R(e){if(!e)return null;var r=e.getBoundingClientRect();return [Math.round(r.left),Math.round(r.top),Math.round(r.width),Math.round(r.height)]}function T(e){if(!e)return null;var g=document.createRange();g.selectNodeContents(e);var r=g.getBoundingClientRect();return [Math.round(r.left),Math.round(r.top),Math.round(r.width),Math.round(r.height)]}function q(i){return document.getElementById(i)}var o={};
+var sr=q("xs")&&q("xs").shadowRoot;["lbl","cph"].forEach(function(i){var e=sr&&sr.getElementById(i);o[i]={r:T(e),c:e?getComputedStyle(e).color:null,fg:e?e.getAttribute("data-noir-fg"):null}});
+["ctl"].forEach(function(i){var e=q(i);o[i]={r:T(e),c:getComputedStyle(e).color,fg:e.getAttribute("data-noir-fg")}});
+["lg","lg2","cimg","wash","strip","bd","bx","bm","bk","card","ft"].forEach(function(i){var e=q(i);o[i]={r:R(e),bg:getComputedStyle(e).backgroundColor,s:e.getAttribute("data-noir-surface"),t:e.getAttribute("data-noir-timg"),f:getComputedStyle(e).filter}});
+o.body={bg:getComputedStyle(document.body).backgroundColor,s:document.body.getAttribute("data-noir-surface")};o.html={bg:getComputedStyle(document.documentElement).backgroundColor};
+return JSON.stringify(o)})()}catch(e){return JSON.stringify({err:String(e)})}})()

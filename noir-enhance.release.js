@@ -1,4 +1,4 @@
-/* Noir Enhance v4 — lazy geometry / pixel / motion engine (2026.3.2-r52).
+/* Noir Enhance v4 — lazy geometry / pixel / motion engine (2026.3.2-r53).
  * Core Noir owns every colour (and, Patch 19, exposes the author's originals as --noir-o-bg / --noir-o-fg).
  * This layer decides only what CSS cannot: text that Core left below min(author contrast, WCAG AA), transparent
  * images whose backdrop flipped light -> dark (pixels decide invert vs. author plate, one verdict per visual group),
@@ -159,7 +159,7 @@
     var host = "";
     try { host = String(location.hostname || ""); } catch (_) {}
     return {
-      version: "2026.3.2-r52",
+      version: "2026.3.2-r53",
       exportedAt: new Date().toISOString(),
       enabled: diagEnabled,
       host: host,
@@ -2050,6 +2050,7 @@
     }
     try { if (el.matches(SKIP_SUBTREE_SELECTOR)) return; } catch (_) {}
     var tag = el.tagName;
+    if (cs.zIndex && cs.zIndex.charAt(0) === "-") exposeBuried(el, cs);
     if (tag === "IMG" || isImageInput(el)) { planImage(el, L); if (missedLightBorder(el, L, null) || (record.get(el) || {}).inkBd) planInk(el, L); return; }
     if (tag === "svg" || tag === "SVG") { planSvg(el, L); return; }
     if (tag === "VIDEO" || tag === "CANVAS") { registerMedia(el); return; }
@@ -2188,6 +2189,13 @@
   // r52: the ground an author hid copy in, proven: on screen, the first thing painted under the copy's centre is the ground
   // itself (nothing between paints), the ground has no picture, and the copy is drawn inside a text field's own box (the
   // field found in the ground or within three levels above it, shadow roots included).
+  // Hit test in the copy's own tree: document.elementsFromPoint stops at a shadow host, so copy inside a shadow root (a
+  // custom search box) is tested with its root's own elementsFromPoint.
+  function hitStackOf(el, x, y) {
+    var root = el.getRootNode ? el.getRootNode() : document;
+    try { if (root && root !== document && root.elementsFromPoint) return root.elementsFromPoint(x, y); } catch (_) {}
+    try { return document.elementsFromPoint(x, y); } catch (_) { return []; }
+  }
   function hiddenCopyProof(el, bgEl) {
     if (!document.elementsFromPoint) return false;
     var gcs = layerOf(bgEl).cs;
@@ -2196,7 +2204,7 @@
     if (!(tr.width >= 1 && tr.height >= 1)) return false;
     var cx = tr.left + tr.width / 2, cy = tr.top + tr.height / 2;
     if (cx < 0 || cy < 0 || cx >= (window.innerWidth || 0) || cy >= (window.innerHeight || 0)) return false;
-    var st; try { st = document.elementsFromPoint(cx, cy); } catch (_) { return false; }
+    var st = hitStackOf(el, cx, cy);
     var hit = false;
     for (var i = 0; i < st.length && i < 24; i++) {
       var E = st[i];
@@ -2240,7 +2248,7 @@
       }
       return null;
     }
-    var st; try { st = document.elementsFromPoint(cx, cy); } catch (_) { return null; }
+    var st = hitStackOf(el, cx, cy);
     for (var i = 0; i < st.length && i < 24; i++) {
       var E = st[i];
       if (E === el || el.contains(E)) continue;
@@ -2538,6 +2546,36 @@
     });
     return worst(out) >= 3 ? out : null;
   }
+  // r53: content the author stacked BEHIND its containers (z-index below 0: Etsy's "Save big" photo under its card's
+  // gradient) shows through containers the author left transparent and through the page canvas. Core paints the html AND
+  // the body, so the body's colour stops being the canvas and is drawn as a box above that content; a surface Noir or
+  // Core gives a container the author left bare does the same. Those layers are made see-through ("flat"); a container
+  // the author painted itself keeps its colour (it hid the content in the author's own page too).
+  var buriedOver = new WeakSet();
+  function formsStack(A, cs) {
+    if (A === document.documentElement) return true;
+    if (!cs) return false;
+    if (cs.position !== "static" && cs.zIndex !== "auto") return true;
+    if (parseFloat(cs.opacity) < 1 || cs.transform !== "none" || cs.filter !== "none" || cs.isolation === "isolate" || cs.mixBlendMode !== "normal") return true;
+    if ((cs.webkitClipPath && cs.webkitClipPath !== "none") || (cs.clipPath && cs.clipPath !== "none") || (cs.webkitMaskImage && cs.webkitMaskImage !== "none")) return true;
+    if (/transform|opacity|filter/.test(cs.willChange || "") || /paint|layout|strict|content/.test(cs.contain || "")) return true;
+    if (cs.zIndex !== "auto") { var pp = parentOf(A), pcs = pp && pp.nodeType === 1 ? layerOf(pp).cs : null; if (pcs && /flex|grid/.test(pcs.display)) return true; }
+    return false;
+  }
+  function exposeBuried(el, cs) {
+    if (!themeVars || themeVars.isLightTheme || !cs || cs.position === "static" || !(parseInt(cs.zIndex, 10) < 0)) return;
+    var r = el.getBoundingClientRect();
+    if (!(r.width >= 24 && r.height >= 24)) return;
+    var htmlAuth = layerOf(document.documentElement).authOwn;
+    for (var A = parentOf(el), d = 0; A && A.nodeType === 1 && d < 16; A = parentOf(A), d++) {
+      if (A === document.documentElement) break;
+      var AL = layerOf(A), acs = AL.cs;
+      if (formsStack(A, acs)) break;   // the stacking root: its own background paints under the content
+      var paintsNow = acs && (parseColor(acs.backgroundColor) || TRANSPARENT).a >= 0.05;
+      var authBare = AL.authOwn.a < 0.05 || (A.tagName === "BODY" && !(htmlAuth && htmlAuth.a >= 0.05));
+      if (paintsNow && authBare && !buriedOver.has(A)) { buriedOver.add(A); layerCache.delete(A); try { planSurface(A, layerOf(A)); } catch (_) {} }
+    }
+  }
   function planSurface(el, L) {
     var rec = record.get(el);
     var p = parentOf(el);
@@ -2553,7 +2591,8 @@
     var fpGround = (!isBody && !missed && !(rec && rec.scrim) && !negS) ? floatingPillGround(el, L) : null;
     var fill = missed || fpGround || (rec && rec.scrim) || negS ? null : coreMissedFill(el, L, p, rec);
     var want = null, val = null, reason = null;
-    if (isBody) {
+    if (buriedOver.has(el)) { want = "flat"; reason = "buried"; }
+    else if (isBody) {
       if (themeVars && !themeVars.isLightTheme) {
         if (missed) { want = "lift"; val = themeVars.bg || missed; }
         else if (fill) { want = "fill"; val = fill.bi; }
@@ -3594,6 +3633,14 @@
       if (product) return kind;
       return (!readable && stats && darkCopyOverUnreadable(img, src, rect, copyOver(img, rect))) ? "plate" : "none";
     }
+    // r53 (rule 6): a WIDE flat light field (a banner strip, a spacer, a band across the page: Nike's white strip with a
+    // black Jumpman, its white-to-grey band) is page furniture drawn for a white page, not a photo. Its ring is one light,
+    // even colour and its ink is small, flat and achromatic: inverted when that ink is lost on the dark page (the field
+    // goes dark, the mark goes light), dimmed as a wash when it has no ink. Shaded art (a monochrome product shot) never.
+    if (readable && !product && (strip || rect.width >= 0.6 * (window.innerWidth || 1)) && wideFlatField(stats)) {
+      if (stats.vanish >= 0.002 && stats.vanishChrom < 0.2) return "invert";
+      if (stats.inkShare < 0.01) return "wash";
+    }
     // r48 (rule 5): a control or a mark drawn as flat light art with dark ink (Student Aid's chat button, a white pill with
     // a black outline and lettering in an <input type="image">; a wordmark on its own white box) is ink on a light box:
     // on the dark page it is inverted like flat ink. Never a product, a photo or anything with copy over it.
@@ -3614,6 +3661,12 @@
     return kind;
   }
   // Mostly light, mostly opaque, little colour, with real dark ink (lettering, an outline): flat UI art, not a photo.
+  function wideFlatField(st) {
+    if (!st || st.opaqueShare < 0.95 || st.colour > 0.1 || st.lumMean < 0.7) return false;
+    if (!(st.ringBg >= 0.9 && st.ringMean >= 0.8 && st.ringDev <= 0.04)) return false;
+    if (st.inkShare > 0.2) return false;
+    return !(st.achromLevels >= 4 && st.lumDev >= 0.025 && st.detail >= 0.008);
+  }
   function flatLightArt(st, control) {
     return !!st && st.opaqueShare >= 0.6 && st.lumMean >= 0.45 && st.inkShare >= 0.02 && st.inkShare <= 0.6 &&
       st.colour <= (control ? 0.35 : 0.2) && st.vanish >= 0.01;
@@ -4388,7 +4441,15 @@
     if (motion) return "none";
     // r51: a two-tone wordmark whose lost ink is all achromatic (grey lettering beside a brand-coloured word that still
     // reads): inverting is lossless for the grey and keeps the brand word's hue, so the whole mark turns like flat ink.
+    // r53: up to half the ink may be a colour that still reads (Zillow's blue house beside its lost near-black lettering).
+    if (st.vanish >= 0.02 && st.vanishChrom < 0.1 && st.colour < 0.5 && logoSized(rect)) return "invert";
     if (st.vanish >= 0.02 && st.vanishChrom < 0.1 && st.colour < 0.35) return "invert";
+    // r53: a WORDMARK (wordmark-sized, several separate flat marks, few tones) whose ink is ALL lost: Zillow's near-black
+    // "Zillow" beside its dark-blue house, both lost on black. Inverting with the hue turned back keeps every colour's
+    // hue and makes it light, which an outline does not (the r46 outline drew a 1px rim round black letters). A colour
+    // that still reads (a vivid red square beside dark lettering) is left exact: that mark keeps the outline.
+    var visChrom = st.colour - st.vanish * st.vanishChrom;
+    if (logoSized(rect) && st.vanish >= 0.1 && visChrom < 0.05 && st.parts >= 3 && st.lumLevels <= 4 && !isObjectCutout(st) && st.achromLevels <= 3) return "invert";
     // Flat coloured ink: a mark whose ink is lost on the current backdrop, or a wordmark-sized one, gets its light
     // backdrop back; a larger illustration whose ink still reads is an object on black.
     // A product cutout whose dark body is lost on black is an OBJECT: staged (own colours + an object-alpha rim), never

@@ -1982,7 +1982,8 @@ final class Harness {
         print("   r40 values: copy \(copy.map { String(format: "%.2f on %.2f", $0.ink, $0.bg) }), marks \(marks.map { "\($0.0) ink \(String(format: "%.2f", $0.1.ink)) ground \(String(format: "%.3f", $0.1.bg))" }), thumbs \(thumbs.map { "\($0.0) \(String(format: "%.3f", $0.1))" })")
         // r48: decorative light art under copy is shown dimmed (a backdrop) with Core's light copy, or as drawn with the dark copy.
         gate("r40/dark-copy-on-light-unreadable-art-reads", copy.allSatisfy { $0.ink >= 4.5 && ($0.bg > 0.5 || ($0.bg >= 0 && $0.bg < 0.2)) }, r)
-        gate("r40/two-colour-marks-outlined-no-tile", marks.allSatisfy { $0.0 == "outline" && $0.1.bg >= 0 && $0.1.bg < 0.05 && $0.1.ink >= 3 }, r)
+        // r53: a dark two-tone wordmark (the Zillow-style mark) is inverted with its hue kept; an outline still passes. No tile either way.
+        gate("r40/two-colour-marks-outlined-no-tile", marks.allSatisfy { ($0.0 == "outline" || $0.0 == "invert") && $0.1.bg >= 0 && $0.1.bg < 0.05 && $0.1.ink >= 3 }, r)
         gate("r40/unreadable-white-thumbs-dimmed", thumbs.allSatisfy { ($0.0 == "dim" || $0.0 == "dim-rim") && $0.1 > 0.4 && $0.1 < 0.8 }, r)
         _ = try newWebView(noir: true, config: config(theme: "black"), width: 1280, height: 900)
         try await load(html: try read((buildDir as NSString).appendingPathComponent("fixtures/gates/r40b.html")), base: "http://\(siteHost)/r40b.html")
@@ -2302,6 +2303,32 @@ final class Harness {
         let sk = v.box(rect("sk")).ink
         print("   r52 outlined \(String(format: "%.2f", sk)) \(st("sk", "c")) below-fold \(st("dt", "c")) hero \(st("zt", "c"))")
         gate("r52/copy-the-author-outlines-or-lays-over-a-picture-is-never-hidden", sk >= 3 && cssLum(st("sk", "c")) >= 0.35 && cssLum(st("dt", "c")) >= 0.35 && cssLum(st("zt", "c")) >= 0.35, r)
+        return r
+    }
+
+    func runR53Gates() async throws -> [String: Any] {
+        print("== r53 gates (a placeholder in a shadow root, a photo stacked behind its card, wide flat white strips, store badges, a two-tone wordmark)")
+        _ = try newWebView(noir: true, config: config(theme: "black"), width: 1280, height: 1100)
+        try await load(html: try read((buildDir as NSString).appendingPathComponent("fixtures/gates/r53.html")), base: "http://\(siteHost)/r53.html")
+        await sleep(12000)
+        let probe = try read((buildDir as NSString).appendingPathComponent("fixtures/probe-r53.js"))
+        let r = try await call("return " + probe, world: .page)
+        let v = try await vis()
+        func obj(_ id: String) -> [String: Any] { (r[id] as? [String: Any]) ?? [:] }
+        func rect(_ id: String) -> [Double] { (obj(id)["r"] as? [Double]) ?? [0, 0, 0, 0] }
+        func inset(_ id: String, _ d: Double) -> [Double] { let q = rect(id); return [q[0] + d, q[1] + d, max(1, q[2] - 2 * d), max(1, q[3] - 2 * d)] }
+        func st(_ id: String, _ k: String) -> String { (obj(id)[k] as? String) ?? "none" }
+        let lb = v.box(rect("lbl")).ink, ch = v.box(rect("cph")).ink
+        let cl = v.box(inset("cimg", 20)).mean
+        let wl = v.box(inset("wash", 6)).mean, sl = v.box(inset("strip", 6)).mean
+        let bl = ["bd", "bm", "bx"].map { v.box(inset($0, 2)).mean }
+        let li = v.box(rect("lg2")).ink
+        print("   r53 values: hidden \(String(format: "%.2f", ch)) label \(String(format: "%.2f", lb)) photo \(String(format: "%.3f", cl)) wash \(String(format: "%.3f", wl)) strip \(String(format: "%.3f", sl)) \(st("strip", "t")) badges \(bl.map { String(format: "%.3f", $0) }) wordmark \(st("lg2", "t")) \(String(format: "%.2f", li)) cross-origin \(st("lg", "t"))")
+        gate("r53/a-placeholder-hidden-inside-a-shadow-root-stays-hidden", ch < 1.3 && lb >= 4.5, r)
+        gate("r53/a-photo-stacked-behind-its-card-shows-through", cl >= 0.12, r)
+        gate("r53/wide-flat-white-strips-turn-dark", wl < 0.2 && sl < 0.2 && st("strip", "t") == "invert", r)
+        gate("r53/self-backed-store-badges-are-not-white-boxes", bl.allSatisfy { $0 < 0.35 }, r)
+        gate("r53/a-two-tone-wordmark-lost-on-black-is-inverted", st("lg2", "t") == "invert" && li >= 3, r)
         return r
     }
 
@@ -2683,6 +2710,7 @@ final class Harness {
                 if want.contains("r50") { report["r50"] = try await runR50Gates() }
                 if want.contains("r51") { report["r51"] = try await runR51Gates() }
                 if want.contains("r52") { report["r52"] = try await runR52Gates() }
+                if want.contains("r53") { report["r53"] = try await runR53Gates() }
                 if want.contains("gemini") { report["gemini"] = try await runGeminiGates() }
                 if want.contains("lifecycle") { report["lifecycle"] = try await runLifecycle() }
                 if want.contains("closedShadow") { try await runClosedShadowSepia() }
@@ -2753,6 +2781,7 @@ final class Harness {
             report["r50"] = try await runR50Gates()
             report["r51"] = try await runR51Gates()
             report["r52"] = try await runR52Gates()
+            report["r53"] = try await runR53Gates()
             report["gemini"] = try await runGeminiGates()
             report["legibilityQuick"] = try await runLegibility(full: false, filter: nil, gate: true)
             report["lifecycle"] = try await runLifecycle()
