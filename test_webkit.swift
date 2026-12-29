@@ -139,6 +139,44 @@ final class NativeFetch: NSObject, WKScriptMessageHandlerWithReply {
     }
 }
 
+/// r55: native side of the screen-pixel request (Safari: SFSafariPage's screenshot of the visible area, in
+/// tools/mac/NoirDiagStore.m). The harness answers it with WKWebView's own snapshot, cropped the same way.
+@MainActor
+final class NativeScreen: NSObject, WKScriptMessageHandlerWithReply {
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage,
+                               replyHandler: @escaping @MainActor @Sendable (Any?, String?) -> Void) {
+        guard let d = message.body as? [String: Any], let wv = message.webView else { replyHandler(["ok": false], nil); return }
+        let raw = (d["rects"] as? [Any]) ?? []
+        let rects: [[Double]] = raw.map { r in ((r as? [Any]) ?? []).map { (($0 as? NSNumber)?.doubleValue) ?? 0 } }
+        let vw = (d["vw"] as? NSNumber)?.doubleValue ?? 0, vh = (d["vh"] as? NSNumber)?.doubleValue ?? 0
+        wv.takeSnapshot(with: WKSnapshotConfiguration()) { image, _ in
+            guard let image = image, vw >= 1, vh >= 1, let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { replyHandler(["ok": false], nil); return }
+            replyHandler(["ok": true, "blocks": NativeScreen.blocks(cg, rects, vw, vh)], nil)
+        }
+    }
+    nonisolated static func blocks(_ cg: CGImage, _ rects: [[Double]], _ vw: Double, _ vh: Double) -> [Any] {
+        let W = Double(cg.width), H = Double(cg.height), sx = W / vw, sy = H / vh
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB) else { return [] }
+        var out: [Any] = []
+        for q in rects.prefix(48) {
+            guard q.count >= 6 else { out.append(NSNull()); continue }
+            let tw = Int(q[4].rounded()), th = Int(q[5].rounded())
+            let cr = CGRect(x: q[0] * sx, y: q[1] * sy, width: q[2] * sx, height: q[3] * sy).integral.intersection(CGRect(x: 0, y: 0, width: W, height: H))
+            guard tw >= 1, th >= 1, tw <= 256, th <= 128, !cr.isNull, cr.width >= 1, cr.height >= 1, let sub = cg.cropping(to: cr) else { out.append(NSNull()); continue }
+            var buf = [UInt8](repeating: 0, count: tw * th * 4)
+            let ok: Bool = buf.withUnsafeMutableBytes { p in
+                guard let ctx = CGContext(data: p.baseAddress, width: tw, height: th, bitsPerComponent: 8, bytesPerRow: tw * 4, space: space,
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue) else { return false }
+                ctx.interpolationQuality = .medium
+                ctx.draw(sub, in: CGRect(x: 0, y: 0, width: tw, height: th))
+                return true
+            }
+            out.append(ok ? Data(buf).base64EncodedString() : NSNull())
+        }
+        return out
+    }
+}
+
 @MainActor
 final class Harness {
     let buildDir: String
@@ -941,6 +979,12 @@ final class Harness {
                   if (nf) { nf.postMessage({ url: info.url, mode: info.mode || "text" }).then(deliver, function () { deliver({ error: true, message: "fetch failed" }); }); return; }
                   resp = { error: true, message: "harness: network disabled" };
                 }
+                else if (name === "noirScreenCapture") {
+                  var ns = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.noirScreen;
+                  var deliverS = function (r) { var m = Object.assign({ callbackID: cb }, r || { ok: false }); listeners.forEach(function(fn){ try { fn({ name: "noirScreenReply", message: m }); } catch (_) {} }); };
+                  if (ns) { ns.postMessage({ rects: info.rects, vw: info.vw, vh: info.vh }).then(deliverS, function () { deliverS({ ok: false }); }); return; }
+                  deliverS({ ok: false }); return;
+                }
                 else if (name === "getActiveTabURL") resp = { rawURL: topHref() };
                 else if (name === "getBrowserPrivateModeActive") resp = { result: false };
                 setTimeout(function(){
@@ -988,6 +1032,7 @@ final class Harness {
         extHandler = handler
         let ucc = WKUserContentController()
         if noir { ucc.addScriptMessageHandler(NativeFetch(), contentWorld: noirWorld, name: "noirFetch") }
+        if noir { ucc.addScriptMessageHandler(NativeScreen(), contentWorld: noirWorld, name: "noirScreen") }
         if noir {
             // NOIR_STANDALONE=<file> swaps in a dev bundle (e.g. unstripped forensics) for probe sessions.
             let standalone = try read(ProcessInfo.processInfo.environment["NOIR_STANDALONE"] ?? (buildDir as NSString).appendingPathComponent("standalone.js"))
@@ -2356,6 +2401,32 @@ final class Harness {
         return r
     }
 
+    func runR55Gates() async throws -> [String: Any] {
+        print("== r55 gates (pictures read from the screen: a two-tone wordmark, a white band, dark lettering, white store badges; a second placeholder)")
+        _ = try newWebView(noir: true, config: config(theme: "black"), width: 1280, height: 1400)
+        try await load(html: try read((buildDir as NSString).appendingPathComponent("fixtures/gates/r55.html")), base: "http://\(siteHost)/r55.html")
+        await sleep(14000)
+        let probe = try read((buildDir as NSString).appendingPathComponent("fixtures/probe-r55.js"))
+        let r = try await call("return " + probe, world: .page)
+        let v = try await vis()
+        func obj(_ id: String) -> [String: Any] { (r[id] as? [String: Any]) ?? [:] }
+        func rect(_ id: String) -> [Double] { (obj(id)["r"] as? [Double]) ?? [0, 0, 0, 0] }
+        func inset(_ id: String, _ d: Double) -> [Double] { let q = rect(id); return [q[0] + d, q[1] + d, max(1, q[2] - 2 * d), max(1, q[3] - 2 * d)] }
+        func st(_ id: String, _ k: String) -> String { (obj(id)[k] as? String) ?? "none" }
+        let ch = v.box(rect("rcph")).ink
+        let wr = rect("wm"), wi = v.box([wr[0] + 40, wr[1], max(1, wr[2] - 40), wr[3]]).ink
+        let bl = v.box(inset("band", 6)).mean, bi = v.box(rect("band")).ink
+        let lr = rect("let"), li = v.box([lr[0], lr[1], 380, lr[3]]).ink
+        let bm = ["b1", "b2"].map { v.box(inset($0, 3)).mean }
+        print("   r55 values: hidden \(String(format: "%.2f", ch)) wordmark \(st("wm", "t")) \(String(format: "%.2f", wi)) band \(st("band", "t")) \(String(format: "%.3f %.2f", bl, bi)) lettering \(st("let", "t")) \(String(format: "%.2f", li)) badges \(bm.map { String(format: "%.3f", $0) })")
+        gate("r55/a-second-placeholder-repeating-its-fields-words-stays-hidden", ch < 1.3, r)
+        gate("r55/an-unreadable-two-tone-wordmark-read-from-the-screen-reads", wi >= 4 && (st("wm", "t") == "invert" || st("wm", "t") == "outline"), r)
+        gate("r55/an-unreadable-white-band-read-from-the-screen-turns-dark", bl < 0.2 && bi >= 3, r)
+        gate("r55/unreadable-dark-lettering-read-from-the-screen-reads", li >= 3, r)
+        gate("r55/white-store-badges-read-from-the-screen-are-not-white-boxes", bm.allSatisfy { $0 < 0.35 }, r)
+        return r
+    }
+
     /// Viewport snapshot as RGBA bytes + scale (device px per CSS px).
     func snapRGBA() async throws -> (buf: [UInt8], w: Int, h: Int, scale: Double, cg: CGImage) {
         guard let wv = webView else { throw HarnessError.badResult("no webview") }
@@ -2736,6 +2807,7 @@ final class Harness {
                 if want.contains("r52") { report["r52"] = try await runR52Gates() }
                 if want.contains("r53") { report["r53"] = try await runR53Gates() }
                 if want.contains("r54") { report["r54"] = try await runR54Gates() }
+                if want.contains("r55") { report["r55"] = try await runR55Gates() }
                 if want.contains("gemini") { report["gemini"] = try await runGeminiGates() }
                 if want.contains("lifecycle") { report["lifecycle"] = try await runLifecycle() }
                 if want.contains("closedShadow") { try await runClosedShadowSepia() }
@@ -2808,6 +2880,7 @@ final class Harness {
             report["r52"] = try await runR52Gates()
             report["r53"] = try await runR53Gates()
             report["r54"] = try await runR54Gates()
+            report["r55"] = try await runR55Gates()
             report["gemini"] = try await runGeminiGates()
             report["legibilityQuick"] = try await runLegibility(full: false, filter: nil, gate: true)
             report["lifecycle"] = try await runLifecycle()

@@ -6,8 +6,8 @@ import zipfile
 
 bdir = os.path.dirname(os.path.abspath(__file__))
 app = "/Applications/Patched-Noir.app"
-ipa = os.path.join(bdir, "Noir-2026.3.2-r54-Fixed-iOS.ipa")
-mac_zip = os.path.join(bdir, "Noir-2026.3.2-r54-Fixed-macOS.zip")
+ipa = os.path.join(bdir, "Noir-2026.3.2-r55-Fixed-iOS.ipa")
+mac_zip = os.path.join(bdir, "Noir-2026.3.2-r55-Fixed-macOS.zip")
 jsc = "/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Helpers/jsc"
 
 def sha(data): return hashlib.sha256(data).hexdigest()
@@ -351,4 +351,27 @@ _nd("noirDiagClear", {})
 assert _nd("noirDiagStats", {})["count"] == 0, "clear left entries"
 shutil.rmtree(_tmp, ignore_errors=True)
 print("NATIVE DIAG STORE: one store for all tabs, dedup, export to Downloads, capture off, clear OK")
+# r55: the screen crop the App Extension answers "noirScreenCapture" with, on a test picture standing in for the
+# screenshot (left half red, right half blue, 100 x 50 at 2 device pixels per CSS pixel): each box comes back as its own
+# colour at the size asked for.
+assert "noirScreenCapture" in _sym and "noirScreenReply" in _sym, "libNoirDiagStore.dylib lacks the screen-pixel messages"
+import zlib as _zl, struct as _stc, base64 as _b64
+def _png(path, w, h, px):
+    raw = b"".join(b"\x00" + b"".join(bytes(px(x, y)) for x in range(w)) for y in range(h))
+    def ch(t, d): c = _stc.pack(">I", len(d)) + t + d; return c + _stc.pack(">I", _zl.crc32(t + d) & 0xffffffff)
+    open(path, "wb").write(b"\x89PNG\r\n\x1a\n" + ch(b"IHDR", _stc.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + ch(b"IDAT", _zl.compress(raw)) + ch(b"IEND", b""))
+_tp = os.path.join(tempfile.mkdtemp(prefix="noir-screen-test-"), "shot.png")
+_png(_tp, 200, 100, lambda x, y: (255, 0, 0) if x < 100 else (0, 0, 255))
+_lib.NoirScreenBlocksJSON.restype = ctypes.c_void_p
+_lib.NoirScreenBlocksJSON.argtypes = [ctypes.c_char_p, ctypes.c_char_p]
+_sp = _lib.NoirScreenBlocksJSON(_tp.encode(), _json.dumps({"rects": [[5, 5, 30, 30, 4, 4], [60, 10, 30, 30, 4, 4], [-50, -50, 10, 10, 2, 2]], "vw": 100, "vh": 50}).encode())
+try: _sr = _json.loads(ctypes.string_at(_sp).decode())
+finally: _lib.NoirDiagFree(_sp)
+assert _sr.get("ok") and len(_sr.get("blocks", [])) == 3, f"native screen crop {str(_sr)[:200]}"
+_b0, _b1 = _b64.b64decode(_sr["blocks"][0]), _b64.b64decode(_sr["blocks"][1])
+assert len(_b0) == 64 and len(_b1) == 64, "native screen crop: block size"
+assert all(_b0[i] >= 240 and _b0[i + 1] <= 15 and _b0[i + 2] <= 15 for i in range(0, 64, 4)), f"native screen crop: left box not red {list(_b0[:8])}"
+assert all(_b1[i] <= 15 and _b1[i + 2] >= 240 for i in range(0, 64, 4)), f"native screen crop: right box not blue {list(_b1[:8])}"
+assert _sr["blocks"][2] is None, "native screen crop: a box off the picture must be null"
+print("NATIVE SCREEN PIXELS: visible-area crop to small sRGB blocks OK")
 print("PATCHED-NOIR MACOS IDENTITY, DYLIB BRIDGE, DIAG STORE & ENTITLEMENTS OK")

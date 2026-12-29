@@ -4,9 +4,46 @@
   if (typeof chrome === "undefined" || !chrome.runtime || !chrome.runtime.onMessage) return;
   var MAX_CSS_CHARS = 65536;
   var injectedByFrame = new Map();
+  // r55: [x, y, w, h, tw, th] boxes in viewport CSS pixels -> base64 RGBA blocks (tw x th each), from a screenshot data URL.
+  function noirScreenBlocks(url, sp) {
+    return fetch(url).then(function (r) { return r.blob(); }).then(function (blob) { return createImageBitmap(blob); }).then(function (bmp) {
+      var sx = bmp.width / sp.vw, sy = bmp.height / sp.vh, out = [];
+      var off = typeof OffscreenCanvas === "function", cv = off ? new OffscreenCanvas(256, 128) : document.createElement("canvas");
+      if (!off) { cv.width = 256; cv.height = 128; }
+      var ctx = cv.getContext("2d", { willReadFrequently: true });
+      for (var i = 0; i < sp.rects.length && i < 48; i++) {
+        var q = sp.rects[i];
+        if (!Array.isArray(q) || q.length < 6) { out.push(null); continue; }
+        var tw = Math.round(q[4]), th = Math.round(q[5]);
+        var x = Math.max(0, Math.floor(q[0] * sx)), y = Math.max(0, Math.floor(q[1] * sy));
+        var w = Math.min(bmp.width - x, Math.ceil(q[2] * sx)), h = Math.min(bmp.height - y, Math.ceil(q[3] * sy));
+        if (!(tw >= 1 && th >= 1 && tw <= 256 && th <= 128 && w >= 1 && h >= 1)) { out.push(null); continue; }
+        ctx.clearRect(0, 0, 256, 128);
+        ctx.drawImage(bmp, x, y, w, h, 0, 0, tw, th);
+        var d = ctx.getImageData(0, 0, tw, th).data, bin = "";
+        for (var k = 0; k < d.length; k += 8192) bin += String.fromCharCode.apply(null, d.subarray(k, Math.min(d.length, k + 8192)));
+        out.push(btoa(bin));
+      }
+      try { bmp.close(); } catch (_) {}
+      return out;
+    });
+  }
   chrome.runtime.onMessage.addListener(function(msg, sender, sendResponse) {
     if (!msg || typeof msg !== "object") return;
     if (!sender || sender.id !== chrome.runtime.id) return;
+    // r55: screen pixels for the page that asks (its own visible area, never another tab's): the extension's screenshot of
+    // the visible tab, cropped to the boxes asked for and sent back as small RGBA blocks. Nothing is stored or sent anywhere.
+    if (msg.destination === "noirScreen" && msg.type === "noirScreenCapture") {
+      var sp = msg.payload || {}, tab = sender.tab;
+      if (!tab || !tab.active || sender.frameId || !chrome.tabs || typeof chrome.tabs.captureVisibleTab !== "function" || !Array.isArray(sp.rects) || !(sp.vw > 0) || !(sp.vh > 0)) { try { sendResponse({ ok: false }); } catch (_) {} return true; }
+      try {
+        chrome.tabs.captureVisibleTab(tab.windowId, { format: "png" }, function (url) {
+          if (chrome.runtime.lastError || !url) { try { sendResponse({ ok: false }); } catch (_) {} return; }
+          noirScreenBlocks(url, sp).then(function (b) { try { sendResponse({ ok: true, blocks: b }); } catch (_) {} }, function () { try { sendResponse({ ok: false }); } catch (_) {} });
+        });
+      } catch (_) { try { sendResponse({ ok: false }); } catch (_) {} }
+      return true;
+    }
     if (msg.destination === "noirEnhance" && msg.type === "noirPrefsUpdated" && msg.prefs && msg.relay) {
       try {
         if (chrome.storage && chrome.storage.local && typeof chrome.storage.local.set === "function") {
@@ -278,7 +315,7 @@
                 sendResponse({
                   ok: true,
                   payload: {
-                    version: "2026.3.2-r54",
+                    version: "2026.3.2-r55",
                     exportedAt: new Date().toISOString(),
                     enabled: globalThis.__noirBgDiagEnabled !== false,
                     store: "shared",

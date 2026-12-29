@@ -18,7 +18,15 @@
 //   noirDiagClear      -> empties the store
 //   noirDiagSetEnabled -> {enabled}: capture on/off, kept across restarts
 // The store keeps at most 3000 entries and 7 days, deduplicated by entry id.
+//
+// r55: screen pixels. The App Extension cannot read the pixels of pictures served from another host (a canvas taints),
+// so the page asks for what is on screen instead: "noirScreenCapture" {callbackID, rects: [[x, y, w, h, tw, th], ...] in
+// viewport CSS pixels, vw, vh} -> SFSafariPage's screenshot of the visible area, each box cropped and scaled to tw x th
+// sRGB RGBA, sent back to that page only as "noirScreenReply" {callbackID, ok, blocks: [base64 | null]}. Nothing is
+// written to disk or sent anywhere else; the screenshot is dropped once the blocks are made.
 #import <Foundation/Foundation.h>
+#import <AppKit/AppKit.h>
+#import <CoreGraphics/CoreGraphics.h>
 #import <SafariServices/SafariServices.h>
 #import <WebKit/WebKit.h>
 #import <objc/runtime.h>
@@ -243,6 +251,63 @@ static void NDReplyPopup(WKWebView *wv, id cb, NSDictionary *reply) {
     dispatch_async(dispatch_get_main_queue(), ^{ [wv evaluateJavaScript:js completionHandler:nil]; });
 }
 
+// [[x, y, w, h, tw, th], ...] in viewport CSS pixels (vw x vh) -> base64 RGBA blocks cropped from the screenshot `cg`.
+static NSArray *NDScreenBlocks(CGImageRef cg, NSArray *rects, double vw, double vh) {
+    NSMutableArray *blocks = [NSMutableArray array];
+    if (!cg || vw < 1 || vh < 1) return blocks;
+    size_t W = CGImageGetWidth(cg), H = CGImageGetHeight(cg);
+    double sx = (double)W / vw, sy = (double)H / vh;
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    NSUInteger n = 0;
+    for (id q in rects) {
+        if (++n > 48) break;
+        if (![q isKindOfClass:[NSArray class]] || [(NSArray *)q count] < 6) { [blocks addObject:[NSNull null]]; continue; }
+        NSArray *a = q;
+        double x = NDNum(a[0]), y = NDNum(a[1]), w = NDNum(a[2]), h = NDNum(a[3]);
+        long tw = lround(NDNum(a[4])), th = lround(NDNum(a[5]));
+        CGRect cr = CGRectIntersection(CGRectIntegral(CGRectMake(x * sx, y * sy, w * sx, h * sy)), CGRectMake(0, 0, (CGFloat)W, (CGFloat)H));
+        if (tw < 1 || th < 1 || tw > 256 || th > 128 || CGRectIsNull(cr) || cr.size.width < 1 || cr.size.height < 1) { [blocks addObject:[NSNull null]]; continue; }
+        CGImageRef sub = CGImageCreateWithImageInRect(cg, cr);
+        if (!sub) { [blocks addObject:[NSNull null]]; continue; }
+        NSMutableData *buf = [NSMutableData dataWithLength:(NSUInteger)(tw * th * 4)];
+        CGContextRef ctx = space ? CGBitmapContextCreate(buf.mutableBytes, (size_t)tw, (size_t)th, 8, (size_t)(tw * 4), space, (CGBitmapInfo)kCGImageAlphaPremultipliedLast | (CGBitmapInfo)kCGBitmapByteOrder32Big) : NULL;
+        if (ctx) {
+            CGContextSetInterpolationQuality(ctx, kCGInterpolationMedium);
+            CGContextDrawImage(ctx, CGRectMake(0, 0, (CGFloat)tw, (CGFloat)th), sub);
+            CGContextRelease(ctx);
+            [blocks addObject:[buf base64EncodedStringWithOptions:0]];
+        } else [blocks addObject:[NSNull null]];
+        CGImageRelease(sub);
+    }
+    if (space) CGColorSpaceRelease(space);
+    return blocks;
+}
+
+static void NDScreenCapture(SFSafariPage *page, NSDictionary *info) {
+    if (![info isKindOfClass:[NSDictionary class]] || !page) return;
+    id cbid = info[@"callbackID"];
+    NSArray *rects = [info[@"rects"] isKindOfClass:[NSArray class]] ? info[@"rects"] : @[];
+    double vw = NDNum(info[@"vw"]), vh = NDNum(info[@"vh"]);
+    if (!cbid) return;
+    if (!rects.count || vw < 1 || vh < 1 || ![page respondsToSelector:@selector(getScreenshotOfVisibleAreaWithCompletionHandler:)]) {
+        [page dispatchMessageToScriptWithName:@"noirScreenReply" userInfo:@{ @"callbackID": cbid, @"ok": @NO }];
+        return;
+    }
+    [page getScreenshotOfVisibleAreaWithCompletionHandler:^(NSImage *image) {
+        CGImageRef cg = image ? [image CGImageForProposedRect:NULL context:nil hints:nil] : NULL;
+        if (cg) CGImageRetain(cg);
+        dispatch_async(NDQueue(), ^{
+            NSDictionary *r;
+            if (cg) {
+                NSArray *blocks = NDScreenBlocks(cg, rects, vw, vh);
+                r = @{ @"callbackID": cbid, @"ok": @YES, @"blocks": blocks, @"iw": @(CGImageGetWidth(cg)), @"ih": @(CGImageGetHeight(cg)) };
+                CGImageRelease(cg);
+            } else r = @{ @"callbackID": cbid, @"ok": @NO };
+            [page dispatchMessageToScriptWithName:@"noirScreenReply" userInfo:r];
+        });
+    }];
+}
+
 static BOOL NDIsOurs(id name) { return [name isKindOfClass:[NSString class]] && [name hasPrefix:@"noirDiag"]; }
 
 // ---- popup: wrap the "noir" script message handler ------------------------------------------------------------
@@ -308,6 +373,7 @@ static void ND_addReply(id self, SEL _cmd, id handler, WKContentWorld *world, NS
 static NSMutableDictionary *gOrigMsg;   // class name -> NSValue(IMP)
 
 static void ND_msg(id self, SEL _cmd, NSString *name, SFSafariPage *page, NSDictionary *userInfo) {
+    if ([name isKindOfClass:[NSString class]] && [name isEqualToString:@"noirScreenCapture"]) { NDScreenCapture(page, userInfo); return; }
     if (NDIsOurs(name)) {
         dispatch_async(NDQueue(), ^{
             NSDictionary *r = NDHandle(name, userInfo);
@@ -392,6 +458,26 @@ __attribute__((visibility("default"))) char *NoirDiagHandleJSON(const char *name
     }
 }
 __attribute__((visibility("default"))) void NoirDiagFree(char *p) { free(p); }
+
+// Test entry point (verify_all.py): the screen crop on an image file standing in for the screenshot.
+__attribute__((visibility("default"))) char *NoirScreenBlocksJSON(const char *imagePath, const char *infoJSON) {
+    @autoreleasepool {
+        NSDictionary *info = @{};
+        if (infoJSON) {
+            NSData *d = [[NSString stringWithUTF8String:infoJSON] dataUsingEncoding:NSUTF8StringEncoding];
+            id o = d ? [NSJSONSerialization JSONObjectWithData:d options:0 error:nil] : nil;
+            if ([o isKindOfClass:[NSDictionary class]]) info = o;
+        }
+        NSImage *img = imagePath ? [[NSImage alloc] initWithContentsOfFile:[NSString stringWithUTF8String:imagePath]] : nil;
+        CGImageRef cg = img ? [img CGImageForProposedRect:NULL context:nil hints:nil] : NULL;
+        NSArray *rects = [info[@"rects"] isKindOfClass:[NSArray class]] ? info[@"rects"] : @[];
+        NSArray *blocks = NDScreenBlocks(cg, rects, NDNum(info[@"vw"]), NDNum(info[@"vh"]));
+        NSDictionary *r = @{ @"ok": @(cg != NULL), @"blocks": blocks, @"iw": @(cg ? CGImageGetWidth(cg) : 0), @"ih": @(cg ? CGImageGetHeight(cg) : 0) };
+        NSData *out = [NSJSONSerialization dataWithJSONObject:r options:0 error:nil];
+        NSString *str = out ? [[NSString alloc] initWithData:out encoding:NSUTF8StringEncoding] : @"{}";
+        return strdup([str UTF8String]);
+    }
+}
 
 __attribute__((constructor)) static void NDInit(void) {
     // Only inside the Safari App Extension. The extension's own classes are registered once its image is initialised,

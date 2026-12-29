@@ -1,4 +1,4 @@
-/* Noir Enhance v4 — lazy geometry / pixel / motion engine (2026.3.2-r54).
+/* Noir Enhance v4 — lazy geometry / pixel / motion engine (2026.3.2-r55).
  * Core Noir owns every colour (and, Patch 19, exposes the author's originals as --noir-o-bg / --noir-o-fg).
  * This layer decides only what CSS cannot: text that Core left below min(author contrast, WCAG AA), transparent
  * images whose backdrop flipped light -> dark (pixels decide invert vs. author plate, one verdict per visual group),
@@ -159,7 +159,7 @@
     var host = "";
     try { host = String(location.hostname || ""); } catch (_) {}
     return {
-      version: "2026.3.2-r54",
+      version: "2026.3.2-r55",
       exportedAt: new Date().toISOString(),
       enabled: diagEnabled,
       host: host,
@@ -2196,14 +2196,16 @@
     try { if (root && root !== document && root.elementsFromPoint) return root.elementsFromPoint(x, y); } catch (_) {}
     try { return document.elementsFromPoint(x, y); } catch (_) { return []; }
   }
+  var hiddenWhy = "";
   function hiddenCopyProof(el, bgEl) {
-    if (!document.elementsFromPoint) return false;
+    hiddenWhy = "";
+    if (!document.elementsFromPoint) { hiddenWhy = "no-hit-test"; return false; }
     var gcs = layerOf(bgEl).cs;
-    if (!gcs || hasUrlImage(gcs.backgroundImage) || (gcs.backgroundImage && gcs.backgroundImage.indexOf("gradient(") !== -1)) return false;
+    if (!gcs || hasUrlImage(gcs.backgroundImage) || (gcs.backgroundImage && gcs.backgroundImage.indexOf("gradient(") !== -1)) { hiddenWhy = "ground-picture"; return false; }
     var tr = textRect(el);
-    if (!(tr.width >= 1 && tr.height >= 1)) return false;
+    if (!(tr.width >= 1 && tr.height >= 1)) { hiddenWhy = "no-box"; return false; }
     var cx = tr.left + tr.width / 2, cy = tr.top + tr.height / 2;
-    if (cx < 0 || cy < 0 || cx >= (window.innerWidth || 0) || cy >= (window.innerHeight || 0)) return false;
+    if (cx < 0 || cy < 0 || cx >= (window.innerWidth || 0) || cy >= (window.innerHeight || 0)) { hiddenWhy = "off-screen"; return false; }
     var st = hitStackOf(el, cx, cy);
     var hit = false;
     for (var i = 0; i < st.length && i < 24; i++) {
@@ -2212,13 +2214,24 @@
       if (E === bgEl) { hit = true; break; }
       var EL = layerOf(E);
       // Anything stacked under the copy that paints (a surface or a picture) is a ground this pass did not measure.
-      if (EL.curOwn.a >= 0.05 || EL.media === E || /^(IMG|VIDEO|CANVAS|PICTURE|SVG)$/i.test(E.tagName)) return false;
+      // r55: a light-DOM ancestor of the copy's component (the form a search bar component sits in) is its container.
+      if (composedContains(E, el) && E !== bgEl) continue;
+      if (EL.curOwn.a >= 0.05 || EL.media === E || /^(IMG|VIDEO|CANVAS|PICTURE|SVG)$/i.test(E.tagName)) { hiddenWhy = "under:" + diagSel(E); return false; }
     }
-    if (!hit) return false;
+    if (!hit) { hiddenWhy = "ground-not-hit"; return false; }
     var FIELD = 'input:not([type=hidden]):not([type=checkbox]):not([type=radio]), textarea, [contenteditable=""], [contenteditable=true], [role=searchbox], [role=combobox], [role=textbox]';
     // The copy must be drawn where a text field is: its centre inside the field's own box. A hero that merely holds a
     // search form somewhere is no proof.
-    function over(F) { var fr = F.getBoundingClientRect(); return fr.width >= 1 && fr.height >= 1 && cx >= fr.left - 4 && cx <= fr.right + 4 && cy >= fr.top - 4 && cy <= fr.bottom + 4; }
+    // r55: or the copy repeats the field's own placeholder or label word for word (a second, centred placeholder kept for an
+    // animation: Reddit's "Search Reddit"), wherever the field's box lies.
+    var words = String(el.textContent || "").replace(/\s+/g, " ").trim().toLowerCase();
+    function same(F) {
+      if (!words || words.length < 3) return false;
+      var a = [F.getAttribute("placeholder"), F.getAttribute("aria-label"), F.getAttribute("aria-placeholder"), F.getAttribute("title")];
+      for (var i = 0; i < a.length; i++) if (a[i] && a[i].replace(/\s+/g, " ").trim().toLowerCase() === words) return true;
+      return false;
+    }
+    function over(F) { if (same(F)) return true; var fr = F.getBoundingClientRect(); return fr.width >= 1 && fr.height >= 1 && cx >= fr.left - 4 && cx <= fr.right + 4 && cy >= fr.top - 4 && cy <= fr.bottom + 4; }
     // Fields inside nested components count too (Reddit's input sits in a shadow root inside the search box's own shadow
     // root): shadow roots under the searched tree are walked, a few levels and a bounded number of hosts deep.
     var hostsSeen = 0;
@@ -2232,11 +2245,12 @@
       }
       return false;
     }
-    for (var a = bgEl, d = 0; a && a.nodeType === 1 && d < 4; a = parentOf(a), d++) {
+    for (var a = bgEl, d = 0; a && a.nodeType === 1 && d < 6; a = parentOf(a), d++) {
       if (a.matches && a.matches(FIELD) && over(a)) return true;
       if (a.querySelectorAll && anyOver(a)) return true;
       if (a.shadowRoot && anyOver(a.shadowRoot)) return true;
     }
+    hiddenWhy = "no-field";
     return false;
   }
   function painterUnder(el, L) {
@@ -2265,7 +2279,9 @@
       var E = st[i];
       if (E === el || el.contains(E)) continue;
       if (E.tagName === "HTML" || E.tagName === "BODY" || E === L.opaqueEl) return null;
-      if (E.contains(el)) { if (layerOf(E).curOwn.a >= 0.995) return null; continue; }
+      // r55: an ancestor across a shadow boundary (the light-DOM form around a component's search bar) is under the copy as
+      // its container, not as a separate painter: contains() stops at the shadow root.
+      if (composedContains(E, el)) { if (layerOf(E).curOwn.a >= 0.995) return null; continue; }
       if (paints(E)) return E;
     }
     return null;
@@ -2361,6 +2377,11 @@
       // field (the placeholder pattern). Copy anywhere else that matches its measured ground is designed over something
       // this pass cannot see, and keeps Core's colour.
       var proofH = !drawnH && !omH && bgEl && hiddenCopyProof(el, bgEl);
+      // r55: why copy drawn in its ground's colour was not kept hidden, step by step (the r54 run showed Reddit's second
+      // placeholder still visible with no trace of which proof failed).
+      if (diagEnabled && !(proofH && !(upHA && upHA.a >= 0.9 && contrastRatio(aKnown, upHA) >= 1.5))) {
+        diagRecord("hide-skip", { el: diagSel(el), why: drawnH ? "drawn" : omH ? "painter:" + diagSel(omH) : !bgEl ? "no-ground" : !proofH ? "proof:" + (hiddenWhy || "?") : "parent-reads", ground: bgEl ? diagSel(bgEl) : null, fg: rgbStr(aKnown), ab: rgbStr(aBg) }, "hskip:" + diagSel(el));
+      }
       if (proofH && !(upHA && upHA.a >= 0.9 && contrastRatio(aKnown, upHA) >= 1.5)) {
         var hideOn = bgs && bgs.length ? bgs[bgs.length - 1] : bg;
         if (!(rec && rec.fg && rec.hidden && rec.fg === rgbStr(hideOn))) { var hr0 = rec || {}; hr0.hidden = true; record.set(el, hr0); queueFg(el, rgbStr({ r: hideOn.r, g: hideOn.g, b: hideOn.b, a: 1 }), fg); }
@@ -3604,7 +3625,17 @@
     if (V === "defer") return;
     L = V;
     if (!themeVars.isLightTheme && darkArt(img)) { whyPic(img, "dark-art"); decide(img, "dark-art", L, rect); return; }
-    if (!themeVars.isLightTheme && storeBadge(img)) { whyPic(img, "store-badge"); decide(img, "none", L, rect); return; }
+    // r55: a picture this world cannot read is read from the screen (queued once; the read re-plans it). Its screen pixels
+    // decide from then on, exactly as readable pixels do: no rule below guesses from markup where the pixels are known.
+    var psrc = px.currentSrc || px.src || "", pst0 = null, spx = null;
+    if (!themeVars.isLightTheme && !isInput && psrc) {
+      pst0 = pixelStats(px, psrc, { cur: L.curBase, auth: L.auth });
+      // Its verdict waits for the read while it is on screen with no copy over it (with copy over it, the copy is judged
+      // against the guessed verdict now and again after the read, so nothing is unreadable in between).
+      if (pst0 && pst0.tainted) { if (screenQueuePic(img, psrc) && screenVisibleNow(img) && !copyOver(img, rect).length) { whyPic(img, "screen-wait"); return; } }
+      else if (pst0 && pst0.screen) spx = screenFor(img, psrc);
+    }
+    if (!themeVars.isLightTheme && !spx && storeBadge(img)) { whyPic(img, "store-badge"); decide(img, "none", L, rect); return; }
     // r48: a backdrop verdict is the media scan's (judgeBackdrop): it holds while the same file is shown on the flipped page.
     var bdRec = record.get(img);
     if (bdRec && bdRec.kind === "backdrop" && bdRec.bdSrc === (px.currentSrc || px.src || "") && flippedBackdrop(L)) { decide(img, "backdrop", L, rect); return; }
@@ -3613,7 +3644,14 @@
     if (!flippedBackdrop(L) && prevRec && (prevRec.kind === "invert" || prevRec.kind === "stage" || prevRec.kind === "merge") && !hasActiveCoreSheet(document)) return;
     // A positioned video / photo sibling painted under the image (card art, hero media) is its real backdrop:
     // Core leaves media as authored, so nothing flipped behind the image.
-    if (!flippedBackdrop(L)) { whyPic(img, L.media ? "no-flip:media" : "no-flip"); decide(img, "none-light", L, rect); return; }
+    if (!flippedBackdrop(L)) {
+      // r55: the page under the picture did not change, by the record. The screen can still show art that does not read on
+      // what is under it now (Zillow's wordmark: near-black lettering on the black header whose author colour the record
+      // got wrong). Most of its drawn pixels lost on the shown ground: it is judged as art drawn for a light page.
+      var lostS = spx && !L.media ? screenLost(spx, L.curBase) : null;
+      if (lostS && lostS.opaque >= 0.02 && lostS.lost >= 0.25 && relativeLuminance(L.curBase) < 0.2) { whyPic(img, "screen-lost"); L = Object.assign({}, L, { auth: WHITE }); }
+      else { whyPic(img, L.media ? "no-flip:media" : "no-flip"); decide(img, "none-light", L, rect); return; }
+    }
     if (siblingMediaUnder(img, 6)) { whyPic(img, "sibling-media"); decide(img, "none-light", L, rect); return; }
     // Huge art (> 45% of the viewport) is never plated (a page-sized white box). A decorative WASH (opaque, near-uniform,
     // light, achromatic) is dimmed; a product hero (a gallery's main image on a phone) is staged / merged like its
@@ -3628,7 +3666,7 @@
       var hasCopy = copyOver(img, rect).length > 0;
       var bk = (big && !big.tainted) ? classify(big, L.motion, rect) : (rect.width >= 0.96 * (window.innerWidth || 1) ? "none-light" : structuralKind(img, bsrc, rect, L.motion, L));
       if (hasCopy && bk !== "stage" && bk !== "merge") bk = (big && big.tainted && darkCopyOverUnreadable(img, bsrc, rect, copyOver(img, rect))) ? "plate" : "none-light";
-      whyPic(img, "huge:" + (big && !big.tainted ? "px" : "tainted") + ":" + bk);
+      whyPic(img, "huge:" + (big && !big.tainted ? (big.screen ? "scr" : "px") : "tainted") + ":" + bk);
       decide(img, bk === "stage" || bk === "merge" || bk === "plate" ? bk : "none-light", L, rect);
       if (hasCopy && (bk === "stage" || bk === "merge" || bk === "plate") && mediaIO) { mediaScanned.delete(img); try { mediaIO.unobserve(img); mediaIO.observe(img); } catch (_) {} }
       return;
@@ -3648,7 +3686,7 @@
     var kind = (stats && !stats.tainted) ? classify(stats, L.motion, rect) : structuralKind(img, src, rect, L.motion, L);
     var kind0 = kind;
     kind = treatPicture(img, src, kind, stats, rect, L, over);
-    whyPic(img, (stats && !stats.tainted ? "px:" : "tainted:") + kind0 + ">" + kind + (over ? ":over" : ""));
+    whyPic(img, (stats && !stats.tainted ? (stats.screen ? "scr:" : "px:") : "tainted:") + kind0 + ">" + kind + (over ? ":over" : ""));
     decide(img, kind, L, rect);
     if (over && mediaIO) { mediaScanned.delete(img); try { mediaIO.unobserve(img); mediaIO.observe(img); } catch (_) {} }
   }
@@ -4192,11 +4230,355 @@
   }
   function chromaOf(c) { var mx = Math.max(c.r, c.g, c.b), mn = Math.min(c.r, c.g, c.b); return (mx - mn) / 255; }
 
+  // =====================================================================================================
+  // r55: screen pixels. Safari's macOS App Extension cannot read the pixels of pictures served from another host (a
+  // canvas taints), so every r53-r54 pixel rule was dead on the CDN pictures of live sites (Nike, Zillow, Etsy): their
+  // verdicts were guesses from markup. Noir asks its own app for what is on screen instead: the extension takes a
+  // screenshot of the visible part of the page (SFSafariPage, or the Web Extension's tabs.captureVisibleTab), crops the
+  // boxes asked for and sends back small RGBA blocks to this page only. Nothing is fetched and nothing leaves the device.
+  //   pictures  read twice, over two known grounds Noir sets under the picture for a frame (black, then dark grey), which
+  //             gives each pixel's colour AND its transparency, so the picture is judged exactly like a readable one.
+  //   copy      copy over pictures (and over grounds the page draws with pseudo boxes Noir cannot see) is checked against
+  //             the ground actually shown around its glyphs; copy that does not read there gets a colour that does.
+  // =====================================================================================================
+  var SCR = { seq: 0, busy: false, hooked: false, waits: new Map(), pics: [], copy: [], timer: 0, off: false, fails: 0, last: 0 };
+  var screenPix = new WeakMap(), screenBySrc = new Map(), screenTried = new WeakMap(), screenCopy = new WeakMap(), screenSkip = new WeakMap();
+  // Verdicts a picture can be read under: shown as drawn (an outline is switched off for the read's frames), or dimmed by
+  // brightness alone (the read keeps the dim and divides it out, so a dimmed photo does not flash bright).
+  var SCR_READABLE = /^(none|outline|unread-mark|dim|dim-rim)$/, SCR_DIM = 0.84;
+  var SCR_BG_A = 0, SCR_BG_B = 40;   // the two grounds a picture is read over (grey levels; the second barely shows on the dark page)
+  function screenBackend() {
+    try { if (window !== window.top) return null; } catch (_) { return null; }
+    if (typeof chrome !== "undefined" && chrome.runtime && typeof chrome.runtime.sendMessage === "function" && chrome.runtime.id) return "webext";
+    if (hasSafariAppExt() && safari.self && typeof safari.self.addEventListener === "function") return "appext";
+    return null;
+  }
+  function screenOn() { return !SCR.off && !themeVars.isLightTheme && !!screenBackend() && document.visibilityState !== "hidden"; }
+  function b64Bytes(s) {
+    try { var bin = atob(s), n = bin.length, out = new Uint8ClampedArray(n); for (var i = 0; i < n; i++) out[i] = bin.charCodeAt(i); return out; } catch (_) { return null; }
+  }
+  // One capture: rects are [x, y, w, h, tw, th] in viewport CSS pixels; done(blocks | null), each block { w, h, data }.
+  function screenGrab(rects, done) {
+    var be = screenBackend();
+    if (!be || !rects.length) { done(null); return; }
+    var id = "noirScr." + (++SCR.seq) + "." + Date.now().toString(36), fin = false;
+    var vw = window.innerWidth || document.documentElement.clientWidth || 0, vh = window.innerHeight || document.documentElement.clientHeight || 0;
+    function finish(resp) {
+      if (fin) return; fin = true; SCR.waits.delete(id);
+      if (!resp || !resp.ok || !Array.isArray(resp.blocks)) { if (++SCR.fails >= 3) SCR.off = true; done(null); return; }
+      SCR.fails = 0;
+      var out = [];
+      for (var i = 0; i < rects.length; i++) {
+        var b = resp.blocks[i], d = typeof b === "string" ? b64Bytes(b) : null, tw = rects[i][4], th = rects[i][5];
+        out.push(d && d.length === tw * th * 4 ? { w: tw, h: th, data: d } : null);
+      }
+      done(out);
+    }
+    setTimeout(function () { finish(null); }, 3000);
+    try {
+      if (be === "webext") {
+        chrome.runtime.sendMessage({ destination: "noirScreen", type: "noirScreenCapture", payload: { rects: rects, vw: vw, vh: vh } }, function (resp) { void (chrome.runtime && chrome.runtime.lastError); finish(resp); });
+        return;
+      }
+      if (!SCR.hooked) {
+        SCR.hooked = true;
+        safari.self.addEventListener("message", function (ev) {
+          try { if (ev && ev.name === "noirScreenReply" && ev.message && SCR.waits.has(ev.message.callbackID)) SCR.waits.get(ev.message.callbackID)(ev.message); } catch (_) {}
+        });
+      }
+      SCR.waits.set(id, finish);
+      safari.extension.dispatchMessage("noirScreenCapture", { callbackID: id, rects: rects, vw: vw, vh: vh });
+    } catch (_) { finish(null); }
+  }
+  // The size a box is read at: at most mw x mh, the box's own aspect (pictures: the pixel sampler's 64 x 32).
+  function screenSize(w, h, mw, mh) { var s = Math.min(mw / w, mh / h, 1); return [Math.max(1, Math.round(w * s)), Math.max(1, Math.round(h * s))]; }
+  function contentBox(el, cs) {
+    var r = el.getBoundingClientRect();
+    if (!cs) return r;
+    var l = (parseFloat(cs.borderLeftWidth) || 0) + (parseFloat(cs.paddingLeft) || 0), t = (parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.paddingTop) || 0);
+    var rr = (parseFloat(cs.borderRightWidth) || 0) + (parseFloat(cs.paddingRight) || 0), b = (parseFloat(cs.borderBottomWidth) || 0) + (parseFloat(cs.paddingBottom) || 0);
+    return { left: r.left + l, top: r.top + t, width: Math.max(0, r.width - l - rr), height: Math.max(0, r.height - t - b), right: r.right - rr, bottom: r.bottom - b };
+  }
+  // The part of a box that is on screen, or null when too little of it is.
+  function screenPart(r, minShare) {
+    var vw = window.innerWidth || 0, vh = window.innerHeight || 0;
+    var x0 = Math.max(0, r.left), y0 = Math.max(0, r.top), x1 = Math.min(vw, r.left + r.width), y1 = Math.min(vh, r.top + r.height);
+    if (x1 - x0 < 12 || y1 - y0 < 8) return null;
+    if ((x1 - x0) * (y1 - y0) < minShare * r.width * r.height) return null;
+    return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+  }
+  // Nothing opaque is laid over the picture where it is read (a sticky header, a modal): its pixels would be read as the
+  // picture's. Copy laid over the picture is allowed (its glyphs are a small share).
+  function screenClear(img, p) {
+    if (!document.elementsFromPoint) return true;
+    var pts = [[0.5, 0.5], [0.2, 0.25], [0.8, 0.25], [0.2, 0.75], [0.8, 0.75]], ok = 0;
+    for (var i = 0; i < pts.length; i++) {
+      var st = hitStackOf(img, p.x + p.w * pts[i][0], p.y + p.h * pts[i][1]), good = false;
+      for (var j = 0; j < st.length && j < 16; j++) {
+        var E = st[j];
+        if (E === img) { good = true; break; }
+        if (/^(IMG|VIDEO|CANVAS|PICTURE|IFRAME|svg|SVG)$/.test(E.tagName)) break;
+        var EL = layerOf(E);
+        if (EL.curOwn.a >= 0.5 || (EL.cs && hasUrlImage(EL.cs.backgroundImage))) break;
+      }
+      if (good) ok++;
+    }
+    return ok >= 3;
+  }
+  function screenStyle(el, v, k) {
+    var props = ["filter", "background-color", "background-image", "opacity", "box-shadow", "mix-blend-mode"];
+    if (v === null) { var saved = el.__noirScrSaved; el.__noirScrSaved = null; if (!saved) return; for (var i = 0; i < props.length; i++) { if (saved[i][0]) el.style.setProperty(props[i], saved[i][0], saved[i][1]); else el.style.removeProperty(props[i]); } return; }
+    if (!el.__noirScrSaved) el.__noirScrSaved = props.map(function (p) { return [el.style.getPropertyValue(p), el.style.getPropertyPriority(p)]; });
+    el.style.setProperty("filter", k && k < 1 ? "brightness(" + k + ")" : "none", "important");
+    el.style.setProperty("background-color", "rgb(" + v + ", " + v + ", " + v + ")", "important");
+    el.style.setProperty("background-image", "none", "important");
+    el.style.setProperty("opacity", "1", "important");
+    el.style.setProperty("box-shadow", "none", "important");
+    el.style.setProperty("mix-blend-mode", "normal", "important");
+  }
+  // A picture whose pixels this world cannot read is queued to be read from the screen (once per file per element).
+  // True while a read is queued for it. `force`: queued again after a scroll even if it was passed over before.
+  function screenQueuePic(img, src, force) {
+    if (!screenOn() || !src || /^data:/i.test(src) || screenTried.get(img) === src) return false;
+    if (SCR.pics.some(function (q) { return q.el === img; })) return true;
+    if (!force && screenSkip.get(img) === src) return false;
+    if (SCR.pics.length >= 24) return false;
+    var at = img.getAttribute("data-noir-timg");
+    if (at && !SCR_READABLE.test(at)) return false;   // shown through a treatment that a read would have to switch off
+    screenSkip.delete(img);
+    SCR.pics.push({ el: img, src: src });
+    screenSoon();
+    return true;
+  }
+  // On screen now, enough of it to be read: its verdict waits for the read (a guess first would be shown, then changed).
+  function screenVisibleNow(img) {
+    var r = img.getBoundingClientRect();
+    return !!screenPart({ left: r.left, top: r.top, width: r.width, height: r.height }, 0.5);
+  }
+  function screenSoon() { if (!SCR.timer) SCR.timer = setTimeout(screenRun, 260); }
+  function nextFrames(n, f) { var k = 0; (function step() { if (++k > n) { f(); return; } requestAnimationFrame(step); })(); }
+  function screenRun() {
+    SCR.timer = 0;
+    if (SCR.busy) { screenSoon(); return; }
+    if (!screenOn()) {
+      // No reads now (a light theme, a hidden tab, no extension answer): what waited for one is planned without it.
+      for (var i = 0; i < SCR.pics.length; i++) { screenTried.set(SCR.pics[i].el, SCR.pics[i].src); imageJobs.push({ el: SCR.pics[i].el }); }
+      SCR.pics.length = 0; SCR.copy.length = 0; if (active) schedule(); return;
+    }
+    if (scrollBusy()) { screenSoon(); return; }
+    if (SCR.pics.length) screenRunPics(); else if (SCR.copy.length) screenRunCopy();
+  }
+  function screenDone() { SCR.busy = false; SCR.last = Date.now(); if (SCR.pics.length || SCR.copy.length) screenSoon(); }
+  function screenRunPics() {
+    var batch = [], rects = [];
+    // A picture passed over is planned without a read now (its guessed verdict), and read after a later scroll if it is
+    // on screen then.
+    function pass(el, src) { screenSkip.set(el, src); imageJobs.push({ el: el }); }
+    var passed = 0;
+    while (SCR.pics.length && batch.length < 12) {
+      var q = SCR.pics.shift(), el = q.el;
+      if (!el.isConnected || (el.currentSrc || el.src || "") !== q.src) continue;
+      // Only a picture shown as drawn is read (a verdict given since it was queued, a dim or a plate, would flash off for
+      // the read and the read would not be of the picture).
+      var at = el.getAttribute("data-noir-timg");
+      if (at && !SCR_READABLE.test(at)) { pass(el, q.src); passed++; continue; }
+      var cs = layerOf(el).cs, cb = contentBox(el, cs), p = screenPart(cb, 0.5);
+      if (!p || !screenClear(el, p)) { pass(el, q.src); passed++; continue; }
+      var sz = screenSize(p.w, p.h, 64, 32);
+      batch.push({ el: el, src: q.src, p: p, sy: window.scrollY, sx: window.scrollX, k: /^dim/.test(at || "") ? SCR_DIM : 1 });
+      rects.push([p.x, p.y, p.w, p.h, sz[0], sz[1]]);
+    }
+    if (passed && active) schedule();
+    if (!batch.length) { if (SCR.copy.length) screenSoon(); return; }
+    SCR.busy = true;
+    // A failed read: the batch is planned without it (its guessed verdicts).
+    function restore(failed) { for (var i = 0; i < batch.length; i++) { screenStyle(batch[i].el, null); if (failed) imageJobs.push({ el: batch[i].el }); } if (failed && active) schedule(); }
+    for (var i = 0; i < batch.length; i++) { screenTried.set(batch[i].el, batch[i].src); screenStyle(batch[i].el, SCR_BG_A, batch[i].k); }
+    nextFrames(2, function () {
+      screenGrab(rects, function (A) {
+        if (!A) { restore(true); screenDone(); return; }
+        for (var i = 0; i < batch.length; i++) screenStyle(batch[i].el, SCR_BG_B, batch[i].k);
+        nextFrames(2, function () {
+          screenGrab(rects, function (B) {
+            restore(!B);
+            if (B) {
+              for (var k = 0; k < batch.length; k++) {
+                var e = batch[k];
+                if (!A[k] || !B[k] || window.scrollY !== e.sy || window.scrollX !== e.sx) { screenTried.delete(e.el); screenSkip.set(e.el, e.src); imageJobs.push({ el: e.el }); continue; }
+                var px = screenUnmix(A[k], B[k], e.k);
+                var rec = { src: e.src, w: px.w, h: px.h, data: px.data, t: Date.now() };
+                screenPix.set(e.el, rec);
+                if (screenBySrc.size > 300) screenBySrc.clear();
+                screenBySrc.set(e.src, rec);
+                imageJobs.push({ el: e.el });
+                if (diagEnabled) diagRecord("img-screen", { el: diagSel(e.el), src: diagSrcTail(e.src), w: px.w, h: px.h, clear: px.clear }, "iscr:" + diagSel(e.el) + ":" + diagSrcTail(e.src));
+              }
+              if (active) schedule();
+            }
+            screenDone();
+          });
+        });
+      });
+    });
+  }
+  // Two reads of one picture, over black (A) and over grey level G (B): B - A = (1 - alpha) * G per channel, and A =
+  // alpha * colour. Each pixel's alpha and colour are recovered (8-bit noise: the three channels' mean). A read kept
+  // dimmed by brightness k is divided by k (picture and grounds alike were dimmed).
+  function screenUnmix(A, B, k) {
+    k = k > 0 && k < 1 ? k : 1;
+    if (k < 1) { A = scaleBlock(A, 1 / k); B = scaleBlock(B, 1 / k); }
+    var n = A.w * A.h, out = new Uint8ClampedArray(n * 4), G = SCR_BG_B - SCR_BG_A, clear = 0;
+    for (var i = 0; i < n; i++) {
+      var o = i * 4;
+      var d = ((B.data[o] - A.data[o]) + (B.data[o + 1] - A.data[o + 1]) + (B.data[o + 2] - A.data[o + 2])) / (3 * G);
+      var a = Math.max(0, Math.min(1, 1 - d));
+      if (a < 0.06) { out[o + 3] = 0; clear++; continue; }
+      out[o] = Math.min(255, (A.data[o] - SCR_BG_A * (1 - a)) / a); out[o + 1] = Math.min(255, (A.data[o + 1] - SCR_BG_A * (1 - a)) / a); out[o + 2] = Math.min(255, (A.data[o + 2] - SCR_BG_A * (1 - a)) / a);
+      out[o + 3] = a > 0.94 ? 255 : Math.round(a * 255);
+    }
+    return { w: A.w, h: A.h, data: out, clear: +(clear / Math.max(1, n)).toFixed(3) };
+  }
+  function scaleBlock(X, f) { var d = new Float32Array(X.data.length); for (var i = 0; i < d.length; i++) d[i] = (i & 3) === 3 ? X.data[i] : X.data[i] * f; return { w: X.w, h: X.h, data: d }; }
+  // The screen pixels of a picture whose own pixels cannot be read (this element's read, or another element showing the
+  // same file), as the sampler's ImageData would give them.
+  function screenFor(img, src) {
+    var r = screenPix.get(img);
+    if (r && r.src === src) return r;
+    r = src ? screenBySrc.get(src) : null;
+    return r || null;
+  }
+  function screenStatsOf(img, src, L) {
+    var sp = screenFor(img, src);
+    if (!sp) return null;
+    var st = classifyImagePixels(sp.data, sp.w, sp.h, L.cur, L.auth);
+    st.screen = true;
+    return st;
+  }
+  // Share of the picture's opaque pixels that do not read on the ground shown under it now (under 1.6:1).
+  function screenLost(sp, cur) {
+    var cl = relativeLuminance(cur), op = 0, lost = 0, d = sp.data;
+    for (var i = 0; i < d.length; i += 4) {
+      if (d[i + 3] < 128) continue;
+      op++;
+      var l = 0.2126 * srgbToLinear(d[i] / 255) + 0.7152 * srgbToLinear(d[i + 1] / 255) + 0.0722 * srgbToLinear(d[i + 2] / 255);
+      if ((Math.max(l, cl) + 0.05) / (Math.min(l, cl) + 0.05) < 1.6) lost++;
+    }
+    return { opaque: op / Math.max(1, d.length / 4), lost: op ? lost / op : 0 };
+  }
+  // ---- copy ----
+  var screenCands = [];
+  function screenNoteCopy(T) {
+    if (screenCands.indexOf(T) === -1) { if (screenCands.length >= 200) screenCands.shift(); screenCands.push(T); }
+    var cs = layerOf(T).cs, aK = cs ? authorFgKnown(T, cs) : null;
+    if (aK && contrastRatio(aK, layerOf(T).auth) < 1.15) return;   // drawn in its ground's colour: hidden on purpose
+    var tr = textRect(T);
+    if (tr.bottom > 0 && tr.top < (window.innerHeight || 0)) screenQueueCopy(T);
+  }
+  // After a scroll: what came on screen without a read (pictures below the fold, copy over them) is queued.
+  function screenRescan() {
+    if (!screenOn()) return;
+    var imgs = document.images, vh = window.innerHeight || 0;
+    for (var i = 0, n = 0; i < imgs.length && n < 600; i++, n++) {
+      var im = imgs[i], u = im.currentSrc || im.src || "";
+      if (!u || screenTried.get(im) === u || screenFor(im, u) || !urlTainted(u)) continue;
+      var r = im.getBoundingClientRect();
+      if (r.bottom <= 0 || r.top >= vh || r.width < 16 || r.height < 12) continue;
+      screenQueuePic(im, u, true);
+    }
+    screenCands = screenCands.filter(function (T) { return T.isConnected; });
+    for (var j = 0; j < screenCands.length; j++) { var tr = textRect(screenCands[j]); if (tr.bottom > 0 && tr.top < vh) screenNoteCopy(screenCands[j]); }
+  }
+  function screenQueueCopy(T) {
+    if (!screenOn() || SCR.copy.length >= 40 || SCR.copy.indexOf(T) !== -1) return;
+    var rec = record.get(T);
+    if (rec && rec.hidden) return;
+    var have = screenCopy.get(T), tr = textRect(T);
+    if (have && Math.abs(have.x - tr.left) < 3 && Math.abs(have.y - tr.top) < 3 && Date.now() - have.t < 60000) return;
+    SCR.copy.push(T);
+    screenSoon();
+  }
+  function shownOpacity(el) {
+    var o = 1;
+    for (var e = el, d = 0; e && e.nodeType === 1 && d < 24; e = parentOf(e), d++) { var cs = layerOf(e).cs; if (cs) o *= parseFloat(cs.opacity); if (o < 0.95) return o; }
+    return o;
+  }
+  function screenRunCopy() {
+    var batch = [], rects = [];
+    while (SCR.copy.length && batch.length < 24) {
+      var T = SCR.copy.shift();
+      if (!T.isConnected) continue;
+      var cs = layerOf(T).cs;
+      if (!cs || cs.visibility !== "visible" || shownOpacity(T) < 0.95) continue;
+      if ((cs.webkitBackgroundClip || cs.backgroundClip || "").indexOf("text") !== -1) continue;
+      var fg = parseColor(cs.webkitTextFillColor) || parseColor(cs.color);
+      if (!fg || fg.a < 0.9) continue;
+      var tr = textRect(T), p = screenPart({ left: tr.left, top: tr.top, width: tr.width, height: tr.height }, 0.9);
+      if (!p || p.h > 200) continue;
+      var sz = screenSize(p.w, p.h, 160, 40);
+      batch.push({ el: T, fg: fg, p: p, x: tr.left, y: tr.top, sy: window.scrollY });
+      rects.push([p.x, p.y, p.w, p.h, sz[0], sz[1]]);
+    }
+    if (!batch.length) return;
+    SCR.busy = true;
+    screenGrab(rects, function (A) {
+      if (A) {
+        var redo = false;
+        for (var k = 0; k < batch.length; k++) {
+          var e = batch[k];
+          if (!A[k] || window.scrollY !== e.sy) continue;
+          var g = screenGround(A[k], e.fg);
+          screenCopy.set(e.el, { x: e.x, y: e.y, t: Date.now(), g: g, fg: e.fg });
+          if (g && contrastRatio(e.fg, g) < aaTarget(layerOf(e.el).cs) - 0.05) { redo = true; screenFixCopy(e.el, e.fg, g); }
+          if (diagEnabled && g) diagRecord("copy-screen", { el: diagSel(e.el), fg: rgbStr(e.fg), g: rgbStr(g), cr: +contrastRatio(e.fg, g).toFixed(2) }, "cscr:" + diagSel(e.el) + ":" + rgbStr(g));
+        }
+        if (redo && active) schedule();
+      }
+      screenDone();
+    });
+  }
+  // The ground shown around the glyphs: the most common colour among the block's pixels that are not the copy's own,
+  // when it is one ground (null over a busy picture, where no single colour stands behind the copy).
+  function screenGround(B, fg) {
+    var bins = new Map(), n = 0, d = B.data;
+    for (var i = 0; i < d.length; i += 4) {
+      var r = d[i], g = d[i + 1], b = d[i + 2];
+      if (Math.abs(r - fg.r) + Math.abs(g - fg.g) + Math.abs(b - fg.b) < 54) continue;
+      n++;
+      var key = (r >> 4) << 8 | (g >> 4) << 4 | (b >> 4), e = bins.get(key);
+      if (!e) { e = [0, 0, 0, 0]; bins.set(key, e); }
+      e[0]++; e[1] += r; e[2] += g; e[3] += b;
+    }
+    if (n < 0.25 * (d.length / 4)) return null;
+    var best = null;
+    bins.forEach(function (e) { if (!best || e[0] > best[0]) best = e; });
+    if (!best || best[0] < 0.35 * n) return null;
+    return { r: best[1] / best[0], g: best[2] / best[0], b: best[3] / best[0], a: 1 };
+  }
+  // Copy that does not read on the ground the screen shows: the copy's hue at the lightness that reads there.
+  function screenFixCopy(T, fg, g) {
+    var target = aaTarget(layerOf(T).cs);
+    var c = adaptiveContrastColor(fg, 1, [g], target + 0.05, relativeLuminance(g) < 0.4);
+    if (!c || contrastRatio(c, g) + 0.02 < target) c = relativeLuminance(g) < 0.4 ? (parseColor(themeVars && themeVars.text) || { r: 232, g: 232, b: 232, a: 1 }) : { r: 17, g: 17, b: 17, a: 1 };
+    var rec = record.get(T) || {}; rec.scrFix = rgbStr({ r: c.r, g: c.g, b: c.b, a: 1 }); record.set(T, rec);
+    queueFg(T, rec.scrFix, fg, true);
+  }
+  // The colour a rule proposes for copy, checked against the ground the screen showed around it (same place).
+  function screenCheckCopy(T, want) {
+    var s = screenCopy.get(T);
+    if (!s || !s.g || !want) return null;
+    var tr = textRect(T);
+    if (Math.abs(s.x - tr.left) >= 3 || Math.abs(s.y - tr.top) >= 3) return null;
+    var target = aaTarget(layerOf(T).cs);
+    if (contrastRatio(want, s.g) + 0.02 >= target) return null;
+    var c = adaptiveContrastColor(want, 1, [s.g], target + 0.05, relativeLuminance(s.g) < 0.4);
+    if (!c || contrastRatio(c, s.g) + 0.02 < target) c = relativeLuminance(s.g) < 0.4 ? (parseColor(themeVars && themeVars.text) || { r: 232, g: 232, b: 232, a: 1 }) : { r: 17, g: 17, b: 17, a: 1 };
+    return c;
+  }
   // Pixel statistics against the CURRENT backdrop (what the user sees) and the AUTHOR backdrop (what was designed).
   function pixelStats(img, src, L) {
     var key = src + "|" + Math.round(relativeLuminance(L.cur) * 50) + "|" + Math.round(relativeLuminance(L.auth) * 50);
     if (imageUrlCache.has(key)) return imageUrlCache.get(key);
-    if (urlTainted(src)) return { tainted: true };
+    if (urlTainted(src)) return screenStatsOf(img, src, L) || { tainted: true };
     var nw = img.naturalWidth, nh = img.naturalHeight;
     if (nw * nh > 524288 && img.decode && !decoding.has(img) && !img.__noirDecoded) {
       decoding.add(img);
@@ -4207,7 +4589,8 @@
     if (decoding.has(img)) return "defer";
     // One sampler for every raster the engine reads (img, CSS glyphs, media): the whole image at <= 64 x 32.
     var d = samplePlaced(img, { x: 0, y: 0, dw: nw, dh: nh }, 0, 0, nw, nh, 64, 32);
-    if (!d || d.tainted) return d || { tainted: true };
+    if (d && d.tainted) return screenStatsOf(img, src, L) || d;
+    if (!d) return { tainted: true };
     
     var st = classifyImagePixels(d.data, d.width, d.height, L.cur, L.auth);
     // r15: thin ink smeared under the opaque cut by the downscale. A MediaWiki math fallback SVG (300 x 56 of ~1.5 px
@@ -5368,6 +5751,7 @@
     if (!active) return;
     auditCoverage();
     setTimeout(repairSweep, 600);
+    setTimeout(screenRescan, 300);
     if (diagEnabled) setTimeout(diagAudit, 1500);
     if (!mediaIO) return;
     var vh = window.innerHeight, any = false;
@@ -5596,6 +5980,7 @@
     // text box lies on the media's box. Otherwise the page (Core's colours) is its backdrop.
     if (!mostlyOver(T, M) || bgImageFailed(M)) return;
     if (invertedAncestor(T)) { var irec = record.get(T); if (irec && irec.fg) queueFg(T, null); return; }
+    screenNoteCopy(T);
     var TL = layerOf(T);
     if (!TL.cs || TL.cs.visibility !== "visible") return;
     var rec = record.get(T);
@@ -5757,6 +6142,10 @@
         else { var bd2 = adaptiveContrastColor(fgCur, fgCur.a, band, target + 0.05, true); if (bd2) { choice = "adapt"; pick = bd2; } }
       }
     }
+    // r55: the proposal is checked against the ground the screen showed around the glyphs (a ground drawn by a pseudo box,
+    // a see-through part of a picture Noir took for the picture): one that does not read there takes a colour that does.
+    var wantS = choice === "adapt" ? pick : choice === "auth" ? (authAA || fgAuth) : (halo ? null : fgCur), fixS = wantS ? screenCheckCopy(T, wantS) : null;
+    if (fixS) { choice = "adapt"; pick = fixS; halo = false; }
     overMedia.set(T, gen);
     if (smp) noteJudgedMedia(M, T);
     var trc = record.get(T) || {}; trc.overM = M; record.set(T, trc);
@@ -6631,6 +7020,8 @@
     liftTextGradientOklch: liftTextGradientOklch,
     classifyImagePixels: classifyImagePixels,
     classifyImage: classify,
+    screenUnmix: screenUnmix,           // r55: a picture read from the screen over two grounds -> colour and alpha
+    screenGround: screenGround,         // r55: the one ground shown around copy (null over a busy picture)
     lumRange: lumRange,                 // r32: pure copy-over-media luminance model (stage/merge are plain CSS tiles)
     diagBareUrl: diagBareUrl,           // r33: diagnostic export address scrubber (same rule as the background handler)
     darkBorderLift: darkBorderLift,     // r32: per-side collapsed-border lift (1-4 colour border-color list)

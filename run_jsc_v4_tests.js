@@ -7,7 +7,7 @@
  */
 var BUILD = arguments[0];
 var chrome;   // r35: set by Suite 29 L6 only
-var NOIR_VERSION = "2026.3.2-r54";   // the one version every suite checks (r33: was repeated literally in each suite)
+var NOIR_VERSION = "2026.3.2-r55";   // the one version every suite checks (r33: was repeated literally in each suite)
 var passes = 0;
 function assert(cond, msg) { if (!cond) throw new Error("ASSERT FAILED: " + msg); }
 function pass(msg) { passes++; print("PASS " + passes + ": " + msg); }
@@ -2173,6 +2173,59 @@ function r54check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) {
   });
 })();
 assert(r54Checks.length === 0, r54Checks.length + " r54 check(s) failed:\n    " + r54Checks.join("\n    "));
+// Suite 48: r55: the r54 Safari run (Gemini, Dec 29). Pictures the App Extension cannot read are read from the screen
+// (the extension's own screenshot of the visible area, cropped to small blocks; nothing fetched, nothing sent), copy is
+// checked against the ground shown around it, and a second placeholder that repeats its field's words stays hidden.
+var r55Checks = [];
+function r55check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) { r55Checks.push(name + ": " + (e && e.message || e)); print("  FAIL " + name + ": " + (e && e.message || e)); } }
+(function () {
+  var E = window.__noirEnhance, src = readFile(BUILD + "/noir-enhance.js"), bg = readFile(BUILD + "/background.js");
+  r55check("E1 two reads over black and grey give each pixel's colour and alpha", function () {
+    var G = 40, A = { w: 3, h: 1, data: new Uint8ClampedArray([200, 0, 0, 255,  0, 0, 0, 255,  128, 128, 128, 255]) };
+    var B = { w: 3, h: 1, data: new Uint8ClampedArray([200, 0, 0, 255,  G, G, G, 255,  148, 148, 148, 255]) };
+    var u = E.screenUnmix(A, B), d = u.data;
+    assert(d[3] === 255 && d[0] === 200 && d[1] === 0, "opaque red kept: " + Array.prototype.slice.call(d, 0, 4));
+    assert(d[7] === 0, "clear pixel: alpha " + d[7]);
+    assert(Math.abs(d[11] - 128) <= 3 && d[8] >= 250, "half-transparent white: " + Array.prototype.slice.call(d, 8, 12));
+    var k = 0.84, Ak = { w: 2, h: 1, data: new Uint8ClampedArray([Math.round(200 * k), 0, 0, 255,  0, 0, 0, 255]) }, Bk = { w: 2, h: 1, data: new Uint8ClampedArray([Math.round(200 * k), 0, 0, 255,  Math.round(G * k), Math.round(G * k), Math.round(G * k), 255]) };
+    var uk = E.screenUnmix(Ak, Bk, k).data;
+    assert(uk[3] === 255 && Math.abs(uk[0] - 200) <= 2 && uk[7] === 0, "a read kept dimmed is divided out: " + Array.prototype.slice.call(uk, 0, 8));
+  });
+  r55check("E2 the ground around copy is the one colour most pixels share; a busy picture gives none", function () {
+    var n = 200, a = new Uint8ClampedArray(n * 4);
+    for (var i = 0; i < n; i++) { var w = i % 5 === 0; a[i * 4] = w ? 250 : 10; a[i * 4 + 1] = w ? 250 : 36; a[i * 4 + 2] = w ? 250 : 99; a[i * 4 + 3] = 255; }
+    var g = E.screenGround({ w: 20, h: 10, data: a }, { r: 250, g: 250, b: 250, a: 1 });
+    assert(g && Math.abs(g.r - 10) < 3 && Math.abs(g.b - 99) < 3, "navy ground: " + JSON.stringify(g));
+    var b = new Uint8ClampedArray(n * 4);
+    for (var j = 0; j < n; j++) { b[j * 4] = (j * 37) % 256; b[j * 4 + 1] = (j * 91) % 256; b[j * 4 + 2] = (j * 53) % 256; b[j * 4 + 3] = 255; }
+    assert(E.screenGround({ w: 20, h: 10, data: b }, { r: 255, g: 255, b: 255, a: 1 }) === null, "busy picture: no single ground");
+  });
+  r55check("E3 unreadable pictures are queued for a screen read and judged on those pixels from then on (store badge, no-flip and markup guesses step aside)", function () {
+    assert(src.indexOf('if (pst0 && pst0.tainted) { if (screenQueuePic(img, psrc) && screenVisibleNow(img) && !copyOver(img, rect).length) { whyPic(img, "screen-wait"); return; } }') >= 0, "queue; on screen with no copy over it, the verdict waits for the read");
+    assert(src.indexOf("if (urlTainted(src)) return screenStatsOf(img, src, L) || { tainted: true };") >= 0, "pixelStats uses screen pixels");
+    assert(src.indexOf("if (!themeVars.isLightTheme && !spx && storeBadge(img))") >= 0, "store badge rule only without pixels");
+    assert(src.indexOf('whyPic(img, "screen-lost"); L = Object.assign({}, L, { auth: WHITE });') >= 0, "art lost on its shown ground");
+  });
+  r55check("E4 only a picture shown as drawn is read, on screen, unobstructed, and the page's own styles come back after the read", function () {
+    assert(src.indexOf('if (at && !SCR_READABLE.test(at)) { pass(el, q.src); passed++; continue; }') >= 0 && src.indexOf("var SCR_READABLE = /^(none|outline|unread-mark|dim|dim-rim)$/") >= 0, "shown as drawn or dimmed by brightness at read time");
+    assert(src.indexOf("if (!p || !screenClear(el, p)) { pass(el, q.src); passed++; continue; }") >= 0 && src.indexOf("screenStyle(batch[i].el, null)") >= 0, "on screen, clear, restored");
+  });
+  r55check("E5 the copy rule's proposal is checked against the screen's ground", function () {
+    assert(src.indexOf("fixS = wantS ? screenCheckCopy(T, wantS) : null;") >= 0, "check");
+    assert(src.indexOf("if (rec && rec.hidden) return;") >= 0, "hidden copy never read");
+  });
+  r55check("E6 the Web Extension's background answers with its own tab's screenshot only (active tab, top frame), as blocks", function () {
+    assert(bg.indexOf('msg.destination === "noirScreen" && msg.type === "noirScreenCapture"') >= 0 && bg.indexOf("!tab.active || sender.frameId") >= 0, "own active tab");
+    assert(bg.indexOf("chrome.tabs.captureVisibleTab(tab.windowId") >= 0 && bg.indexOf("function noirScreenBlocks(url, sp)") >= 0, "capture and crop");
+  });
+  r55check("E7 a second placeholder that repeats its field's placeholder stays hidden; a light-DOM container is not a painter", function () {
+    assert(src.indexOf('a[i].replace(/\\s+/g, " ").trim().toLowerCase() === words') >= 0, "placeholder words");
+    assert(src.indexOf("if (composedContains(E, el)) { if (layerOf(E).curOwn.a >= 0.995) return null; continue; }") >= 0, "composed container");
+    assert(src.indexOf('diagRecord("hide-skip"') >= 0, "logged when not hidden");
+  });
+})();
+assert(r55Checks.length === 0, r55Checks.length + " r55 check(s) failed:\n    " + r55Checks.join("\n    "));
+
 
 
 
@@ -2182,5 +2235,6 @@ pass("r51: repair sweep, late sheets, outranked forms, see-through pills over ph
 pass("r52: hidden-by-colour copy kept hidden, picture copy left to the picture model, self-backed badges, logo links (r51 Safari run)");
 pass("r53: shadow-root placeholders, pictures stacked behind cards, wide flat strips, dark wordmarks (r52 Safari run)");
 pass("r54: nested shadow fields, flex items behind cards, unreadable logo strips, store badges, picture diagnostics (r53 Safari run)");
+pass("r55: pictures and copy judged on screen pixels (the extension's own screenshot, no fetch), repeated placeholders hidden (r54 Safari run)");
 
 print("ALL " + passes + " JSC v4 SUITES PASSED");

@@ -1,4 +1,4 @@
-# STATE — Noir 2026.3.2 patched build   (updated 2026-12-29, 2026.3.2-r54)
+# STATE — Noir 2026.3.2 patched build   (updated 2026-12-29, 2026.3.2-r55)
 
 ## Goal
 Zero-lag, zero-pop-in OLED dark mode across macOS Extension.appex, Mac Extension.appex and the unsigned iOS .ipa,
@@ -40,6 +40,18 @@ skipped r8-r32 and now restarts at r33).
 - `darkBorderLift()` floor 3:1 (2.4:1 disabled), up from 2.6:1: the Mac WKWebView tab underline sat at 2.99:1. Suite 28
   uses the Mac's computed values. Open: why Core maps `#0a84ff` (border) to 2.99:1 on Apple WebKit and 3.31:1 on
   WebKitGTK, and `#2a2a2a` to a lighter grey on the Mac; the Mac command prints the tags and raw computed sides.
+
+## r55
+- Screen pixels: noir-enhance asks for crops of the visible area (appext: "noirScreenCapture" -> NoirDiagStore.m
+  NDScreenCapture via SFSafariPage getScreenshotOfVisibleArea; webext: background noirScreen + captureVisibleTab).
+  Request rects [x,y,w,h,tw,th] CSS px, reply base64 RGBA blocks. Harness: Swift NativeScreen (takeSnapshot), GTK
+  __noirScreenQ + python screen_pump (get_snapshot).
+- Pictures: tainted + shown as drawn (timg none/outline/unread-mark) + >= 50% on screen + unobstructed -> two reads over
+  grey 0 and 40 -> screenUnmix -> screenPix/screenBySrc; pixelStats returns screen stats (st.screen) for tainted urls.
+  planImage: storeBadge only without screen pixels; no-flip bypass when screenLost >= 0.25 on a dark shown ground.
+- Copy: planTextOverMedia candidates -> screenRunCopy -> screenGround (dominant non-text colour) -> screenFixCopy and
+  screenCheckCopy on later plans. Skips hidden copy, faded (< 0.95 opacity), clip-text.
+- hiddenCopyProof: placeholder/aria-label word match; composedContains for light-DOM containers; hide-skip diag.
 
 ## r54
 - From the r53 Safari run. The macOS App Extension reads no pixels of cross-origin <img> (log: Nike strips "kept" via

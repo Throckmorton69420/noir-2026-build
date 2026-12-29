@@ -11,6 +11,41 @@ All notable changes to the patched Noir Safari extension (macOS WebExtension, ma
 
 ---
 
+## [2026.3.2-r55] - 2026-12-29
+From the r54 Mac run (every suite and every gate from r33 to r54 passed) and Gemini's r54 Safari run (log of 9212
+entries, screenshots in noir-test-r54 on the Desktop). Etsy's "Save big" photo is fixed (r54). Reddit, Nike, Zillow,
+USPS and CVS were still wrong. The log shows one cause behind most of them: Noir judged pictures and copy it could not
+see. Safari's macOS App Extension cannot read the pixels of pictures from other hosts, so those verdicts came from
+markup; Zillow's badges turned out to be white art (the store-badge rule assumed black), and Nike's bands and Zillow's
+wordmark had nothing in the markup to go by.
+### New: screen pixels
+- Noir asks its own app for what is on screen. The Safari App Extension takes a screenshot of the visible part of the
+  page (SFSafariPage), crops the boxes the page asked for and sends back small RGBA blocks to that page only; the Web
+  Extension does the same with tabs.captureVisibleTab of its own active tab. Nothing is fetched, stored or sent anywhere.
+- Pictures whose pixels cannot be read are read from the screen once they are on screen and still shown as drawn: twice,
+  over black and then dark grey set under the picture for a frame, which gives every pixel's colour and transparency.
+  They are then judged exactly like readable pictures, and the store-badge and "page did not change" shortcuts step aside.
+- Copy over pictures is checked against the ground the screen shows around its glyphs (a panel drawn by a pseudo
+  element, a see-through part of a background picture). Copy that does not read there takes its hue at a lightness that
+  does. Copy the author drew in its own ground's colour is never read or changed.
+### Fixed
+- **Reddit's doubled "Search Reddit".** A second placeholder that repeats its field's placeholder word for word stays
+  hidden wherever the field's box lies, and a light-DOM container around a component is no longer taken for a painter.
+  When copy drawn in its ground's colour is not kept hidden, the log now says which check stopped it ("hide-skip").
+- **Nike's white bands and the black lettering on transparent art, Zillow's wordmark and white store badges**: judged
+  from screen pixels (offline, the same pictures served so the page cannot read them: all four fail on r54, pass on r55).
+### Not reproduced offline
+- **USPS's banner heading and CVS's footer copy.** The offline pages built from the log did not show the failure, so the
+  screen check of copy is the fix in place; the next run's "copy-screen" log entries show what it measured on those sites.
+### Diagnostics
+- "img-screen" (a picture read from the screen), "copy-screen" (the ground measured around copy and the contrast),
+  "hide-skip" (why copy drawn in its ground's colour was shown).
+### Tests
+- Gates r55 (5) on Mac and WebKitGTK; both harnesses answer the screen request with their web view's own snapshot.
+  JSC Suite 48. verify_all.py runs the native crop on a test picture.
+
+---
+
 ## [2026.3.2-r54] - 2026-12-29
 From the r53 Mac run (every suite and every gate from r33 to r53 passed) and Gemini's r53 Safari run (log of 6637
 entries, screenshots in noir-test-r53 on the Desktop). Zillow's hero photo is fixed (r53). Four r53 fixes worked on
