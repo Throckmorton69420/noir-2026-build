@@ -7,7 +7,7 @@
  */
 var BUILD = arguments[0];
 var chrome;   // r35: set by Suite 29 L6 only
-var NOIR_VERSION = "2026.3.2-r56";   // the one version every suite checks (r33: was repeated literally in each suite)
+var NOIR_VERSION = "2026.3.2-r57";   // the one version every suite checks (r33: was repeated literally in each suite)
 var passes = 0;
 function assert(cond, msg) { if (!cond) throw new Error("ASSERT FAILED: " + msg); }
 function pass(msg) { passes++; print("PASS " + passes + ": " + msg); }
@@ -486,8 +486,8 @@ pass("r19 iPadOS popup/background hardening: CURRENT_PLATFORM, DEFAULT_CONFIG fa
 
   // 2. matCSS / plate use var(--noir-img-filter, none); stage/merge/halo/invert/wash compose var(--noir-img-filter, brightness(1)); QR stays filter: none
   assert(enh.indexOf("filter: var(--noir-img-filter, none) !important;") !== -1, "noir-enhance.js matCSS/plate must respect --noir-img-filter");
-  assert(enh.indexOf('[data-noir-timg=\\"stage\\"] { background-color: var(--noir-enh-bg, #c4c8ce) !important; background-image: none !important; border-radius: 10px !important; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08) !important; filter: var(--noir-img-filter, none) !important;') !== -1, "noir-enhance.js stage must compose --noir-img-filter without double-dimming");
-  assert(enh.indexOf('[data-noir-timg=\\"merge\\"] { background-color: #d8dce2 !important; background-image: none !important; border-radius: 10px !important; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08) !important; filter: var(--noir-img-filter, none) !important;') !== -1, "noir-enhance.js merge must compose --noir-img-filter without double-dimming");
+  assert(enh.indexOf('[data-noir-timg=\\"stage\\"] { background-color: var(--noir-enh-bg, #c4c8ce) !important; background-image: none !important; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08) !important; filter: var(--noir-img-filter, none) !important;') !== -1, "noir-enhance.js stage must compose --noir-img-filter without double-dimming");
+  assert(enh.indexOf('[data-noir-timg=\\"merge\\"] { background-color: #d8dce2 !important; background-image: none !important; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08) !important; filter: var(--noir-img-filter, none) !important;') !== -1, "noir-enhance.js merge must compose --noir-img-filter without double-dimming");
   assert(enh.indexOf("filter: drop-shadow(0 0 0.75px rgba(255, 255, 255, 0.55)) var(--noir-img-filter, brightness(1)) !important;") !== -1, "noir-enhance.js halo must compose --noir-img-filter");
   assert(enh.indexOf("filter: invert(1) hue-rotate(180deg) var(--noir-img-filter, brightness(1)) !important;") !== -1, "noir-enhance.js invert must compose --noir-img-filter");
   assert(enh.indexOf("filter: brightness(0.1) var(--noir-img-filter, brightness(1)) !important;") !== -1, "noir-enhance.js wash must compose --noir-img-filter");
@@ -2207,7 +2207,7 @@ function r55check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) {
     assert(src.indexOf('whyPic(img, "screen-lost"); L = Object.assign({}, L, { auth: WHITE });') >= 0, "art lost on its shown ground");
   });
   r55check("E4 only a picture shown as drawn is read, on screen, unobstructed, and the page's own styles come back after the read", function () {
-    assert(src.indexOf('if (at && !(q.glyph ? SCR_GLYPH_READABLE : SCR_READABLE).test(at)) { pass(el, q.src, "verdict:" + at, q.glyph); passed++; continue; }') >= 0 && src.indexOf("var SCR_READABLE = /^(none|outline|unread-mark|dim|dim-rim)$/") >= 0, "shown as drawn or dimmed by brightness at read time");
+    assert(src.indexOf('if (at && !q.guess && !(q.glyph ? SCR_GLYPH_READABLE : SCR_READABLE).test(at)) { pass(el, q.src, "verdict:" + at, q.glyph); passed++; continue; }') >= 0 && src.indexOf("var SCR_READABLE = /^(none|outline|unread-mark|dim|dim-rim)$/") >= 0, "shown as drawn or dimmed by brightness at read time");
     assert(src.indexOf('if (!screenClear(el, p)) { pass(el, q.src, "covered", q.glyph); passed++; continue; }') >= 0 && src.indexOf("screenStyle(batch[i].el, null)") >= 0, "on screen, clear, restored");
   });
   r55check("E5 the copy rule's proposal is checked against the screen's ground", function () {
@@ -2272,6 +2272,48 @@ function r56check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) {
 })();
 assert(r56Checks.length === 0, r56Checks.length + " r56 check(s) failed:\n    " + r56Checks.join("\n    "));
 
+// Suite 50: r57: the three r55 Safari findings left open by r56. A tile set its own 10 px corners and squared round
+// pictures (Target); a picture passed over once kept its guessed tile and was never read; a 16 px link icon on its own
+// white square missed the light-box test (CVS, CSS picture) or kept Core's light-on-light pair (inline SVG); Core's
+// per-shape size rule darkened logo tiles' plates and kept their wordmarks black (Stripe); a copy read was trusted after
+// the boxes under it changed colour.
+var r57Checks = [];
+function r57check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) { r57Checks.push(name + ": " + (e && e.message || e)); print("  FAIL " + name + ": " + (e && e.message || e)); } }
+(function () {
+  var E = window.__noirEnhance, src = readFile(BUILD + "/noir-enhance.js"), pre = readFile(BUILD + "/noir-prepaint.js");
+  r57check("G1 tiles and mats never set a corner radius (the picture keeps the author's shape), in enhance and in Stage 0", function () {
+    var tiles = src.split("\n").filter(function (l) { return /data-noir-timg=\\"(stage|merge)\\"\] \{/.test(l) || /function matCSS/.test(l) || /return sel \+ " \{ background-color/.test(l); });
+    assert(tiles.length >= 3, "tile rules found: " + tiles.length);
+    tiles.forEach(function (l) { assert(l.indexOf("border-radius") < 0, "radius in: " + l.slice(0, 80)); });
+    assert(pre.indexOf("border-radius:10px") < 0, "Stage 0 radius");
+  });
+  r57check("G2 a guessed verdict is read when the picture comes on screen (up, down or sideways)", function () {
+    assert(src.indexOf("if (at && !guessed && !(glyph ? SCR_GLYPH_READABLE : SCR_READABLE).test(at)) return false;") >= 0, "queue");
+    assert(src.indexOf("if (at && !q.guess && !(q.glyph ? SCR_GLYPH_READABLE : SCR_READABLE).test(at))") >= 0, "run");
+    assert(src.indexOf("r.right <= 0 || r.left >= vw") >= 0, "sideways");
+  });
+  r57check("G3 a 16 px icon on its own white square is a light box; a dark badge and a photo are not", function () {
+    function pic(w, h, f) { var n = w * h, d = new Uint8ClampedArray(n * 4); for (var i = 0; i < n; i++) { var v = f(i % w, Math.floor(i / w)); d[i * 4] = d[i * 4 + 1] = d[i * 4 + 2] = v; d[i * 4 + 3] = 255; } return { w: w, h: h, data: d }; }
+    // the external-link arrow: strokes cover ~45% of a 16 px box
+    assert(E.lightBoxPixels(pic(16, 16, function (x, y) { return (x + y) % 2 === 0 && x > 2 && y > 2 && x < 14 && y < 14 ? 26 : (x === 3 || y === 12 ? 26 : 255); })) === true, "link icon");
+    assert(E.lightBoxPixels(pic(16, 16, function (x, y) { return x > 3 && x < 12 && y === 8 ? 255 : 20; })) === false, "dark badge");
+    assert(E.lightBoxPixels(pic(16, 16, function (x, y) { return 255 - (x + y) * 6; })) === false, "shaded photo");
+  });
+  r57check("G4 a CSS picture's screen read waits for its file", function () {
+    assert(src.indexOf('if (bgImage(url, waiter, function (w) { imageJobs.push({ el: w, glyph: true }); }) === "defer") return "defer";') >= 0, "load first");
+  });
+  r57check("G5 an inline SVG drawn on its own plate keeps a readable pair: plate to the dark polarity, lost ink flipped", function () {
+    assert(src.indexOf("function plateGlyphs(svg, plate, shapes)") >= 0 && src.indexOf("var plateNow = plateGlyphs(svg, plate && !themeVars.isLightTheme && !mediaUnder ? plate : null, shapes);") >= 0, "wired");
+    assert(src.indexOf('[data-noir-surface=\\"glyph\\"] { fill: var(--noir-enh-bg) !important; stroke: var(--noir-enh-bd) !important; }') >= 0, "paint rule");
+    assert(src.indexOf("pc = tracked ? trackCol.get(plate.el) : parseColor(pp.fill)") >= 0, "a track-darkened plate is the plate shown");
+  });
+  r57check("G6 a copy read holds only while the boxes under the copy paint as they did, and is not taken mid-transition", function () {
+    assert(src.indexOf("if (s.sig !== copyGroundSig(T)) { screenCopy.delete(T); screenQueueCopy(T); return null; }") >= 0, "invalidated");
+    assert(src.indexOf("if (copyChainEasing(T)) {") >= 0, "transition wait");
+  });
+})();
+assert(r57Checks.length === 0, r57Checks.length + " r57 check(s) failed:\n    " + r57Checks.join("\n    "));
+
 
 
 
@@ -2283,5 +2325,6 @@ pass("r53: shadow-root placeholders, pictures stacked behind cards, wide flat st
 pass("r54: nested shadow fields, flex items behind cards, unreadable logo strips, store badges, picture diagnostics (r53 Safari run)");
 pass("r55: pictures and copy judged on screen pixels (the extension's own screenshot, no fetch), repeated placeholders hidden (r54 Safari run)");
 pass("r56: point-sampled screen reads without the copy laid over pictures, CSS-picture badges, copy over CSS pictures, hidden placeholders (r55 Safari run, r55 Mac gates)");
+pass("r57: tiles keep the picture's shape, guessed verdicts read on screen, small self-backed icons and logo tiles keep their pair, copy reads follow their ground (r55 Safari run)");
 
 print("ALL " + passes + " JSC v4 SUITES PASSED");

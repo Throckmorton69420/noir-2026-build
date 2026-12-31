@@ -2468,6 +2468,33 @@ final class Harness {
         return r
     }
 
+    func runR57Gates() async throws -> [String: Any] {
+        print("== r57 gates (round pictures keep their shape, a picture passed over once is read on screen, small icons on their own white square in every form, logo tiles on their own plate, a button's label over a picture)")
+        _ = try newWebView(noir: true, config: config(theme: "black"), width: 1280, height: 1100)
+        try await load(html: try read((buildDir as NSString).appendingPathComponent("fixtures/gates/r57.html")), base: "http://\(siteHost)/r57.html")
+        await sleep(14000)
+        let probe = try read((buildDir as NSString).appendingPathComponent("fixtures/probe-r57.js"))
+        let r = try await call("return " + probe, world: .page)
+        let v = try await vis()
+        func obj(_ id: String) -> [String: Any] { (r[id] as? [String: Any]) ?? [:] }
+        func rect(_ id: String) -> [Double] { (obj(id)["r"] as? [Double]) ?? [0, 0, 0, 0] }
+        func inset(_ id: String, _ d: Double) -> [Double] { let q = rect(id); return [q[0] + d, q[1] + d, max(1, q[2] - 2 * d), max(1, q[3] - 2 * d)] }
+        func st(_ id: String, _ k: String) -> String { (obj(id)[k] as? String) ?? "none" }
+        // Outside a round picture's circle the page shows: a square tile or a white square lights the corners.
+        func corner(_ id: String) -> Double { let q = rect(id); return [[q[0] + 6, q[1] + 6], [q[0] + q[2] - 7, q[1] + 6], [q[0] + 6, q[1] + q[3] - 7], [q[0] + q[2] - 7, q[1] + q[3] - 7]].map { v.at($0) }.max() ?? 1 }
+        let rads = (0..<9).map { st("c\($0)", "rad") }, cn = ["c2", "c7", "c8"].map { corner($0) }
+        let icons = ["n1", "n2", "nb", "ns", "nr"].map { (v.box(rect($0)).mean, v.box(rect($0)).ink) }
+        let tiles = ["t1", "t2", "t3"].map { v.box(inset($0, 6)).ink }
+        let rb = v.box(rect("rb")).ink
+        print("   r57 values: radii \(Set(rads).sorted()) corners \(cn.map { String(format: "%.3f", $0) }) reads \(st("c7", "why")) / \(st("c8", "why")) icons \(icons.map { String(format: "%.3f/%.2f", $0.0, $0.1) }) tiles \(tiles.map { String(format: "%.2f", $0) }) button \(String(format: "%.2f", rb))")
+        gate("r57/round-pictures-keep-their-round-shape-under-every-treatment", rads.allSatisfy { $0 == "50%" } && cn.allSatisfy { $0 < 0.1 }, r)
+        gate("r57/a-picture-passed-over-once-is-read-when-it-comes-on-screen", st("c7", "why").hasPrefix("scr:") && st("c8", "why").hasPrefix("scr:"), r)
+        gate("r57/small-icons-on-their-own-white-square-are-not-white-squares-in-any-form", icons.allSatisfy { $0.0 < 0.4 && $0.1 >= 3 }, r)
+        gate("r57/logo-tiles-keep-their-ink-readable-on-their-own-plate", tiles.allSatisfy { $0 >= 3 }, r)
+        gate("r57/a-button-over-a-picture-keeps-its-label-readable", rb >= 4.5, r)
+        return r
+    }
+
     /// Viewport snapshot as RGBA bytes + scale (device px per CSS px).
     func snapRGBA() async throws -> (buf: [UInt8], w: Int, h: Int, scale: Double, cg: CGImage) {
         guard let wv = webView else { throw HarnessError.badResult("no webview") }
@@ -2850,6 +2877,7 @@ final class Harness {
                 if want.contains("r54") { report["r54"] = try await runR54Gates() }
                 if want.contains("r55") { report["r55"] = try await runR55Gates() }
                 if want.contains("r56") { report["r56"] = try await runR56Gates() }
+                if want.contains("r57") { report["r57"] = try await runR57Gates() }
                 if want.contains("gemini") { report["gemini"] = try await runGeminiGates() }
                 if want.contains("lifecycle") { report["lifecycle"] = try await runLifecycle() }
                 if want.contains("closedShadow") { try await runClosedShadowSepia() }
@@ -2924,6 +2952,7 @@ final class Harness {
             report["r54"] = try await runR54Gates()
             report["r55"] = try await runR55Gates()
             report["r56"] = try await runR56Gates()
+            report["r57"] = try await runR57Gates()
             report["gemini"] = try await runGeminiGates()
             report["legibilityQuick"] = try await runLegibility(full: false, filter: nil, gate: true)
             report["lifecycle"] = try await runLifecycle()

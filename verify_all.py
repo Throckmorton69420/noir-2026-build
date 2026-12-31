@@ -6,8 +6,8 @@ import zipfile
 
 bdir = os.path.dirname(os.path.abspath(__file__))
 app = "/Applications/Patched-Noir.app"
-ipa = os.path.join(bdir, "Noir-2026.3.2-r56-Fixed-iOS.ipa")
-mac_zip = os.path.join(bdir, "Noir-2026.3.2-r56-Fixed-macOS.zip")
+ipa = os.path.join(bdir, "Noir-2026.3.2-r57-Fixed-iOS.ipa")
+mac_zip = os.path.join(bdir, "Noir-2026.3.2-r57-Fixed-macOS.zip")
 jsc = "/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Helpers/jsc"
 
 def sha(data): return hashlib.sha256(data).hexdigest()
@@ -59,7 +59,7 @@ _pre = {m.group(1): _norm(m.group(2)) for m in _re.finditer(r'html body img\[dat
 _enh_src = open(f"{bdir}/noir-enhance.js", encoding="utf-8").read()
 _enh = {m.group(1): _norm(m.group(2)) for m in _re.finditer(r'"html body img\[data-noir-timg=\\"([\w-]+)\\"\][^{\n]*\{ ([^}]*)\}', _enh_src)}
 for m in _re.finditer(r'matCSS\("html body img\[data-noir-timg=\\"([\w-]+)\\"\][^)]*?, "([^"]+)", "([^"]+)"\)', _enh_src):
-    _enh[m.group(1)] = _norm(f"background-color: {m.group(2)} !important; background-image: none !important; border-radius: 10px !important; box-shadow: inset 0 0 0 1px {m.group(3)} !important; filter: var(--noir-img-filter, none) !important;")
+    _enh[m.group(1)] = _norm(f"background-color: {m.group(2)} !important; background-image: none !important; box-shadow: inset 0 0 0 1px {m.group(3)} !important; filter: var(--noir-img-filter, none) !important;")
 assert len(_enh) >= 8, f"could not parse enhance img treatments: {sorted(_enh)}"
 assert set(_pre) == set(_enh), f"Stage-0 prepaint img treatments {sorted(_pre)} != enhance {sorted(_enh)}"
 for _k in _enh:

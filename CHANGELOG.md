@@ -11,6 +11,31 @@ All notable changes to the patched Noir Safari extension (macOS WebExtension, ma
 
 ---
 
+## [2026.3.2-r57] - 2026-12-31
+Three findings from Gemini's r55 Safari run that r56 did not close, reproduced on a new test page (fixtures/gates/r57.html)
+before fixing: 1 of its 5 checks passes on r56, 5 of 5 on r57.
+### Causes and fixes
+- Target, the light square behind "Store Events": Target draws its round category pictures with the picture's own 50%
+  corner radius. Noir's studio tile set a 10 px radius on the picture, so a round picture became a light square. Tiles
+  and mats no longer set any radius (enhance and Stage 0). The picture was also never read: it was last in a row that
+  scrolls sideways, so the first read passed it over, it got a guessed tile, and r56 never read a picture under a tile.
+  A verdict given without a read is now a guess that is read when the picture comes on screen, sideways included.
+- CVS, white squares beside "Privacy policy" and similar links: a 16 px external-link icon drawn on its own white square.
+  As an image it was already inverted. As a CSS picture it missed the light-box test (its strokes cover about 45% of the
+  box; the test wanted 55% light); the test now asks that light is the box's main tone. Drawn inline, Core treats a
+  shape under 32 px as ink, so the white square and its dark arrow both stayed light. A CSS picture's read also now
+  waits for its file to arrive.
+- Stripe, dark logos on dark-grey tiles (WIX, Squarespace and the like): the logos are inline SVGs on a white rounded
+  plate. Noir's track rule darkened the plate and left the black wordmark black. Any inline SVG drawn on its own plate
+  now keeps a readable pair: where the author's plate and ink read (3:1) and the shown pair does not, a neutral plate
+  takes the dark theme's polarity and the lost ink takes its author colour with the lightness flipped (black to white,
+  navy to light blue). A brand-coloured plate gets the author's whole pairing back.
+- Stripe's "Register now" button: in our engines its label reads at 7:1 (light purple on the darkened pill). A read of
+  the ground under a label is now dropped when the boxes under the label change colour after it, and is not taken while
+  a colour transition is running (the button eases its background over 0.3 s), so a stale read cannot pick dark copy.
+
+---
+
 ## [2026.3.2-r56] - 2026-12-31
 From the r55 Mac run (build, signing, the native screen code and all 48 suites passed; four WebKit gates failed only on
 the Mac: r48 hero and card, r54 logo strip, r55 white band) and Gemini's r55 Safari run (12,889 log entries,

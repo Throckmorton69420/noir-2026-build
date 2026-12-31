@@ -41,6 +41,19 @@ skipped r8-r32 and now restarts at r33).
   uses the Mac's computed values. Open: why Core maps `#0a84ff` (border) to 2.99:1 on Apple WebKit and 3.31:1 on
   WebKitGTK, and `#2a2a2a` to a lighter grey on the Mac; the Mac command prints the tags and raw computed sides.
 
+## r57
+- Tiles (stage, merge, mats) set no border-radius, in enhance and Stage 0: the author's shape stays (Target's 50% circles).
+- screenQueuePic: a verdict given after a pass (screenSkip == src) is a guess: queued and read under any treatment
+  (q.guess). screenRescan also checks left/right (sideways rows).
+- glyphStats tainted path waits for bgImage(url) to load before queueing the read.
+- lightBoxPixels: light >= 40% and >= 1.1x dark (was 55%), mid <= 25%: 16 px link icons on white squares.
+- plateGlyphs(svg, plate, shapes): selfPlate SVGs whose author pair read (3:1) and shown pair does not: neutral plate
+  -> dark (flipped, or as shown), lost ink -> flipRGB(author); brand plate -> author pair. data-noir-surface="glyph"
+  (fill --noir-enh-bg, stroke --noir-enh-bd). trackSurface's colour (trackCol) is the plate shown.
+- Copy reads: copyGroundSig (box colours under the copy) stored with each read; screenCheckCopy drops a read whose
+  ground changed; copyChainEasing defers reads while a colour transition runs (up to 8 x 400 ms).
+- Gates r57 (XO_NOFETCH=1 in GTK, 14 s like the Mac harness).
+
 ## r56
 - Screen crops point-sampled (NoirDiagStore.m NDScreenBlocks: draw 1:1, pick cell centres; Swift harness same; background
   imageSmoothingEnabled=false; GTK harness same). verify_all stripe test. GTK harness env NOIR_SCR_AREA=1 emulates an

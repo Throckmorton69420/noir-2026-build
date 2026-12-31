@@ -1,4 +1,4 @@
-/* Noir Enhance v4 — lazy geometry / pixel / motion engine (2026.3.2-r56).
+/* Noir Enhance v4 — lazy geometry / pixel / motion engine (2026.3.2-r57).
  * Core Noir owns every colour (and, Patch 19, exposes the author's originals as --noir-o-bg / --noir-o-fg).
  * This layer decides only what CSS cannot: text that Core left below min(author contrast, WCAG AA), transparent
  * images whose backdrop flipped light -> dark (pixels decide invert vs. author plate, one verdict per visual group),
@@ -159,7 +159,7 @@
     var host = "";
     try { host = String(location.hostname || ""); } catch (_) {}
     return {
-      version: "2026.3.2-r56",
+      version: "2026.3.2-r57",
       exportedAt: new Date().toISOString(),
       enabled: diagEnabled,
       host: host,
@@ -826,7 +826,7 @@
   }
 
   function matCSS(sel, bg, ring) {
-    return sel + " { background-color: " + bg + " !important; background-image: none !important; border-radius: 10px !important; box-shadow: inset 0 0 0 1px " + ring + " !important; filter: var(--noir-img-filter, none) !important; }\n";
+    return sel + " { background-color: " + bg + " !important; background-image: none !important; box-shadow: inset 0 0 0 1px " + ring + " !important; filter: var(--noir-img-filter, none) !important; }\n";
   }
 
   function buildEnhanceCSS(isShadow, tv) {
@@ -851,6 +851,7 @@
       pre + "[data-noir-ink~=\"b\"]::before { background-color: var(--noir-enh-ink-b) !important; }\n" +
       pre + "[data-noir-ink~=\"a\"]::after { background-color: var(--noir-enh-ink-a) !important; }\n" +
       pre + "[data-noir-surface=\"shape\"] { fill: var(--noir-enh-bg) !important; }\n" +
+      pre + "[data-noir-surface=\"glyph\"] { fill: var(--noir-enh-bg) !important; stroke: var(--noir-enh-bd) !important; }\n" +
       pre + "[data-noir-surface=\"paint\"][data-noir-inline-fill] { fill: var(--noir-enh-bg) !important; }\n" +
       pre + "[data-noir-surface=\"paint\"][data-noir-inline-stroke] { stroke: var(--noir-enh-bd) !important; }\n" +
       pre + "[data-noir-surface=\"flat\"] { background-color: transparent !important; box-shadow: none !important; }\n" +
@@ -878,8 +879,10 @@
       // backed photo on a #d8dce2 tile. Both are plain CSS backgrounds under the unfiltered picture: no SVG filter, no
       // key, no rim (r16 dropped the r10-r15 in-document key filter: its zoom/crop on composited tiles, white halo and
       // 8-bit un-matte colour shift). The copy judge models exactly this: the file's pixels over the tile.
-      "html body img[data-noir-timg=\"stage\"], " + pre + "[data-noir-timg=\"stage\"] { background-color: var(--noir-enh-bg, #c4c8ce) !important; background-image: none !important; border-radius: 10px !important; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08) !important; filter: var(--noir-img-filter, none) !important; mix-blend-mode: normal !important; }\n" +
-      "html body img[data-noir-timg=\"merge\"], " + pre + "input[data-noir-timg=\"merge\"], " + pre + "img[data-noir-timg=\"merge\"] { background-color: #d8dce2 !important; background-image: none !important; border-radius: 10px !important; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08) !important; filter: var(--noir-img-filter, none) !important; mix-blend-mode: normal !important; }\n" +
+      // r57: a tile never changes the picture's shape. r10-r56 set a 10 px radius here, which squared Target's round
+      // category pictures (the author's 50% radius lost: a light square behind "Store Events").
+      "html body img[data-noir-timg=\"stage\"], " + pre + "[data-noir-timg=\"stage\"] { background-color: var(--noir-enh-bg, #c4c8ce) !important; background-image: none !important; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08) !important; filter: var(--noir-img-filter, none) !important; mix-blend-mode: normal !important; }\n" +
+      "html body img[data-noir-timg=\"merge\"], " + pre + "input[data-noir-timg=\"merge\"], " + pre + "img[data-noir-timg=\"merge\"] { background-color: #d8dce2 !important; background-image: none !important; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08) !important; filter: var(--noir-img-filter, none) !important; mix-blend-mode: normal !important; }\n" +
       // r40: a photo whose pixels this world cannot read, sized like a product thumbnail, on a page the author drew
       // light: most are shot on white, and that white glared on OLED black (the r39 Safari run: Amazon, Target, Best
       // Buy, Walmart, Home Depot, eBay, Etsy, CVS). It is dimmed, colours kept.
@@ -3134,6 +3137,9 @@
       // read them, so they stayed white boxes on the dark footer, r55 run).
       var sp = box ? screenPix.get(box) : null;
       if (sp && sp.glyph && sp.src === url) { var sst = classifyImagePixels(sp.data, sp.w, sp.h, cur, auth); sst.screen = true; return sst; }
+      // r57: the file has to have arrived before the screen can show it (a read of a picture still loading saw nothing
+      // and kept that verdict). Loading a cross-origin file into an Image needs no CORS: only its pixels are closed.
+      if (bgImage(url, waiter, function (w) { imageJobs.push({ el: w, glyph: true }); }) === "defer") return "defer";
       var queued = !!box && screenQueuePic(box, url, false, true);
       return { tainted: true, wait: queued && screenVisibleNow(box) };
     }
@@ -3804,7 +3810,9 @@
       if (Math.max(d[i], d[i + 1], d[i + 2]) - Math.min(d[i], d[i + 1], d[i + 2]) > 60) col++;
     }
     var n = d.length / 4;
-    return op >= 0.85 * n && li >= 0.55 * op && dk >= 0.02 * op && mid <= 0.2 * op && col <= 0.2 * op;
+    // r57: the light ground is the box's main tone, not a fixed 55%: on a 16 px link icon the strokes cover ~45% of the
+    // box (CVS's external-link square stayed white at 54% light). Dark ink that outweighs the light is a dark badge.
+    return op >= 0.85 * n && li >= 0.4 * op && li >= 1.1 * dk && dk >= 0.02 * op && mid <= 0.25 * op && col <= 0.2 * op;
   }
   function lightBoxArt(st) {
     if (!st || st.opaqueShare < 0.6 || st.lumMean < 0.6 || st.inkShare < 0.02 || st.inkShare > 0.6 || st.colour > 0.35) return false;
@@ -3943,11 +3951,16 @@
     var flipped = flippedBackdrop(L) && !mediaUnder, hasText = !!svg.querySelector("text");
     labelSurfaces(svg, !mediaUnder);
     authorPaints(svg, !!mediaUnder && !themeVars.isLightTheme);
-    if (!flipped && !hasText) { inkShapes(svg, null); decide(svg, "none-light", L, rect); return; }
     var shapes = svg.querySelectorAll("path, circle, rect, polygon, polyline, ellipse, line, text, use");
     // Self-backed SVG (chart, badge, illustration on its own opaque plate): its ink sits on that plate, not on the page,
     // and Core recolours (or keeps) plate and ink together — not a transparent image.
+    // r57: together only when Core treats both alike. Core judges each shape by its own size (above 32 px a fill is a
+    // ground, below it ink), so a logo tile's plate and its wordmark can both turn dark (Stripe's WIX and Squarespace
+    // tiles) or both stay light (CVS's 16 px link icon: a white square). plateGlyphs gives the pairing back.
     var plate = selfPlate(svg, shapes, rect);
+    var plateNow = plateGlyphs(svg, plate && !themeVars.isLightTheme && !mediaUnder ? plate : null, shapes);
+    if (plate && plateNow) plate = { el: plate.el, fill: plateNow };
+    if (!flipped && !hasText) { inkShapes(svg, null); decide(svg, plate ? "none" : "none-light", L, rect); return; }
     if (plate || !flipped) {
       inkShapes(svg, null);
       decide(svg, plate ? "none" : "none-light", L, rect);
@@ -4037,7 +4050,7 @@
   // drawn over it, no text) is a surface, not ink: Core keeps a light fill light, so the track was a white pill on the
   // dark card. A light, near-neutral shape covering most of a text-free inline SVG with other shapes over it takes a
   // dark surface fill (the shape-surface attribute); colour fills and lone shapes keep their paint.
-  var trackOwned = new WeakSet();
+  var trackOwned = new WeakSet(), trackCol = new WeakMap();
   function trackSurface(svg, rect) {
     if (rect.width < 24 || rect.height < 4) return;
     try {
@@ -4058,6 +4071,7 @@
       if (c.a < 0.9 || chroma > 24 || relativeLuminance(c) < 0.6) return;
       trackOwned.add(first);
       var d = liftToward(flipRGB(c), 0.035);
+      trackCol.set(first, d);
       writes.push({ el: first, attr: "data-noir-surface", val: "shape", prop: "--noir-enh-bg", pval: rgbStr({ r: d.r, g: d.g, b: d.b, a: 1 }) });
     } catch (_) {}
   }
@@ -4213,6 +4227,89 @@
     }
     if (pts && hit.indexOf(false) !== -1 && under) { var lu = relativeLuminance(under); lo = Math.min(lo, lu); hi = Math.max(hi, lu); }
     return hi >= lo ? { lo: lo, hi: hi } : null;
+  }
+  // r57 — an inline SVG drawn on its own plate (a logo tile, a link icon on a white square) carries its own contrast: the
+  // ink was drawn for the plate, not for the page. Core recolours each shape by its own size, which can break that pair
+  // (both dark, or both light). Where the author's pair read (3:1) and the shown one does not, the plate takes the dark
+  // theme's polarity (a light neutral plate: its lightness flipped, so no white square stays on the dark page; a dark
+  // plate: as shown) and each ink paint that no longer reads on it takes its author colour with the lightness flipped
+  // (black -> white, navy -> light blue), or the author colour where that reads. A brand-coloured plate (Mailchimp's
+  // yellow) gets the author's whole pairing back. Returns the plate colour now shown, or null when nothing was changed.
+  var glyphOwned = new WeakSet(), glyphOrig = new WeakMap();
+  function glyphPaints(el) {
+    if (glyphOwned.has(el) && glyphOrig.has(el)) return glyphOrig.get(el);
+    var cs = getComputedStyle(el);
+    return { fill: cs.fill, stroke: cs.stroke, sw: parseFloat(cs.strokeWidth) || 0, op: (parseFloat(cs.opacity) || 1), fo: isNaN(parseFloat(cs.fillOpacity)) ? 1 : parseFloat(cs.fillOpacity), so: isNaN(parseFloat(cs.strokeOpacity)) ? 1 : parseFloat(cs.strokeOpacity) };
+  }
+  function authorPaintOf(el, name, shown) {
+    var v = (el.style && el.style.getPropertyValue(name)) || "";
+    var c = v && !/var\(/.test(v) ? parseColor(v.trim()) : null;
+    if (!c && el.hasAttribute && el.hasAttribute("data-noir-inline-" + name)) c = null;
+    if (!c) c = legacyColorAttr(el, name);
+    if (!c && el.getAttribute && el.getAttribute(name) === "currentColor") return null;
+    return c || shown;
+  }
+  function plateGlyphs(svg, plate, shapes) {
+    var want = new Map();
+    var res = null;
+    if (plate) {
+      // A plate the track rule darkened shows that colour (its write may not be applied yet in this pass).
+      var tracked = trackOwned.has(plate.el) && trackCol.has(plate.el);
+      var pp = glyphPaints(plate.el), pc = tracked ? trackCol.get(plate.el) : parseColor(pp.fill), pa = authorPaintOf(plate.el, "fill", null);
+      if (pc && pa && pc.a >= 0.9) {
+        var marks = [], broken = 0, after = false;
+        for (var i = 0; i < shapes.length && i < 48; i++) {
+          var sh = shapes[i];
+          if (sh === plate.el) { after = true; continue; }
+          if (!after || sh.localName === "use" || sh.localName === "text") continue;
+          if (sh.closest("defs, symbol, mask, clipPath, pattern, marker")) continue;
+          var gp = glyphPaints(sh);
+          for (var k = 0; k < 2; k++) {
+            var shown = k ? gp.stroke : gp.fill;
+            if (!shown || shown === "none" || shown.indexOf("url(") !== -1 || (k && gp.sw <= 0)) continue;
+            var c = parseColor(shown), al = (k ? gp.so : gp.fo) * gp.op;
+            if (!c || c.a * al < 0.2) continue;
+            var a = authorPaintOf(sh, k ? "stroke" : "fill", null);
+            var m = { el: sh, k: k, c: c, a: a, al: c.a * al };
+            marks.push(m);
+            if (a && contrastRatio(blendOver(c, m.al, pc), pc) < 3 && contrastRatio(blendOver(a, m.al, pa), pa) >= 3) broken++;
+          }
+        }
+        if (broken) {
+          var chroma = Math.max(pa.r, pa.g, pa.b) - Math.min(pa.r, pa.g, pa.b);
+          if (chroma > 24) {
+            // A brand plate: the author's own pairing.
+            if (!tracked) want.set(plate.el, [pa, null]);
+            res = tracked ? pc : pa;
+            for (var j = 0; j < marks.length; j++) if (marks[j].a) { var w0 = want.get(marks[j].el) || [null, null]; w0[marks[j].k] = marks[j].a; want.set(marks[j].el, w0); }
+          } else {
+            var P = relativeLuminance(pc) > 0.4 ? liftToward(flipRGB(relativeLuminance(pa) > 0.4 ? pa : pc), 0.035) : pc;
+            if (!tracked && rgbStr(P) !== rgbStr(pc)) want.set(plate.el, [P, null]);
+            res = P;
+            var lightInk = parseColor(themeVars && themeVars.text) || { r: 232, g: 232, b: 232, a: 1 };
+            for (var q = 0; q < marks.length; q++) {
+              var mk = marks[q];
+              if (contrastRatio(blendOver(mk.c, mk.al, P), P) >= 3) continue;
+              var cand = mk.a ? flipRGB(mk.a) : flipRGB(mk.c);
+              if (contrastRatio(blendOver(cand, mk.al, P), P) < 3) cand = mk.a && contrastRatio(blendOver(mk.a, mk.al, P), P) >= 3 ? mk.a : lightInk;
+              var w1 = want.get(mk.el) || [null, null]; w1[mk.k] = cand; want.set(mk.el, w1);
+            }
+          }
+        }
+      }
+    }
+    var had = svg.querySelectorAll('[data-noir-surface="glyph"]');
+    for (var h = 0; h < had.length; h++) if (glyphOwned.has(had[h]) && !want.has(had[h])) {
+      glyphOwned.delete(had[h]); glyphOrig.delete(had[h]);
+      writes.push({ el: had[h], attr: "data-noir-surface", val: null, props: [["--noir-enh-bg", null], ["--noir-enh-bd", null]] });
+    }
+    want.forEach(function (w, el) {
+      var o = glyphPaints(el);
+      if (!glyphOwned.has(el)) { glyphOrig.set(el, o); glyphOwned.add(el); }
+      var f = w[0] ? rgbStr({ r: w[0].r, g: w[0].g, b: w[0].b, a: 1 }) : o.fill, k = w[1] ? rgbStr({ r: w[1].r, g: w[1].g, b: w[1].b, a: 1 }) : o.stroke;
+      writes.push({ el: el, attr: "data-noir-surface", val: "glyph", props: [["--noir-enh-bg", f], ["--noir-enh-bd", k]] });
+    });
+    return res;
   }
   function selfPlate(svg, shapes, rect) {
     var area = rect.width * rect.height;
@@ -4471,12 +4568,16 @@
   function screenQueuePic(img, src, force, glyph) {
     if (!screenOn() || !src || /^data:/i.test(src) || screenTried.get(img) === src) return false;
     if (SCR.pics.some(function (q) { return q.el === img; })) return true;
-    if (!force && screenSkip.get(img) === src) return false;
+    var guessed = screenSkip.get(img) === src;
+    if (!force && guessed) return false;
     if (SCR.pics.length >= 24) return false;
+    // r57: a verdict given without a read (the picture was passed over: off screen, covered) is a guess, and a guess is
+    // read when the picture comes on screen, whatever treatment it got. r56 refused a read under any tile, so a picture
+    // passed over once kept its guessed tile for good (Target's "Store Events" picture, last in a sideways-scrolling row).
     var at = img.getAttribute("data-noir-timg");
-    if (at && !(glyph ? SCR_GLYPH_READABLE : SCR_READABLE).test(at)) return false;   // shown through a treatment a read would switch off
+    if (at && !guessed && !(glyph ? SCR_GLYPH_READABLE : SCR_READABLE).test(at)) return false;   // shown through a treatment a read would switch off
     screenSkip.delete(img);
-    SCR.pics.push({ el: img, src: src, glyph: !!glyph });
+    SCR.pics.push({ el: img, src: src, glyph: !!glyph, guess: guessed });
     screenSoon();
     return true;
   }
@@ -4516,7 +4617,7 @@
       // Only a picture shown as drawn is read (a verdict given since it was queued, a dim or a plate, would flash off for
       // the read and the read would not be of the picture).
       var at = el.getAttribute("data-noir-timg");
-      if (at && !(q.glyph ? SCR_GLYPH_READABLE : SCR_READABLE).test(at)) { pass(el, q.src, "verdict:" + at, q.glyph); passed++; continue; }
+      if (at && !q.guess && !(q.glyph ? SCR_GLYPH_READABLE : SCR_READABLE).test(at)) { pass(el, q.src, "verdict:" + at, q.glyph); passed++; continue; }
       var cb = q.glyph ? el.getBoundingClientRect() : contentBox(el, cs), p = screenPart(cb, 0.5);
       if (!p) { pass(el, q.src, "off-screen", q.glyph); passed++; continue; }
       if (!screenClear(el, p)) { pass(el, q.src, "covered", q.glyph); passed++; continue; }
@@ -4617,23 +4718,52 @@
   // After a scroll: what came on screen without a read (pictures below the fold, copy over them) is queued.
   function screenRescan() {
     if (!screenOn()) return;
-    var imgs = document.images, vh = window.innerHeight || 0;
+    var imgs = document.images, vh = window.innerHeight || 0, vw = window.innerWidth || 0;
     for (var i = 0, n = 0; i < imgs.length && n < 600; i++, n++) {
       var im = imgs[i], u = im.currentSrc || im.src || "";
       if (!u || screenTried.get(im) === u || screenFor(im, u) || !urlTainted(u)) continue;
       var r = im.getBoundingClientRect();
-      if (r.bottom <= 0 || r.top >= vh || r.width < 16 || r.height < 12) continue;
+      // r57: sideways too (a carousel or a scrolling row brings pictures in from the right).
+      if (r.bottom <= 0 || r.top >= vh || r.right <= 0 || r.left >= vw || r.width < 16 || r.height < 12) continue;
       screenQueuePic(im, u, true);
     }
     screenCands = screenCands.filter(function (T) { return T.isConnected; });
     for (var j = 0; j < screenCands.length; j++) { var tr = textRect(screenCands[j]); if (tr.bottom > 0 && tr.top < vh) screenNoteCopy(screenCands[j]); }
   }
+  // r57: the boxes that paint under a line of copy, as they paint now (their background colours up to the first opaque
+  // one). A screen read of the copy's ground holds only while these are unchanged: a button that Core darkens after the
+  // read (or whose colour was mid-transition during it) shows another ground than the one read.
+  function copyGroundSig(T) {
+    var sig = "";
+    for (var e = T, d = 0; e && e.nodeType === 1 && d < 8; e = parentOf(e), d++) {
+      var cs = layerOf(e).cs;
+      if (!cs) continue;
+      sig += cs.backgroundColor + "|";
+      var c = parseColor(cs.backgroundColor);
+      if (c && c.a >= 0.95) break;
+    }
+    return sig;
+  }
+  // r57: a colour change still running on the copy or a box under it (Stripe's "Register now" button eases its
+  // background over 0.3 s): what the screen shows is a frame of the change, not the ground it ends on.
+  function copyChainEasing(T) {
+    for (var e = T, d = 0; e && e.nodeType === 1 && d < 8; e = parentOf(e), d++) {
+      if (typeof e.getAnimations !== "function") return false;
+      var an; try { an = e.getAnimations(); } catch (_) { return false; }
+      for (var i = 0; i < an.length; i++) {
+        var a = an[i], tp = a.transitionProperty;
+        if (tp && a.playState === "running" && /color|background|opacity|filter|all/.test(tp)) return true;
+      }
+    }
+    return false;
+  }
+  var copyEaseTries = new WeakMap();
   function screenQueueCopy(T) {
     if (!screenOn() || SCR.copy.length >= 40 || SCR.copy.indexOf(T) !== -1) return;
     var rec = record.get(T);
     if (rec && rec.hidden) return;
     var have = screenCopy.get(T), tr = textRect(T);
-    if (have && Math.abs(have.x - tr.left) < 3 && Math.abs(have.y - tr.top) < 3 && Date.now() - have.t < 60000) return;
+    if (have && Math.abs(have.x - tr.left) < 3 && Math.abs(have.y - tr.top) < 3 && Date.now() - have.t < 60000 && have.sig === copyGroundSig(T)) return;
     SCR.copy.push(T);
     screenSoon();
   }
@@ -4654,8 +4784,13 @@
       if (!fg || fg.a < 0.9) continue;
       var tr = textRect(T), p = screenPart({ left: tr.left, top: tr.top, width: tr.width, height: tr.height }, 0.9);
       if (!p || p.h > 200) continue;
+      if (copyChainEasing(T)) {
+        var et = (copyEaseTries.get(T) || 0) + 1;
+        copyEaseTries.set(T, et);
+        if (et <= 8) { setTimeout(function (t) { return function () { screenQueueCopy(t); }; }(T), 400); continue; }
+      }
       var sz = screenSize(p.w, p.h, 160, 40);
-      batch.push({ el: T, fg: fg, p: p, x: tr.left, y: tr.top, sy: window.scrollY });
+      batch.push({ el: T, fg: fg, p: p, x: tr.left, y: tr.top, sy: window.scrollY, sig: copyGroundSig(T) });
       rects.push([p.x, p.y, p.w, p.h, sz[0], sz[1]]);
     }
     if (!batch.length) return;
@@ -4667,7 +4802,7 @@
           var e = batch[k];
           if (!A[k] || window.scrollY !== e.sy) continue;
           var g = screenGround(A[k], e.fg);
-          screenCopy.set(e.el, { x: e.x, y: e.y, t: Date.now(), g: g, fg: e.fg });
+          screenCopy.set(e.el, { x: e.x, y: e.y, t: Date.now(), g: g, fg: e.fg, sig: e.sig });
           if (g && contrastRatio(e.fg, g) < aaTarget(layerOf(e.el).cs) - 0.05) { redo = true; screenFixCopy(e.el, e.fg, g); }
           if (diagEnabled && g) diagRecord("copy-screen", { el: diagSel(e.el), fg: rgbStr(e.fg), g: rgbStr(g), cr: +contrastRatio(e.fg, g).toFixed(2) }, "cscr:" + diagSel(e.el) + ":" + rgbStr(g));
         }
@@ -4723,6 +4858,7 @@
     if (!s || !s.g || !want) return null;
     var tr = textRect(T);
     if (Math.abs(s.x - tr.left) >= 3 || Math.abs(s.y - tr.top) >= 3) return null;
+    if (s.sig !== copyGroundSig(T)) { screenCopy.delete(T); screenQueueCopy(T); return null; }   // r57: the ground changed since the read
     if (contrastRatio(want, s.g) + 0.02 >= aaTarget(layerOf(T).cs)) return null;
     return screenPick(T, want, s.g, screenFixTarget(T, s.g));
   }
