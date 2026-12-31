@@ -7,7 +7,7 @@
  */
 var BUILD = arguments[0];
 var chrome;   // r35: set by Suite 29 L6 only
-var NOIR_VERSION = "2026.3.2-r58";   // the one version every suite checks (r33: was repeated literally in each suite)
+var NOIR_VERSION = "2026.3.2-r59";   // the one version every suite checks (r33: was repeated literally in each suite)
 var passes = 0;
 function assert(cond, msg) { if (!cond) throw new Error("ASSERT FAILED: " + msg); }
 function pass(msg) { passes++; print("PASS " + passes + ": " + msg); }
@@ -1695,7 +1695,7 @@ function r40check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) {
     assert(src.indexOf("(darkFills.length === n || (visible > 0 && colour > 0 && visible + darkFills.length === n))) fillLost = darkFills;") >= 0, "vanished marks inked");
   });
   r40check("P5 coloured copy lifted to the same crisp floor as grey copy", function () {
-    assert(src.indexOf("if (fgOk) {\n        var crispFloor = aa >= 4.5 ? 7.0 : 5.5;") >= 0, "crisp floor for every hue");
+    assert(src.indexOf("if (fgOk) {") >= 0 && src.indexOf("var crispFloor = 7.0;") >= 0, "crisp floor for every hue (r59: every size)");
   });
   r40check("P6 macOS popup: the status has its own line (Export no longer lands on Capture); the store keeps 15000 entries", function () {
     assert(bar.indexOf('status.style.cssText = "flex:1 0 100%;min-height:16px;";') >= 0, "status row");
@@ -2262,7 +2262,7 @@ function r56check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) {
   });
   r56check("F6 copy over a CSS background picture is checked against the screen's ground; screen fixes reach the crisp floor on dark", function () {
     assert(src.indexOf("var fixM = screenCheckCopy(el, fg);") >= 0, "checked");
-    assert(src.indexOf("return relativeLuminance(g) < 0.4 ? Math.max(aa, aa >= 4.5 ? 7 : 5.5) : aa;") >= 0, "crisp floor");
+    assert(src.indexOf("return relativeLuminance(g) < 0.4 ? Math.max(aa, 7) : aa;") >= 0, "crisp floor");
   });
   r56check("F7 a placeholder's fill follows its own colour (a hidden one stays hidden); the field's words are searched across shadow trees", function () {
     assert(src.indexOf('[data-noir-scrim=\\"ph\\"]::placeholder { -webkit-text-fill-color: currentcolor !important; }') >= 0, "hidden placeholder");
@@ -2391,6 +2391,55 @@ assert(r58Checks.length === 0, r58Checks.length + " r58 check(s) failed:\n    " 
 
 
 
+var r59Checks = [];
+function r59check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) { r59Checks.push(name + ": " + (e && e.message || e)); print("  FAIL " + name + ": " + (e && e.message || e)); } }
+(function () {
+  var E = window.__noirEnhance, src = readFile(BUILD + "/noir-enhance.js");
+  r59check("H1 copy laid over a picture is masked out of its read whatever its place in the markup, as far as its halo and shadows reach", function () {
+    assert(src.indexOf("function overlayCopy(img, p)") >= 0 && src.indexOf("var oc = overlayCopy(img, p);") >= 0, "copy found in the picture's container");
+    assert(src.indexOf("if (iM >= 0 && iT > iM) continue;   // painted under the picture") >= 0, "copy under the picture left out");
+    assert(src.indexOf("add(textRect(E), textReach(ecs));") >= 0 && src.indexOf("add(E.getBoundingClientRect(), 1 + shadowReach(ecs.boxShadow));") >= 0, "masks reach as far as boxes paint");
+    assert(src.indexOf("var cols = Math.max(8, Math.min(24, Math.ceil(p.w / 32))), rows = Math.max(4, Math.min(16, Math.ceil(p.h / 24)));") >= 0, "grid follows the picture's size");
+    assert(E.shadowReach("rgb(0, 0, 0) 1px 1px 0px, rgb(0, 0, 0) -1px -1px 0px") === 1, "outline shadow");
+    assert(E.shadowReach("rgba(0, 0, 0, 0.35) 0px 6px 24px 0px") === 30, "box shadow");
+    assert(E.shadowReach("none") === 0 && E.shadowReach("inset 0 0 10px #000") === 0, "none and inset");
+  });
+  r59check("H2 lettering in a see-through strip is inverted; one cut-out object is not lettering", function () {
+    assert(E.letteringStrip({ opaqueShare: 0.4, vanish: 0.6, vanishChrom: 0.05, parts: 9, mainBody: 0.3, inkBlob: 0.4, bodyFill: 0.5 }) === true, "lettering");
+    assert(E.letteringStrip({ opaqueShare: 0.4, vanish: 0.6, vanishChrom: 0.05, parts: 1, mainBody: 0.95, inkBlob: 0.8, bodyFill: 0.6 }) === false, "one object");
+    assert(E.letteringStrip({ opaqueShare: 0.4, vanish: 0.6, vanishChrom: 0.8, parts: 9, mainBody: 0.3, inkBlob: 0.4, bodyFill: 0.5 }) === false, "coloured ink still reads");
+    assert(E.letteringStrip({ opaqueShare: 0.98, vanish: 0.6, vanishChrom: 0.05, parts: 9, mainBody: 0.3, inkBlob: 0.4, bodyFill: 0.5 }) === false, "an opaque strip is not see-through lettering");
+  });
+  r59check("H3 a light picture on its own white ground glares and is darkened (inverted when its ink is lost); marks and slivers are not", function () {
+    var st = { opaqueShare: 1, lumMean: 0.8, ringBg: 0.7, ringMean: 0.97, ringDev: 0.02 };
+    assert(E.glareGround(st, { width: 560, height: 210 }) === true, "skyline");
+    assert(E.glareGround(st, { width: 120, height: 60 }) === false, "small");
+    assert(E.glareGround({ opaqueShare: 1, lumMean: 0.5, ringBg: 0.7, ringMean: 0.97, ringDev: 0.02 }, { width: 560, height: 210 }) === false, "a darker picture");
+    assert(E.glareGround({ opaqueShare: 1, lumMean: 0.85, ringBg: 0.2, ringMean: 0.97, ringDev: 0.02 }, { width: 560, height: 210 }) === false, "no white ground round it");
+    assert(src.indexOf('return stats.vanish >= 0.02 && stats.vanishChrom < 0.2 ? "invert" : "backdrop";') >= 0, "darkened, or inverted for lost ink");
+  });
+  r59check("H4 a JPEG read as see-through is read again, then taken as opaque; reads switch transitions off", function () {
+    var px = { w: 4, h: 1, data: new Uint8ClampedArray([255, 255, 255, 120, 255, 255, 255, 255, 0, 0, 0, 0, 255, 255, 255, 255]) };
+    assert(Math.abs(E.screenSeeThrough(px) - 0.25) < 1e-9, "see-through share (clear pixels are not see-through)");
+    assert(src.indexOf("if (!e.glyph && NO_ALPHA.test(e.src) && screenSeeThrough(px) > 0.04) {") >= 0 && src.indexOf('why: "see-through-jpeg"') >= 0, "read again");
+    assert(src.indexOf('el.style.setProperty("transition", "none", "important");') >= 0, "transitions off during a read");
+    assert(src.indexOf("if (el.__noirScrWaitN <= 6) setTimeout(function () { if (!fired) { el.__noirDecoded = true; done(); } }, 1500);") >= 0, "a read never waits on an event alone");
+  });
+  r59check("H5 copy on one light ground the screen shows drops the halo for a colour that reads there; reads wait for the picture under the copy to settle", function () {
+    assert(src.indexOf("if (scH && scH.g && scH.g.share >= 0.85 && relativeLuminance(scH.g) >= 0.4) { fixS = screenCheckCopy(T, fgCur); }") >= 0, "halo checked on the screen");
+    var B = { w: 10, h: 1, data: new Uint8ClampedArray(40) };
+    for (var i = 0; i < 10; i++) { var v = i < 8 ? 240 : 0; B.data[i * 4] = v; B.data[i * 4 + 1] = v; B.data[i * 4 + 2] = v; B.data[i * 4 + 3] = 255; }
+    var g = E.screenGround(B, { r: 200, g: 60, b: 60, a: 1 });
+    assert(g && g.share === 1 && g.r > 230, "the black halo is not a second ground (" + JSON.stringify(g) + ")");
+    assert(src.indexOf("var med = copyMediaUnder(T);") >= 0 && src.indexOf('(mcs ? mcs.filter + "/" + mcs.opacity : "")') >= 0, "picture easing and its shown filter");
+  });
+  r59check("H6 copy on screen that was never read is queued once the queues are empty; large copy meets the crisp floor too", function () {
+    assert(src.indexOf("if (Date.now() - (SCR.lastSweep || 0) < 1200) return;") >= 0 && src.indexOf("SCR.copy.length >= 240") >= 0, "sweep and a larger queue");
+    assert(src.indexOf("var crispFloor = 7.0;") >= 0 && src.indexOf("return relativeLuminance(g) < 0.4 ? Math.max(aa, 7) : aa;") >= 0, "7:1 for every size");
+  });
+})();
+assert(r59Checks.length === 0, r59Checks.length + " r59 check(s) failed:\n    " + r59Checks.join("\n    "));
+
 pass("r50: one final judgment per line of copy, stripped marks, background shade, page-drawn placeholders, small pictures and negatives (r49 Safari run)");
 pass("r51: repair sweep, late sheets, outranked forms, see-through pills over photos, grey wordmarks drawn for white (r50 Safari run)");
 pass("r52: hidden-by-colour copy kept hidden, picture copy left to the picture model, self-backed badges, logo links (r51 Safari run)");
@@ -2399,6 +2448,7 @@ pass("r54: nested shadow fields, flex items behind cards, unreadable logo strips
 pass("r55: pictures and copy judged on screen pixels (the extension's own screenshot, no fetch), repeated placeholders hidden (r54 Safari run)");
 pass("r56: point-sampled screen reads without the copy laid over pictures, CSS-picture badges, copy over CSS pictures, hidden placeholders (r55 Safari run, r55 Mac gates)");
 pass("r58: reads wait for paint and hold through screen noise, colour words, passed-over badges re-read, flat line art, late shadow roots, token-free log paths (r57 Mac run and Safari run)");
+pass("r59: copy over a picture is not its ink, lettering strips, pictures on their own white, see-through JPEG reads, halo on one light ground, copy queue sweep, crisp floor at every size (r58 Mac run and Safari run)");
 pass("r57: tiles keep the picture's shape, guessed verdicts read on screen, small self-backed icons and logo tiles keep their pair, copy reads follow their ground (r55 Safari run)");
 
 print("ALL " + passes + " JSC v4 SUITES PASSED");

@@ -1,4 +1,4 @@
-/* Noir Enhance v4 — lazy geometry / pixel / motion engine (2026.3.2-r58).
+/* Noir Enhance v4 — lazy geometry / pixel / motion engine (2026.3.2-r59).
  * Core Noir owns every colour (and, Patch 19, exposes the author's originals as --noir-o-bg / --noir-o-fg).
  * This layer decides only what CSS cannot: text that Core left below min(author contrast, WCAG AA), transparent
  * images whose backdrop flipped light -> dark (pixels decide invert vs. author plate, one verdict per visual group),
@@ -164,7 +164,7 @@
     var host = "";
     try { host = String(location.hostname || ""); } catch (_) {}
     return {
-      version: "2026.3.2-r58",
+      version: "2026.3.2-r59",
       exportedAt: new Date().toISOString(),
       enabled: diagEnabled,
       host: host,
@@ -1391,7 +1391,7 @@
         if (rec && rec.fg && rec.fg !== before) { var pf = parseColor(rec.fg); if (pf && minContrastOver(pf, pf.a, grounds) >= 3) continue; }
         var target = aaTarget(ecs);
         // Copy the author drew crisp (>= 4.5:1) is not left at the bare floor: the text floor's dark-theme 7 / 5.5.
-        if (aFg && aBg && aBg.a >= 0.9 && contrastRatio(blendOver(aFg, aFg.a, aBg), aBg) >= 4.5 && relativeLuminance(grounds[0]) < 0.4) target = Math.max(target, target >= 4.5 ? 7 : 5.5);
+        if (aFg && aBg && aBg.a >= 0.9 && contrastRatio(blendOver(aFg, aFg.a, aBg), aBg) >= 4.5 && relativeLuminance(grounds[0]) < 0.4) target = Math.max(target, 7);
         var pick = adaptiveContrastColor(fg, 1, grounds, target + 0.1, relativeLuminance(grounds[0]) < 0.4);
         if (pick) queueFg(e, rgbStr({ r: pick.r, g: pick.g, b: pick.b, a: 1 }), fg);
         if (diagEnabled) diagRecord("lifecycle", { ev: "sweep-fix", el: diagSel(e), c: rgbStr(fg), on: rgbStr(pbc), to: pick ? rgbStr(pick) : null }, "swf:" + diagSel(e));
@@ -2453,7 +2453,9 @@
       // r40: coloured copy too (a navy "USPS Tracking" heading from a stylesheet Core could not read was lifted only to
       // the 3:1 large-text floor and read as dark navy on black in the r39 Safari run): the same 7 / 5.5, hue kept.
       if (fgOk) {
-        var crispFloor = aa >= 4.5 ? 7.0 : 5.5;
+        // r59: large copy too: a large label held at 5.5:1 read dimmer than the body copy beside it at 7:1 (Student Aid's
+        // "Get Repayment Tips", 5.9:1 blue on its black button, r58 run).
+        var crispFloor = 7.0;
         if (tP < crispFloor) tP = crispFloor;
         if (tG < crispFloor) tG = crispFloor;
       }
@@ -3806,13 +3808,25 @@
     // a black outline and lettering in an <input type="image">; a wordmark on its own white box) is ink on a light box:
     // on the dark page it is inverted like flat ink. Never a product, a photo or anything with copy over it.
     if (!product && readable && flatLightArt(stats, isImageInput(img) || controlPicture(img, rect)) && (isImageInput(img) || mark || controlPicture(img, rect))) return "invert";
+    var lightPage = relativeLuminance(L.auth) > 0.6;
+    // r59 (rule 9): LETTERING laid as a wide see-through strip, larger than a mark (Nike's "NIKE TRAINING": black block letters, a swoosh on a
+    // small paper patch): many separate marks, most of the strip clear, its lost ink achromatic. An outline drew a 1 px rim
+    // round black letters (hollow on black, r58 run); inverted, the letters go light, the patch dark, hues kept. One object
+    // (a car or a shoe cut out wide) is never lettering.
+    if (readable && !product && !mark && strip && lightPage && letteringStrip(stats)) return "invert";
+    // r59 (rule 8): a light picture on its OWN white ground, larger than a mark (Target's footer skyline: flat buildings on
+    // a white sky, r58 run): shown as drawn it is a white box on the dark page, dimmed a light grey one. Darkened like a
+    // backdrop its art stays (no negative of a photo, ever); when its ink is lost achromatic ink (a chart, line art) it is
+    // inverted so that ink turns light. Products, thumbnails shot on white (rule 3) and pictures under copy keep their rules.
+    if (readable && !product && !mark && lightPage && kind === "none-light" && !(thumbSized(rect) && stats.edgeLight > 0.8) && glareGround(stats, rect)) {
+      return stats.vanish >= 0.02 && stats.vanishChrom < 0.2 ? "invert" : "backdrop";
+    }
     if (object) {
       if (product) return kind;                                                   // a presented product: studio tile
       if (kind === "merge") return readable && stats.edgeLight > 0.8 && thumbSized(rect) ? "dim-photo" : "none";   // rule 3
       return readable && stats.vanish < 0.1 && !mark ? "none" : "unread-mark";    // an object as art (rule 2 / 4)
     }
     if (kind === "plate") return "unread-mark";                                  // rule 2: no tile for lost ink
-    var lightPage = relativeLuminance(L.auth) > 0.6;
     // r54 (rule 7): a picture whose pixels cannot be read but whose markup says it is a LOGO, laid as a wide strip across
     // a light page (Nike's "Jordan Logo" and "ACG Logo" bands: a mark on a white field drawn for the white page). An
     // outline would only rim the white field; inverted, the field goes dark and the mark goes light, hue kept.
@@ -3824,6 +3838,17 @@
     }
     if (kind === "none-light" && stats.opaqueShare > 0.94 && stats.edgeLight > 0.8 && thumbSized(rect)) return "dim-photo";   // rule 3
     return kind;
+  }
+  // r59: lettering in a see-through strip: several separate marks, most of the box clear, a real share of lost ink that is
+  // achromatic, and not one cut-out object.
+  function letteringStrip(st) {
+    return !!st && st.opaqueShare >= 0.08 && st.opaqueShare < 0.7 && st.vanish >= 0.1 && st.vanishChrom < 0.25 && st.parts >= 3 && !isObjectCutout(st);
+  }
+  // r59: an opaque picture on its own white ground that glares on a dark page: mostly light, its light ground running
+  // round most of its edge, and big enough to read as a box (not a mark, not a sliver).
+  function glareGround(st, rect) {
+    return !!st && st.opaqueShare > 0.94 && st.lumMean >= 0.75 && st.ringBg >= 0.6 && st.ringMean >= 0.88 && st.ringDev <= 0.08 &&
+      !!rect && rect.width >= 160 && rect.height >= 90 && rect.width * rect.height >= 30000;
   }
   // Mostly light, mostly opaque, little colour, with real dark ink (lettering, an outline): flat UI art, not a photo.
   function wideGlassField(st) {
@@ -4554,20 +4579,72 @@
     }
     return ok >= 3;
   }
+  // r59: how far a box paints past its own edges: its shadows (offset + blur + spread) and, for copy, its text stroke.
+  // A read masks that reach too: a title's halo or outline laid over a light photo is not the photo's ink.
+  function shadowReach(sh) {
+    if (!sh || sh === "none") return 0;
+    var s = String(sh), m = 0;
+    for (var k = 0; k < 4 && /\([^()]*\)/.test(s); k++) s = s.replace(/\([^()]*\)/g, "");
+    var parts = s.split(",");
+    for (var i = 0; i < parts.length; i++) {
+      if (/\binset\b/.test(parts[i])) continue;
+      var n = (parts[i].match(/-?[\d.]+px/g) || []).map(function (v) { return parseFloat(v) || 0; });
+      if (n.length < 2) continue;
+      m = Math.max(m, Math.max(Math.abs(n[0]), Math.abs(n[1])) + Math.max(0, n[2] || 0) + Math.max(0, n[3] || 0));
+    }
+    return Math.min(m, 48);
+  }
+  function textReach(cs) {
+    if (!cs) return 1;
+    return 1 + shadowReach(cs.textShadow) + (parseFloat(cs.webkitTextStrokeWidth) || 0);
+  }
+  // r59: copy in the picture's container that paints over the picture where it is read, whatever its place in the markup.
+  // r56-r58 found copy over a picture only through a coarse grid of hit tests and copy that FOLLOWS the picture in the
+  // markup; a card title written before its background picture and raised over it by z-index (the r48 card, Stripe's
+  // cards) fell between the grid's rows, and its glyphs (with a halo or outline: dark) were read as the photo's own dark
+  // ink, so the light photo was judged flat line art and inverted (the r58 Mac run's r48 card). Copy the hit test shows
+  // under the picture is left out; copy the hit test cannot see (pointer-events: none) is masked: a few masked pixels
+  // cost the read nothing, a title read as ink costs the verdict.
+  function overlayCopy(img, p) {
+    var out = [], cr = img.getBoundingClientRect(), host = mediaHost(img, cr);
+    if (!host) return out;
+    var all = host.querySelectorAll("*");
+    for (var q = 0; q < all.length && q < 400 && out.length < 24; q++) {
+      var T = all[q];
+      if (T === img || composedContains(img, T) || composedContains(T, img) || !hasDirectText(T)) continue;
+      var tcs = layerOf(T).cs;
+      if (!tcs || tcs.visibility !== "visible" || tcs.display === "none" || parseFloat(tcs.opacity) === 0) continue;
+      var tb = textRect(T);
+      if (!(tb.width >= 1 && tb.height >= 1) || tb.right <= p.x || tb.left >= p.x + p.w || tb.bottom <= p.y || tb.top >= p.y + p.h) continue;
+      var cx = Math.max(p.x + 0.5, Math.min(p.x + p.w - 0.5, tb.left + tb.width / 2)), cy = Math.max(p.y + 0.5, Math.min(p.y + p.h - 0.5, tb.top + tb.height / 2));
+      var st = hitStackOf(img, cx, cy), iT = -1, iM = -1;
+      for (var j = 0; j < st.length && j < 24; j++) {
+        if (iM < 0 && st[j] === img) iM = j;
+        if (iT < 0 && (st[j] === T || composedContains(T, st[j]))) iT = j;
+      }
+      if (iM >= 0 && iT > iM) continue;   // painted under the picture
+      out.push({ r: tb, pad: textReach(tcs) });
+    }
+    return out;
+  }
   // r56: what the page lays over a picture (its copy, a graphic, a badge) is on screen too, and a read would count it as the
   // picture's own pixels (the r48 card's UI graphic made its light photo read as a shaded object). Those boxes are found
   // with a grid of hit tests and the copy's own text boxes, and their pixels are filled from the picture around them.
+  // r59: the grid follows the picture's size (a row at least every 24 px, a column every 32 px), every mask reaches as far
+  // as its box paints (shadows, text halos and strokes), and copy over the picture is found in its container as well.
   function screenMasks(img, p) {
     var out = [], seen = [];
-    function add(r) {
-      var x0 = Math.max(p.x, r.left), y0 = Math.max(p.y, r.top), x1 = Math.min(p.x + p.w, r.right), y1 = Math.min(p.y + p.h, r.bottom);
+    function add(r, pad) {
+      pad = pad || 0;
+      var x0 = Math.max(p.x, r.left - pad), y0 = Math.max(p.y, r.top - pad), x1 = Math.min(p.x + p.w, r.right + pad), y1 = Math.min(p.y + p.h, r.bottom + pad);
       if (x1 - x0 >= 1 && y1 - y0 >= 1) out.push([x0, y0, x1, y1]);
     }
+    var cols = Math.max(8, Math.min(24, Math.ceil(p.w / 32))), rows = Math.max(4, Math.min(16, Math.ceil(p.h / 24)));
     var pe0 = img.style.getPropertyValue("pointer-events"), pp0 = img.style.getPropertyPriority("pointer-events");
     img.style.setProperty("pointer-events", "auto", "important");
     try {
-      for (var gy = 0; gy < 4; gy++) for (var gx = 0; gx < 8; gx++) {
-        var st = hitStackOf(img, p.x + p.w * (gx + 0.5) / 8, p.y + p.h * (gy + 0.5) / 4);
+      for (var gy = 0; gy < rows; gy++) for (var gx = 0; gx < cols; gx++) {
+        var st = hitStackOf(img, p.x + p.w * (gx + 0.5) / cols, p.y + p.h * (gy + 0.5) / rows);
         for (var j = 0; j < st.length && j < 16; j++) {
           var E = st[j];
           if (E === img) break;
@@ -4575,12 +4652,14 @@
           seen.push(E);
           var EL = layerOf(E), ecs = EL.cs;
           if (!ecs || ecs.visibility !== "visible") continue;
-          if (hasDirectText(E)) add(textRect(E));
-          if (EL.curOwn.a >= 0.05 || hasUrlImage(ecs.backgroundImage) || /gradient\(/.test(ecs.backgroundImage || "") || /^(IMG|VIDEO|CANVAS|svg|SVG|PICTURE|IFRAME|INPUT|BUTTON|SELECT|TEXTAREA)$/.test(E.tagName)) add(E.getBoundingClientRect());
+          if (hasDirectText(E)) add(textRect(E), textReach(ecs));
+          if (EL.curOwn.a >= 0.05 || hasUrlImage(ecs.backgroundImage) || /gradient\(/.test(ecs.backgroundImage || "") || /^(IMG|VIDEO|CANVAS|svg|SVG|PICTURE|IFRAME|INPUT|BUTTON|SELECT|TEXTAREA)$/.test(E.tagName)) add(E.getBoundingClientRect(), 1 + shadowReach(ecs.boxShadow));
         }
       }
+      var oc = overlayCopy(img, p);
+      for (var o = 0; o < oc.length; o++) add(oc[o].r, oc[o].pad);
     } catch (_) {} finally { if (pe0) img.style.setProperty("pointer-events", pe0, pp0); else img.style.removeProperty("pointer-events"); }
-    try { var co = copyOver(img, img.getBoundingClientRect()); for (var c = 0; c < co.length; c++) add(textRect(co[c])); } catch (_) {}
+    try { var co = copyOver(img, img.getBoundingClientRect()); for (var c = 0; c < co.length; c++) add(textRect(co[c]), textReach(layerOf(co[c]).cs)); } catch (_) {}
     return out;
   }
   // Fill the masked pixels of an unmixed read from the nearest unmasked pixel in the same row (else the column, else the
@@ -4611,7 +4690,9 @@
     return true;
   }
   function screenStyle(el, v, k, glyph) {
-    var props = ["filter", "background-color", "background-image", "opacity", "box-shadow", "mix-blend-mode"];
+    // r59: "transition" too: a page (or Noir's own sheet) that transitions filter, opacity or background-colour animated the
+    // read's grounds and forced styles between grabs, so an opaque JPEG unmixed as see-through glass (Nike's band, r58 run).
+    var props = ["filter", "background-color", "background-image", "opacity", "box-shadow", "mix-blend-mode", "transition"];
     if (v === null) { var saved = el.__noirScrSaved; el.__noirScrSaved = null; if (!saved) return; SCR.styledN = Math.max(0, (SCR.styledN || 0) - 1); if (el.__noirScrTag) { el.__noirScrTag = false; if (el.getAttribute("data-noir-timg") === "keep") el.removeAttribute("data-noir-timg"); } for (var i = 0; i < props.length; i++) { if (saved[i][0]) el.style.setProperty(props[i], saved[i][0], saved[i][1]); else el.style.removeProperty(props[i]); } return; }
     // r58: while its grounds are on, the box carries Noir's inert "keep" tag, which Core's inline-style manager skips:
     // otherwise Core took the read's grounds for the author's own inline colours and kept a black copy of them after the
@@ -4624,6 +4705,7 @@
     el.style.setProperty("opacity", "1", "important");
     el.style.setProperty("box-shadow", "none", "important");
     el.style.setProperty("mix-blend-mode", "normal", "important");
+    el.style.setProperty("transition", "none", "important");
   }
   // A picture whose pixels this world cannot read is queued to be read from the screen (once per file per element).
   // True while a read is queued for it. `force`: queued again after a scroll even if it was passed over before.
@@ -4657,7 +4739,12 @@
     var again = function () { if (el.isConnected && active) screenQueuePic(el, q.src, true, false); };   // still a guess: read whatever it shows
     if (!el.__noirScrWait) {
       el.__noirScrWait = true;
-      var done = function () { el.__noirScrWait = false; again(); };
+      // r59: never waits on an event alone: a decode that never settles (an SVG file, a picture whose load fired before
+      // the listener) left the picture a guess for good (r53's cross-origin wordmark: outlined in one Mac run, inverted
+      // in the next). After 1.5 s it is read as it shows.
+      var fired = false, done = function () { if (fired) return; fired = true; el.__noirScrWait = false; again(); };
+      el.__noirScrWaitN = (el.__noirScrWaitN || 0) + 1;
+      if (el.__noirScrWaitN <= 6) setTimeout(function () { if (!fired) { el.__noirDecoded = true; done(); } }, 1500);
       if (el.complete && el.naturalWidth > 0) el.decode().then(function () { el.__noirDecoded = true; done(); }, function () { el.__noirDecoded = true; done(); });
       else { el.addEventListener("load", function () { el.decode ? el.decode().then(function () { el.__noirDecoded = true; done(); }, function () { el.__noirDecoded = true; done(); }) : done(); }, { once: true }); el.addEventListener("error", function () { el.__noirScrWait = false; }, { once: true }); }
     }
@@ -4709,7 +4796,24 @@
     if (SCR.pics.length && SCR.copy.length) { SCR.turn = !SCR.turn; if (SCR.turn) screenRunCopy(); else screenRunPics(); }
     else if (SCR.pics.length) screenRunPics(); else if (SCR.copy.length) screenRunCopy();
   }
-  function screenDone() { SCR.busy = false; SCR.last = Date.now(); if (SCR.pics.length || SCR.copy.length) screenSoon(); }
+  // r59: once the queues are empty, copy on screen that has never been read is queued (a footer of 70 lines over its
+  // background picture filled the 40-line copy queue; the lines past it, CVS's right column, were dropped and were only
+  // queued again after another scroll, so they kept the author's near-black on the black page, r58 run).
+  function screenDone() {
+    SCR.busy = false; SCR.last = Date.now();
+    if (SCR.pics.length || SCR.copy.length) { screenSoon(); return; }
+    if (Date.now() - (SCR.lastSweep || 0) < 1200) return;
+    SCR.lastSweep = Date.now();
+    var vh = window.innerHeight || 0, any = false;
+    screenCands = screenCands.filter(function (T) { return T.isConnected; });
+    for (var j = 0; j < screenCands.length && SCR.copy.length < 240; j++) {
+      var T = screenCands[j];
+      if (screenCopy.has(T) || (copyNullTries.get(T) || 0) > 3 || (copySweepTries.get(T) || 0) >= 4) continue;
+      var tr = textRect(T);
+      if (tr.bottom > 0 && tr.top < vh && tr.width >= 1) { copySweepTries.set(T, (copySweepTries.get(T) || 0) + 1); screenNoteCopy(T); any = true; }
+    }
+    if (any && SCR.copy.length) screenSoon();
+  }
   function screenRunPics() {
     var batch = [], rects = [];
     // A picture passed over is planned without a read now (its guessed verdict), and read after a later scroll if it is
@@ -4780,6 +4884,21 @@
                 var An = A[k], nz = SCR_NOISE;
                 if (A2 && A2[k] && A2[k].w === An.w && A2[k].h === An.h) { nz = screenNoiseOf(An, A2[k]); An = screenAvg(An, A2[k]); }
                 var px = screenUnmix(An, B[k], e.k, nz);
+                // r59: a file that cannot hold alpha (a JPEG) never shows the grounds through it. When its read does, the
+                // read caught something else (a fade, a transition, a layer moving between grabs) and is taken again; a
+                // read that keeps doing so is taken as the opaque picture it is (Nike's band unmixed as glass and was
+                // outlined, never dimmed: a white band under the menu, r58 run).
+                if (!e.glyph && NO_ALPHA.test(e.src) && screenSeeThrough(px) > 0.04) {
+                  var jt = (screenUnsteady.get(e.el) || 0) + 1;
+                  screenUnsteady.set(e.el, jt);
+                  if (jt < 4) {
+                    screenTried.delete(e.el); screenSkip.set(e.el, e.src); imageJobs.push(job(e));
+                    setTimeout(function (el, src) { return function () { if (el.isConnected && active) screenQueuePic(el, src, true, false); }; }(e.el, e.src), 600 * jt);
+                    if (diagEnabled) diagRecord("img-scr-pass", { el: diagSel(e.el), src: diagSrcTail(e.src), why: "see-through-jpeg" }, "iscp:" + diagSel(e.el) + ":sj" + jt);
+                    continue;
+                  }
+                  screenOpaque(px);
+                }
                 // r58: a read that shows nothing at all was taken before the picture painted (a late CSS picture: its file
                 // had arrived in Noir's own loader before the page painted it); it is read again, a few times, before a
                 // clear read is believed (a picture can be blank).
@@ -4813,6 +4932,13 @@
       });
     });
   }
+  // r59: the share of a read's pixels that are neither opaque nor clear (see-through), and a read made opaque.
+  function screenSeeThrough(px) {
+    var d = px.data, n = d.length / 4, t = 0;
+    for (var i = 3; i < d.length; i += 4) if (d[i] > 13 && d[i] < 242) t++;
+    return n ? t / n : 0;
+  }
+  function screenOpaque(px) { var d = px.data; for (var i = 3; i < d.length; i += 4) if (d[i] > 13) d[i] = 255; }
   // r58: the same picture over the same ground in two grabs: steady when its pixels agree to within capture noise.
   var screenUnsteady = new WeakMap(), screenBlank = new WeakMap();
   // Capture noise scatters pixels both ways and by little; a change in the scene (a fade, a slide, a placeholder giving
@@ -4915,7 +5041,7 @@
   // ---- copy ----
   var screenCands = [];
   function screenNoteCopy(T) {
-    if (screenCands.indexOf(T) === -1) { if (screenCands.length >= 200) screenCands.shift(); screenCands.push(T); }
+    if (screenCands.indexOf(T) === -1) { if (screenCands.length >= 800) screenCands.shift(); screenCands.push(T); }
     var cs = layerOf(T).cs, aK = cs ? authorFgKnown(T, cs) : null;
     if (aK && contrastRatio(aK, layerOf(T).auth) < 1.15) return;   // drawn in its ground's colour: hidden on purpose
     var tr = textRect(T);
@@ -4951,7 +5077,10 @@
     var sig = "", med = copyMediaUnder(T);
     for (var m = 0; m < med.length; m++) {
       var me = med[m];
-      sig += me.localName + ":" + (me.currentSrc || me.src || "") + ":" + (mediaPainted(me) ? 1 : 0) + ":" + (me.getAttribute("data-noir-timg") || "") + "|";
+      // r59: and how it is shown now (its filter and opacity): a verdict's filter easing in after the read (a backdrop
+      // darkening the picture under the copy) is another ground than the one read.
+      var mcs = layerOf(me).cs;
+      sig += me.localName + ":" + (me.currentSrc || me.src || "") + ":" + (mediaPainted(me) ? 1 : 0) + ":" + (me.getAttribute("data-noir-timg") || "") + ":" + (mcs ? mcs.filter + "/" + mcs.opacity : "") + "|";
     }
     for (var e = T, d = 0; e && e.nodeType === 1 && d < 8; e = parentOf(e), d++) {
       var cs = layerOf(e).cs;
@@ -4965,6 +5094,14 @@
   // r57: a colour change still running on the copy or a box under it (Stripe's "Register now" button eases its
   // background over 0.3 s): what the screen shows is a frame of the change, not the ground it ends on.
   function copyChainEasing(T) {
+    // r59: the pictures under the copy too (siblings laid under it, not its ancestors): a filter or opacity easing on the
+    // picture (the page's transition, or Noir's own verdict easing in) is a frame of a change. Cream banner copy read
+    // mid-darkening took a mid-grey ground and was given dark ink that then sat on the darkened banner.
+    var med = copyMediaUnder(T);
+    for (var mi = 0; mi < med.length; mi++) {
+      var ma; try { ma = typeof med[mi].getAnimations === "function" ? med[mi].getAnimations() : []; } catch (_) { ma = []; }
+      for (var mj = 0; mj < ma.length; mj++) { var mtp = ma[mj].transitionProperty; if (ma[mj].playState === "running" && (!mtp || /color|background|opacity|filter|all/.test(mtp))) return true; }
+    }
     for (var e = T, d = 0; e && e.nodeType === 1 && d < 8; e = parentOf(e), d++) {
       if (typeof e.getAnimations !== "function") return false;
       var an; try { an = e.getAnimations(); } catch (_) { return false; }
@@ -4975,9 +5112,9 @@
     }
     return false;
   }
-  var copyEaseTries = new WeakMap(), copyNullTries = new WeakMap();
+  var copyEaseTries = new WeakMap(), copyNullTries = new WeakMap(), copySweepTries = new WeakMap();
   function screenQueueCopy(T) {
-    if (!screenOn() || SCR.copy.length >= 40 || SCR.copy.indexOf(T) !== -1) return;
+    if (!screenOn() || SCR.copy.length >= 240 || SCR.copy.indexOf(T) !== -1) return;
     var rec = record.get(T);
     if (rec && rec.hidden) return;
     var have = screenCopy.get(T), tr = textRect(T);
@@ -5070,15 +5207,22 @@
       if (acc[0] > bestN || (acc[0] === bestN && best && e[0] > best.own)) { bestN = acc[0]; best = { acc: acc, own: e[0] }; }
     });
     if (!best || bestN < 0.35 * n) return null;
-    var a0 = best.acc;
-    return { r: a0[1] / a0[0], g: a0[2] / a0[0], b: a0[3] / a0[0], a: 1 };
+    var a0 = best.acc, gr = { r: a0[1] / a0[0], g: a0[2] / a0[0], b: a0[3] / a0[0], a: 1 };
+    // r59: how much of what is not the copy is this one ground (Noir's own black halo round the glyphs left out when the
+    // ground is not black itself): near 1 when the copy sits on one ground, low when it crosses a busy picture.
+    var blk = 0;
+    if (Math.max(gr.r, gr.g, gr.b) >= 48) for (var j = 0; j < d.length; j += 4) {
+      if (Math.max(d[j], d[j + 1], d[j + 2]) < 24 && Math.abs(d[j] - fg.r) + Math.abs(d[j + 1] - fg.g) + Math.abs(d[j + 2] - fg.b) >= 54) blk++;
+    }
+    gr.share = +(bestN / Math.max(1, n - blk)).toFixed(3);
+    return gr;
   }
   // Copy that does not read on the ground the screen shows: the copy's hue at the lightness that reads there.
-  // r56: the contrast a screen fix aims for. On a dark ground the text floor's crisp 7 / 5.5 (the author drew this copy to be
+  // r56: the contrast a screen fix aims for. On a dark ground the text floor's crisp 7 (r59: large copy too) (the author drew this copy to be
   // read: USPS's banner heading was lifted only to the bare 3:1 and stayed a dim slate on navy, r55 run); on a light one AA.
   function screenFixTarget(T, g) {
     var aa = aaTarget(layerOf(T).cs);
-    return relativeLuminance(g) < 0.4 ? Math.max(aa, aa >= 4.5 ? 7 : 5.5) : aa;
+    return relativeLuminance(g) < 0.4 ? Math.max(aa, 7) : aa;
   }
   // r56: the colour that reads on the screen's ground: the author's own copy colour where it reads there (dark copy the
   // author laid on a light picture: the pairing it designed, r40's HomeView tile was nudged to a 3:1 grey instead), else
@@ -6680,6 +6824,14 @@
     // r55: the proposal is checked against the ground the screen showed around the glyphs (a ground drawn by a pseudo box,
     // a see-through part of a picture Noir took for the picture): one that does not read there takes a colour that does.
     var wantS = choice === "adapt" ? pick : choice === "auth" ? (authAA || fgAuth) : (halo ? null : fgCur), fixS = wantS ? screenCheckCopy(T, wantS) : null;
+    // r59: the halo is for copy whose ground cannot be known (a picture Noir cannot read, light and dark under one line).
+    // When the screen shows the copy on ONE light ground (Target's cream "Deals: now just a text away" banner, r58 run: light
+    // copy with the black halo read as hollow letters on cream, and the halo choice skipped the screen check), the
+    // colour that reads on that ground is used, without the halo.
+    if (!fixS && halo && choice === "cur") {
+      var scH = screenCopy.get(T);
+      if (scH && scH.g && scH.g.share >= 0.85 && relativeLuminance(scH.g) >= 0.4) { fixS = screenCheckCopy(T, fgCur); }
+    }
     if (fixS) { choice = "adapt"; pick = fixS; halo = false; }
     overMedia.set(T, gen);
     if (smp) noteJudgedMedia(M, T);
@@ -7567,6 +7719,10 @@
     classifyImage: classify,
     screenUnmix: screenUnmix,           // r55: a picture read from the screen over two grounds -> colour and alpha
     screenGround: screenGround,         // r55: the one ground shown around copy (null over a busy picture)
+    shadowReach: shadowReach,           // r59: how far a box's shadows paint past it (read masks reach that far)
+    letteringStrip: letteringStrip,     // r59: lettering in a see-through strip (inverted, not outlined)
+    glareGround: glareGround,           // r59: an opaque picture on its own white ground that glares on the dark page
+    screenSeeThrough: screenSeeThrough, // r59: the see-through share of a read (a JPEG's read is never see-through)
     screenFill: screenFill,             // r56: what is laid over a picture is filled from the picture around it
     lightBoxPixels: lightBoxPixels,     // r56: a light box with crisp dark ink (a white badge) on its own pixels
     screenUnmix: screenUnmix,           // r58: two grabs over two grounds -> colour + alpha, through the capture's noise

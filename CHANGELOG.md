@@ -11,6 +11,42 @@ All notable changes to the patched Noir Safari extension (macOS WebExtension, ma
 
 ---
 
+## [2026.3.2-r59] - 2026-12-31
+The r58 Mac run (one gate failed on the Mac only: r48's card photo inverted) and Gemini's r58 Safari run. The new test
+page fixtures/gates/r59.html fails 5 of 7 checks on r58 and passes 7 of 7 on r59.
+### Why the Mac inverted r48's card photo and the cloud did not
+- A picture's screen read masks what the page lays over it. r56-r58 found that copy with a coarse 8 x 4 grid of hit
+  tests and with copy that FOLLOWS the picture in the markup. r48's card title is written before its background picture
+  and raised over it by z-index, and sits between the grid's rows, so its glyphs stayed in the read. On the Mac they
+  carried dark pixels (glyph edges, the halo), the light photo read as flat line art with dark lines, and r58's
+  flatLineArt rule inverted it; r57 (no such rule) dimmed it, r55 (area-averaged reads) read it another way: three
+  verdicts from one unmasked title. Now every line of copy in the picture's container that paints over it is masked,
+  whatever its place in the markup (a hit test leaves out copy under the picture), each mask reaches as far as its box
+  paints (text shadows, halos, strokes, box shadows), and the hit grid follows the picture's size. The cloud reproduces
+  the Mac's verdict by giving the title an outline (r59 page): r58 inverts the photo, r59 dims it.
+- r53's cross-origin wordmark (outline on one Mac run, invert on the next): a picture waiting for its decode was read
+  only when the decode promise settled; one that never settled stayed a guess. A wait now ends after 1.5 s and the
+  picture is read as it shows.
+### Gemini's r58 findings
+- Nike band under the menu (white): its read unmixed as see-through glass, so it was outlined, never dimmed. A JPEG
+  cannot be see-through: such a read is taken again, then taken as opaque; reads switch transitions off on the box (a
+  transition animated the read's grounds between grabs). Not reproduced in the cloud; the guard is unit-tested.
+- Nike "NIKE TRAINING" (hollow letters, swoosh patch): lettering in a see-through strip (many marks, most of the strip
+  clear, lost achromatic ink, not one object) is inverted, never outlined.
+- Target footer skyline (white box): an opaque picture on its own white ground, larger than a mark, on a light page and
+  not a product, is darkened like a backdrop (inverted when its ink is lost achromatic ink, as in a chart). Photos are
+  never inverted by this rule.
+- Target "Deals: now just a text away" (hollow letters on a cream box): the halo skipped the screen check. When the
+  screen shows the copy on one light ground, the colour that reads there is used, without the halo. A copy read also
+  waits while the picture under it eases its filter or opacity, and the picture's shown filter is part of the read's
+  signature (copy read mid-darkening was given dark ink that then sat on the darkened banner).
+- CVS footer right column (near-black copy): a footer of ~70 lines over its background picture filled the 40-line copy
+  read queue; the lines past it were only queued again after another scroll. The queue holds 240, and once it is empty
+  every line on screen that was never read is queued.
+- Student Aid "Get Repayment Tips" (dim blue, 5.9:1): large copy was held at 5.5:1 while body copy got 7:1. The crisp
+  floor is 7:1 at every size (planText, the repair sweep and screen fixes).
+- Stripe "Register now": 7.1:1 on its button in Gemini's own log; left as is.
+
 ## [2026.3.2-r58] - 2026-12-31
 The r57 Mac run (two gates that passed in the cloud failed on the Mac) and Gemini's r57 Safari run. Each cause was
 reproduced in the cloud before it was fixed; the new test page fixtures/gates/r58.html passes 1 of 6 checks on r57 and

@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>r59: copy laid over a card photo is not the photo's ink, a fading band, lettering in a strip, a skyline on its own white, copy on a cream banner, a footer of seventy lines, a large button label</title>
+<style>
+body{margin:0;font:16px -apple-system,Helvetica,Arial,sans-serif;background:#fff;color:#333}
+img{transition:all 1.2s ease}
+.top{display:flex;gap:40px;padding:8px 20px;align-items:flex-start}
+.card{position:relative;display:block;width:560px;height:240px;border:0;border-radius:12px;overflow:hidden;background:#fff;text-align:left;padding:0}
+.card .t{position:relative;z-index:2;margin:18px;font-size:22px;font-weight:700;color:#0a2540;text-shadow:1px 1px 0 #000,-1px -1px 0 #000,1px -1px 0 #000,-1px 1px 0 #000}
+.card .ui{position:absolute;z-index:1;left:40px;top:80px;width:260px;height:120px;background:#fff;border-radius:8px;box-shadow:0 6px 24px rgba(0,0,0,.35)}
+.card .bgw{position:absolute;inset:0;z-index:0}
+.card .bgw img{width:100%;height:100%;object-fit:cover;display:block}
+.band{display:block;width:100%;height:150px;opacity:0;transition:opacity 1.5s ease, filter 1.5s ease, background-color 1.5s ease}
+.band.in{opacity:1}
+.letters{display:block;width:1100px;height:86px;margin:6px 20px}
+.promo{position:relative;width:1100px;height:200px;margin:6px 20px}
+.promo img{position:absolute;inset:0;width:100%;height:100%}
+.promo .pc{position:absolute;left:40px;top:50px;width:640px}
+.promo h3{margin:0 0 10px;font-size:30px;color:#222}
+.promo p{margin:0;font-size:17px;color:#333}
+.sa{background:#fff;border:2px solid #fff;padding:10px 24px;margin:6px 20px;font:700 20px Helvetica,Arial,sans-serif}
+.sa span{color:rgb(34,122,167)}
+</style></head><body>
+<div class="top">
+<button class="card" id="cd"><div class="t" id="cdt">Embed payments in your platform</div><div class="ui" id="cdu"></div><div class="bgw"><img id="cdi" alt="" src="noir-ext://fixtures/r48/card-bg.jpg"></div></button>
+<img id="sky" src="noir-ext://fixtures/r59/skyline.png" width="560" height="210" alt="Store: Expect more.">
+</div>
+<img class="band" id="band" src="noir-ext://fixtures/r58/band.jpg" alt="Noir. Just Do It">
+<img class="letters" id="let" src="noir-ext://fixtures/r59/lettering.png" alt="Noir Training">
+<div class="promo"><img id="bn" src="noir-ext://fixtures/r59/banner.jpg" alt=""><div class="pc"><h3 id="bnh">Deals: now just a text away</h3><p id="bnp">Sign up for texts to get deals, new arrivals and more, instantly.</p></div></div>
+<button class="sa" id="sab"><span id="sa">Get Repayment Tips</span></button>
+<foot-er id="ft"></foot-er>
+<script>
+document.getElementById("band").addEventListener("load",function(){var b=this;setTimeout(function(){b.classList.add("in")},200)});
+if(document.getElementById("band").complete)setTimeout(function(){document.getElementById("band").classList.add("in")},200);
+// A footer web component (CVS's): its open shadow root holds five columns of links and a right column, all over one
+// mostly clear background picture, in the author's near-black, with the component's own adopted sheet.
+customElements.define("foot-er", class extends HTMLElement {
+  connectedCallback() {
+    var r = this.attachShadow({ mode: "open" }), sh = new CSSStyleSheet();
+    sh.replaceSync('.w{display:flex;gap:28px;padding:14px 20px 320px;color:#1a1a19;background:url(noir-ext://fixtures/r59/scene.png) no-repeat center bottom/1200px 520px;font:13px Helvetica,Arial,sans-serif}.fc ul{list-style:none;margin:0;padding:0}.fc li{line-height:20px}.fh,.rc h2{font-size:15px;margin:0 0 4px}.fl{color:#1a1a19;text-decoration:none}.rc{width:220px}.rc h3{font-size:13px;color:#2b2b2b;font-weight:400;margin:6px 0}.rc p{color:#2b2b2b;margin:0}.fb{background:#fff;border:1px solid #1a1a19;border-radius:16px;color:#cc0000;padding:6px 12px;font-weight:700}');
+    r.adoptedStyleSheets = [sh];
+    r.innerHTML = '<div class="w" id="w"><nav class="fc"><h2 class="fh">Clinic</h2><ul><li><a href="#" class="fl">Accessibility Statement 1</a></li><li><a href="#" class="fl">All Services 1</a></li><li><a href="#" class="fl">Billing and Payment 1</a></li><li><a href="#" class="fl">Clinic Locator 1</a></li><li><a href="#" class="fl">Contact Us 1</a></li><li><a href="#" class="fl">Help and FAQs 1</a></li><li><a href="#" class="fl">Non-Discrimination 1</a></li><li><a href="#" class="fl">Virtual Care 1</a></li><li><a href="#" class="fl">Patient Privacy 1</a></li><li><a href="#" class="fl">Authorization Forms 1</a></li><li><a href="#" class="fl">Plan a Visit 1</a></li><li><a href="#" class="fl">Sports Physicals 1</a></li></ul></nav><nav class="fc"><h2 class="fh">Pharmacy</h2><ul><li><a href="#" class="fl">Accessibility Statement 2</a></li><li><a href="#" class="fl">All Services 2</a></li><li><a href="#" class="fl">Billing and Payment 2</a></li><li><a href="#" class="fl">Clinic Locator 2</a></li><li><a href="#" class="fl">Contact Us 2</a></li><li><a href="#" class="fl">Help and FAQs 2</a></li><li><a href="#" class="fl">Non-Discrimination 2</a></li><li><a href="#" class="fl">Virtual Care 2</a></li><li><a href="#" class="fl">Patient Privacy 2</a></li><li><a href="#" class="fl">Authorization Forms 2</a></li><li><a href="#" class="fl">Plan a Visit 2</a></li><li><a href="#" class="fl">Sports Physicals 2</a></li></ul></nav><nav class="fc"><h2 class="fh">Shop</h2><ul><li><a href="#" class="fl">Accessibility Statement 3</a></li><li><a href="#" class="fl">All Services 3</a></li><li><a href="#" class="fl">Billing and Payment 3</a></li><li><a href="#" class="fl">Clinic Locator 3</a></li><li><a href="#" class="fl">Contact Us 3</a></li><li><a href="#" class="fl">Help and FAQs 3</a></li><li><a href="#" class="fl">Non-Discrimination 3</a></li><li><a href="#" class="fl">Virtual Care 3</a></li><li><a href="#" class="fl">Patient Privacy 3</a></li><li><a href="#" class="fl">Authorization Forms 3</a></li><li><a href="#" class="fl">Plan a Visit 3</a></li><li><a href="#" class="fl">Sports Physicals 3</a></li></ul></nav><nav class="fc"><h2 class="fh">Get to Know Us</h2><ul><li><a href="#" class="fl">Accessibility Statement 4</a></li><li><a href="#" class="fl">All Services 4</a></li><li><a href="#" class="fl">Billing and Payment 4</a></li><li><a href="#" class="fl">Clinic Locator 4</a></li><li><a href="#" class="fl">Contact Us 4</a></li><li><a href="#" class="fl">Help and FAQs 4</a></li><li><a href="#" class="fl">Non-Discrimination 4</a></li><li><a href="#" class="fl">Virtual Care 4</a></li><li><a href="#" class="fl">Patient Privacy 4</a></li><li><a href="#" class="fl">Authorization Forms 4</a></li><li><a href="#" class="fl">Plan a Visit 4</a></li><li><a href="#" class="fl">Sports Physicals 4</a></li></ul></nav><nav class="fc"><h2 class="fh">Support</h2><ul><li><a href="#" class="fl">Accessibility Statement 5</a></li><li><a href="#" class="fl">All Services 5</a></li><li><a href="#" class="fl">Billing and Payment 5</a></li><li><a href="#" class="fl">Clinic Locator 5</a></li><li><a href="#" class="fl">Contact Us 5</a></li><li><a href="#" class="fl">Help and FAQs 5</a></li><li><a href="#" class="fl">Non-Discrimination 5</a></li><li><a href="#" class="fl">Virtual Care 5</a></li><li><a href="#" class="fl">Patient Privacy 5</a></li><li><a href="#" class="fl">Authorization Forms 5</a></li><li><a href="#" class="fl">Plan a Visit 5</a></li><li><a href="#" class="fl">Sports Physicals 5</a></li></ul></nav> <div class="rc"><h3 id="rq">How are we doing? Let us know!</h3><button class="fb">Send us feedback</button><h2 id="rg">Noir on the Go</h2><p id="rp">Get the app for convenient ways to refill, save money, and more. Now available on both app stores.</p></div></div>';
+  }
+});
+</script>
+</body></html>

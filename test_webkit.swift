@@ -2532,6 +2532,46 @@ final class Harness {
         return r
     }
 
+    func runR59Gates() async throws -> [String: Any] {
+        print("== r59 gates (copy laid over a card photo is not its ink, a light picture on its own white ground, a fading white band, lettering in a see-through strip, copy on a cream banner, a large button label, a footer of seventy lines)")
+        _ = try newWebView(noir: true, config: config(theme: "black"), width: 1280, height: 1100)
+        try await load(html: try read((buildDir as NSString).appendingPathComponent("fixtures/gates/r59.html")), base: "http://\(siteHost)/r59.html")
+        await sleep(14000)
+        let probe = try read((buildDir as NSString).appendingPathComponent("fixtures/probe-r59.js"))
+        // Noir's own world: the probe asks Noir why each picture got its verdict (window.__noirEnhance lives there).
+        let r = try await call("return " + probe, world: noirWorld)
+        let v = try await vis()
+        func obj(_ id: String) -> [String: Any] { (r[id] as? [String: Any]) ?? [:] }
+        func rect(_ id: String) -> [Double] { (obj(id)["r"] as? [Double]) ?? [0, 0, 0, 0] }
+        func st(_ id: String, _ k: String) -> String { (obj(id)[k] as? String) ?? "none" }
+        func lumOf(_ c: String) -> Double {
+            let nums = c.split(whereSeparator: { !"0123456789.".contains($0) }).compactMap { Double($0) }
+            if c.hasPrefix("oklch") { return nums.isEmpty ? 0 : pow(nums[0], 3) }
+            guard nums.count >= 3 else { return 0 }
+            let q = nums.prefix(3).map { x -> Double in let y = x / 255; return y <= 0.04045 ? y / 12.92 : pow((y + 0.055) / 1.055, 2.4) }
+            return 0.2126 * q[0] + 0.7152 * q[1] + 0.0722 * q[2]
+        }
+        func ratio(_ a: Double, _ b: Double) -> Double { (max(a, b) + 0.05) / (min(a, b) + 0.05) }
+        let sky = v.box(rect("sky")).mean
+        let bnr = rect("bn"), g = v.box([bnr[0] + 700, bnr[1], 180, bnr[3]]).mean
+        let bh = obj("bnh"), bp = obj("bnp")
+        let hc = lumOf((bh["c"] as? String) ?? ""), pc = lumOf((bp["c"] as? String) ?? "")
+        let hollow = [bh, bp].contains { (($0["ts"] as? String) ?? "none") != "none" } && g > 0.4
+        let sa = obj("sa"), sab = (r["sab"] as? String) ?? ""
+        let saR = ratio(lumOf((sa["c"] as? String) ?? ""), lumOf(sab))
+        let ft = (r["ft"] as? [String: Any]) ?? [:]
+        let fts = ((ft["c"] as? [String]) ?? []).map { ratio(lumOf($0), 0) }
+        print("   r59 values: card \(st("cdi", "t")) \(st("cdi", "why")) skyline \(st("sky", "t")) \(String(format: "%.3f", sky)) band \(st("band", "t")) \(st("band", "why")) letters \(st("let", "t")) \(st("let", "why")) banner \(st("bn", "t")) \(String(format: "%.3f", g)) copy \(String(format: "%.2f/%.2f", ratio(hc, g), ratio(pc, g))) hollow \(hollow) label \(String(format: "%.2f", saR)) footer \(fts.count) lines min \(String(format: "%.2f", fts.min() ?? 0))")
+        gate("r59/copy-laid-over-a-card-photo-is-never-read-as-the-photo's-ink", ["dim", "dim-rim", "backdrop"].contains(st("cdi", "t")), r)
+        gate("r59/a-light-picture-on-its-own-white-ground-is-darkened-never-a-white-box", ["backdrop", "invert"].contains(st("sky", "t")) && sky < 0.35, r)
+        gate("r59/a-white-band-fading-in-is-dimmed-not-outlined", ["wash", "invert"].contains(st("band", "t")), r)
+        gate("r59/lettering-in-a-see-through-strip-turns-light", st("let", "t") == "invert", r)
+        gate("r59/copy-on-a-cream-banner-reads-on-what-the-banner-shows", ratio(hc, g) >= 4.5 && ratio(pc, g) >= 4.5 && !hollow, r)
+        gate("r59/a-large-button-label-meets-the-crisp-floor", saR >= 6.9, r)
+        gate("r59/a-footer-of-seventy-lines-over-its-picture-reads-in-every-line", fts.count >= 60 && (fts.min() ?? 0) >= 4.5, r)
+        return r
+    }
+
     /// Viewport snapshot as RGBA bytes + scale (device px per CSS px).
     func snapRGBA() async throws -> (buf: [UInt8], w: Int, h: Int, scale: Double, cg: CGImage) {
         guard let wv = webView else { throw HarnessError.badResult("no webview") }
@@ -2916,6 +2956,7 @@ final class Harness {
                 if want.contains("r56") { report["r56"] = try await runR56Gates() }
                 if want.contains("r57") { report["r57"] = try await runR57Gates() }
                 if want.contains("r58") { report["r58"] = try await runR58Gates() }
+                if want.contains("r59") { report["r59"] = try await runR59Gates() }
                 if want.contains("gemini") { report["gemini"] = try await runGeminiGates() }
                 if want.contains("lifecycle") { report["lifecycle"] = try await runLifecycle() }
                 if want.contains("closedShadow") { try await runClosedShadowSepia() }
@@ -2992,6 +3033,7 @@ final class Harness {
             report["r56"] = try await runR56Gates()
             report["r57"] = try await runR57Gates()
             report["r58"] = try await runR58Gates()
+            report["r59"] = try await runR59Gates()
             report["gemini"] = try await runGeminiGates()
             report["legibilityQuick"] = try await runLegibility(full: false, filter: nil, gate: true)
             report["lifecycle"] = try await runLifecycle()

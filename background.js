@@ -323,7 +323,7 @@
                 sendResponse({
                   ok: true,
                   payload: {
-                    version: "2026.3.2-r58",
+                    version: "2026.3.2-r59",
                     exportedAt: new Date().toISOString(),
                     enabled: globalThis.__noirBgDiagEnabled !== false,
                     store: "shared",

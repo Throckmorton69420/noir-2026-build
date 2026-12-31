@@ -1,4 +1,4 @@
-# STATE — Noir 2026.3.2 patched build   (updated 2026-12-31, 2026.3.2-r58)
+# STATE — Noir 2026.3.2 patched build   (updated 2026-12-31, 2026.3.2-r59)
 
 ## Goal
 Zero-lag, zero-pop-in OLED dark mode across macOS Extension.appex, Mac Extension.appex and the unsigned iOS .ipa,
@@ -40,6 +40,19 @@ skipped r8-r32 and now restarts at r33).
 - `darkBorderLift()` floor 3:1 (2.4:1 disabled), up from 2.6:1: the Mac WKWebView tab underline sat at 2.99:1. Suite 28
   uses the Mac's computed values. Open: why Core maps `#0a84ff` (border) to 2.99:1 on Apple WebKit and 3.31:1 on
   WebKitGTK, and `#2a2a2a` to a lighter grey on the Mac; the Mac command prints the tags and raw computed sides.
+
+## r59
+- r58 Mac run: r48 card photo inverted on the Mac only. Cause: screenMasks missed copy written before the picture and
+  raised over it (grid rows missed it; copyOver needs DOM order); its dark glyph pixels made the photo flat line art.
+  Fix: overlayCopy (every text box in mediaHost that paints over the picture, hit test excludes copy under it), masks
+  padded by shadowReach/textReach, grid sized by the picture. Cloud repro: r59 card with an outlined title.
+- screenPicPainted: a wait ends after 1.5 s (max 6 times): r53's cross-origin SVG wordmark could stay a guess.
+- Gemini r58: see-through JPEG reads retaken then forced opaque (screenSeeThrough), reads set transition:none (Nike band,
+  not reproduced); letteringStrip -> invert (Nike lettering); glareGround -> backdrop / invert (Target skyline); halo
+  dropped when the screen shows one light ground (screenGround share, Target banner); copy reads wait for easing pictures
+  under the copy and sign the picture's filter/opacity; copy queue 240 + sweep of unread on-screen copy when idle (CVS
+  right column); crisp floor 7:1 at every size (Student Aid).
+- Gate r59.html (7) + probe-r59.js + assets/r59; /home/claude/lt/r59_gtk_gates.py; Swift runR59Gates; JSC Suite 52 (H1-H6).
 
 ## r58
 - r57 Mac run: two gates failed that passed in the cloud. r57's probe ran in the page world in test_webkit.swift (GTK
