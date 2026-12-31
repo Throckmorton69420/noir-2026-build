@@ -11,6 +11,39 @@ All notable changes to the patched Noir Safari extension (macOS WebExtension, ma
 
 ---
 
+## [2026.3.2-r56] - 2026-12-31
+From the r55 Mac run (build, signing, the native screen code and all 48 suites passed; four WebKit gates failed only on
+the Mac: r48 hero and card, r54 logo strip, r55 white band) and Gemini's r55 Safari run (12,889 log entries,
+screenshots in noir-test-r55 on the Desktop). Screen reading ran in Safari, but Reddit, Nike, Zillow, Etsy, USPS and
+CVS were still wrong.
+### Causes and fixes
+- The Mac's screen crop averaged pixels (CoreGraphics' medium interpolation): thin dark lettering on white became a grey
+  smear, so a white band read as a shaded object. All four Mac-only gate failures came from this, and so did Nike's
+  white band and its outlined "NIKE TRAINING" lettering. The App Extension's library now draws each crop 1:1 and takes
+  one screenshot pixel per block pixel; the Web Extension and both test harnesses sample the same way. verify_all checks
+  it on the Mac: 1-pixel black and white stripes must come back black and white.
+- A read counted whatever the page lays over a picture (its copy, a graphic) as the picture's own pixels. Those boxes
+  are now found with a grid of hit tests and the copy's text boxes, and filled from the picture around them, so a read
+  gives the same evidence as a readable file. A picture judged from a read is judged again by the media scan.
+- Pictures the page keeps out of hit testing (pointer-events: none under a stretched link) were never read: they are
+  hit-tested as themselves for the read. Why a read was passed over is logged (img-scr-pass).
+- Zillow's white store badges sat on a footer whose author colour the record holds as black, so the "page did not change"
+  shortcut showed them as drawn. A light box with crisp dark ink that glares on the dark ground shown under it is now
+  judged as art drawn for a light page, which inverts it (a dark badge stays as drawn).
+- Etsy's badges are CSS background pictures, which were never read. CSS picture boxes are now read from the screen too,
+  and judged on those pixels.
+- CVS's footer copy lies over a large CSS background picture, where Noir left the colour to Core; Core never read the
+  component's stylesheet, so the copy stayed near-black on black. Copy over a CSS background picture is now checked
+  against the screen's ground like copy over an <img>.
+- USPS's banner heading was lifted only to the bare 3:1 floor. Screen fixes on a dark ground now reach the crisp floor
+  (7:1, 5.5:1 for large text).
+- Reddit's doubled "Search Reddit": the page hides its input's placeholder (color: transparent) and draws its own centred
+  words; Noir's light text fill for fields was inherited by the placeholder and painted it anyway. A placeholder's fill
+  now follows its own colour, and the page's own words are found across shadow trees and anywhere on the field's bar.
+### Checks
+- New gates r56 (6), all failing on r55 and passing on r56; the r48 hero gate accepts "wash" as well as "backdrop"
+  (both dim a decorative picture; a read sees it as the readable path does). JSC Suite 49.
+
 ## [2026.3.2-r55] - 2026-12-29
 From the r54 Mac run (every suite and every gate from r33 to r54 passed) and Gemini's r54 Safari run (log of 9212
 entries, screenshots in noir-test-r54 on the Desktop). Etsy's "Save big" photo is fixed (r54). Reddit, Nike, Zillow,

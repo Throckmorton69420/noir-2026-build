@@ -41,6 +41,18 @@ skipped r8-r32 and now restarts at r33).
   uses the Mac's computed values. Open: why Core maps `#0a84ff` (border) to 2.99:1 on Apple WebKit and 3.31:1 on
   WebKitGTK, and `#2a2a2a` to a lighter grey on the Mac; the Mac command prints the tags and raw computed sides.
 
+## r56
+- Screen crops point-sampled (NoirDiagStore.m NDScreenBlocks: draw 1:1, pick cell centres; Swift harness same; background
+  imageSmoothingEnabled=false; GTK harness same). verify_all stripe test. GTK harness env NOIR_SCR_AREA=1 emulates an
+  averaging crop (stress test only).
+- screenMasks/screenFill: overlays and copy masked out of reads; mediaScanned cleared after a read.
+- Glyph (CSS picture) reads: glyphStats(box) -> screenQueuePic(box, url, false, true); screenStyle glyph mode keeps the
+  background image; screenPix per box only (sprites).
+- lightBoxPixels (pixel test) for glare: planImage no-flip branch "screen-glare"; glyphInverts on screen stats.
+- planText L.media branch: screenNoteCopy + screenCheckCopy. screenFixTarget = crisp floor on dark grounds.
+- Placeholder: ::placeholder fill rule; planPlaceholder walks parentOf + shadowRoot, bounded by the field's bar.
+- Exports: screenFill, lightBoxPixels, pictureState(el). Gates r56 (XO_NOFETCH=1 in GTK).
+
 ## r55
 - Screen pixels: noir-enhance asks for crops of the visible area (appext: "noirScreenCapture" -> NoirDiagStore.m
   NDScreenCapture via SFSafariPage getScreenshotOfVisibleArea; webext: background noirScreen + captureVisibleTab).

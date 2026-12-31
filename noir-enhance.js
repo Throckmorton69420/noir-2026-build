@@ -1,4 +1,4 @@
-/* Noir Enhance v4 — lazy geometry / pixel / motion engine (2026.3.2-r55).
+/* Noir Enhance v4 — lazy geometry / pixel / motion engine (2026.3.2-r56).
  * Core Noir owns every colour (and, Patch 19, exposes the author's originals as --noir-o-bg / --noir-o-fg).
  * This layer decides only what CSS cannot: text that Core left below min(author contrast, WCAG AA), transparent
  * images whose backdrop flipped light -> dark (pixels decide invert vs. author plate, one verdict per visual group),
@@ -159,7 +159,7 @@
     var host = "";
     try { host = String(location.hostname || ""); } catch (_) {}
     return {
-      version: "2026.3.2-r55",
+      version: "2026.3.2-r56",
       exportedAt: new Date().toISOString(),
       enabled: diagEnabled,
       host: host,
@@ -914,7 +914,12 @@
       "::selection { background-color: rgba(59, 130, 246, 0.48) !important; color: #ffffff !important; -webkit-text-fill-color: #ffffff !important; text-shadow: none !important; }\n" +
       "::view-transition-old(root), ::view-transition-new(root), ::view-transition-group(root) { background-color: " + tv.bg + " !important; }\n" +
       (tv.isTrueBlack ? "body { -webkit-font-smoothing: antialiased; }\n" : "") +
-      ":not([data-noir-scrim=\"ph\"])::placeholder { color: #a3a3a3 !important; opacity: 1 !important; }\n" +
+      // r56: the field's own -webkit-text-fill-color (Noir's light text colour for fields, below) is inherited by its
+      // placeholder and paints over the placeholder's colour: a placeholder the page hides with color: transparent showed in
+      // the field's text colour (Reddit's search: "Search Reddit" twice, r48-r55 runs). The placeholder's fill follows its own
+      // colour: Noir's grey where Noir colours it, the author's (hidden) colour where the page draws its words itself.
+      ":not([data-noir-scrim=\"ph\"])::placeholder { color: #a3a3a3 !important; -webkit-text-fill-color: #a3a3a3 !important; opacity: 1 !important; }\n" +
+      "[data-noir-scrim=\"ph\"]::placeholder { -webkit-text-fill-color: currentcolor !important; }\n" +
       "input, textarea, select, option, optgroup, button, progress, meter, [contenteditable=\"true\"], [role=\"textbox\"], [role=\"searchbox\"], [role=\"combobox\"], [role=\"listbox\"], [role=\"option\"] { color-scheme: dark !important; color-scheme: dark only !important; }\n" +
       "input, textarea, [contenteditable=\"true\"]:not(.cm-editor):not(.cm-editor *):not(.monaco-editor):not(.monaco-editor *), [role=\"textbox\"]:not(.cm-editor):not(.cm-editor *):not(.monaco-editor):not(.monaco-editor *) { caret-color: #ffffff !important; }\n" +
       "input[type=\"search\"]::-webkit-search-decoration, input[type=\"search\"]::-webkit-search-cancel-button { background-color: transparent !important; }\n" +
@@ -1957,17 +1962,27 @@
   // because the page draws the same words itself over the field (Reddit's search: "Search Reddit" twice, r48 and r49
   // Safari runs). Where a visible element in the field's own box carries the placeholder's words, the field is left to
   // the author's own placeholder rule.
+  // r56: the field and the words the page draws for it can sit in different trees (Reddit: the input is the only child of
+  // a component's shadow root, the centred "Search Reddit" is in the shadow tree around it, so parentElement stopped at the
+  // root and Noir's floor showed the placeholder the page hides as a second "Search Reddit", r48-r55 runs). The search
+  // walks the composed tree (shadow root to host, slot to slot) and looks inside the shadow roots it passes.
+  function phNorm(t) { return String(t || "").replace(/\s+/g, " ").trim().toLowerCase(); }
   function planPlaceholder(el) {
-    var ph = String(el.getAttribute("placeholder") || "").trim(), want = null;
+    var ph = phNorm(el.getAttribute("placeholder")), want = null;
     if (ph.length >= 2) {
-      var r = el.getBoundingClientRect(), box = el.parentElement;
-      for (var up = 0; box && up < 3 && !want; up++, box = box.parentElement) {
-        var cand = box.querySelectorAll("span, div, label, p");
-        for (var i = 0; i < cand.length && i < 40; i++) {
+      var r = el.getBoundingClientRect(), box = parentOf(el);
+      for (var up = 0; box && up < 5 && !want; up++, box = parentOf(box)) {
+        // The words may stand anywhere on the field's bar (Reddit's sit centred on the bar, beyond the input's own box): the
+        // container searched bounds them, as long as it is the field's bar and not a whole page section.
+        var br = box.getBoundingClientRect();
+        if (br.width > Math.max(3 * r.width, r.width + 600) || br.height > Math.max(3 * r.height, 120)) break;
+        var cand = [].slice.call(box.querySelectorAll("span, div, label, p"), 0, 60);
+        if (box.shadowRoot) cand = cand.concat([].slice.call(box.shadowRoot.querySelectorAll("span, div, label, p"), 0, 60));
+        for (var i = 0; i < cand.length; i++) {
           var c = cand[i];
-          if (c === el || c.contains(el) || String(c.textContent || "").trim() !== ph) continue;
+          if (c === el || composedContains(c, el) || phNorm(c.textContent) !== ph) continue;
           var cr = c.getBoundingClientRect();
-          if (cr.width < 2 || cr.height < 2 || cr.bottom < r.top || cr.top > r.bottom || cr.right < r.left - 60 || cr.left > r.right + 60) continue;
+          if (cr.width < 2 || cr.height < 2 || cr.bottom < r.top || cr.top > r.bottom || cr.right < Math.min(r.left, br.left) - 4 || cr.left > Math.max(r.right, br.right) + 4) continue;
           var ccs = getComputedStyle(c);
           if (ccs.visibility !== "visible" || ccs.display === "none" || parseFloat(ccs.opacity) < 0.1) continue;
           want = "ph"; break;
@@ -2316,6 +2331,12 @@
         queueFg(el, !coreNeg && contrastRatio(af, fg) > 1.15 ? rgbStr(af) : null, fg);
         return;
       }
+      // r56: copy laid over a large CSS background picture keeps Core's colour unless the screen shows it does not read on
+      // the ground drawn around its glyphs (CVS's footer: near-black copy over a mostly see-through scene picture, on the
+      // ground Noir made black, r55 run). The screen's ground decides; the rule is the same as for copy over <img>.
+      screenNoteCopy(el);
+      var fixM = screenCheckCopy(el, fg);
+      if (fixM) { queueFg(el, rgbStr({ r: fixM.r, g: fixM.g, b: fixM.b, a: 1 }), fg); return; }
       if (rec && rec.fg && !rec.over) queueFg(el, null);
       return;   // over a background image: media model / Core
     }
@@ -3107,8 +3128,15 @@
   }
   // Glyph pixels visible in a bw x bh box, classified against (cur, auth). null = no evidence, "defer" = loading,
   // { tainted: true } = pixels unreadable in this world.
-  function glyphStats(url, cs, bw, bh, cur, auth, waiter) {
-    if (urlTainted(url)) return { tainted: true };
+  function glyphStats(url, cs, bw, bh, cur, auth, waiter, box) {
+    if (urlTainted(url)) {
+      // r56: the box's own screen pixels (Etsy's App Store and Google Play badges are CSS pictures from its CDN: no rule could
+      // read them, so they stayed white boxes on the dark footer, r55 run).
+      var sp = box ? screenPix.get(box) : null;
+      if (sp && sp.glyph && sp.src === url) { var sst = classifyImagePixels(sp.data, sp.w, sp.h, cur, auth); sst.screen = true; return sst; }
+      var queued = !!box && screenQueuePic(box, url, false, true);
+      return { tainted: true, wait: queued && screenVisibleNow(box) };
+    }
     var img = bgImage(url, waiter, function (w) { imageJobs.push({ el: w, glyph: true }); });
     if (!img || img === "defer") return img;
     var P = bgPlace(cs, img.naturalWidth, img.naturalHeight, bw, bh);
@@ -3118,11 +3146,21 @@
     return classifyImagePixels(d.data, d.width, d.height, cur, auth);
   }
   // Pure verdict: the glyph's ink was drawn for (auth) and now sits on (cur).
-  function glyphInverts(url, cs, bw, bh, cur, auth, waiter) {
+  function glyphInverts(url, cs, bw, bh, cur, auth, waiter, box) {
     if (themeVars.isLightTheme || getActiveTransparentMode() === "original") return false;
-    if (relativeLuminance(cur) >= 0.2 || relativeLuminance(auth) <= 0.5) return false;
-    var st = glyphStats(url, cs, bw, bh, cur, auth, waiter);
+    if (relativeLuminance(cur) >= 0.2) return false;
+    var st = glyphStats(url, cs, bw, bh, cur, auth, waiter, box);
     if (st === "defer") return null;
+    if (st && st.screen) {
+      // r56: what the screen shows decides, whatever the record says the author ground was. Transparent art whose ink is
+      // lost on the shown ground is inverted; self-backed art is inverted only when it is a light box with dark ink (a white
+      // badge glaring on the dark page): a dark box with light content reads as drawn.
+      if (st.opaqueShare < 0.02) return false;
+      if (st.opaqueShare >= 0.85) return lightBoxPixels(box ? screenPix.get(box) : null) || lightBoxArt(st);
+      return st.vanish >= 0.08;
+    }
+    if (st && st.tainted && st.wait) return null;               // on screen: its read comes first (no guess shown, then changed)
+    if (relativeLuminance(auth) <= 0.5) return false;
     if (st && st.tainted) return true;                          // unreadable: drawn for the light backdrop it lost
     if (!st || st.opaqueShare < 0.02) return false;
     // r52: art that carries its own opaque ground with content that reads on the dark page (a black store badge with white
@@ -3154,8 +3192,8 @@
         if (!themeVars.isLightTheme && getActiveTransparentMode() === "original" && relativeLuminance(L.cur) < 0.2 && relativeLuminance(L.auth) > 0.5) {
           want = "keep";                                        // as drawn: an inert tag that also opts out of Core's negative
         } else {
-          var v = glyphInverts(url, cs, r.width, r.height, L.cur, L.auth, el);
-          if (v === null) return;                               // pixels loading: the load re-plans it
+          var v = glyphInverts(url, cs, r.width, r.height, L.cur, L.auth, el, el);
+          if (v === null) return;                               // pixels loading (or its screen read queued): re-planned then
           if (v) want = "invert";
         }
       }
@@ -3649,7 +3687,11 @@
       // what is under it now (Zillow's wordmark: near-black lettering on the black header whose author colour the record
       // got wrong). Most of its drawn pixels lost on the shown ground: it is judged as art drawn for a light page.
       var lostS = spx && !L.media ? screenLost(spx, L.curBase) : null;
+      // r56: or a light box with dark ink glares on the dark ground shown under it (Zillow's white store badges on a footer
+      // whose author colour the record holds as black, r55 run): judged as art drawn for a light page, which inverts it.
+      var glareS = spx && !L.media && relativeLuminance(L.curBase) < 0.2 && pst0 && pst0.screen && (lightBoxPixels(spx) || lightBoxArt(pst0) || wideFlatField(pst0)) && (markSized(rect) || controlPicture(img, rect) || storeBadge(img) || rect.width >= 3 * rect.height);
       if (lostS && lostS.opaque >= 0.02 && lostS.lost >= 0.25 && relativeLuminance(L.curBase) < 0.2) { whyPic(img, "screen-lost"); L = Object.assign({}, L, { auth: WHITE }); }
+      else if (glareS) { whyPic(img, "screen-glare"); L = Object.assign({}, L, { auth: WHITE }); }
       else { whyPic(img, L.media ? "no-flip:media" : "no-flip"); decide(img, "none-light", L, rect); return; }
     }
     if (siblingMediaUnder(img, 6)) { whyPic(img, "sibling-media"); decide(img, "none-light", L, rect); return; }
@@ -3746,6 +3788,27 @@
     if (!(st.ringBg >= 0.9 && st.ringMean >= 0.8 && st.ringDev <= 0.04)) return false;
     if (st.inkShare > 0.2) return false;
     return !(st.achromLevels >= 4 && st.lumDev >= 0.025 && st.detail >= 0.008);
+  }
+  // r56: a light box with dark ink drawn on it (a white store badge, a white sticker with lettering): opaque, light, little
+  // colour, real dark ink. On the dark page it is a glaring tile; inverted it is the dark version of the same badge.
+  // On the pixels themselves (a screen read): most of the box light, some crisp dark ink, few tones between (a badge's
+  // anti-aliased lettering adds only edges; a photo shot on white has a whole subject in mid-tones), little colour.
+  function lightBoxPixels(sp) {
+    if (!sp || !sp.data) return false;
+    var d = sp.data, op = 0, li = 0, dk = 0, mid = 0, col = 0;
+    for (var i = 0; i < d.length; i += 4) {
+      if (d[i + 3] < 200) continue;
+      op++;
+      var l = 0.2126 * srgbToLinear(d[i] / 255) + 0.7152 * srgbToLinear(d[i + 1] / 255) + 0.0722 * srgbToLinear(d[i + 2] / 255);
+      if (l >= 0.6) li++; else if (l <= 0.12) dk++; else mid++;
+      if (Math.max(d[i], d[i + 1], d[i + 2]) - Math.min(d[i], d[i + 1], d[i + 2]) > 60) col++;
+    }
+    var n = d.length / 4;
+    return op >= 0.85 * n && li >= 0.55 * op && dk >= 0.02 * op && mid <= 0.2 * op && col <= 0.2 * op;
+  }
+  function lightBoxArt(st) {
+    if (!st || st.opaqueShare < 0.6 || st.lumMean < 0.6 || st.inkShare < 0.02 || st.inkShare > 0.6 || st.colour > 0.35) return false;
+    return !(st.achromLevels >= 4 && st.lumDev >= 0.025 && st.detail >= 0.008);   // shaded art (a photo shot on white) never
   }
   function flatLightArt(st, control) {
     return !!st && st.opaqueShare >= 0.6 && st.lumMean >= 0.45 && st.inkShare >= 0.02 && st.inkShare <= 0.6 &&
@@ -4246,7 +4309,8 @@
   // Verdicts a picture can be read under: shown as drawn (an outline is switched off for the read's frames), or dimmed by
   // brightness alone (the read keeps the dim and divides it out, so a dimmed photo does not flash bright).
   var SCR_READABLE = /^(none|outline|unread-mark|dim|dim-rim)$/, SCR_DIM = 0.84;
-  var SCR_BG_A = 0, SCR_BG_B = 40;   // the two grounds a picture is read over (grey levels; the second barely shows on the dark page)
+  var SCR_BG_A = 0, SCR_BG_B = 40;
+  var SCR_GLYPH_READABLE = /^(keep|invert)$/;   // a CSS picture box (r56): Noir's own invert is switched off for the read's frames   // the two grounds a picture is read over (grey levels; the second barely shows on the dark page)
   function screenBackend() {
     try { if (window !== window.top) return null; } catch (_) { return null; }
     if (typeof chrome !== "undefined" && chrome.runtime && typeof chrome.runtime.sendMessage === "function" && chrome.runtime.id) return "webext";
@@ -4292,6 +4356,9 @@
   }
   // The size a box is read at: at most mw x mh, the box's own aspect (pictures: the pixel sampler's 64 x 32).
   function screenSize(w, h, mw, mh) { var s = Math.min(mw / w, mh / h, 1); return [Math.max(1, Math.round(w * s)), Math.max(1, Math.round(h * s))]; }
+  // r56: a picture is read at exactly the size the page's own sampler reads a readable file at (64 x 32, its aspect), and
+  // point-sampled like it, so both paths give the classifier the same evidence (its thresholds are tuned on that sampler).
+  function screenPicSize(w, h) { return screenSize(w, h, 64, 32); }
   function contentBox(el, cs) {
     var r = el.getBoundingClientRect();
     if (!cs) return r;
@@ -4311,6 +4378,13 @@
   // picture's. Copy laid over the picture is allowed (its glyphs are a small share).
   function screenClear(img, p) {
     if (!document.elementsFromPoint) return true;
+    // r56: pictures the page keeps out of hit testing (pointer-events: none: card art under a stretched link) were never in
+    // the hit stack, so they were never read (r55 run). For the test only, the picture takes hits again.
+    var pe0 = img.style.getPropertyValue("pointer-events"), pp0 = img.style.getPropertyPriority("pointer-events");
+    img.style.setProperty("pointer-events", "auto", "important");
+    try { return screenClearHits(img, p); } finally { if (pe0) img.style.setProperty("pointer-events", pe0, pp0); else img.style.removeProperty("pointer-events"); }
+  }
+  function screenClearHits(img, p) {
     var pts = [[0.5, 0.5], [0.2, 0.25], [0.8, 0.25], [0.2, 0.75], [0.8, 0.75]], ok = 0;
     for (var i = 0; i < pts.length; i++) {
       var st = hitStackOf(img, p.x + p.w * pts[i][0], p.y + p.h * pts[i][1]), good = false;
@@ -4325,28 +4399,84 @@
     }
     return ok >= 3;
   }
-  function screenStyle(el, v, k) {
+  // r56: what the page lays over a picture (its copy, a graphic, a badge) is on screen too, and a read would count it as the
+  // picture's own pixels (the r48 card's UI graphic made its light photo read as a shaded object). Those boxes are found
+  // with a grid of hit tests and the copy's own text boxes, and their pixels are filled from the picture around them.
+  function screenMasks(img, p) {
+    var out = [], seen = [];
+    function add(r) {
+      var x0 = Math.max(p.x, r.left), y0 = Math.max(p.y, r.top), x1 = Math.min(p.x + p.w, r.right), y1 = Math.min(p.y + p.h, r.bottom);
+      if (x1 - x0 >= 1 && y1 - y0 >= 1) out.push([x0, y0, x1, y1]);
+    }
+    var pe0 = img.style.getPropertyValue("pointer-events"), pp0 = img.style.getPropertyPriority("pointer-events");
+    img.style.setProperty("pointer-events", "auto", "important");
+    try {
+      for (var gy = 0; gy < 4; gy++) for (var gx = 0; gx < 8; gx++) {
+        var st = hitStackOf(img, p.x + p.w * (gx + 0.5) / 8, p.y + p.h * (gy + 0.5) / 4);
+        for (var j = 0; j < st.length && j < 16; j++) {
+          var E = st[j];
+          if (E === img) break;
+          if (seen.indexOf(E) !== -1 || composedContains(E, img)) continue;
+          seen.push(E);
+          var EL = layerOf(E), ecs = EL.cs;
+          if (!ecs || ecs.visibility !== "visible") continue;
+          if (hasDirectText(E)) add(textRect(E));
+          if (EL.curOwn.a >= 0.05 || hasUrlImage(ecs.backgroundImage) || /gradient\(/.test(ecs.backgroundImage || "") || /^(IMG|VIDEO|CANVAS|svg|SVG|PICTURE|IFRAME|INPUT|BUTTON|SELECT|TEXTAREA)$/.test(E.tagName)) add(E.getBoundingClientRect());
+        }
+      }
+    } catch (_) {} finally { if (pe0) img.style.setProperty("pointer-events", pe0, pp0); else img.style.removeProperty("pointer-events"); }
+    try { var co = copyOver(img, img.getBoundingClientRect()); for (var c = 0; c < co.length; c++) add(textRect(co[c])); } catch (_) {}
+    return out;
+  }
+  // Fill the masked pixels of an unmixed read from the nearest unmasked pixel in the same row (else the column, else the
+  // mean). False when too little of the picture was seen for its pixels to stand for it.
+  function screenFill(px, p, masks) {
+    if (!masks || !masks.length) return true;
+    var w = px.w, h = px.h, d = px.data, m = new Uint8Array(w * h), n = 0;
+    for (var y = 0; y < h; y++) for (var x = 0; x < w; x++) {
+      var vx = p.x + (x + 0.5) * p.w / w, vy = p.y + (y + 0.5) * p.h / h;
+      for (var k = 0; k < masks.length; k++) { var q = masks[k]; if (vx >= q[0] && vx < q[2] && vy >= q[1] && vy < q[3]) { m[y * w + x] = 1; n++; break; } }
+    }
+    if (!n) return true;
+    if (n > 0.6 * w * h) return false;
+    var mean = [0, 0, 0, 0], cnt = 0;
+    for (var i = 0; i < w * h; i++) if (!m[i]) { mean[0] += d[i * 4]; mean[1] += d[i * 4 + 1]; mean[2] += d[i * 4 + 2]; mean[3] += d[i * 4 + 3]; cnt++; }
+    for (var c = 0; c < 4; c++) mean[c] = cnt ? mean[c] / cnt : 0;
+    for (var y2 = 0; y2 < h; y2++) for (var x2 = 0; x2 < w; x2++) {
+      var o = y2 * w + x2;
+      if (!m[o]) continue;
+      var src = -1;
+      for (var dd = 1; dd < Math.max(w, h) && src < 0; dd++) {
+        if (x2 - dd >= 0 && !m[o - dd]) src = o - dd; else if (x2 + dd < w && !m[o + dd]) src = o + dd;
+        else if (y2 - dd >= 0 && !m[o - dd * w]) src = o - dd * w; else if (y2 + dd < h && !m[o + dd * w]) src = o + dd * w;
+      }
+      for (var c2 = 0; c2 < 4; c2++) d[o * 4 + c2] = src >= 0 ? d[src * 4 + c2] : mean[c2];
+    }
+    px.masked = +(n / (w * h)).toFixed(3);
+    return true;
+  }
+  function screenStyle(el, v, k, glyph) {
     var props = ["filter", "background-color", "background-image", "opacity", "box-shadow", "mix-blend-mode"];
     if (v === null) { var saved = el.__noirScrSaved; el.__noirScrSaved = null; if (!saved) return; for (var i = 0; i < props.length; i++) { if (saved[i][0]) el.style.setProperty(props[i], saved[i][0], saved[i][1]); else el.style.removeProperty(props[i]); } return; }
     if (!el.__noirScrSaved) el.__noirScrSaved = props.map(function (p) { return [el.style.getPropertyValue(p), el.style.getPropertyPriority(p)]; });
     el.style.setProperty("filter", k && k < 1 ? "brightness(" + k + ")" : "none", "important");
     el.style.setProperty("background-color", "rgb(" + v + ", " + v + ", " + v + ")", "important");
-    el.style.setProperty("background-image", "none", "important");
+    if (!glyph) el.style.setProperty("background-image", "none", "important");
     el.style.setProperty("opacity", "1", "important");
     el.style.setProperty("box-shadow", "none", "important");
     el.style.setProperty("mix-blend-mode", "normal", "important");
   }
   // A picture whose pixels this world cannot read is queued to be read from the screen (once per file per element).
   // True while a read is queued for it. `force`: queued again after a scroll even if it was passed over before.
-  function screenQueuePic(img, src, force) {
+  function screenQueuePic(img, src, force, glyph) {
     if (!screenOn() || !src || /^data:/i.test(src) || screenTried.get(img) === src) return false;
     if (SCR.pics.some(function (q) { return q.el === img; })) return true;
     if (!force && screenSkip.get(img) === src) return false;
     if (SCR.pics.length >= 24) return false;
     var at = img.getAttribute("data-noir-timg");
-    if (at && !SCR_READABLE.test(at)) return false;   // shown through a treatment that a read would have to switch off
+    if (at && !(glyph ? SCR_GLYPH_READABLE : SCR_READABLE).test(at)) return false;   // shown through a treatment a read would switch off
     screenSkip.delete(img);
-    SCR.pics.push({ el: img, src: src });
+    SCR.pics.push({ el: img, src: src, glyph: !!glyph });
     screenSoon();
     return true;
   }
@@ -4373,45 +4503,55 @@
     var batch = [], rects = [];
     // A picture passed over is planned without a read now (its guessed verdict), and read after a later scroll if it is
     // on screen then.
-    function pass(el, src) { screenSkip.set(el, src); imageJobs.push({ el: el }); }
+    function pass(el, src, why, glyph) {
+      screenSkip.set(el, src); imageJobs.push(glyph ? { el: el, glyph: true } : { el: el });
+      if (diagEnabled) diagRecord("img-scr-pass", { el: diagSel(el), src: diagSrcTail(src), why: why }, "iscp:" + diagSel(el) + ":" + why);
+    }
     var passed = 0;
     while (SCR.pics.length && batch.length < 12) {
       var q = SCR.pics.shift(), el = q.el;
-      if (!el.isConnected || (el.currentSrc || el.src || "") !== q.src) continue;
+      if (!el.isConnected) continue;
+      var cs = layerOf(el).cs;
+      if (q.glyph ? glyphUrl(cs ? cs.backgroundImage : "") !== q.src && !el.hasAttribute("data-noir-inline-background-image") : (el.currentSrc || el.src || "") !== q.src) continue;
       // Only a picture shown as drawn is read (a verdict given since it was queued, a dim or a plate, would flash off for
       // the read and the read would not be of the picture).
       var at = el.getAttribute("data-noir-timg");
-      if (at && !SCR_READABLE.test(at)) { pass(el, q.src); passed++; continue; }
-      var cs = layerOf(el).cs, cb = contentBox(el, cs), p = screenPart(cb, 0.5);
-      if (!p || !screenClear(el, p)) { pass(el, q.src); passed++; continue; }
-      var sz = screenSize(p.w, p.h, 64, 32);
-      batch.push({ el: el, src: q.src, p: p, sy: window.scrollY, sx: window.scrollX, k: /^dim/.test(at || "") ? SCR_DIM : 1 });
+      if (at && !(q.glyph ? SCR_GLYPH_READABLE : SCR_READABLE).test(at)) { pass(el, q.src, "verdict:" + at, q.glyph); passed++; continue; }
+      var cb = q.glyph ? el.getBoundingClientRect() : contentBox(el, cs), p = screenPart(cb, 0.5);
+      if (!p) { pass(el, q.src, "off-screen", q.glyph); passed++; continue; }
+      if (!screenClear(el, p)) { pass(el, q.src, "covered", q.glyph); passed++; continue; }
+      var sz = screenPicSize(p.w, p.h);
+      batch.push({ el: el, src: q.src, p: p, sy: window.scrollY, sx: window.scrollX, k: /^dim/.test(at || "") ? SCR_DIM : 1, glyph: q.glyph, masks: screenMasks(el, p) });
       rects.push([p.x, p.y, p.w, p.h, sz[0], sz[1]]);
     }
     if (passed && active) schedule();
     if (!batch.length) { if (SCR.copy.length) screenSoon(); return; }
     SCR.busy = true;
     // A failed read: the batch is planned without it (its guessed verdicts).
-    function restore(failed) { for (var i = 0; i < batch.length; i++) { screenStyle(batch[i].el, null); if (failed) imageJobs.push({ el: batch[i].el }); } if (failed && active) schedule(); }
-    for (var i = 0; i < batch.length; i++) { screenTried.set(batch[i].el, batch[i].src); screenStyle(batch[i].el, SCR_BG_A, batch[i].k); }
+    function job(e) { return e.glyph ? { el: e.el, glyph: true } : { el: e.el }; }
+    function restore(failed) { for (var i = 0; i < batch.length; i++) { screenStyle(batch[i].el, null); if (failed) imageJobs.push(job(batch[i])); } if (failed && active) schedule(); }
+    for (var i = 0; i < batch.length; i++) { screenTried.set(batch[i].el, batch[i].src); screenStyle(batch[i].el, SCR_BG_A, batch[i].k, batch[i].glyph); }
     nextFrames(2, function () {
       screenGrab(rects, function (A) {
         if (!A) { restore(true); screenDone(); return; }
-        for (var i = 0; i < batch.length; i++) screenStyle(batch[i].el, SCR_BG_B, batch[i].k);
+        for (var i = 0; i < batch.length; i++) screenStyle(batch[i].el, SCR_BG_B, batch[i].k, batch[i].glyph);
         nextFrames(2, function () {
           screenGrab(rects, function (B) {
             restore(!B);
             if (B) {
               for (var k = 0; k < batch.length; k++) {
                 var e = batch[k];
-                if (!A[k] || !B[k] || window.scrollY !== e.sy || window.scrollX !== e.sx) { screenTried.delete(e.el); screenSkip.set(e.el, e.src); imageJobs.push({ el: e.el }); continue; }
+                if (!A[k] || !B[k] || window.scrollY !== e.sy || window.scrollX !== e.sx) { screenTried.delete(e.el); screenSkip.set(e.el, e.src); imageJobs.push(job(e)); continue; }
                 var px = screenUnmix(A[k], B[k], e.k);
-                var rec = { src: e.src, w: px.w, h: px.h, data: px.data, t: Date.now() };
+                if (!screenFill(px, e.p, e.masks)) { screenSkip.set(e.el, e.src); imageJobs.push(job(e)); if (diagEnabled) diagRecord("img-scr-pass", { el: diagSel(e.el), src: diagSrcTail(e.src), why: "mostly-covered" }, "iscp:" + diagSel(e.el) + ":mc"); continue; }
+                var rec = { src: e.src, w: px.w, h: px.h, data: px.data, t: Date.now(), glyph: !!e.glyph };
+                // A media-sized picture is judged again by the media scan (a decorative backdrop) once its verdict comes
+                // from the read: the scan may have run while its verdict waited.
+                if (!e.glyph && mediaScanned.has(e.el)) { mediaScanned.delete(e.el); if (mediaQueue.indexOf(e.el) === -1) mediaQueue.push(e.el); }
                 screenPix.set(e.el, rec);
-                if (screenBySrc.size > 300) screenBySrc.clear();
-                screenBySrc.set(e.src, rec);
-                imageJobs.push({ el: e.el });
-                if (diagEnabled) diagRecord("img-screen", { el: diagSel(e.el), src: diagSrcTail(e.src), w: px.w, h: px.h, clear: px.clear }, "iscr:" + diagSel(e.el) + ":" + diagSrcTail(e.src));
+                if (!e.glyph) { if (screenBySrc.size > 300) screenBySrc.clear(); screenBySrc.set(e.src, rec); }   // a CSS picture can be a sprite: per box only
+                imageJobs.push(job(e));
+                if (diagEnabled) diagRecord("img-screen", { el: diagSel(e.el), src: diagSrcTail(e.src), w: px.w, h: px.h, clear: px.clear, masked: px.masked || 0, glyph: !!e.glyph }, "iscr:" + diagSel(e.el) + ":" + diagSrcTail(e.src));
               }
               if (active) schedule();
             }
@@ -4555,10 +4695,25 @@
     return { r: best[1] / best[0], g: best[2] / best[0], b: best[3] / best[0], a: 1 };
   }
   // Copy that does not read on the ground the screen shows: the copy's hue at the lightness that reads there.
-  function screenFixCopy(T, fg, g) {
-    var target = aaTarget(layerOf(T).cs);
+  // r56: the contrast a screen fix aims for. On a dark ground the text floor's crisp 7 / 5.5 (the author drew this copy to be
+  // read: USPS's banner heading was lifted only to the bare 3:1 and stayed a dim slate on navy, r55 run); on a light one AA.
+  function screenFixTarget(T, g) {
+    var aa = aaTarget(layerOf(T).cs);
+    return relativeLuminance(g) < 0.4 ? Math.max(aa, aa >= 4.5 ? 7 : 5.5) : aa;
+  }
+  // r56: the colour that reads on the screen's ground: the author's own copy colour where it reads there (dark copy the
+  // author laid on a light picture: the pairing it designed, r40's HomeView tile was nudged to a 3:1 grey instead), else
+  // the shown colour's hue at the lightness that reads.
+  function screenPick(T, fg, g, target) {
+    var cs = layerOf(T).cs, af = cs ? authorFgKnown(T, cs) : null;
+    if (af && af.a >= 0.9 && contrastRatio(af, g) >= target) return { r: af.r, g: af.g, b: af.b, a: 1 };
     var c = adaptiveContrastColor(fg, 1, [g], target + 0.05, relativeLuminance(g) < 0.4);
     if (!c || contrastRatio(c, g) + 0.02 < target) c = relativeLuminance(g) < 0.4 ? (parseColor(themeVars && themeVars.text) || { r: 232, g: 232, b: 232, a: 1 }) : { r: 17, g: 17, b: 17, a: 1 };
+    return c;
+  }
+  function screenFixCopy(T, fg, g) {
+    var target = screenFixTarget(T, g);
+    var c = screenPick(T, fg, g, target);
     var rec = record.get(T) || {}; rec.scrFix = rgbStr({ r: c.r, g: c.g, b: c.b, a: 1 }); record.set(T, rec);
     queueFg(T, rec.scrFix, fg, true);
   }
@@ -4568,11 +4723,8 @@
     if (!s || !s.g || !want) return null;
     var tr = textRect(T);
     if (Math.abs(s.x - tr.left) >= 3 || Math.abs(s.y - tr.top) >= 3) return null;
-    var target = aaTarget(layerOf(T).cs);
-    if (contrastRatio(want, s.g) + 0.02 >= target) return null;
-    var c = adaptiveContrastColor(want, 1, [s.g], target + 0.05, relativeLuminance(s.g) < 0.4);
-    if (!c || contrastRatio(c, s.g) + 0.02 < target) c = relativeLuminance(s.g) < 0.4 ? (parseColor(themeVars && themeVars.text) || { r: 232, g: 232, b: 232, a: 1 }) : { r: 17, g: 17, b: 17, a: 1 };
-    return c;
+    if (contrastRatio(want, s.g) + 0.02 >= aaTarget(layerOf(T).cs)) return null;
+    return screenPick(T, want, s.g, screenFixTarget(T, s.g));
   }
   // Pixel statistics against the CURRENT backdrop (what the user sees) and the AUTHOR backdrop (what was designed).
   function pixelStats(img, src, L) {
@@ -7022,6 +7174,13 @@
     classifyImage: classify,
     screenUnmix: screenUnmix,           // r55: a picture read from the screen over two grounds -> colour and alpha
     screenGround: screenGround,         // r55: the one ground shown around copy (null over a busy picture)
+    screenFill: screenFill,             // r56: what is laid over a picture is filled from the picture around it
+    lightBoxPixels: lightBoxPixels,     // r56: a light box with crisp dark ink (a white badge) on its own pixels
+    pictureState: function (el) {      // r56: why a picture got its verdict and what its screen read gave (tests, diagnostics)
+      var r = record.get(el) || {}, sp = screenPix.get(el), st = sp ? classifyImagePixels(sp.data, sp.w, sp.h, BLACK, WHITE) : null;
+      var sc = screenCopy.get(el);
+      return { why: r.why || null, kind: r.kind || null, glyph: r.glyphInv || null, copyGround: sc && sc.g ? rgbStr(sc.g) : null, scrFix: r.scrFix || null, fg: r.fg || null, over: !!r.over, read: sp ? { w: sp.w, h: sp.h, op: +st.opaqueShare.toFixed(3), lum: +st.lumMean.toFixed(3), ink: +st.inkShare.toFixed(3), col: +st.colour.toFixed(3), van: +st.vanish.toFixed(3), ring: [+st.ringBg.toFixed(2), +st.ringMean.toFixed(2), +st.ringDev.toFixed(3)], lv: st.achromLevels, dev: +st.lumDev.toFixed(3), det: +st.detail.toFixed(4) } : null };
+    },
     lumRange: lumRange,                 // r32: pure copy-over-media luminance model (stage/merge are plain CSS tiles)
     diagBareUrl: diagBareUrl,           // r33: diagnostic export address scrubber (same rule as the background handler)
     darkBorderLift: darkBorderLift,     // r32: per-side collapsed-border lift (1-4 colour border-color list)

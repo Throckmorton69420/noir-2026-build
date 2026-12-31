@@ -25,6 +25,8 @@
 // sRGB RGBA, sent back to that page only as "noirScreenReply" {callbackID, ok, blocks: [base64 | null]}. Nothing is
 // written to disk or sent anywhere else; the screenshot is dropped once the blocks are made.
 #import <Foundation/Foundation.h>
+#include <math.h>
+#include <string.h>
 #import <AppKit/AppKit.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <SafariServices/SafariServices.h>
@@ -269,12 +271,29 @@ static NSArray *NDScreenBlocks(CGImageRef cg, NSArray *rects, double vw, double 
         if (tw < 1 || th < 1 || tw > 256 || th > 128 || CGRectIsNull(cr) || cr.size.width < 1 || cr.size.height < 1) { [blocks addObject:[NSNull null]]; continue; }
         CGImageRef sub = CGImageCreateWithImageInRect(cg, cr);
         if (!sub) { [blocks addObject:[NSNull null]]; continue; }
+        // r56: point sampling. The crop is drawn at its own size (1:1, no interpolation; only a crop over 4 megapixels is
+        // drawn smaller), then each block pixel takes the one pixel at its cell's centre: never an average. Noir judges a
+        // picture by the colours its pixels take (ink, ring, levels); an averaged crop turns thin dark lettering on white
+        // into a grey smear (the r55 Mac gates and Nike's band).
+        double fit = fmin(1.0, sqrt(4000000.0 / fmax(1.0, cr.size.width * cr.size.height)));
+        long mw = lround(cr.size.width * fit), mh = lround(cr.size.height * fit);
+        if (mw < tw) mw = tw;
+        if (mh < th) mh = th;
+        NSMutableData *big = [NSMutableData dataWithLength:(NSUInteger)(mw * mh * 4)];
         NSMutableData *buf = [NSMutableData dataWithLength:(NSUInteger)(tw * th * 4)];
-        CGContextRef ctx = space ? CGBitmapContextCreate(buf.mutableBytes, (size_t)tw, (size_t)th, 8, (size_t)(tw * 4), space, (CGBitmapInfo)kCGImageAlphaPremultipliedLast | (CGBitmapInfo)kCGBitmapByteOrder32Big) : NULL;
+        CGContextRef ctx = space ? CGBitmapContextCreate(big.mutableBytes, (size_t)mw, (size_t)mh, 8, (size_t)(mw * 4), space, (CGBitmapInfo)kCGImageAlphaPremultipliedLast | (CGBitmapInfo)kCGBitmapByteOrder32Big) : NULL;
         if (ctx) {
-            CGContextSetInterpolationQuality(ctx, kCGInterpolationMedium);
-            CGContextDrawImage(ctx, CGRectMake(0, 0, (CGFloat)tw, (CGFloat)th), sub);
+            CGContextSetInterpolationQuality(ctx, kCGInterpolationNone);
+            CGContextDrawImage(ctx, CGRectMake(0, 0, (CGFloat)mw, (CGFloat)mh), sub);
             CGContextRelease(ctx);
+            const uint8_t *src = big.bytes; uint8_t *dst = buf.mutableBytes;
+            for (long yy = 0; yy < th; yy++) {
+                long sy0 = (long)(((double)yy + 0.5) * (double)mh / (double)th); if (sy0 >= mh) sy0 = mh - 1;
+                for (long xx = 0; xx < tw; xx++) {
+                    long sx0 = (long)(((double)xx + 0.5) * (double)mw / (double)tw); if (sx0 >= mw) sx0 = mw - 1;
+                    memcpy(dst + (yy * tw + xx) * 4, src + (sy0 * mw + sx0) * 4, 4);
+                }
+            }
             [blocks addObject:[buf base64EncodedStringWithOptions:0]];
         } else [blocks addObject:[NSNull null]];
         CGImageRelease(sub);

@@ -6,8 +6,8 @@ import zipfile
 
 bdir = os.path.dirname(os.path.abspath(__file__))
 app = "/Applications/Patched-Noir.app"
-ipa = os.path.join(bdir, "Noir-2026.3.2-r55-Fixed-iOS.ipa")
-mac_zip = os.path.join(bdir, "Noir-2026.3.2-r55-Fixed-macOS.zip")
+ipa = os.path.join(bdir, "Noir-2026.3.2-r56-Fixed-iOS.ipa")
+mac_zip = os.path.join(bdir, "Noir-2026.3.2-r56-Fixed-macOS.zip")
 jsc = "/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Helpers/jsc"
 
 def sha(data): return hashlib.sha256(data).hexdigest()
@@ -373,5 +373,16 @@ assert len(_b0) == 64 and len(_b1) == 64, "native screen crop: block size"
 assert all(_b0[i] >= 240 and _b0[i + 1] <= 15 and _b0[i + 2] <= 15 for i in range(0, 64, 4)), f"native screen crop: left box not red {list(_b0[:8])}"
 assert all(_b1[i] <= 15 and _b1[i + 2] >= 240 for i in range(0, 64, 4)), f"native screen crop: right box not blue {list(_b1[:8])}"
 assert _sr["blocks"][2] is None, "native screen crop: a box off the picture must be null"
-print("NATIVE SCREEN PIXELS: visible-area crop to small sRGB blocks OK")
+# r56: the crop is point-sampled (each pixel of the block is one pixel of the screenshot), never averaged: 1-pixel black
+# and white stripes must come back black and white, not grey (an average turns thin lettering into a grey smear).
+_tq = os.path.join(os.path.dirname(_tp), "stripes.png")
+_png(_tq, 200, 100, lambda x, y: (0, 0, 0) if x % 2 == 0 else (255, 255, 255))
+_sq = _lib.NoirScreenBlocksJSON(_tq.encode(), _json.dumps({"rects": [[10, 10, 40, 20, 13, 7]], "vw": 100, "vh": 50}).encode())
+try: _sr2 = _json.loads(ctypes.string_at(_sq).decode())
+finally: _lib.NoirDiagFree(_sq)
+_bs = _b64.b64decode(_sr2["blocks"][0]) if _sr2.get("ok") and _sr2.get("blocks") and _sr2["blocks"][0] else b""
+assert len(_bs) == 13 * 7 * 4, f"native screen crop (stripes): block size {len(_bs)}"
+_mid = [v for i in range(0, len(_bs), 4) for v in _bs[i:i + 3] if 24 < v < 231]
+assert not _mid, f"native screen crop averages pixels (greys {_mid[:6]}): it must point-sample"
+print("NATIVE SCREEN PIXELS: visible-area crop to small sRGB blocks, point-sampled, OK")
 print("PATCHED-NOIR MACOS IDENTITY, DYLIB BRIDGE, DIAG STORE & ENTITLEMENTS OK")

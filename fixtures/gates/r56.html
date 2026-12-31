@@ -1,0 +1,25 @@
+<!doctype html><html><head><meta charset="utf-8"><title>r56</title><style>
+body{margin:0;background:#fff;font-family:Arial,sans-serif;color:#222}
+.row{padding:10px 20px}
+.asb{display:inline-block;width:135px;height:45px;background-size:100% 100%;background-repeat:no-repeat;text-indent:-9999px;overflow:hidden;margin-right:12px}
+.pc{position:relative;display:inline-block;width:64px;height:64px}
+.pc::after{content:"";position:absolute;inset:0}
+.nv{position:relative;width:800px;height:160px;margin:10px 20px}
+.nv img{display:block;width:800px;height:160px}
+.nv h2{position:absolute;left:30px;top:50px;margin:0;font-size:30px;color:#161616}
+</style></head><body>
+<div class="row" id="phr"><x-sr id="sr"></x-sr></div>
+<footer id="zf" style="background:#000;padding:10px 20px"><img id="zb1" alt="App store logo" width="96" height="32" src="noir-ext://fixtures/r56/badge-white.svg"> <img id="zb2" alt="Google play logo" width="96" height="32" src="noir-ext://fixtures/r56/badge-white.svg"></footer>
+<div id="ef" style="background:#232347;padding:10px 20px"><a class="asb" id="eb1" href="#" style="background-image:url(noir-ext://fixtures/r56/badge-white.svg)">App Store</a><a class="asb" id="eb2" href="#" style="background-image:url(noir-ext://fixtures/r56/badge-white.svg)">Google Play</a></div>
+<div class="row"><a class="pc" id="pc" href="#"><img id="pm" alt="" width="64" height="64" style="pointer-events:none" src="noir-ext://fixtures/r56/mark-white.svg"></a></div>
+<div class="nv" id="nv"><img id="nvi" alt="" src="noir-ext://fixtures/r56/navy.png"><h2 id="nvh">Gift Returns Made Easy</h2></div>
+<x-foot2 id="xf2"></x-foot2>
+<script>
+customElements.define("x-in", class extends HTMLElement { constructor(){ super(); var r=this.attachShadow({mode:"open"});
+r.innerHTML='<style>:host{display:block;width:300px}input{width:300px;border:0;background:transparent;height:30px;color:#fff;font-size:14px}input::placeholder{color:transparent}</style><input id="fin" type="search" placeholder="Search Things">'; } });
+customElements.define("x-sr", class extends HTMLElement { constructor(){ super(); var r=this.attachShadow({mode:"open"});
+r.innerHTML='<style>.bar{position:relative;width:600px;height:40px;border-radius:20px;background:#2A3236;display:flex;align-items:center;padding:0 16px;box-sizing:border-box}.centered-placeholder{position:absolute;left:400px;top:50%;transform:translateY(-50%);color:#8BA2AD;font-size:14px;pointer-events:none}</style><form class="bar"><x-in></x-in><span class="centered-placeholder" id="cph">Search Things</span></form>'; } });
+customElements.define("x-foot2", class extends HTMLElement { constructor(){ super(); var r=this.attachShadow({mode:"open"});
+/* the copy's colour comes from a stylesheet Core cannot read (cross-origin, no fetch), as on CVS's footer */
+r.innerHTML='<link rel="stylesheet" href="noir-ext://fixtures/r56/foot.css"><style>.wrap{position:relative;width:1200px;height:300px;margin:10px 20px;background:url(noir-ext://fixtures/r56/scene.png) no-repeat bottom center}.col{position:absolute;right:40px;top:20px;width:300px}h3,p{margin:0 0 8px}</style><div class="wrap" id="wrap"><div class="col"><h3 id="fa">How are we doing?</h3><p id="fb">Get the app for easy refills.</p><p id="fc">Now on the App Store and Google Play.</p></div></div>'; } });
+</script></body></html>

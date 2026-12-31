@@ -7,7 +7,7 @@
  */
 var BUILD = arguments[0];
 var chrome;   // r35: set by Suite 29 L6 only
-var NOIR_VERSION = "2026.3.2-r55";   // the one version every suite checks (r33: was repeated literally in each suite)
+var NOIR_VERSION = "2026.3.2-r56";   // the one version every suite checks (r33: was repeated literally in each suite)
 var passes = 0;
 function assert(cond, msg) { if (!cond) throw new Error("ASSERT FAILED: " + msg); }
 function pass(msg) { passes++; print("PASS " + passes + ": " + msg); }
@@ -2207,8 +2207,8 @@ function r55check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) {
     assert(src.indexOf('whyPic(img, "screen-lost"); L = Object.assign({}, L, { auth: WHITE });') >= 0, "art lost on its shown ground");
   });
   r55check("E4 only a picture shown as drawn is read, on screen, unobstructed, and the page's own styles come back after the read", function () {
-    assert(src.indexOf('if (at && !SCR_READABLE.test(at)) { pass(el, q.src); passed++; continue; }') >= 0 && src.indexOf("var SCR_READABLE = /^(none|outline|unread-mark|dim|dim-rim)$/") >= 0, "shown as drawn or dimmed by brightness at read time");
-    assert(src.indexOf("if (!p || !screenClear(el, p)) { pass(el, q.src); passed++; continue; }") >= 0 && src.indexOf("screenStyle(batch[i].el, null)") >= 0, "on screen, clear, restored");
+    assert(src.indexOf('if (at && !(q.glyph ? SCR_GLYPH_READABLE : SCR_READABLE).test(at)) { pass(el, q.src, "verdict:" + at, q.glyph); passed++; continue; }') >= 0 && src.indexOf("var SCR_READABLE = /^(none|outline|unread-mark|dim|dim-rim)$/") >= 0, "shown as drawn or dimmed by brightness at read time");
+    assert(src.indexOf('if (!screenClear(el, p)) { pass(el, q.src, "covered", q.glyph); passed++; continue; }') >= 0 && src.indexOf("screenStyle(batch[i].el, null)") >= 0, "on screen, clear, restored");
   });
   r55check("E5 the copy rule's proposal is checked against the screen's ground", function () {
     assert(src.indexOf("fixS = wantS ? screenCheckCopy(T, wantS) : null;") >= 0, "check");
@@ -2225,6 +2225,52 @@ function r55check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) {
   });
 })();
 assert(r55Checks.length === 0, r55Checks.length + " r55 check(s) failed:\n    " + r55Checks.join("\n    "));
+// Suite 49: r56: the r55 Safari run (Gemini, Dec 30) and the r55 Mac gates. The Mac's screen crop averaged pixels (thin
+// lettering became grey: four gates failed only on the Mac); a read counted the copy laid over a picture as the picture;
+// CSS-picture badges and pictures kept out of hit testing were never read; copy over a CSS picture was never checked; a
+// field's text fill painted the placeholder the page hides.
+var r56Checks = [];
+function r56check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) { r56Checks.push(name + ": " + (e && e.message || e)); print("  FAIL " + name + ": " + (e && e.message || e)); } }
+(function () {
+  var E = window.__noirEnhance, src = readFile(BUILD + "/noir-enhance.js"), bg = readFile(BUILD + "/background.js");
+  r56check("F1 screen crops are point-sampled everywhere they are made (Web Extension background, the Mac library, the Mac harness)", function () {
+    assert(bg.indexOf("ctx.imageSmoothingEnabled = false;") >= 0, "background crop");
+    var m = readFile(BUILD + "/tools/mac/NoirDiagStore.m");
+    assert(m.indexOf("CGContextSetInterpolationQuality(ctx, kCGInterpolationNone);") >= 0 && m.indexOf("memcpy(dst + (yy * tw + xx) * 4, src + (sy0 * mw + sx0) * 4, 4);") >= 0 && m.indexOf("kCGInterpolationMedium") < 0, "native crop: one pixel per block pixel");
+    assert(src.indexOf("function screenPicSize(w, h) { return screenSize(w, h, 64, 32); }") >= 0, "read at the sampler's size");
+  });
+  r56check("F2 what is laid over a picture is filled from the picture around it; a mostly covered read is not used", function () {
+    var w = 8, h = 2, d = new Uint8ClampedArray(w * h * 4);
+    for (var i = 0; i < w * h; i++) { d[i * 4] = d[i * 4 + 1] = d[i * 4 + 2] = 240; d[i * 4 + 3] = 255; }
+    d[3 * 4] = d[3 * 4 + 1] = d[3 * 4 + 2] = 10;                          // a glyph of the copy laid over it
+    var px = { w: w, h: h, data: d }, p = { x: 0, y: 0, w: 80, h: 20 };
+    assert(E.screenFill(px, p, [[30, 0, 40, 10]]) === true && d[3 * 4] === 240, "glyph filled from the picture: " + d[3 * 4]);
+    assert(E.screenFill({ w: w, h: h, data: new Uint8ClampedArray(w * h * 4) }, p, [[0, 0, 70, 20]]) === false, "mostly covered: not used");
+  });
+  r56check("F3 a light box with crisp dark ink is told from a photo shot on white", function () {
+    function pic(f) { var n = 64 * 21, d = new Uint8ClampedArray(n * 4); for (var i = 0; i < n; i++) { var v = f(i % 64, Math.floor(i / 64)); d[i * 4] = d[i * 4 + 1] = d[i * 4 + 2] = v; d[i * 4 + 3] = 255; } return { w: 64, h: 21, data: d }; }
+    assert(E.lightBoxPixels(pic(function (x, y) { return x > 8 && x < 50 && y > 6 && y < 14 && x % 3 === 0 ? 0 : 255; })) === true, "badge");
+    assert(E.lightBoxPixels(pic(function (x, y) { return 255 - Math.round((x + y) * 2.4); })) === false, "shaded photo");
+    assert(E.lightBoxPixels(pic(function () { return 20; })) === false, "dark box");
+  });
+  r56check("F4 CSS-picture boxes are read from the screen and judged on those pixels; glare inverts, a dark badge stays", function () {
+    assert(src.indexOf("var queued = !!box && screenQueuePic(box, url, false, true);") >= 0 && src.indexOf("if (st.opaqueShare >= 0.85) return lightBoxPixels(box ? screenPix.get(box) : null) || lightBoxArt(st);") >= 0, "glyph reads");
+    assert(src.indexOf('else if (glareS) { whyPic(img, "screen-glare"); L = Object.assign({}, L, { auth: WHITE }); }') >= 0, "picture glare on a ground recorded as dark");
+  });
+  r56check("F5 a picture kept out of hit testing is hit-tested as itself for its read; why a read was passed over is logged", function () {
+    assert(src.indexOf('img.style.setProperty("pointer-events", "auto", "important");') >= 0 && src.indexOf('diagRecord("img-scr-pass"') >= 0, "hit test and diagnostics");
+  });
+  r56check("F6 copy over a CSS background picture is checked against the screen's ground; screen fixes reach the crisp floor on dark", function () {
+    assert(src.indexOf("var fixM = screenCheckCopy(el, fg);") >= 0, "checked");
+    assert(src.indexOf("return relativeLuminance(g) < 0.4 ? Math.max(aa, aa >= 4.5 ? 7 : 5.5) : aa;") >= 0, "crisp floor");
+  });
+  r56check("F7 a placeholder's fill follows its own colour (a hidden one stays hidden); the field's words are searched across shadow trees", function () {
+    assert(src.indexOf('[data-noir-scrim=\\"ph\\"]::placeholder { -webkit-text-fill-color: currentcolor !important; }') >= 0, "hidden placeholder");
+    assert(src.indexOf('-webkit-text-fill-color: #a3a3a3 !important; opacity: 1 !important; }') >= 0, "Noir's grey paints");
+    assert(src.indexOf("var r = el.getBoundingClientRect(), box = parentOf(el);") >= 0 && src.indexOf("if (box.shadowRoot) cand = cand.concat(") >= 0, "composed search");
+  });
+})();
+assert(r56Checks.length === 0, r56Checks.length + " r56 check(s) failed:\n    " + r56Checks.join("\n    "));
 
 
 
@@ -2236,5 +2282,6 @@ pass("r52: hidden-by-colour copy kept hidden, picture copy left to the picture m
 pass("r53: shadow-root placeholders, pictures stacked behind cards, wide flat strips, dark wordmarks (r52 Safari run)");
 pass("r54: nested shadow fields, flex items behind cards, unreadable logo strips, store badges, picture diagnostics (r53 Safari run)");
 pass("r55: pictures and copy judged on screen pixels (the extension's own screenshot, no fetch), repeated placeholders hidden (r54 Safari run)");
+pass("r56: point-sampled screen reads without the copy laid over pictures, CSS-picture badges, copy over CSS pictures, hidden placeholders (r55 Safari run, r55 Mac gates)");
 
 print("ALL " + passes + " JSC v4 SUITES PASSED");

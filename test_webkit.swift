@@ -163,13 +163,27 @@ final class NativeScreen: NSObject, WKScriptMessageHandlerWithReply {
             let tw = Int(q[4].rounded()), th = Int(q[5].rounded())
             let cr = CGRect(x: q[0] * sx, y: q[1] * sy, width: q[2] * sx, height: q[3] * sy).integral.intersection(CGRect(x: 0, y: 0, width: W, height: H))
             guard tw >= 1, th >= 1, tw <= 256, th <= 128, !cr.isNull, cr.width >= 1, cr.height >= 1, let sub = cg.cropping(to: cr) else { out.append(NSNull()); continue }
+            // r56: point sampling, as the App Extension's library does: the crop drawn 1:1 (only one over 4 megapixels
+            // smaller), then each block pixel takes the one pixel at its cell's centre, never an average.
+            let fit = min(1.0, (4_000_000.0 / max(1.0, Double(cr.width * cr.height))).squareRoot())
+            let mw = max(tw, Int((Double(cr.width) * fit).rounded())), mh = max(th, Int((Double(cr.height) * fit).rounded()))
+            var big = [UInt8](repeating: 0, count: mw * mh * 4)
             var buf = [UInt8](repeating: 0, count: tw * th * 4)
-            let ok: Bool = buf.withUnsafeMutableBytes { p in
-                guard let ctx = CGContext(data: p.baseAddress, width: tw, height: th, bitsPerComponent: 8, bytesPerRow: tw * 4, space: space,
+            let ok: Bool = big.withUnsafeMutableBytes { p in
+                guard let ctx = CGContext(data: p.baseAddress, width: mw, height: mh, bitsPerComponent: 8, bytesPerRow: mw * 4, space: space,
                                           bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue) else { return false }
-                ctx.interpolationQuality = .medium
-                ctx.draw(sub, in: CGRect(x: 0, y: 0, width: tw, height: th))
+                ctx.interpolationQuality = .none
+                ctx.draw(sub, in: CGRect(x: 0, y: 0, width: mw, height: mh))
                 return true
+            }
+            if ok {
+                for yy in 0..<th {
+                    let sy0 = min(mh - 1, Int((Double(yy) + 0.5) * Double(mh) / Double(th)))
+                    for xx in 0..<tw {
+                        let sx0 = min(mw - 1, Int((Double(xx) + 0.5) * Double(mw) / Double(tw)))
+                        for c in 0..<4 { buf[(yy * tw + xx) * 4 + c] = big[(sy0 * mw + sx0) * 4 + c] }
+                    }
+                }
             }
             out.append(ok ? Data(buf).base64EncodedString() : NSNull())
         }
@@ -2235,7 +2249,8 @@ final class Harness {
         let band = v.box(rect("bd"))
         print("   r48 values: buttons \(st("ci"))/\(st("ci2")) \(String(format: "%.3f/%.3f ink %.2f/%.2f corners %.3f/%.3f", c1.bg, c2.bg, c1.ink, c2.ink, k1.bg, k2.bg)) hero \(st("wv")) \(hero.map { String(format: "%.2f on %.3f", $0.ink, $0.bg) }) card \(st("cdi")) \(String(format: "%.3f title %.2f", cz.bg, ct.ink)) pills \(pv.map { String(format: "%.4f", $0.bg) }) bar \(String(format: "%.4f", bar.bg)) band \(String(format: "%.3f", band.bg))")
         gate("r48/picture-buttons-not-white-slabs", st("ci") == "invert" && st("ci2") == "invert" && [c1, c2, k1, k2].allSatisfy { $0.bg >= 0 && $0.bg < 0.1 } && c1.ink >= 4.5 && c2.ink >= 4.5, r)
-        gate("r48/decorative-hero-picture-dimmed-nav-and-headline-read", st("wv") == "backdrop" && hero.allSatisfy { $0.ink >= 4.5 && $0.bg >= 0 && $0.bg < 0.2 }, r)
+        // r56: "wash" or "backdrop": both dim a decorative picture (a read from the screen sees it as the readable path does: wash)
+        gate("r48/decorative-hero-picture-dimmed-nav-and-headline-read", (st("wv") == "backdrop" || st("wv") == "wash") && hero.allSatisfy { $0.ink >= 4.5 && $0.bg >= 0 && $0.bg < 0.2 }, r)
         gate("r48/card-background-picture-dimmed-title-reads", st("cdi") == "backdrop" && cz.bg >= 0 && cz.bg < 0.12 && ct.ink >= 4.5, r)
         gate("r48/sixty-web-components-every-pill-styled", pills.allSatisfy { ($0["sheet"] as? Bool) == true } && pv.allSatisfy { $0.bg - bar.bg >= 0.006 && $0.bg < 0.1 } && tv.allSatisfy { $0.ink >= 4.5 }, r)
         gate("r48/light-band-picture-dark", band.bg >= 0 && band.bg < 0.1, r)
@@ -2424,6 +2439,32 @@ final class Harness {
         gate("r55/an-unreadable-white-band-read-from-the-screen-turns-dark", bl < 0.2 && bi >= 3, r)
         gate("r55/unreadable-dark-lettering-read-from-the-screen-reads", li >= 3, r)
         gate("r55/white-store-badges-read-from-the-screen-are-not-white-boxes", bm.allSatisfy { $0 < 0.35 }, r)
+        return r
+    }
+
+    func runR56Gates() async throws -> [String: Any] {
+        print("== r56 gates (a placeholder hidden behind its bar's own words, white badges on a footer recorded as black, CSS-picture badges, a picture kept out of hit testing, copy over a CSS picture the colour rules missed)")
+        _ = try newWebView(noir: true, config: config(theme: "black"), width: 1280, height: 1100)
+        try await load(html: try read((buildDir as NSString).appendingPathComponent("fixtures/gates/r56.html")), base: "http://\(siteHost)/r56.html")
+        await sleep(14000)
+        let probe = try read((buildDir as NSString).appendingPathComponent("fixtures/probe-r56.js"))
+        let r = try await call("return " + probe, world: .page)
+        let v = try await vis()
+        func obj(_ id: String) -> [String: Any] { (r[id] as? [String: Any]) ?? [:] }
+        func rect(_ id: String) -> [Double] { (obj(id)["r"] as? [Double]) ?? [0, 0, 0, 0] }
+        func inset(_ id: String, _ d: Double) -> [Double] { let q = rect(id); return [q[0] + d, q[1] + d, max(1, q[2] - 2 * d), max(1, q[3] - 2 * d)] }
+        func st(_ id: String, _ k: String) -> String { (obj(id)[k] as? String) ?? "none" }
+        let fi = v.box(rect("fin")).ink
+        let zm = ["zb1", "zb2"].map { v.box(inset($0, 3)).mean }, em = ["eb1", "eb2"].map { v.box(inset($0, 3)).mean }
+        let pm = v.box(inset("pm", 3)).mean
+        let fc = ["fa", "fb", "fc"].map { v.box(rect($0)).ink }, nh = v.box(rect("nvh")).ink
+        print("   r56 values: placeholder \(st("fin", "scrim")) \(String(format: "%.2f", fi)) badges \(zm.map { String(format: "%.3f", $0) }) css badges \(em.map { String(format: "%.3f", $0) }) mark \(st("pm", "t")) \(String(format: "%.3f", pm)) copy \(fc.map { String(format: "%.2f", $0) }) heading \(String(format: "%.2f", nh))")
+        gate("r56/a-placeholder-the-page-hides-behind-its-own-centred-words-stays-hidden", st("fin", "scrim") == "ph" && fi < 1.3, r)
+        gate("r56/white-store-badges-on-a-footer-recorded-as-black-are-not-white-boxes", zm.allSatisfy { $0 < 0.35 }, r)
+        gate("r56/store-badges-drawn-as-css-pictures-are-not-white-boxes", em.allSatisfy { $0 < 0.35 }, r)
+        gate("r56/a-picture-kept-out-of-hit-testing-is-read-not-left-a-white-tile", pm < 0.35, r)
+        gate("r56/copy-over-a-css-picture-that-the-colour-rules-missed-reads", fc[0] >= 3 && fc[1] >= 4.5 && fc[2] >= 4.5, r)
+        gate("r56/heading-over-a-picture-reads-at-the-crisp-floor", nh >= 5.5, r)
         return r
     }
 
@@ -2808,6 +2849,7 @@ final class Harness {
                 if want.contains("r53") { report["r53"] = try await runR53Gates() }
                 if want.contains("r54") { report["r54"] = try await runR54Gates() }
                 if want.contains("r55") { report["r55"] = try await runR55Gates() }
+                if want.contains("r56") { report["r56"] = try await runR56Gates() }
                 if want.contains("gemini") { report["gemini"] = try await runGeminiGates() }
                 if want.contains("lifecycle") { report["lifecycle"] = try await runLifecycle() }
                 if want.contains("closedShadow") { try await runClosedShadowSepia() }
@@ -2881,6 +2923,7 @@ final class Harness {
             report["r53"] = try await runR53Gates()
             report["r54"] = try await runR54Gates()
             report["r55"] = try await runR55Gates()
+            report["r56"] = try await runR56Gates()
             report["gemini"] = try await runGeminiGates()
             report["legibilityQuick"] = try await runLegibility(full: false, filter: nil, gate: true)
             report["lifecycle"] = try await runLifecycle()

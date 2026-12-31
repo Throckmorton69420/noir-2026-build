@@ -19,6 +19,7 @@
         var w = Math.min(bmp.width - x, Math.ceil(q[2] * sx)), h = Math.min(bmp.height - y, Math.ceil(q[3] * sy));
         if (!(tw >= 1 && th >= 1 && tw <= 256 && th <= 128 && w >= 1 && h >= 1)) { out.push(null); continue; }
         ctx.clearRect(0, 0, 256, 128);
+        ctx.imageSmoothingEnabled = false;   // r56: point sampling (nearest pixel), as the App Extension's library does
         ctx.drawImage(bmp, x, y, w, h, 0, 0, tw, th);
         var d = ctx.getImageData(0, 0, tw, th).data, bin = "";
         for (var k = 0; k < d.length; k += 8192) bin += String.fromCharCode.apply(null, d.subarray(k, Math.min(d.length, k + 8192)));
@@ -315,7 +316,7 @@
                 sendResponse({
                   ok: true,
                   payload: {
-                    version: "2026.3.2-r55",
+                    version: "2026.3.2-r56",
                     exportedAt: new Date().toISOString(),
                     enabled: globalThis.__noirBgDiagEnabled !== false,
                     store: "shared",
