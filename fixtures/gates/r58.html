@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>r58: CSS colour words, a badge passed over then scrolled in, a white band and lettering read through capture noise</title>
+<style>
+body{margin:0;font:16px -apple-system,Helvetica,Arial,sans-serif;background:#fff;color:#333}
+.band{display:block;width:100%;height:180px}
+.letters{display:block;width:900px;height:68px;margin:20px}
+.tiles{background:#f6f9fc;padding:20px;display:flex;gap:20px}
+.tile{width:60px;height:60px}
+.tile svg{width:100%;height:100%}
+.spacer{height:1400px;background:#fff}
+.foot{background:#fff;padding:24px 20px 60px;display:flex;gap:16px}
+.badge{display:inline-block;width:135px;height:40px;background:url(noir-ext://fixtures/r58/badge.png) no-repeat center/135px 40px}
+</style></head><body>
+<img class="band" id="band" src="noir-ext://fixtures/r58/band.jpg" alt="Noir. Just Do It">
+<img class="band" id="glass" style="height:100px" src="noir-ext://fixtures/r58/glass.png" alt="">
+<img class="letters" id="let" src="noir-ext://fixtures/r58/letters.png" alt="Noir Training Club">
+<div class="tiles">
+ <div class="tile"><svg id="w1" viewBox="0 0 60 60" fill="none"><rect width="60" height="60" rx="5.9" fill="white"/><path d="M14 18h6l4 16 4-16h5l4 16 4-16h6l-7 24h-5l-4-15-4 15h-5z" fill="black"/></svg></div>
+ <div class="tile"><svg id="w2" viewBox="0 0 60 60" fill="none"><rect width="60" height="60" rx="5.9" fill="white"/><path d="M12 30l14-14a6 6 0 0 1 8 8l-3 3-4-4 3-3a1 1 0 0 0-2-2L14 32zM48 30L34 44a6 6 0 0 1-8-8l3-3 4 4-3 3a1 1 0 0 0 2 2l14-14z" fill="black"/></svg></div>
+ <div class="tile"><svg id="w3" viewBox="0 0 60 60" fill="none"><rect width="60" height="60" rx="5.9" fill="White"/><path d="M15 20h30v6H15zM15 32h20v6H15z" fill="navy"/></svg></div>
+</div>
+<late-foot id="lf"></late-foot>
+<script>
+// A web component that hydrates late (CVS's footer columns): its open shadow root, with its own dark copy and a light
+// card, is attached 1.5 s after the page, once Noir has already walked the host.
+customElements.define("late-foot", class extends HTMLElement {
+  connectedCallback() {
+    var self = this;
+    setTimeout(function () {
+      var r = self.attachShadow({ mode: "open" });
+      // Its CSS is a constructed sheet adopted by the root (Stencil and Lit components), not a <style> element.
+      var sh = new CSSStyleSheet();
+      sh.replaceSync('.col{background:#fff;padding:16px 20px;font:15px Helvetica}.col h3{color:#262626;margin:0 0 6px;font-size:17px}.col p{color:#4d4d4d;margin:0}');
+      r.adoptedStyleSheets = [sh];
+      r.innerHTML = '<div class="col"><h3 id="lfh">How are we doing?</h3><p id="lfp">Let us know what you think of the site.</p></div>';
+      self.classList.add("hydrated");
+    }, 1500);
+  }
+});
+</script>
+<div class="spacer"></div>
+<div class="foot2" style="background:#fff;padding:20px;display:flex;gap:30px;align-items:center"><img id="sky" src="noir-ext://fixtures/r58/skyline.jpg" width="562" height="212" alt="Store: skyline"><img id="sph" src="noir-ext://fixtures/r58/sphere.jpg" width="300" height="300" alt="A ball"></div>
+<div class="foot"><a href="#" class="badge" id="b1" aria-label="Get it on the App Store"></a><a href="#" class="badge" id="b2" aria-label="Get it on Google Play"></a></div>
+<script>setTimeout(function(){window.scrollTo(0,document.documentElement.scrollHeight);},3500);</script>
+</body></html>

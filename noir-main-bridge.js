@@ -344,6 +344,15 @@
       var origAttach = Element.prototype.attachShadow;
       var wrappedAttach = function (init) {
         var sr = origAttach.call(this, init);
+        // r58: an OPEN root attached after Noir walked its host (a web component that hydrates late: CVS's footer) is
+        // invisible to the content world, whose own attachShadow wrapper never sees the page's calls. Its host is
+        // announced once the page has filled it, so Noir styles and walks the new root.
+        if (sr && init && init.mode === "open") {
+          var annHost = this;
+          var announce = function () { try { if (annHost.isConnected) annHost.dispatchEvent(new CustomEvent("__noir_shadow_open", { bubbles: true, composed: true })); } catch (_) {} };
+          if (typeof queueMicrotask === "function") queueMicrotask(announce); else Promise.resolve().then(announce);
+          setTimeout(announce, 120);
+        }
         if (sr && init && init.mode === "closed") {
           pruneClosedRoots();
           if (closedShadowRoots.length < 40) closedShadowRoots.push(sr);

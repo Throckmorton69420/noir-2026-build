@@ -2422,7 +2422,7 @@ final class Harness {
         try await load(html: try read((buildDir as NSString).appendingPathComponent("fixtures/gates/r55.html")), base: "http://\(siteHost)/r55.html")
         await sleep(14000)
         let probe = try read((buildDir as NSString).appendingPathComponent("fixtures/probe-r55.js"))
-        let r = try await call("return " + probe, world: .page)
+        let r = try await call("return " + probe, world: noirWorld)
         let v = try await vis()
         func obj(_ id: String) -> [String: Any] { (r[id] as? [String: Any]) ?? [:] }
         func rect(_ id: String) -> [Double] { (obj(id)["r"] as? [Double]) ?? [0, 0, 0, 0] }
@@ -2448,7 +2448,7 @@ final class Harness {
         try await load(html: try read((buildDir as NSString).appendingPathComponent("fixtures/gates/r56.html")), base: "http://\(siteHost)/r56.html")
         await sleep(14000)
         let probe = try read((buildDir as NSString).appendingPathComponent("fixtures/probe-r56.js"))
-        let r = try await call("return " + probe, world: .page)
+        let r = try await call("return " + probe, world: noirWorld)
         let v = try await vis()
         func obj(_ id: String) -> [String: Any] { (r[id] as? [String: Any]) ?? [:] }
         func rect(_ id: String) -> [Double] { (obj(id)["r"] as? [Double]) ?? [0, 0, 0, 0] }
@@ -2474,7 +2474,9 @@ final class Harness {
         try await load(html: try read((buildDir as NSString).appendingPathComponent("fixtures/gates/r57.html")), base: "http://\(siteHost)/r57.html")
         await sleep(14000)
         let probe = try read((buildDir as NSString).appendingPathComponent("fixtures/probe-r57.js"))
-        let r = try await call("return " + probe, world: .page)
+        // r58: Noir's own world: the probe asks Noir why each picture got its verdict (window.__noirEnhance lives there, as
+        // in the WebKitGTK harness; in the page world it read "none" for every picture, the r57 Mac run).
+        let r = try await call("return " + probe, world: noirWorld)
         let v = try await vis()
         func obj(_ id: String) -> [String: Any] { (r[id] as? [String: Any]) ?? [:] }
         func rect(_ id: String) -> [Double] { (obj(id)["r"] as? [Double]) ?? [0, 0, 0, 0] }
@@ -2492,6 +2494,41 @@ final class Harness {
         gate("r57/small-icons-on-their-own-white-square-are-not-white-squares-in-any-form", icons.allSatisfy { $0.0 < 0.4 && $0.1 >= 3 }, r)
         gate("r57/logo-tiles-keep-their-ink-readable-on-their-own-plate", tiles.allSatisfy { $0 >= 3 }, r)
         gate("r57/a-button-over-a-picture-keeps-its-label-readable", rb >= 4.5, r)
+        return r
+    }
+
+    func runR58Gates() async throws -> [String: Any] {
+        print("== r58 gates (colour words in SVG fills, a badge passed over then scrolled in, white bands and lettering read through screen noise, flat line art on white, a component that opens its shadow root late)")
+        _ = try newWebView(noir: true, config: config(theme: "black"), width: 1280, height: 1100)
+        try await load(html: try read((buildDir as NSString).appendingPathComponent("fixtures/gates/r58.html")), base: "http://\(siteHost)/r58.html")
+        await sleep(14000)
+        let probe = try read((buildDir as NSString).appendingPathComponent("fixtures/probe-r58.js"))
+        // Noir's own world: the probe asks Noir why each picture got its verdict (window.__noirEnhance lives there).
+        let r = try await call("return " + probe, world: noirWorld)
+        let v = try await vis()
+        func obj(_ id: String) -> [String: Any] { (r[id] as? [String: Any]) ?? [:] }
+        func rect(_ id: String) -> [Double] { (obj(id)["r"] as? [Double]) ?? [0, 0, 0, 0] }
+        func st(_ id: String, _ k: String) -> String { (obj(id)[k] as? String) ?? "none" }
+        func lumOf(_ c: String) -> Double {
+            let nums = c.split(whereSeparator: { !"0123456789.".contains($0) }).compactMap { Double($0) }
+            if c.hasPrefix("oklch") { return nums.isEmpty ? 0 : pow(nums[0], 3) }
+            guard nums.count >= 3 else { return 0 }
+            let q = nums.prefix(3).map { x -> Double in let y = x / 255; return y <= 0.04045 ? y / 12.92 : pow((y + 0.055) / 1.055, 2.4) }
+            return 0.2126 * q[0] + 0.7152 * q[1] + 0.0722 * q[2]
+        }
+        func ratio(_ a: Double, _ b: Double) -> Double { (max(a, b) + 0.05) / (min(a, b) + 0.05) }
+        let paths = ["w1", "w2"].map { lumOf(st($0, "path")) }
+        let badges = ["b1", "b2"].map { (st($0, "t"), v.box(rect($0)).mean) }
+        let sky = v.box(rect("sky")).mean
+        let lf = (r["lf"] as? [String: Any]) ?? [:]
+        let lbg = lumOf((lf["bg"] as? String) ?? ""), lh = lumOf((lf["h"] as? String) ?? ""), lp = lumOf((lf["p"] as? String) ?? "")
+        print("   r58 values: fills \(paths.map { String(format: "%.2f", $0) }) badges \(badges.map { "\($0.0) \(String(format: "%.3f", $0.1))" }) band \(st("band", "t")) \(st("band", "why")) glass \(st("glass", "t")) \(st("glass", "why")) letters \(st("let", "t")) \(st("let", "why")) skyline \(st("sky", "t")) \(String(format: "%.3f", sky)) ball \(st("sph", "t")) late \(lf)")
+        gate("r58/svg-fills-written-as-colour-words-are-read", paths.allSatisfy { $0 > 0.5 }, r)
+        gate("r58/a-badge-passed-over-then-scrolled-in-is-read-not-guessed", badges.allSatisfy { $0.0 != "invert" && $0.1 < 0.35 }, r)
+        gate("r58/a-white-band-and-a-see-through-white-band-are-dimmed-through-screen-noise", st("band", "t") == "wash" && st("glass", "t") == "wash", r)
+        gate("r58/dark-lettering-on-a-clear-strip-turns-light-through-screen-noise", st("let", "t") == "invert", r)
+        gate("r58/flat-line-art-on-white-turns-dark-and-a-shaded-picture-does-not", st("sky", "t") == "invert" && st("sph", "t") != "invert" && sky < 0.35, r)
+        gate("r58/a-component-that-opens-its-shadow-root-late-is-themed", !lf.isEmpty && lbg < 0.1 && ratio(lh, lbg) >= 4.5 && ratio(lp, lbg) >= 4.5, r)
         return r
     }
 
@@ -2878,6 +2915,7 @@ final class Harness {
                 if want.contains("r55") { report["r55"] = try await runR55Gates() }
                 if want.contains("r56") { report["r56"] = try await runR56Gates() }
                 if want.contains("r57") { report["r57"] = try await runR57Gates() }
+                if want.contains("r58") { report["r58"] = try await runR58Gates() }
                 if want.contains("gemini") { report["gemini"] = try await runGeminiGates() }
                 if want.contains("lifecycle") { report["lifecycle"] = try await runLifecycle() }
                 if want.contains("closedShadow") { try await runClosedShadowSepia() }
@@ -2953,6 +2991,7 @@ final class Harness {
             report["r55"] = try await runR55Gates()
             report["r56"] = try await runR56Gates()
             report["r57"] = try await runR57Gates()
+            report["r58"] = try await runR58Gates()
             report["gemini"] = try await runGeminiGates()
             report["legibilityQuick"] = try await runLegibility(full: false, filter: nil, gate: true)
             report["lifecycle"] = try await runLifecycle()

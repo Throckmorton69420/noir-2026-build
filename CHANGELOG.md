@@ -11,6 +11,68 @@ All notable changes to the patched Noir Safari extension (macOS WebExtension, ma
 
 ---
 
+## [2026.3.2-r58] - 2026-12-31
+The r57 Mac run (two gates that passed in the cloud failed on the Mac) and Gemini's r57 Safari run. Each cause was
+reproduced in the cloud before it was fixed; the new test page fixtures/gates/r58.html passes 1 of 6 checks on r57 and
+6 of 6 on r58, in the cloud's normal mode and in its new Mac-like mode.
+### Why the cloud passed what the Mac failed, and what changed so it no longer can
+- r57 "a picture passed over once is read when it comes on screen" read none/none on the Mac: test_webkit.swift ran the
+  r57 probe in the page's world, where window.__noirEnhance does not exist; the WebKitGTK harness always runs probes in
+  Noir's world. The r55-r58 probes now run in Noir's world, and verify_all.py fails any probe that asks Noir but is
+  called elsewhere.
+- r40 dark copy on light unreadable art (1.17:1): the Mac's noir-ext:// files arrive late. A picture was read before it
+  painted (the read saw the empty tile and inverted the hero), and the copy over it was judged on that empty tile. Now a
+  picture is read only once its file has loaded and decoded, a line of copy is read only once the pictures under it have
+  painted (their state is part of the read's signature), and the copy is brought to the crisp target. The cloud's
+  third-party server can now delay its files (XO_DELAY) and its screen grabs can carry noise (NOIR_SCR_NOISE);
+  macgates.sh MACLIKE=1 runs every gate that way.
+### Gemini's r57 findings
+- Nike, white band and hollow "NIKE TRAINING" letters: a native screen grab is colour-managed and dithered, so an opaque
+  white band unmixed as glass (outlined, left white) and dark lettering's edges as shaded art (outlined, hollow). The
+  unmix now measures the capture's own noise from a third grab over the first ground, averages the two grabs, smooths
+  each grab within that noise, treats channel moves inside it as opaque or clear and chroma inside it as grey. The third
+  grab also drops a read when the scene changed mid-read (a fade, a slide), and reads again. A light see-through band
+  with no ink is now dimmed as a wash.
+- Stripe, Squarespace and WIX tiles (also Jotform and Webflow): their SVGs write fill="white" and fill="black". Noir's
+  colour parser did not know CSS colour words, so the plate-and-ink rule never saw the pair. All CSS colour words parse.
+- Etsy, App Store and Google Play badges as white boxes: a CSS picture passed over off screen was guessed inverted (an
+  unreadable picture was assumed to be dark ink) and CSS pictures were never read again. A passed-over CSS picture is now
+  read when it scrolls in, and an unread one is guessed inverted only at icon size (48 px or less).
+- Target, footer skyline as a white box: flat line art on its own white ground (even light ring, light main tone, a small
+  share of crisp dark ink, few mid-tones) is now inverted, any width. Photos and shaded pictures on white are not.
+- CVS, right footer column: late-hydrating web components open their shadow roots after Noir has walked the host, and
+  the content world never sees the page's attachShadow calls. The page-world bridge now announces each open root and
+  Noir styles and walks it. Not reproduced in the cloud (the saved CVS page does not hydrate); see "Not reproduced".
+- Exported log: page addresses kept their whole path, and a sign-in page carried a session token in it. Path segments
+  that look like tokens, ids or addresses are now replaced by an ellipsis, on the page side, in the background, and for
+  entries an older build already stored.
+### Found while running every check the Mac's way
+- A screen read's temporary grounds were taken by Core for the page's own inline colours: Core kept a black copy of
+  them after the read, so a CSS-picture icon was judged a black box and its verdict never came (r57's CVS-style icon in
+  the Mac-like run; likely why CVS's footer icons were logged as inverted yet showed white). While its grounds are on, a
+  box now carries Noir's inert "keep" tag, which Core skips, and no planning pass runs during a read.
+- A CSS picture whose file was found closed only when sampled (not by its address) was guessed and never read (r52's
+  footer logo). It is now read from the screen like any closed file, and a screen read of a CSS picture decides
+  whichever way the file was found closed.
+- A late picture deferred until it painted lost its "guess" mark, so the guess's own treatment then barred its read
+  (r40's hero over a late file). It keeps the mark and is read whatever its guess shows.
+- Pictures and copy now take turns in the read queue, a copy read finds its ground in the densest colour neighbourhood
+  (a noisy grab spread one ground across neighbouring bins and no ground was found), and a read that found no ground is
+  taken again.
+- A screen read that showed nothing at all (a late CSS picture read before the page painted it) is taken again, up to
+  three times, before a blank read is believed (r56's CSS store badges in the Mac-like run).
+### Not reproduced
+- CVS, right footer column ("How are we doing?", "CVS on the Go"): the saved CVS page does not hydrate its web
+  components. The late-shadow-root fix above covers the likely cause; Gemini's next run checks it.
+- Student Aid, "Get Repayment Tips": the saved page does not render the hero; Gemini's log recorded that label at 5.9:1
+  on black. Gemini's next run checks it.
+### Checks
+- JSC: 51 suites (new Suite 51, G1-G9). verify_cloud sections 1-3a, including the new probe-world check.
+- WebKitGTK: every gate page r33-r58 passes in the normal run and in the Mac-like run (late files, noisy grabs).
+- The 14 fixture pages look the same as r55's; the 65 saved sites: none worse than r57 (Netflix one line better; Google's
+  search page is a known load flake in the batch run and matches r57 on its own).
+- test_webkit.swift: runR58Gates added; parses with the same 403 tree-sitter baseline.
+
 ## [2026.3.2-r57] - 2026-12-31
 Three findings from Gemini's r55 Safari run that r56 did not close, reproduced on a new test page (fixtures/gates/r57.html)
 before fixing: 1 of its 5 checks passes on r56, 5 of 5 on r57.

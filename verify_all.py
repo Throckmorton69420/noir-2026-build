@@ -6,8 +6,8 @@ import zipfile
 
 bdir = os.path.dirname(os.path.abspath(__file__))
 app = "/Applications/Patched-Noir.app"
-ipa = os.path.join(bdir, "Noir-2026.3.2-r57-Fixed-iOS.ipa")
-mac_zip = os.path.join(bdir, "Noir-2026.3.2-r57-Fixed-macOS.zip")
+ipa = os.path.join(bdir, "Noir-2026.3.2-r58-Fixed-iOS.ipa")
+mac_zip = os.path.join(bdir, "Noir-2026.3.2-r58-Fixed-macOS.zip")
 jsc = "/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Helpers/jsc"
 
 def sha(data): return hashlib.sha256(data).hexdigest()
@@ -47,6 +47,17 @@ import re as _re_co
 # r33: only whole-line comments are dropped. r31's r"//.*" also cut every line after any "//" inside a string (the SVG
 # namespace "http://www.w3.org/2000/svg" is on several lines), so a crossOrigin set later on such a line passed unseen.
 assert not _re_co.search(r"crossorigin", _re_co.sub(r"(?m)^\s*//.*$", "", enh_rel), _re_co.I), "Pixel sampler must never set crossOrigin (no CORS re-fetch)"
+# r58: a gate probe that asks Noir (window.__noirEnhance) must run in Noir's world on the Mac. The WebKitGTK harness
+# always evaluates probes there, so a probe called in the page world passed in the cloud and read "none" on the Mac (r57).
+_sw = open(f"{bdir}/test_webkit.swift", encoding="utf-8").read().splitlines()
+for _i, _ln in enumerate(_sw):
+    _m = _re_co.search(r'"(fixtures/probe-[\w.-]+\.js)"', _ln)
+    if not _m or "let probe" not in _ln: continue
+    _pf = os.path.join(bdir, _m.group(1))
+    if not os.path.exists(_pf) or "__noirEnhance" not in open(_pf, encoding="utf-8").read(): continue
+    _next = next((l for l in _sw[_i + 1:_i + 8] if "call(" in l and "probe" in l), "")
+    assert "world: noirWorld" in _next, f"{_m.group(1)} asks window.__noirEnhance but test_webkit.swift calls it outside Noir's world: {_next.strip()}"
+print("PROBE WORLDS OK")
 prep_rel = open(f"{bdir}/noir-prepaint.built.js", encoding="utf-8").read()
 assert 'isLightTheme' in prep_rel, "noir-prepaint.js missing Sepia light-theme guard!"
 assert 'color-scheme:light only!important' in prep_rel, "noir-prepaint.js missing light-only Safari 27.3 Adaptive Dark Mode guard!"

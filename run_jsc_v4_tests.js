@@ -7,7 +7,7 @@
  */
 var BUILD = arguments[0];
 var chrome;   // r35: set by Suite 29 L6 only
-var NOIR_VERSION = "2026.3.2-r57";   // the one version every suite checks (r33: was repeated literally in each suite)
+var NOIR_VERSION = "2026.3.2-r58";   // the one version every suite checks (r33: was repeated literally in each suite)
 var passes = 0;
 function assert(cond, msg) { if (!cond) throw new Error("ASSERT FAILED: " + msg); }
 function pass(msg) { passes++; print("PASS " + passes + ": " + msg); }
@@ -2315,6 +2315,79 @@ function r57check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) {
 assert(r57Checks.length === 0, r57Checks.length + " r57 check(s) failed:\n    " + r57Checks.join("\n    "));
 
 
+// Suite 51: r58: the r57 Mac run and Safari findings. Pictures read before their file painted (the Mac's late files);
+// screen grabs with noise read as glass (Nike's band and lettering); colour words in SVG fills (Stripe's tiles); a CSS
+// picture passed over kept its guess (Etsy's badges); flat line art on white (Target's skyline); tokens in log paths.
+var r58Checks = [];
+function r58check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) { r58Checks.push(name + ": " + (e && e.message || e)); print("  FAIL " + name + ": " + (e && e.message || e)); } }
+(function () {
+  var E = window.__noirEnhance, src = readFile(BUILD + "/noir-enhance.js"), bridge = readFile(BUILD + "/noir-main-bridge.js");
+  function blk(w, h, f) { var n = w * h, d = new Uint8ClampedArray(n * 4); for (var i = 0; i < n; i++) { var c = f(i % w, Math.floor(i / w)); d[i * 4] = c[0]; d[i * 4 + 1] = c[1]; d[i * 4 + 2] = c[2]; d[i * 4 + 3] = 255; } return { w: w, h: h, data: d }; }
+  var seed = 7; function rnd() { seed = (seed * 16807) % 2147483647; return seed / 2147483647; }
+  function noisy(v, n) { return Math.max(0, Math.min(255, Math.round(v + (rnd() * 2 - 1) * n))); }
+  r58check("G1 CSS colour words parse (white, black, navy, any case) and stay distinct from system colours", function () {
+    var w = E.parseColor("white"), k = E.parseColor("Black"), nv = E.parseColor("navy");
+    assert(w && w.r === 255 && w.g === 255 && w.b === 255 && w.a === 1, "white");
+    assert(k && k.r === 0 && k.a === 1, "black");
+    assert(nv && nv.b === 128 && nv.r === 0, "navy");
+    assert(E.parseColor("notacolour") === null || E.parseColor("notacolour") === undefined, "unknown word");
+  });
+  r58check("G2 an opaque white field read through screen noise unmixes opaque, not glass", function () {
+    var A = blk(32, 8, function () { var v = noisy(250, 6); return [v, v, v]; }), B = blk(32, 8, function () { var v = noisy(250, 6); return [v, v, v]; });
+    var px = E.screenUnmix(A, B, 1, 8), op = 0;
+    for (var i = 3; i < px.data.length; i += 4) if (px.data[i] === 255) op++;
+    assert(op === 32 * 8, "opaque pixels " + op);
+  });
+  r58check("G3 a see-through white band unmixes with grey colour (noise is not colour)", function () {
+    var a = 0.5, A = blk(32, 8, function () { var c = [noisy(255 * a, 6), noisy(255 * a, 6), noisy(255 * a, 6)]; return c; }), B = blk(32, 8, function () { return [noisy(255 * a + 40 * (1 - a), 6), noisy(255 * a + 40 * (1 - a), 6), noisy(255 * a + 40 * (1 - a), 6)]; });
+    var px = E.screenUnmix(A, B, 1, 8), grey = 0, n = 0;
+    for (var i = 0; i < px.data.length; i += 4) { if (px.data[i + 3] === 0 || px.data[i + 3] === 255) continue; n++; if (Math.max(px.data[i], px.data[i + 1], px.data[i + 2]) - Math.min(px.data[i], px.data[i + 1], px.data[i + 2]) <= 2) grey++; }
+    assert(n > 200 && grey >= 0.9 * n, "translucent " + n + " grey " + grey);
+  });
+  r58check("G4 two grabs of a steady scene agree through noise; a fade between them does not", function () {
+    var X = blk(32, 8, function () { var v = noisy(200, 6); return [v, v, v]; }), Y = blk(32, 8, function () { var v = noisy(200, 6); return [v, v, v]; }), Z = blk(32, 8, function () { var v = noisy(170, 6); return [v, v, v]; });
+    assert(E.screenSteady(X, Y) === true, "steady");
+    assert(E.screenSteady(X, Z) === false, "fade");
+    var nz = E.screenNoiseOf(X, Y); assert(nz >= 3 && nz <= 12, "noise " + nz);
+  });
+  r58check("G5 a light see-through band with no ink is glass; one with ink or colour is not", function () {
+    assert(E.wideGlassField({ drift: 0.9, colour: 0, inkShare: 0.02, lumMean: 0.85, opaqueShare: 0.7 }) === true, "glass");
+    assert(E.wideGlassField({ drift: 0.9, colour: 0.3, inkShare: 0, lumMean: 0.85, opaqueShare: 0.7 }) === false, "colour");
+    assert(E.wideGlassField({ drift: 0.9, colour: 0, inkShare: 0.2, lumMean: 0.85, opaqueShare: 0.7 }) === false, "ink");
+    assert(E.wideGlassField({ drift: 0.05, colour: 0, inkShare: 0, lumMean: 0.95, opaqueShare: 1 }) === false, "opaque");
+  });
+  r58check("G6 pictures and the copy over them are read only once painted; a third grab checks the scene held still", function () {
+    assert(src.indexOf("if (!q.glyph && !screenPicPainted(el, q)) { screenSkip.set(el, q.src); imageJobs.push({ el: el }); passed++; continue; }") >= 0, "pictures wait, as guesses");
+    assert(src.indexOf("var again = function () { if (el.isConnected && active) screenQueuePic(el, q.src, true, false); };") >= 0, "a painted guess is read whatever it shows");
+    assert(src.indexOf("if (SCR.pics.length && SCR.copy.length) { SCR.turn = !SCR.turn;") >= 0, "pictures and copy take turns");
+    assert(src.indexOf("if (!best || bestN < 0.35 * n) return null;") >= 0, "copy ground from a colour neighbourhood");
+    assert(src.indexOf("if (have && have.g && Math.abs(have.x - tr.left) < 3") >= 0, "a read with no ground is taken again");
+    assert(src.indexOf("function copyMediaUnder(T)") >= 0 && src.indexOf("mediaPainted(me) ? 1 : 0") >= 0, "copy waits");
+    assert(src.indexOf("if (A2 && A2[k] && !screenSteady(A[k], A2[k])) {") >= 0, "third grab");
+    assert(src.indexOf("if (px.clear >= 0.98) {") >= 0 && src.indexOf('why: "blank-read"') >= 0, "a read that shows nothing is taken again");
+    assert(src.indexOf('el.__noirScrTag = true; el.setAttribute("data-noir-timg", "keep");') >= 0, "Core skips a box while its grounds are on");
+    assert(src.indexOf("if (SCR && SCR.styledN > 0) { setTimeout(") >= 0, "no planning during a read");
+  });
+  r58check("G7 a CSS picture passed over is read when it scrolls in; an unread one is guessed inverted only at icon size", function () {
+    assert(src.indexOf("screenGlyphPassed.push(el)") >= 0 && src.indexOf("if (screenQueuePic(ge, gu, true, true))") >= 0, "re-read");
+    assert(src.indexOf("if (st && st.tainted) return Math.max(bw, bh) <= 48;") >= 0, "icon-size guess");
+    assert(src.indexOf("if (d && d.tainted) { var q2 = !!box && screenQueuePic(box, url, false, true);") >= 0, "closed when sampled: read too");
+  });
+  r58check("G8 a late open shadow root is announced to Noir and walked", function () {
+    assert(bridge.indexOf('new CustomEvent("__noir_shadow_open", { bubbles: true, composed: true })') >= 0, "bridge");
+    assert(src.indexOf('document.addEventListener("__noir_shadow_open"') >= 0, "listener");
+  });
+  r58check("G9 log addresses drop path segments that look like tokens, ids or addresses, and keep word paths", function () {
+    var i = src.indexOf("function diagBareUrl"), j = src.indexOf("\n  }\n", i) + 4, f = new Function(src.slice(i, j) + "; return diagBareUrl;")();
+    assert(f("https://a.com/signin/eyJhbGciOiJIUzI1NiJ9AbCdEf123456/done?x=1") === "https://a.com/signin/\u2026/done", "token");
+    assert(f("https://a.com/u/550e8400-e29b-41d4-a716-446655440000") === "https://a.com/u/\u2026", "uuid");
+    assert(f("https://a.com/users/me@x.com") === "https://a.com/users/\u2026", "address");
+    assert(f("https://studentaid.gov/manage-loans/repayment") === "https://studentaid.gov/manage-loans/repayment", "words");
+  });
+})();
+assert(r58Checks.length === 0, r58Checks.length + " r58 check(s) failed:\n    " + r58Checks.join("\n    "));
+
+
 
 
 
@@ -2325,6 +2398,7 @@ pass("r53: shadow-root placeholders, pictures stacked behind cards, wide flat st
 pass("r54: nested shadow fields, flex items behind cards, unreadable logo strips, store badges, picture diagnostics (r53 Safari run)");
 pass("r55: pictures and copy judged on screen pixels (the extension's own screenshot, no fetch), repeated placeholders hidden (r54 Safari run)");
 pass("r56: point-sampled screen reads without the copy laid over pictures, CSS-picture badges, copy over CSS pictures, hidden placeholders (r55 Safari run, r55 Mac gates)");
+pass("r58: reads wait for paint and hold through screen noise, colour words, passed-over badges re-read, flat line art, late shadow roots, token-free log paths (r57 Mac run and Safari run)");
 pass("r57: tiles keep the picture's shape, guessed verdicts read on screen, small self-backed icons and logo tiles keep their pair, copy reads follow their ground (r55 Safari run)");
 
 print("ALL " + passes + " JSC v4 SUITES PASSED");

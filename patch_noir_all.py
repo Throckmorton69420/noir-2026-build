@@ -18,8 +18,8 @@ UPSTREAM_RES = os.path.join(UPSTREAM_APP if os.path.exists(UPSTREAM_APP) else AP
 EXT_RES = os.path.join(APP_PATH, "Contents/PlugIns/Extension.appex/Contents/Resources")
 MAC_EXT_RES = os.path.join(APP_PATH, "Contents/PlugIns/Mac Extension.appex/Contents/Resources")
 IOS_IPA_SRC = os.path.join(BUILD_DIR, "Noir-iOS-base.ipa")
-IOS_IPA_OUT = os.path.join(BUILD_DIR, "Noir-2026.3.2-r57-Fixed-iOS.ipa")
-MAC_ZIP_OUT = os.path.join(BUILD_DIR, "Noir-2026.3.2-r57-Fixed-macOS.zip")
+IOS_IPA_OUT = os.path.join(BUILD_DIR, "Noir-2026.3.2-r58-Fixed-iOS.ipa")
+MAC_ZIP_OUT = os.path.join(BUILD_DIR, "Noir-2026.3.2-r58-Fixed-macOS.zip")
 
 CSP_BG_HANDLER = r"""
 ;(function noirCspAndSubframeBridge(){
@@ -297,8 +297,10 @@ CSP_BG_HANDLER = r"""
                 if (!m) return "";
                 var sch = m[1].toLowerCase();
                 if (sch !== "http" && sch !== "https") return sch + ":";
-                try { var x = new URL(s); return x.origin + x.pathname; } catch (_) {}
-                return s.split(/[?#]/)[0].replace(/^(https?:\/\/)[^\/@]*@/i, "$1");
+                var scrub = function (p) { return String(p || "").split("/").map(function (g) { var d; try { d = decodeURIComponent(g); } catch (_) { d = g; } return (/@/.test(d) || d.length >= 40 || (d.length >= 16 && (/^[0-9a-f-]+$/i.test(d) || (/[0-9]/.test(d) && /[A-Za-z]/.test(d) && !/^[a-z0-9]+(?:[-_.][a-z0-9]+)+$/.test(d))))) ? "\u2026" : g; }).join("/"); };
+                try { var x = new URL(s); return x.origin + scrub(x.pathname); } catch (_) {}
+                var b = s.split(/[?#]/)[0].replace(/^(https?:\/\/)[^\/@]*@/i, "$1"), m2 = /^(https?:\/\/[^\/]*)(.*)$/i.exec(b);
+                return m2 ? m2[1] + scrub(m2[2]) : b;
               };
               var activeHost = "";
               var activeUrl = "";
@@ -316,13 +318,18 @@ CSP_BG_HANDLER = r"""
                     missedTabs.push({ tabId: mtid, host: mhost, reason: "timeout" });
                   }
                 }
-                var entries = store.entries.slice();
+                // r58: addresses already in the store (written by an older build) pass the same scrub on the way out.
+                var entries = store.entries.map(function (en0) {
+                  if (!en0 || typeof en0.url !== "string" || !/^https?:/i.test(en0.url)) return en0;
+                  var su = bareUrl(en0.url);
+                  return su === en0.url ? en0 : Object.assign({}, en0, { url: su });
+                });
                 var byTab = {}, tabMeta = [];
                 // Every open tab is listed (with 0 entries if it logged nothing), then every closed tab the store holds.
                 for (var vi = 0; vi < valid.length; vi++) {
                   var vt = valid[vi], lm = liveMeta[vt.id] || {}, vh = lm.host || "";
                   if (!vh) { try { if (vt.url && /^https?:/i.test(vt.url)) vh = new URL(vt.url).hostname || ""; } catch (_) {} }
-                  var vm = byTab[String(vt.id)] = { tabId: vt.id, host: vh, url: lm.url || bareUrl(vt.url), active: vt.id === activeTabId, open: true, count: 0 };
+                  var vm = byTab[String(vt.id)] = { tabId: vt.id, host: vh, url: lm.url ? bareUrl(lm.url) : bareUrl(vt.url), active: vt.id === activeTabId, open: true, count: 0 };
                   tabMeta.push(vm);
                 }
                 for (var ei2 = 0; ei2 < entries.length; ei2++) {
@@ -339,7 +346,7 @@ CSP_BG_HANDLER = r"""
                 sendResponse({
                   ok: true,
                   payload: {
-                    version: "2026.3.2-r57",
+                    version: "2026.3.2-r58",
                     exportedAt: new Date().toISOString(),
                     enabled: globalThis.__noirBgDiagEnabled !== false,
                     store: "shared",

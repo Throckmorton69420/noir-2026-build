@@ -1,4 +1,4 @@
-# STATE — Noir 2026.3.2 patched build   (updated 2026-12-29, 2026.3.2-r55)
+# STATE — Noir 2026.3.2 patched build   (updated 2026-12-31, 2026.3.2-r58)
 
 ## Goal
 Zero-lag, zero-pop-in OLED dark mode across macOS Extension.appex, Mac Extension.appex and the unsigned iOS .ipa,
@@ -40,6 +40,26 @@ skipped r8-r32 and now restarts at r33).
 - `darkBorderLift()` floor 3:1 (2.4:1 disabled), up from 2.6:1: the Mac WKWebView tab underline sat at 2.99:1. Suite 28
   uses the Mac's computed values. Open: why Core maps `#0a84ff` (border) to 2.99:1 on Apple WebKit and 3.31:1 on
   WebKitGTK, and `#2a2a2a` to a lighter grey on the Mac; the Mac command prints the tags and raw computed sides.
+
+## r58
+- r57 Mac run: two gates failed that passed in the cloud. r57's probe ran in the page world in test_webkit.swift (GTK
+  runs probes in Noir's world): r55-r58 probes now run in noirWorld and verify_all.py fails any probe that asks
+  window.__noirEnhance outside it ("PROBE WORLDS OK"). r40: the Mac's noir-ext:// files arrive late; pictures are now read
+  only once painted (a deferred picture stays a guess), copy waits for the pictures under it, and copy and pictures take
+  turns in the read queue.
+- Cloud fidelity: xo_server XO_DELAY (late third-party files), harness NOIR_SCR_NOISE (screen-grab noise), macgates.sh
+  MACLIKE=1 (both). Every gate r33-r58 passes in both modes.
+- Screen reads: a third grab over the first ground measures the capture's noise, averages the grabs, drops a read when the
+  scene changed (screenSteady); unmix smooths within the noise, snaps opaque/clear within it, greys chroma inside it; a
+  blank read is retaken up to 3 times; a copy ground is the densest colour neighbourhood; a read with no ground is retaken.
+  While its grounds are on, a box carries the inert data-noir-timg="keep" (Core's inline manager skips it) and no slice
+  runs (SCR.styledN): Core had copied the grounds into --noir-inline-* and left a black box after the read.
+- Gemini r57: CSS colour words parse (Stripe tiles); passed-over CSS pictures re-read on scroll, unread ones guessed
+  inverted only at <= 48 px (Etsy badges); closed-when-sampled CSS pictures read (r52 logo); wideGlassField -> wash and
+  noise-proof unmix (Nike band, lettering); flatLineArt -> invert (Target skyline); bridge announces late open shadow
+  roots (__noir_shadow_open, CVS footer, not reproduced); diag path token scrub (page, background, stored entries).
+- Not reproduced: CVS right footer column (saved page does not hydrate), Student Aid "Get Repayment Tips" (hero not
+  rendered in the saved page; Gemini's log showed that span at 5.9:1 on black).
 
 ## r57
 - Tiles (stage, merge, mats) set no border-radius, in enhance and Stage 0: the author's shape stays (Target's 50% circles).
