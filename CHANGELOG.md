@@ -13,7 +13,7 @@ All notable changes to the patched Noir Safari extension (macOS WebExtension, ma
 
 ## [2026.3.2-r63] - 2027-01-01
 The r62 Mac run and Gemini's Safari round, closed in the cloud. fixtures/gates/r63.html fails 4 of 4 checks on r62 and
-passes 4 of 4 on r63; fixtures/gates/r63q.html fails 2 of 2 on r62 and passes 2 of 2. Gemini's 53 picture reads replayed
+passes 4 of 4 on r63; fixtures/gates/r63q.html fails 4 of 4 on r62 and passes 4 of 4. Gemini's 53 picture reads replayed
 through r63: 49 give the verdict the Mac gave, 4 change (Nike's lettering, Zillow's three spot pictures), as intended.
 - **The blue button (the one failed Mac check).** On the Mac the screen showed the button's fill lighter than the cloud's
   (Core caps a blue fill's darkness in WebKitGTK), so no blue reached the crisp 7:1 and the pick fell back to white
@@ -36,6 +36,15 @@ through r63: 49 give the verdict the Mac gave, 4 change (Nike's lettering, Zillo
   screen read in flight; with more pictures read (the point above), ESPN's video row kept the reader busy and the check
   ran seconds after the last write, so the 65-page measure caught the duration digits dark again (6 lines, in some runs).
   It now waits only for planning and scrolling: fixed in 3 runs of 3.
+- **Stripe's App Marketplace tile.** Five of the six tiles are solid colours Core darkens; the sixth is painted by a light
+  lavender gradient Core cannot reach, and Core lightened its black mark, so it showed a faint light mark on a light
+  tile. A light gradient filling a mark-sized picture is now its surface: the gradient's mean colour, lightness flipped,
+  hue kept (reproduced on the saved Stripe page and on r63q).
+- **CVS's ExtraCare card.** A logo card (markup says logo; flat light art on its own light ground; a red wordmark on
+  white) was dimmed to a light grey box (r45). It is now inverted with its hues kept: a dark card, the wordmark a
+  lighter red. Colourful shaded art named for a brand is never inverted.
+- **Nike's swoosh box.** The tilted white box is part of the "NIKE TRAINING" picture (the replayed read holds the black
+  letters and the white patch together), so the lettering's inversion darkens it too.
 - **Left as drawn, by design.** CVS's right footer column (grey at about 8:1 on black, the author's secondary shade);
   Stripe's grey card panels (white headings at about 8:1); Target's dimmed QR code (dark modules on grey, scannable).
 - **Measured on all 65 saved pages (reading pace).** Tuned 1 of 981 lines lost, untuned 14 of 4979, the same as r62;

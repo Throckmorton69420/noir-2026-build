@@ -4,6 +4,8 @@
 - pickReadable (own hue at crisp, then at floor); letteringStrip(st, rows) for reads under 8 rows; screenBandPart for bands
   under sticky headers; screenOverflowAdd/Drain (a full read queue keeps the picture as a guess); flatWhiteGround rule 8 at
   spot size (backdrop; invert only flat line art).
+- trackSurface + gradientMean: a mark-sized SVG tile painted by a light gradient takes a flipped surface; rule 10 logoCardPix
+  inverts logo cards (f.logo, flat light art on a light ground); the spot rule skips f.logo.
 - finalSoon: the settle check waits only for hasWork/scrollBusy (not for screen reads); the screen sweep still waits.
 - Gates r63 (4) and r63q (2) in Swift runR63Gates and macgates.sh; JSC suite M1-M5. tools/replay_reads.js prints lv/ldev.
 

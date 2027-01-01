@@ -4669,6 +4669,11 @@ function __noirAliasVar(v,m,a){if(!v||v.indexOf('var(--noir-')<0)return v;var re
     // a white sky, r58 run): shown as drawn it is a white box on the dark page, dimmed a light grey one. Darkened like a
     // backdrop its art stays (no negative of a photo, ever); when its ink is lost achromatic ink (a chart, line art) it is
     // inverted so that ink turns light. Products, thumbnails shot on white (rule 3) and pictures under copy keep their rules.
+    // r63 (rule 10): a LOGO CARD: a picture its markup names a logo, flat light art on its own light ground, larger than a
+    // mark (CVS's ExtraCare card: a red wordmark on white, 290 x 149). Dimmed (r45) it stayed a light grey box on the
+    // dark page; inverted with its hues kept, the card goes dark and the wordmark keeps its colour, lightened. Shaded
+    // art never (a photo named for a brand stays a photo).
+    if (readable && !product && !mark && f.logo && lightPage && kind === "none-light" && logoCardPix(stats)) return "invert";
     if (readable && !product && !mark && lightPage && kind === "none-light" && !(thumbSized(rect) && stats.edgeLight > 0.8) && glareGround(stats, rect)) {
       return stats.vanish >= 0.02 && stats.vanishChrom < 0.2 ? "invert" : "backdrop";
     }
@@ -4676,7 +4681,7 @@ function __noirAliasVar(v,m,a){if(!v||v.indexOf('var(--noir-')<0)return v;var re
     // a photo shot on white carries noise and falloff in its ground), outside a product grid. Zillow's "Buy a home" spot
     // art (160 x 160, a cream disc and figures on pure white) passed as a thumbnail shot on white and was dimmed to a light
     // cream box on the dark page (r62 run).
-    if (readable && !mark && !f.prodCtx && lightPage && (kind === "none-light" || kind === "merge") && flatWhiteGround(stats) &&
+    if (readable && !mark && !f.prodCtx && !f.logo && lightPage && (kind === "none-light" || kind === "merge") && flatWhiteGround(stats) &&
         stats.opaqueShare > 0.94 && stats.lumMean >= 0.6 && rect.width >= 120 && rect.height >= 90) {
       // Inverted only when it is flat line art (a shaded picture on that ground, r58's sphere, is never a negative).
       return flatLineArtPix(pix, stats) && stats.vanish >= 0.02 && stats.vanishChrom < 0.2 ? "invert" : "backdrop";
@@ -4710,6 +4715,11 @@ function __noirAliasVar(v,m,a){if(!v||v.indexOf('var(--noir-')<0)return v;var re
   }
   // r59: an opaque picture on its own white ground that glares on a dark page: mostly light, its light ground running
   // round most of its edge, and big enough to read as a box (not a mark, not a sliver).
+  function logoCardPix(st) {
+    if (!st || st.opaqueShare < 0.94 || st.lumMean < 0.6 || st.inkShare < 0.02 || st.inkShare > 0.5) return false;
+    if (!(st.ringBg >= 0.9 && st.ringMean >= 0.85 && st.ringDev <= 0.04)) return false;
+    return !(st.achromLevels >= 4 && st.lumDev >= 0.025 && st.detail >= 0.008 && st.colour > 0.35);   // shaded, colourful art (a photo) never
+  }
   function flatWhiteGround(st) { return !!st && st.ringBg >= 0.97 && st.ringMean >= 0.98 && st.ringDev <= 0.01; }
   function glareGround(st, rect) {
     return !!st && st.opaqueShare > 0.94 && st.lumMean >= 0.75 && st.ringBg >= 0.6 && st.ringMean >= 0.88 && st.ringDev <= 0.08 &&
@@ -5014,7 +5024,22 @@ function __noirAliasVar(v,m,a){if(!v||v.indexOf('var(--noir-')<0)return v;var re
       if (!first || !after) return;
       var r = first.getBoundingClientRect();
       if (r.width * r.height < 0.85 * rect.width * rect.height) return;
-      var c = first.getAttribute("data-noir-surface") === "shape" && trackOwned.has(first) ? null : parseColor(getComputedStyle(first).fill);
+      var owned = first.getAttribute("data-noir-surface") === "shape" && trackOwned.has(first);
+      var fv = owned ? "" : getComputedStyle(first).fill, c = owned ? null : parseColor(fv);
+      // r63: a tile painted by a GRADIENT (Stripe's App Marketplace grid: five tiles in solid colours Core darkens, one
+      // in a light lavender gradient it cannot reach; Core lightened that tile's black mark, so it showed a faint light
+      // mark on a light tile). A light gradient filling a mark-sized picture is its surface: it takes the gradient's
+      // mean colour with its lightness flipped, hue kept, as the solid tiles beside it are darkened.
+      if (!c && !owned && /url\(/.test(fv) && rect.width <= 128 && rect.height <= 128) {
+        var gm = gradientMean(svg, fv);
+        if (gm && gm.light) {
+          trackOwned.add(first);
+          var gd = liftToward(flipRGB(gm.c), 0.035);
+          trackCol.set(first, gd);
+          writes.push({ el: first, attr: "data-noir-surface", val: "shape", prop: "--noir-enh-bg", pval: rgbStr({ r: gd.r, g: gd.g, b: gd.b, a: 1 }) });
+        }
+        return;
+      }
       if (!c) return;
       var chroma = Math.max(c.r, c.g, c.b) - Math.min(c.r, c.g, c.b);
       if (c.a < 0.9 || chroma > 24 || relativeLuminance(c) < 0.6) return;
@@ -5023,6 +5048,28 @@ function __noirAliasVar(v,m,a){if(!v||v.indexOf('var(--noir-')<0)return v;var re
       trackCol.set(first, d);
       writes.push({ el: first, attr: "data-noir-surface", val: "shape", prop: "--noir-enh-bg", pval: rgbStr({ r: d.r, g: d.g, b: d.b, a: 1 }) });
     } catch (_) {}
+  }
+  // r63: the mean colour of the gradient a paint url() names, and whether every stop is light (luminance 0.45 and up).
+  function gradientMean(svg, fv) {
+    var m = /url\(\s*["']?#([^"')]+)["']?\s*\)/.exec(fv || "");
+    if (!m) return null;
+    var g = null;
+    try { g = (svg.ownerDocument || document).getElementById(m[1]); } catch (_) {}
+    for (var hop = 0; g && hop < 3 && !g.querySelector("stop"); hop++) {   // stops inherited through href
+      var h = g.getAttribute("href") || g.getAttribute("xlink:href") || "";
+      g = h.charAt(0) === "#" ? (svg.ownerDocument || document).getElementById(h.slice(1)) : null;
+    }
+    if (!g || !/^(linearGradient|radialGradient)$/.test(g.localName)) return null;
+    var stops = g.querySelectorAll("stop"), r = 0, gg = 0, b = 0, n = 0, light = true;
+    for (var i = 0; i < stops.length && i < 16; i++) {
+      var sc = getComputedStyle(stops[i]), c = parseColor(sc.stopColor);
+      if (!c) continue;
+      var op = parseFloat(sc.stopOpacity); if (!isNaN(op)) c = { r: c.r, g: c.g, b: c.b, a: c.a * op };
+      if (c.a < 0.9 || relativeLuminance(c) < 0.45) light = false;
+      r += c.r; gg += c.g; b += c.b; n++;
+    }
+    if (!n) return null;
+    return { c: { r: Math.round(r / n), g: Math.round(gg / n), b: Math.round(b / n), a: 1 }, light: light };
   }
   // r36: the per-shape ink fix above, on the shape-surface attribute (fill from --noir-enh-bg) that diagram label
   // surfaces use; labelSurfaces leaves the shapes this owns alone.

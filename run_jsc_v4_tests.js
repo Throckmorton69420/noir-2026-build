@@ -2581,6 +2581,14 @@ function r63check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) {
     assert(src.indexOf("if (SCR.pics.length >= 24) { screenOverflowAdd(img, src, glyph); return false; }") >= 0, "kept, marked a guess");
     assert(src.indexOf("if (screenOverflowDrain()) { screenSoon(); return; }") >= 0, "drained when the queue empties");
   });
+  r63check("AA7 a logo card (markup says logo, flat light art on its own light ground) is inverted; a colourful shaded picture never", function () {
+    var st = { opaqueShare: 1, lumMean: 0.86, inkShare: 0.12, colour: 0.3, vanish: 0, vanishChrom: 0, ringBg: 1, ringMean: 1, ringDev: 0, edgeLight: 1, parts: 1, achromLevels: 6, lumDev: 0.2, detail: 0.05, tainted: false };
+    var f = { motion: false, w: 290, h: 149, vw: 1920, authLum: 1, prodCtx: false, flat: false, imageInput: false, logo: true, control: false };
+    assert(E.decidePicture("none-light", st, f, null) === "invert", "logo card: " + E.decidePicture("none-light", st, f, null));
+    var ph = {}; for (var k in st) ph[k] = st[k]; ph.colour = 0.6;
+    assert(E.decidePicture("none-light", ph, f, null) !== "invert", "a photo named for a brand");
+    assert(src.indexOf("var gm = gradientMean(svg, fv);") >= 0 && src.indexOf("function gradientMean(svg, fv)") >= 0, "a tile painted by a light gradient takes a dark surface");
+  });
   r63check("AA6 the settle check waits only for planning and scrolling, never for screen reads in flight", function () {
     assert(src.indexOf("if (hasWork() || scrollBusy()) { finalSoon(); return; }\n      if (settleCheck()) return;") >= 0, "not held back by the reader");
     assert(src.indexOf("if (SCR.busy || SCR.timer) { finalSoon(); return; }\n      if (!screenOn()) return;") >= 0, "the screen sweep still waits for the reader");

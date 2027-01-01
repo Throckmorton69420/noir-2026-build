@@ -2697,7 +2697,7 @@ final class Harness {
     }
 
     func runR63Gates() async throws -> [String: Any] {
-        print("== r63 gates (a blue link on a fill too light for 7:1, a lighter fill, lettering read in 4 rows, a white band under a sticky header, a picture that finds the read queue full, spot art on flat white)")
+        print("== r63 gates (a blue link on a fill too light for 7:1, a lighter fill, lettering read in 4 rows, a white band under a sticky header, a picture that finds the read queue full, spot art on flat white, a logo card, a gradient tile)")
         _ = try newWebView(noir: true, config: config(theme: "black"), width: 1280, height: 900)
         try await load(html: try read((buildDir as NSString).appendingPathComponent("fixtures/gates/r63.html")), base: "http://\(siteHost)/r63.html")
         await sleep(14000)
@@ -2730,6 +2730,12 @@ final class Harness {
         print("   r63q values: footer picture \(skyT) \(skyW) \(String(format: "%.3f", skyL)) spot \(spotT) \(String(format: "%.3f", spotL))")
         gate("r63q/a-picture-that-finds-the-read-queue-full-is-read-later-and-darkened", skyW.hasPrefix("scr:") && (skyT == "backdrop" || skyT == "invert") && skyL < 0.35, q)
         gate("r63q/spot-art-on-a-flat-white-ground-is-darkened-not-a-light-box", (spotT == "backdrop" || spotT == "invert") && spotL < 0.35, q)
+        let card = obj(q, "card"), gt = obj(q, "gt")
+        let cardT = (card["timg"] as? String) ?? "none", cardL = vq.box(rect(q, "card")).mean
+        let gtFill = (gt["fill"] as? String) ?? "url", gtSurf = (gt["surf"] as? String) ?? "none", gtL = vq.box(rect(q, "gt")).mean
+        print("   r63q values: logo card \(cardT) \(String(format: "%.3f", cardL)) gradient tile \(gtFill) \(gtSurf) \(String(format: "%.3f", gtL))")
+        gate("r63q/a-logo-card-on-its-own-white-is-inverted-hue-kept-not-a-grey-box", cardT == "invert" && cardL < 0.35, q)
+        gate("r63q/a-tile-painted-by-a-light-gradient-is-darkened-so-its-mark-reads", gtSurf == "shape" && !gtFill.contains("url") && gtL < 0.3, q)
         return ["r63": r, "r63q": q]
     }
 
