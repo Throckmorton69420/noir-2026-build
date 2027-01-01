@@ -1,4 +1,4 @@
-/* Noir Enhance v4 — lazy geometry / pixel / motion engine (2026.3.2-r61).
+/* Noir Enhance v4 — lazy geometry / pixel / motion engine (2026.3.2-r62).
  * Core Noir owns every colour (and, Patch 19, exposes the author's originals as --noir-o-bg / --noir-o-fg).
  * This layer decides only what CSS cannot: text that Core left below min(author contrast, WCAG AA), transparent
  * images whose backdrop flipped light -> dark (pixels decide invert vs. author plate, one verdict per visual group),
@@ -164,7 +164,7 @@
     var host = "";
     try { host = String(location.hostname || ""); } catch (_) {}
     return {
-      version: "2026.3.2-r61",
+      version: "2026.3.2-r62",
       exportedAt: new Date().toISOString(),
       enabled: diagEnabled,
       host: host,
@@ -1568,6 +1568,7 @@
     }
     lastScrollAt = now();
     if (active && stickyOver.size) schedule();   // the sticky copy is re-checked once the scroll stops
+    if (active) { settleView++; finalSoon(); }   // r62: copy that comes on screen is settled once the scroll stops
   }
   function scrollBusy() {
     var t = now(), q = t - lastScrollAt;
@@ -1657,13 +1658,213 @@
   }
   // r60: the final check runs once the engine is idle (no planning queued, no screen read running) and the page has been
   // still for a moment: every pass that settles leads to one look at what is actually on screen.
+  // r62 — the settle check. The copy's colour is chosen by one pass against the ground it expects (a surface another
+  // pass will paint: a lift, a scrim, an author ground restored); when that other pass then decides otherwise or does
+  // not run, the copy keeps a colour chosen for a ground that is not there (ESPN's duration badges: dark ink chosen for
+  // a lifted grey pill whose lift was then dropped; the pill stayed Core's see-through black). Once the engine is idle,
+  // every line of copy on the page (on screen or not) is checked against the ground its boxes' computed styles paint
+  // NOW: their background colours composited down to the first opaque one, and, where a picture lies under the copy, the
+  // whole range of what that picture could be (black to white). A colour that reads on none of that range is replaced by
+  // the polarity that reads across all of it, and the colour owner keeps it while those boxes paint the same.
+  function insetFill(e, cs) {
+    var bs = cs.boxShadow;
+    if (!bs || bs === "none" || bs.indexOf("inset") === -1) return null;
+    var parts = bs.split(/,(?![^(]*\))/), r = null;
+    for (var i = 0; i < parts.length; i++) {
+      var p = parts[i];
+      if (p.indexOf("inset") === -1) continue;
+      var col = parseColor((p.match(/(rgba?|oklch|oklab|hsla?|lab|lch|color)\([^)]*\)|#[0-9a-fA-F]{3,8}/) || [""])[0]);
+      var nums = p.replace(/(rgba?|oklch|oklab|hsla?|lab|lch|color)\([^)]*\)/, "").match(/-?[\d.]+px/g) || [];
+      if (!col || col.a < 0.01 || nums.length < 4) continue;
+      if (!r) r = e.getBoundingClientRect();
+      if (parseFloat(nums[3]) >= 0.5 * Math.min(r.width, r.height)) return col;
+    }
+    return null;
+  }
+  function rangeWorst(c, R) { return Math.min(contrastRatio(c, R.lo), contrastRatio(c, R.hi)); }
+  function paintedRange(T, tr) {
+    var layers = [], unknown = false, base = null;
+    for (var e = T, d = 0; e && e.nodeType === 1 && d < 14; e = parentOf(e), d++) {
+      if (d > 0 && d < 7 && !unknown && e.querySelectorAll) {
+        // a picture laid under the copy inside this box (a thumbnail under its badge): the ground below is unknown
+        var ms = e.querySelectorAll("img,video,canvas,picture,svg");
+        for (var mi = 0; mi < ms.length && mi < 8; mi++) {
+          var m = ms[mi];
+          if (m === T || m.contains(T) || T.contains(m)) continue;
+          var mr = m.getBoundingClientRect();
+          var ox = Math.min(mr.right, tr.right) - Math.max(mr.left, tr.left), oy = Math.min(mr.bottom, tr.bottom) - Math.max(mr.top, tr.top);
+          if (ox > 0.6 * tr.width && oy > 0.6 * tr.height && mr.width * mr.height > 4 * tr.width * tr.height) { unknown = true; break; }
+        }
+        if (unknown) break;
+      }
+      var cs = layerOf(e).cs;
+      if (!cs) continue;
+      if (/text/.test(cs.webkitBackgroundClip || cs.backgroundClip || "")) continue;
+      var c = parseColor(cs.backgroundColor), bimg = cs.backgroundImage && cs.backgroundImage !== "none" ? cs.backgroundImage : null;
+      // an inset shadow that covers the whole box paints over its colour and picture (Noir's own shade is drawn this way,
+      // and so are some pages' fills): it is the box's ground
+      var fill = insetFill(e, cs);
+      if (fill) { layers.push(fill); if (fill.a >= 0.99) { base = fill; break; } }
+      if (bimg && bimg.indexOf("url(") !== -1) { if (c && c.a > 0.01) layers.push(c); unknown = true; break; }   // a picture: unknown below
+      if (bimg && bimg.indexOf("gradient(") !== -1) {
+        // a gradient paints over the colour: its stops bound the ground (their lightest and darkest)
+        var gs = gradientStops(bimg) || [];
+        if (gs.length) { var glo = gs[0], ghi = gs[0]; for (var gi = 1; gi < gs.length; gi++) { if (relativeLuminance(gs[gi]) < relativeLuminance(glo)) glo = gs[gi]; if (relativeLuminance(gs[gi]) > relativeLuminance(ghi)) ghi = gs[gi]; } layers.push({ r: glo.r, g: glo.g, b: glo.b, a: glo.a == null ? 1 : glo.a, hi: ghi }); }
+        if (c && c.a > 0.01) { layers.push(c); if (c.a >= 0.99) { base = c; break; } }   // the colour lies under the gradient
+        continue;
+      }
+      if (c && c.a > 0.01) { layers.push(c); if (c.a >= 0.99) { base = c; break; } }
+    }
+    // composite the layers over a base; a gradient layer counts at its darkest stop for the low end, its lightest for the high
+    function comp(under, top) { var g = under; for (var i = layers.length - 1; i >= 0; i--) { var Lr = top && layers[i].hi ? layers[i].hi : layers[i]; g = blendOver(Lr, Lr.a, g); } return g; }
+    if (base) return { lo: comp(base, false), hi: comp(base, true), unknown: false };
+    if (unknown) return { lo: comp(BLACK, false), hi: comp(WHITE, true), unknown: true };
+    var pg = themeVars && themeVars.bgRgb ? themeVars.bgRgb : BLACK;
+    return { lo: comp(pg, false), hi: comp(pg, true), unknown: false };
+  }
+  // The settle check's decision for one line of copy (pure: tests call it): null to leave it, else the colour and the floor
+  // the colour owner holds it to. Unreadable (under 2:1 on the ground the painted styles give): the polarity that reads
+  // across the whole range, when it reads clearly better. Below its floor but readable: only on a ground known for
+  // certain (no picture, and the boxes under it on screen are its own), its own hue at the lightness that reaches the floor.
+  // A known ground must be borne out by the stack (or the tree, off screen) in both cases; a picture's range needs no stack.
+  function settleDecide(fg, R, need, ownGround, light, dark) {
+    var now = rangeWorst(fg, R);
+    if (now >= 2) {
+      if (R.unknown || now >= 0.8 * need || !ownGround) return null;
+      // the same crisp floor the screen's own fix aims for on a dark ground (7:1), the copy's floor on a light one
+      var darkG = relativeLuminance(R.hi) < 0.4, aim = darkG ? Math.max(need, 7) : need;
+      var c = adaptiveContrastColor(fg, 1, [R.lo, R.hi], aim + 0.05, darkG), b = c ? rangeWorst(c, R) : 0;
+      return b >= need ? { pick: { r: c.r, g: c.g, b: c.b, a: 1 }, need: need } : null;
+    }
+    if (!R.unknown && !ownGround) return null;   // a known ground the stack may not bear out (a sibling panel): leave it
+    var wl = rangeWorst(light, R), wd = rangeWorst(dark, R), best = Math.max(wl, wd);
+    if (best < 3.5 || best < now + 1.5) return null;
+    return { pick: wl >= wd ? light : dark, need: Math.min(best, need) };
+  }
+  // Off screen (no stack to read): the same question asked of the tree. Along the path from the copy up to the box whose
+  // opaque colour ends the ground, no other box that is laid out of flow (positioned, transformed) overlaps the copy and
+  // paints (a colour, a picture, a pseudo panel); none of the path's own pseudo layers paints a panel either.
+  function groundIsOwnByTree(T, tr) {
+    var overlap = function (r) { return Math.min(r.right, tr.right) - Math.max(r.left, tr.left) > 0.3 * tr.width && Math.min(r.bottom, tr.bottom) - Math.max(r.top, tr.top) > 0.3 * tr.height; };
+    for (var X = T, d = 0; X && X.nodeType === 1 && d < 12; X = parentOf(X), d++) {
+      for (var ps = 0; ps < 2; ps++) {
+        var pc = null; try { pc = getComputedStyle(X, ps ? "::after" : "::before"); } catch (_) {}
+        if (pc && pc.content && pc.content !== "none" && pc.content !== "normal" && ((parseColor(pc.backgroundColor) || TRANSPARENT).a > 0.01 || (pc.backgroundImage && pc.backgroundImage !== "none"))) return false;
+      }
+      var xc = layerOf(X).cs, xb = xc ? parseColor(xc.backgroundColor) : null;
+      if (xb && xb.a >= 0.99) return true;   // the box that ends the ground: nothing behind it shows
+      var P = parentOf(X), kids = P && P.children || [];
+      for (var i = 0; i < kids.length && i < 80; i++) {
+        var C = kids[i];
+        if (C === X) continue;
+        var cc = layerOf(C).cs;
+        if (!cc || cc.display === "none" || cc.visibility === "hidden") continue;
+        if (cc.position === "static" && (!cc.transform || cc.transform === "none")) continue;
+        if (!overlap(C.getBoundingClientRect())) continue;
+        if ((parseColor(cc.backgroundColor) || TRANSPARENT).a > 0.01 || (cc.backgroundImage && cc.backgroundImage !== "none")) return false;
+        if (C.querySelector && C.querySelector("img,video,canvas,picture,svg")) return false;
+      }
+    }
+    return false;
+  }
+  // The boxes painted under the copy on screen, top down, until an opaque one: true when every one that paints is the
+  // copy or one of its ancestors (the ground paintedRange composes is the ground shown). Off screen: unknown (false).
+  function groundIsOwn(T, tr) {
+    var cx = tr.left + tr.width / 2, cy = tr.top + tr.height / 2;
+    if (!(cx >= 0 && cy >= 0 && cx < innerWidth && cy < innerHeight)) return groundIsOwnByTree(T, tr);
+    var root = T.getRootNode && T.getRootNode(), st;
+    try { st = (root && root.elementsFromPoint ? root.elementsFromPoint(cx, cy) : document.elementsFromPoint(cx, cy)) || []; } catch (_) { return false; }
+    var seen = false;
+    for (var i = 0; i < st.length; i++) {
+      var x = st[i];
+      if (x === T || T.contains(x)) { seen = true; if (x === T) { var tb = parseColor((layerOf(T).cs || {}).backgroundColor); if (tb && tb.a >= 0.99) return true; } continue; }
+      if (!seen) { if (x.contains(T)) { seen = true; } else { var c0 = layerOf(x).cs; if (c0 && (parseColor(c0.backgroundColor) || TRANSPARENT).a > 0.01) return false; continue; } }
+      if (x === document.documentElement || x === document.body) return true;
+      var cs = layerOf(x).cs; if (!cs) continue;
+      var c = parseColor(cs.backgroundColor), painted = (c && c.a > 0.01) || (cs.backgroundImage && cs.backgroundImage !== "none");
+      if (!painted) continue;
+      if (!x.contains(T)) return false;
+      if (c && c.a >= 0.99) return true;
+    }
+    return true;
+  }
+  var settleView = 0, settleViewDone = 0, flushN = 0, settleGen = -1, settleFixed = 0, settleChecked = 0, settleDbg = { hidden: 0, filt: 0, low: 0, held: 0, ms: 0, runs: 0, ex: [] }, settleLast = 0;
+  // Runs in slices of about 12 ms (a long page is never one long frame); true while a run is under way or fixed something.
+  var SET = null;
+  function settleCheck() {
+    if (SET) return true;
+    // once per state of the page: after each batch of writes (a later pass may drop the surface a colour was chosen for)
+    var skey = gen + ":" + flushN, t0 = performance.now();
+    var viewOnly = settleGen === skey;   // the page is as it was at the last full run: only the view moved
+    if ((viewOnly && settleViewDone === settleView) || !document.body || themeVars.isLightTheme) return false;
+    // at most every 1.5 s within one generation (a page that keeps changing is checked as it settles, not on every batch)
+    if (settleGen && String(settleGen).split(":")[0] === String(gen) && t0 - settleLast < 1500) { finalSoon(); return false; }
+    settleGen = skey; settleLast = t0; settleViewDone = settleView;
+    var tw = null;
+    try { tw = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); } catch (_) { return false; }
+    SET = { tw: tw, visited: 0, done: new Set(), fixed: 0, moving: 0, g: gen, ms: 0, view: viewOnly,
+      light: parseColor(themeVars && themeVars.text) || { r: 232, g: 232, b: 232, a: 1 }, dark: { r: 17, g: 17, b: 17, a: 1 } };
+    settleStep();
+    return true;
+  }
+  function settleStep() {
+    var S = SET;
+    if (!S) return;
+    if (!active || S.g !== gen) { SET = null; return; }
+    var t1 = performance.now(), n, light = S.light, dark = S.dark, tw = S.tw, done = S.done;
+    while (S.visited < 6000 && done.size < 1500) {
+      if (performance.now() - t1 > 12) { S.ms += performance.now() - t1; setTimeout(settleStep, 16); return; }
+      n = tw.nextNode();
+      if (!n) break;
+      S.visited++;
+      var e = n.parentElement;
+      if (!e || done.has(e) || SKIP_TAGS[e.tagName] || !/\S\S/.test(n.nodeValue || "")) continue;
+      done.add(e);
+      var tr = textRect(e);
+      if (!(tr.width >= 4 && tr.height >= 6)) continue;
+      if (S.view && (tr.bottom < 0 || tr.top > innerHeight || tr.right < 0 || tr.left > innerWidth)) continue;   // after a scroll: what is on screen
+      var cs = layerOf(e).cs;
+      if (!cs || cs.visibility !== "visible" || cs.display === "none") continue;
+      if (shownOpacity(e) < 0.95 || invertedAncestor(e, true) || filteredAncestor(e)) { settleDbg.filt++; continue; }
+      if ((cs.webkitBackgroundClip || cs.backgroundClip || "").indexOf("text") !== -1) continue;
+      var fg = parseColor(cs.webkitTextFillColor) || parseColor(cs.color);
+      if (!fg || fg.a < 0.9) continue;
+      // drawn in its own ground's colour by the author: hidden on purpose
+      var aK = authorFgKnown(e, cs), L = layerOf(e);
+      if (aK && contrastRatio(aK, L.auth) < 1.15) { settleDbg.hidden++; continue; }
+      settleChecked++;
+      var R = paintedRange(e, tr), need = aaTarget(cs), now = rangeWorst(fg, R);
+      if (now >= 2 && (R.unknown || now >= 0.8 * need)) continue;   // cheap exit before the stack read
+      var dec = settleDecide(fg, R, need, !R.unknown ? groundIsOwn(e, tr) : false, light, dark);
+      if (!dec) continue;
+      // a colour in the middle of a transition is not the colour the copy will have: look again once it has finished
+      try { if (e.getAnimations && e.getAnimations().length) { S.moving++; continue; } } catch (_) {}
+      var pick = dec.pick; R.need = dec.need;
+      var rec = record.get(e) || {};
+      // already the colour owner's word and the boxes paint as then: the write did not take (a rule the page holds): leave it
+      if (rec.scrRange && rec.scr === rgbStr(pick) && rec.scrSig === copyGroundSig(e)) { settleDbg.held++; continue; }
+      if (settleFixed >= 600) break;
+      settleDbg.low++; if (settleDbg.ex.length < 6) settleDbg.ex.push(diagSel(e) + " " + rgbStr(fg) + " " + rgbStr(R.lo) + "/" + rgbStr(R.hi) + " -> " + rgbStr(pick));
+      rec.scr = rgbStr(pick); rec.scrFix = rec.scr; rec.scrRange = R; rec.scrSig = copyGroundSig(e); record.set(e, rec);
+      if (scrClaims.indexOf(e) === -1) { if (scrClaims.length >= 500) scrClaims.shift(); scrClaims.push(e); }
+      queueFg(e, rec.scr, fg, true, false, true);
+      S.fixed++; settleFixed++;
+      if (diagEnabled) diagRecord("settle-fix", { el: diagSel(e), was: rgbStr(fg), now: rec.scr, lo: rgbStr(R.lo), hi: rgbStr(R.hi), unknown: R.unknown }, "stl:" + diagSel(e));
+    }
+    S.ms += performance.now() - t1; settleDbg.ms += S.ms; settleDbg.runs++; settleDbg.slice = Math.max(settleDbg.slice || 0, S.ms);
+    SET = null;
+    if (S.moving) { settleGen = -2; settleDbg.moving = (settleDbg.moving || 0) + S.moving; setTimeout(finalSoon, 900); }
+    if (S.fixed) schedule(); else finalSoon();
+  }
   var finalTimer = 0;
   function finalSoon() {
-    if (finalTimer || !screenOn()) return;
+    if (finalTimer || !active || !themeVars || themeVars.isLightTheme) return;
     finalTimer = setTimeout(function () {
       finalTimer = 0;
-      if (!active || !screenOn()) return;
+      if (!active) return;
       if (hasWork() || SCR.busy || SCR.timer || scrollBusy()) { finalSoon(); return; }
+      if (settleCheck()) return;   // r62: the painted styles first (every line, on screen or not), then the screen
+      if (!screenOn()) return;
       SCR.lastSweep = 0; screenDone();
     }, 900);
   }
@@ -2566,12 +2767,15 @@
     // the ground it read is unchanged: a rule's colour is taken only when it reads on that ground too; a changed ground
     // (new picture, new verdict, new background) drops the screen's word and has the copy read again.
     if (!fromScreen && rec.scr) {
-      var sc0 = screenCopy.get(el);
-      if (!sc0 || !sc0.g || sc0.sig !== copyGroundSig(el)) { rec.scr = null; rec.scrFix = null; if (sc0) { screenCopy.delete(el); screenQueueCopy(el); } }
+      // r62: a claim is what was SEEN: the screen's ground (screen read) or the ground range the painted styles give
+      // (settle check). Either holds while the boxes under the copy paint as they did when it was made.
+      var sc0 = rec.scrRange ? null : screenCopy.get(el), sigNow = copyGroundSig(el);
+      if (rec.scrRange ? rec.scrSig !== sigNow : (!sc0 || !sc0.g || sc0.sig !== sigNow)) { rec.scr = null; rec.scrFix = null; rec.scrRange = null; if (sc0) { screenCopy.delete(el); screenQueueCopy(el); } }
       else if (!halo) {
         var want0 = val ? parseColor(val) : (baseFg || rec.baseFg || null);
-        if (want0 && contrastRatio(want0, sc0.g) + 0.02 >= screenFixTarget(el, sc0.g)) { rec.scr = null; rec.scrFix = null; }
-        else { arbiterHeld++; if (diagEnabled) diagRecord("fg-held", { el: diagSel(el), want: val || null, keep: rec.scr, g: rgbStr(sc0.g) }, "fgh:" + diagSel(el) + ":" + (val || "null")); if (rec.fg !== rec.scr) { val = rec.scr; over = true; } else return; }
+        var reads0 = want0 && (rec.scrRange ? rangeWorst(want0, rec.scrRange) >= rec.scrRange.need : contrastRatio(want0, sc0.g) + 0.02 >= screenFixTarget(el, sc0.g));
+        if (reads0) { rec.scr = null; rec.scrFix = null; rec.scrRange = null; }
+        else { arbiterHeld++; if (diagEnabled) diagRecord("fg-held", { el: diagSel(el), want: val || null, keep: rec.scr, g: sc0 ? rgbStr(sc0.g) : "range" }, "fgh:" + diagSel(el) + ":" + (val || "null")); if (rec.fg !== rec.scr) { val = rec.scr; over = true; } else return; }
       }
     }
     if (val === rec.fg && halo === !!rec.halo) { if (val) rec.over = !!over; return; }
@@ -5451,7 +5655,7 @@
   function screenFixCopy(T, fg, g) {
     var target = screenFixTarget(T, g);
     var c = screenPick(T, fg, g, target);
-    var rec = record.get(T) || {}; rec.scrFix = rgbStr({ r: c.r, g: c.g, b: c.b, a: 1 }); rec.scr = rec.scrFix; record.set(T, rec); if (scrClaims.indexOf(T) === -1) { if (scrClaims.length >= 500) scrClaims.shift(); scrClaims.push(T); }
+    var rec = record.get(T) || {}; rec.scrFix = rgbStr({ r: c.r, g: c.g, b: c.b, a: 1 }); rec.scr = rec.scrFix; rec.scrRange = null; record.set(T, rec); if (scrClaims.indexOf(T) === -1) { if (scrClaims.length >= 500) scrClaims.shift(); scrClaims.push(T); }
     queueFg(T, rec.scrFix, fg, true, false, true);
   }
   // The colour a rule proposes for copy, checked against the ground the screen showed around it (same place).
@@ -7098,7 +7302,7 @@
   // =====================================================================================================
   function flushWrites() {
     if (!writes.length) return;
-    var w = writes; writes = [];
+    var w = writes; writes = []; flushN++;
     var ownStyled = artMO ? new Set() : null, rootsSeen = null;
     for (var i = 0; i < w.length; i++) {
       var op = w[i], el = op.el;
@@ -7936,7 +8140,11 @@
     shadowReach: shadowReach,           // r59: how far a box's shadows paint past it (read masks reach that far)
     letteringStrip: letteringStrip,     // r59: lettering in a see-through strip (inverted, not outlined)
     glareGround: glareGround,           // r59: an opaque picture on its own white ground that glares on the dark page
-    finalCheck: function () { return { reads: finalReads, differ: finalDiffer, fixed: finalFixed, held: arbiterHeld, dimmed: finalDimmed, dbg: finalDbg, scr: { on: screenOn(), off: SCR.off, copyQ: SCR.copy.length } }; },   // r60
+    settleDecide: settleDecide, rangeWorst: rangeWorst,
+    // r62 gates: a pass's colour write, as any rule makes it (the settle check and the colour owner then judge it)
+    testRuleWrite: function (el, val) { queueFg(el, val, null, true, false, false); schedule(); },
+    paintedRangeOf: function (e, tr) { try { var R = paintedRange(e, tr || textRect(e)); return { lo: rgbStr(R.lo), hi: rgbStr(R.hi), unknown: R.unknown }; } catch (x) { return String(x); } },   // r62 diagnostics
+    finalCheck: function () { return { reads: finalReads, differ: finalDiffer, fixed: finalFixed, held: arbiterHeld, dimmed: finalDimmed, settled: settleChecked, settleFixed: settleFixed, settleDbg: settleDbg, dbg: finalDbg, scr: { on: screenOn(), off: SCR.off, copyQ: SCR.copy.length } }; },   // r60
     decidePicture: decidePicture,       // r60: the picture verdict as a pure function of the read and the page's facts (replayable)
     pictureProduct: pictureProduct,
     flatLineArtPix: flatLineArtPix,

@@ -11,6 +11,37 @@ All notable changes to the patched Noir Safari extension (macOS WebExtension, ma
 
 ---
 
+## [2026.3.2-r62] - 2027-01-01
+Every line the 65-page measure still lost on r61 (22) traced to its cause. fixtures/gates/r62.html fails 4 of 5 checks on
+r61 and passes 5 of 5 on r62.
+- **The settle check.** Once Noir is idle (after each batch of writes, and again when copy comes on screen after a
+  scroll), every line of copy on the page, on screen or not, is checked against the ground its boxes' computed styles
+  paint now: background colours composited down to the first opaque box, a gradient bounded by its darkest and lightest
+  stop, an inset shadow that covers the box (Noir's own shade) as a fill, and, where a picture lies under the copy in an
+  ancestor's box, the whole range the picture could be (black to white). Copy under 2:1 there takes the polarity that
+  reads across the range; copy below 0.8 of its floor on a ground known for certain (the boxes under it on screen, or in
+  the tree off screen, are its own) takes its own hue at the lightness that reads (7:1 on a dark ground). The colour
+  owner holds that colour while those boxes paint the same. Runs in 12 ms slices; copy mid-transition is looked at later.
+- **ESPN's duration badges (6 lines).** A pass chose dark digits for a lifted grey pill; the lift was then not painted
+  and the pill stayed Core's see-through black over the thumbnail. Now repaired (15:1 on the saved page).
+- **Apple's outline "Buy" button (1 line).** Core filled the transparent button with the light theme's blue (a variable
+  scoped to the light theme); Apple's blue link sat on it at 2.8:1. The link keeps its blue at 7:1 (reproduced on the
+  r62 test page: r61 3.15, r62 7.05, also far below the screen).
+- **Lines that are not Noir's to fix (15).** GitHub 7: three sign-in notices the live site hides, shown together on the
+  saved page; their styles read 8:1, the 1x cloud renderer draws 14 px light text thin (4.34 in pixels). Shopify 2: the
+  back cards of a stacked deck, one under the front card, one under the page's own 60% veil that marks it inactive.
+  Airbnb 3: the saved page's broken layout clips three labels into 16 px boxes. USPS 1 (tuned): a search panel the page
+  hides (max-height 0); the measured box shows the alert bar's edge. Radiopaedia 1: a fixed footer line the full-page
+  shot does not hold at that place. Pirate Ship 1: the shot shows the footer (the page stayed scrolled), so the box holds
+  an icon, not the line.
+- **The r52 logo check waits for what it reads.** It read no verdict once under load after a fixed 17 s wait. The Mac
+  harness (test_webkit.swift waitFor) and the WebKitGTK harness (job "until") now poll Noir's own world until the engine
+  is idle and the logo link carries its verdict (up to 45 s more), so a slow Mac waits longer instead of failing.
+- **Measure (reading pace).** r62 loses 1 of 981 originally readable lines on the 12 tuned pages (r61: 1) and 14 of
+  4,979 on the 53 others (r61: 21 of 4,892; The Verge now runs and loses none), no site worse than r61; light boxes
+  unchanged. Gates r33-r62 pass on WebKitGTK normally and the Mac way (late files, noisy screen grabs); the 14 saved test
+  pages match r61.
+
 ## [2026.3.2-r61] - 2027-01-01
 What the cloud could still settle before the next Mac and Safari round. fixtures/gates/r61.html fails 2 of 8 checks on
 r60 and passes 8 of 8 on r61.

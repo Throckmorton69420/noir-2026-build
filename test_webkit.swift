@@ -1105,6 +1105,21 @@ final class Harness {
 
     func sleep(_ ms: UInt64) async { try? await Task.sleep(nanoseconds: ms * 1_000_000) }
 
+    /// r62: waits for what a check reads instead of trusting a fixed sleep: polls a condition in Noir's own world (the
+    /// engine idle, a verdict made) every 400 ms, up to maxMs. A slow or busy Mac then takes longer, not a wrong reading.
+    /// Returns how long it waited; a condition never met leaves the gate to fail on what it reads.
+    @discardableResult
+    func waitFor(_ cond: String, maxMs: Int = 45000) async -> Int {
+        var waited = 0
+        while waited < maxMs {
+            let r = (try? await call("var ok = false; try { ok = !!(" + cond + "); } catch (e) {} return JSON.stringify({ ok: ok });", world: noirWorld)) ?? [:]
+            if (r["ok"] as? Bool) == true { return waited }
+            await sleep(400); waited += 400
+        }
+        print("   (waited \(maxMs / 1000) s and the condition was not met)")
+        return waited
+    }
+
     /// Runs an async function body; the body MUST `return` a JSON string.
     func call(_ body: String, world: WKContentWorld) async throws -> [String: Any] {
         guard let wv = webView else { throw HarnessError.badResult("no webview") }
@@ -2339,6 +2354,9 @@ final class Harness {
         _ = try newWebView(noir: true, config: config(theme: "black"), width: 1280, height: 900)
         try await load(html: try read((buildDir as NSString).appendingPathComponent("fixtures/gates/r52.html")), base: "http://\(siteHost)/r52.html")
         await sleep(17000)
+        // r62: the logo link's verdict can come later than 17 s on a busy machine (it read no verdict once under load): wait
+        // for the engine to go idle and the logo link to carry its verdict before the pixels are judged.
+        await waitFor("(function(){var E=window.__noirEnhance,l=document.getElementById('lg');return !!E&&!E.pending()&&!!(l.getAttribute('data-noir-timg')||l.getAttribute('data-noir-surface'))})()")
         let probe = try read((buildDir as NSString).appendingPathComponent("fixtures/probe-r52.js"))
         let r = try await call("return " + probe, world: .page)
         let v = try await vis()
@@ -2637,6 +2655,44 @@ final class Harness {
         gate("r61/a-photo-painted-the-same-way-stays-a-photo", photoKept, r)
         let gw = ratio(lumOf((obj("gw")["c"] as? String) ?? ""), lumOf("rgb(11, 15, 20)"))
         gate("r61/a-white-line-inside-a-text-clipped-gradient-box-stays-white-on-its-dark-section", gw >= 7, r)
+        return r
+    }
+
+    func runR62Gates() async throws -> [String: Any] {
+        print("== r62 gates (digits a pass left dark for a ground that is not painted, the colour owner keeping the repair, a blue link on a button filled in its own blue, the same button far below the screen, copy that already reads)")
+        _ = try newWebView(noir: true, config: config(theme: "black"), width: 1280, height: 900)
+        try await load(html: try read((buildDir as NSString).appendingPathComponent("fixtures/gates/r62.html")), base: "http://\(siteHost)/r62.html")
+        await sleep(4000)
+        // The probe is a function body that waits for Noir itself (idle, then the settle check after one stale write), in
+        // Noir's own world where window.__noirEnhance lives; the pixels are read after it returns.
+        let probe = try read((buildDir as NSString).appendingPathComponent("fixtures/probe-r62.js"))
+        let r = try await call(probe, world: noirWorld)
+        let v = try await vis()
+        func obj(_ id: String) -> [String: Any] { (r[id] as? [String: Any]) ?? [:] }
+        func rect(_ id: String) -> [Double] { (obj(id)["r"] as? [Double]) ?? [0, 0, 0, 0] }
+        func st(_ id: String, _ k: String) -> String { (obj(id)[k] as? String) ?? "none" }
+        func nums(_ c: String) -> [Double] { c.split(whereSeparator: { !"0123456789.".contains($0) }).compactMap { Double($0) } }
+        func lumOf(_ c: String) -> Double {
+            let n = nums(c)
+            if c.hasPrefix("oklch") { return n.isEmpty ? 0 : pow(n[0], 3) }
+            guard n.count >= 3 else { return 0 }
+            let q = n.prefix(3).map { x -> Double in let y = x / 255; return y <= 0.04045 ? y / 12.92 : pow((y + 0.055) / 1.055, 2.4) }
+            return 0.2126 * q[0] + 0.7152 * q[1] + 0.0722 * q[2]
+        }
+        func ratio(_ a: String, _ b: String) -> Double { let x = lumOf(a), y = lumOf(b); return (max(x, y) + 0.05) / (min(x, y) + 0.05) }
+        let hook = (r["hook"] as? Bool) ?? false
+        let settled = (r["settled"] as? String) ?? "", end = (r["end"] as? String) ?? ""
+        let d3 = v.box(rect("d3")).ink, bf = v.box(rect("bf")).ink
+        let bfc = nums(st("bf", "c")), blueKept = st("bf", "c").hasPrefix("rgb") && bfc.count >= 3 && bfc[2] > bfc[0] + 25
+        let bl = ratio(st("bl", "c"), st("bl", "bg"))
+        let ok = ["d1", "d2", "bb", "sp"].map { v.box(rect($0)).ink }
+        let spFg = obj("sp")["fg"]
+        print("   r62 values: stale \((r["stale"] as? String) ?? "none") settled \(settled) end \(end) digits \(String(format: "%.2f", d3)) button \(st("bf", "c")) \(String(format: "%.2f", bf)) far below \(String(format: "%.2f", bl)) left alone \(ok.map { String(format: "%.2f", $0) })")
+        gate("r62/digits-a-pass-left-dark-for-a-ground-that-is-not-painted-are-repaired", hook && d3 >= 4.5 && lumOf(settled) >= 0.35, r)
+        gate("r62/the-colour-owner-keeps-the-repair-when-the-same-stale-write-comes-again", hook && end == settled && d3 >= 4.5, r)
+        gate("r62/a-link-on-a-button-filled-in-its-own-blue-keeps-its-hue-and-reads", bf >= 4.5 && blueKept, r)
+        gate("r62/the-same-button-far-below-the-screen-is-repaired-too", bl >= 4.5, r)
+        gate("r62/copy-that-already-reads-is-left-as-it-is", (ok.min() ?? 0) >= 4.5 && (spFg == nil || spFg is NSNull), r)
         return r
     }
 
@@ -3027,6 +3083,7 @@ final class Harness {
                 if want.contains("r59") { report["r59"] = try await runR59Gates() }
                 if want.contains("r60") { report["r60"] = try await runR60Gates() }
                 if want.contains("r61") { report["r61"] = try await runR61Gates() }
+                if want.contains("r62") { report["r62"] = try await runR62Gates() }
                 if want.contains("gemini") { report["gemini"] = try await runGeminiGates() }
                 if want.contains("lifecycle") { report["lifecycle"] = try await runLifecycle() }
                 if want.contains("closedShadow") { try await runClosedShadowSepia() }
@@ -3106,6 +3163,7 @@ final class Harness {
             report["r59"] = try await runR59Gates()
             report["r60"] = try await runR60Gates()
             report["r61"] = try await runR61Gates()
+            report["r62"] = try await runR62Gates()
             report["gemini"] = try await runGeminiGates()
             report["legibilityQuick"] = try await runLegibility(full: false, filter: nil, gate: true)
             report["lifecycle"] = try await runLifecycle()

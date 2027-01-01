@@ -1,4 +1,11 @@
-# STATE — Noir 2026.3.2 patched build   (updated 2027-01-01, 2026.3.2-r61)
+# STATE — Noir 2026.3.2 patched build   (updated 2027-01-01, 2026.3.2-r62)
+
+## r62 (2027-01-01)
+- Settle check (settleCheck/settleStep/settleDecide, paintedRange, groundIsOwn/ByTree, insetFill): every line against the
+  ground its boxes paint once idle and after scrolls; claims held by queueFg via rec.scrRange/scrSig.
+- All 22 r61 lost lines traced: ESPN 6 and Apple 1 fixed; GitHub 7, Shopify 2, Airbnb 3, USPS 1, Radiopaedia 1, Pirate
+  Ship 1 are saved-page or measure artefacts (CHANGELOG). r62: tuned 1/981, untuned 14/4979, none worse than r61.
+- r52 gate waits for the logo verdict (Swift waitFor; WebKitGTK job "until"). testRuleWrite export for the r62 gate.
 
 ## r61 (2027-01-01)
 - Light pseudo panels darkened from the screen (screenFinalGlare, data-noir-scrim pb/pa); background-clip:text is no ground.

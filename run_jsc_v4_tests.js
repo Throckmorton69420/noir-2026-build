@@ -7,7 +7,7 @@
  */
 var BUILD = arguments[0];
 var chrome;   // r35: set by Suite 29 L6 only
-var NOIR_VERSION = "2026.3.2-r61";   // the one version every suite checks (r33: was repeated literally in each suite)
+var NOIR_VERSION = "2026.3.2-r62";   // the one version every suite checks (r33: was repeated literally in each suite)
 var passes = 0;
 function assert(cond, msg) { if (!cond) throw new Error("ASSERT FAILED: " + msg); }
 function pass(msg) { passes++; print("PASS " + passes + ": " + msg); }
@@ -2448,10 +2448,10 @@ function r60check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) {
   var E = window.__noirEnhance, src = readFile(BUILD + "/noir-enhance.js");
   r60check("I1 one owner per colour: the screen's fix outranks a rule until the ground it read changes", function () {
     assert(src.indexOf("function queueFg(el, val, baseFg, over, halo, fromScreen) {") >= 0, "queueFg knows who proposes");
-    assert(src.indexOf("if (!sc0 || !sc0.g || sc0.sig !== copyGroundSig(el)) { rec.scr = null;") >= 0, "a changed ground drops the screen's word");
-    assert(src.indexOf("if (want0 && contrastRatio(want0, sc0.g) + 0.02 >= screenFixTarget(el, sc0.g)) { rec.scr = null;") >= 0, "a rule's colour that reads on the shown ground is taken");
+    assert(src.indexOf("if (rec.scrRange ? rec.scrSig !== sigNow : (!sc0 || !sc0.g || sc0.sig !== sigNow)) { rec.scr = null;") >= 0, "a changed ground drops the screen's word");
+    assert(src.indexOf("contrastRatio(want0, sc0.g) + 0.02 >= screenFixTarget(el, sc0.g)") >= 0 && src.indexOf("if (reads0) { rec.scr = null;") >= 0, "a rule's colour that reads on the shown ground is taken");
     assert(src.indexOf("if (rec.fg !== rec.scr) { val = rec.scr; over = true; } else return;") >= 0, "otherwise the screen's fix stays");
-    assert(src.indexOf("rec.scr = rec.scrFix; record.set(T, rec);") >= 0 && src.indexOf("queueFg(T, rec.scrFix, fg, true, false, true);") >= 0, "the screen fix claims the colour");
+    assert(src.indexOf("rec.scr = rec.scrFix; rec.scrRange = null; record.set(T, rec);") >= 0 && src.indexOf("queueFg(T, rec.scrFix, fg, true, false, true);") >= 0, "the screen fix claims the colour");
   });
   r60check("I2 the picture verdict is a pure function of the read and the page's facts", function () {
     var sky = { opaqueShare: 1, lumMean: 0.8, ringBg: 0.71, ringMean: 0.96, ringDev: 0.02, vanish: 0.016, vanishChrom: 0.16, colour: 0.09, inkShare: 0.12, edgeLight: 0.7, achromLevels: 20, lumDev: 0.2, detail: 0.11, drift: 0, parts: 1, mainBody: 1, tainted: false };
@@ -2501,6 +2501,51 @@ function r61check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) {
 })();
 assert(r61Checks.length === 0, r61Checks.length + " r61 check(s) failed:\n    " + r61Checks.join("\n    "));
 
+// ---- r62: the settle check (every line against what its boxes paint, once Noir is idle) ----
+var r62Checks = [];
+function r62check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) { r62Checks.push(name + ": " + (e && e.message || e)); print("  FAIL " + name + ": " + (e && e.message || e)); } }
+(function () {
+  var src = readFile(BUILD + "/noir-enhance.js");
+  var light = { r: 232, g: 232, b: 232, a: 1 }, dark = { r: 17, g: 17, b: 17, a: 1 };
+  r62check("K1 dark digits left on a see-through black pill over a picture are replaced by the polarity that reads across the picture's range", function () {
+    var R = { lo: { r: 0, g: 0, b: 0, a: 1 }, hi: { r: 102, g: 102, b: 102, a: 1 }, unknown: true };
+    var d = E.settleDecide({ r: 2, g: 2, b: 2, a: 1 }, R, 4.5, false, light, dark);
+    assert(d && d.pick.r === 232, "light digits: " + JSON.stringify(d));
+    assert(E.rangeWorst(d.pick, R) >= 4.5, "they read across the whole range");
+  });
+  r62check("K2 a blue link on a button filled in its own blue keeps its hue and reaches the crisp floor on a known dark ground", function () {
+    var bg = { r: 0, g: 59, b: 170, a: 1 }, R = { lo: bg, hi: bg, unknown: false };
+    var d = E.settleDecide({ r: 40, g: 151, b: 255, a: 1 }, R, 4.5, true, light, dark);
+    assert(d && d.pick.b > d.pick.r + 60, "still blue: " + JSON.stringify(d && d.pick));
+    assert(E.contrastRatio(d.pick, bg) >= 6.9, "7:1 on the dark ground: " + E.contrastRatio(d.pick, bg).toFixed(2));
+  });
+  r62check("K3 readable copy below its floor is left alone when the ground is not certain (a picture under it, or a sibling panel the styles cannot see)", function () {
+    var bg = { r: 0, g: 59, b: 170, a: 1 };
+    assert(E.settleDecide({ r: 40, g: 151, b: 255, a: 1 }, { lo: bg, hi: bg, unknown: false }, 4.5, false, light, dark) === null, "not its own ground");
+    assert(E.settleDecide({ r: 40, g: 151, b: 255, a: 1 }, { lo: { r: 0, g: 0, b: 0, a: 1 }, hi: { r: 255, g: 255, b: 255, a: 1 }, unknown: true }, 4.5, true, light, dark) === null, "a picture under it");
+  });
+  r62check("K4 copy near its floor (at least 0.8 of it) is not moved; nor is unreadable copy no colour can fix", function () {
+    var g = { r: 40, g: 40, b: 40, a: 1 }, R = { lo: g, hi: g, unknown: false };
+    var fg = { r: 133, g: 133, b: 133, a: 1 }; var now = E.rangeWorst(fg, R);
+    assert(now >= 3.6 && now < 4.5, "setup " + now.toFixed(2));
+    assert(E.settleDecide(fg, R, 4.5, true, light, dark) === null, "left as it is");
+    var W = { lo: { r: 0, g: 0, b: 0, a: 1 }, hi: { r: 255, g: 255, b: 255, a: 1 }, unknown: true };
+    assert(E.settleDecide({ r: 128, g: 128, b: 128, a: 1 }, W, 4.5, false, light, dark) === null, "no polarity reads on black to white");
+    var K = { r: 0, g: 0, b: 0, a: 1 };
+    assert(E.settleDecide({ r: 20, g: 20, b: 20, a: 1 }, { lo: K, hi: K, unknown: false }, 4.5, false, light, dark) === null, "unreadable on a known ground the stack does not bear out (a light sibling panel): left");
+    assert(E.settleDecide({ r: 20, g: 20, b: 20, a: 1 }, { lo: K, hi: K, unknown: false }, 4.5, true, light, dark).pick.r === 232, "borne out: repaired");
+  });
+  r62check("K5 the check runs after each batch of writes and when copy comes on screen, in slices, and the colour owner holds its word while the boxes paint the same", function () {
+    assert(src.indexOf("var skey = gen + \":\" + flushN, t0 = performance.now();") >= 0, "keyed on the writes");
+    assert(src.indexOf("if (active) { settleView++; finalSoon(); }") >= 0, "copy that comes on screen");
+    assert(src.indexOf("if (performance.now() - t1 > 12) { S.ms += performance.now() - t1; setTimeout(settleStep, 16); return; }") >= 0, "12 ms slices");
+    assert(src.indexOf("if (rec.scrRange ? rec.scrSig !== sigNow : (!sc0 || !sc0.g || sc0.sig !== sigNow))") >= 0, "the claim holds while the boxes paint the same");
+    assert(src.indexOf("reads0 = want0 && (rec.scrRange ? rangeWorst(want0, rec.scrRange) >= rec.scrRange.need") >= 0, "a rule's colour that reads across the range is taken");
+    assert(src.indexOf("try { if (e.getAnimations && e.getAnimations().length) { S.moving++; continue; } } catch (_) {}") >= 0, "a colour mid-transition is looked at again later");
+  });
+})();
+assert(r62Checks.length === 0, r62Checks.length + " r62 check(s) failed:\n    " + r62Checks.join("\n    "));
+
 pass("r50: one final judgment per line of copy, stripped marks, background shade, page-drawn placeholders, small pictures and negatives (r49 Safari run)");
 pass("r51: repair sweep, late sheets, outranked forms, see-through pills over photos, grey wordmarks drawn for white (r50 Safari run)");
 pass("r52: hidden-by-colour copy kept hidden, picture copy left to the picture model, self-backed badges, logo links (r51 Safari run)");
@@ -2512,6 +2557,7 @@ pass("r58: reads wait for paint and hold through screen noise, colour words, pas
 pass("r59: copy over a picture is not its ink, lettering strips, pictures on their own white, see-through JPEG reads, halo on one light ground, copy queue sweep, crisp floor at every size (r58 Mac run and Safari run)");
 pass("r60: one owner per element colour, the final on-screen check, picture verdict as a pure function of read and facts, reads logged for replay (r59 Mac run and Safari run)");
 pass("r61: light panels no element owns (pseudo layers) darkened from the screen, photos kept (r60 review)");
+pass("r62: the settle check: every line against what its boxes paint once Noir is idle, the ground a picture could be, the copy's own hue on a certain ground (r61 review)");
 pass("r57: tiles keep the picture's shape, guessed verdicts read on screen, small self-backed icons and logo tiles keep their pair, copy reads follow their ground (r55 Safari run)");
 
 print("ALL " + passes + " JSC v4 SUITES PASSED");
