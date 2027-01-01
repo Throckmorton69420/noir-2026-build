@@ -1,4 +1,10 @@
-# STATE — Noir 2026.3.2 patched build   (updated 2027-01-01, 2026.3.2-r60)
+# STATE — Noir 2026.3.2 patched build   (updated 2027-01-01, 2026.3.2-r61)
+
+## r61 (2027-01-01)
+- Light pseudo panels darkened from the screen (screenFinalGlare, data-noir-scrim pb/pa); background-clip:text is no ground.
+- Measure at reading pace (SCROLLSTEP=1000 in sites/tools/runmx.py; harness scrollStep), dialog dimmers counted apart
+  (textprobe "dim", paired.py). r61: tuned 1/981, untuned 21/4892, 8 behind dimmers.
+- Picture files can't be fetched in the cloud session (network refuses the sites' picture servers).
 
 ## r60 (2027-01-01): shared causes, not sites
 - One owner per colour (queueFg): a screen fix outranks rule writes until copyGroundSig changes.

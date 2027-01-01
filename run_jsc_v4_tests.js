@@ -7,7 +7,7 @@
  */
 var BUILD = arguments[0];
 var chrome;   // r35: set by Suite 29 L6 only
-var NOIR_VERSION = "2026.3.2-r60";   // the one version every suite checks (r33: was repeated literally in each suite)
+var NOIR_VERSION = "2026.3.2-r61";   // the one version every suite checks (r33: was repeated literally in each suite)
 var passes = 0;
 function assert(cond, msg) { if (!cond) throw new Error("ASSERT FAILED: " + msg); }
 function pass(msg) { passes++; print("PASS " + passes + ": " + msg); }
@@ -2481,6 +2481,26 @@ function r60check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) {
 })();
 assert(r60Checks.length === 0, r60Checks.length + " r60 check(s) failed:\n    " + r60Checks.join("\n    "));
 
+// ---- r61: light boxes no element owns (a pseudo layer's panel) ----
+var r61Checks = [];
+function r61check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) { r61Checks.push(name + ": " + (e && e.message || e)); print("  FAIL " + name + ": " + (e && e.message || e)); } }
+(function () {
+  var src = readFile(BUILD + "/noir-enhance.js");
+  r61check("J1 a light panel painted by a box's ::before or ::after is found on screen and darkened; pictures and busy regions are not", function () {
+    assert(src.indexOf('[data-noir-scrim=\\"pb\\"]::before') >= 0 && src.indexOf('[data-noir-scrim=\\"pa\\"]::after { filter: brightness(0.32) saturate(0.85) !important; }') >= 0, "the pseudo layer is darkened like a backdrop");
+    assert(src.indexOf("if (m < 0.6 || Math.sqrt(v / cells.length) > 0.1) continue;") >= 0, "only one flat light ground, never a photo");
+    assert(src.indexOf("if (/^(IMG|VIDEO|CANVAS|PICTURE|IFRAME|svg|SVG|INPUT|HTML|BODY)$/.test(E.tagName)) break;") >= 0, "pictures keep their own rules");
+    assert(src.indexOf('if (cur && cur !== "pb" && cur !== "pa") break;') >= 0, "a scrim or placeholder of Noir's is never taken over");
+    assert(src.indexOf('sig += cs.backgroundColor + (e.getAttribute("data-noir-scrim") || "") + "|";') >= 0, "copy on that panel is read again once it is darkened");
+    assert(src.indexOf("if (!any && !SCR.copy.length && screenFinalGlare(vh, window.innerWidth || 0)) return;") >= 0, "panels before the copy on them");
+  });
+  r61check("J2 a background clipped to the text is ink, never a ground for what is inside the box", function () {
+    assert(src.indexOf('var clipText = /text/.test(cs.webkitBackgroundClip || cs.backgroundClip || "");') >= 0 && src.indexOf("if (clipText) { curOwn = TRANSPARENT; authOwn = TRANSPARENT; unknown = false; }") >= 0, "no ground from a text-clipped background");
+    assert(src.indexOf("else if (!clipText && cs.backgroundImage && cs.backgroundImage.indexOf(\"gradient(\") !== -1") >= 0 && src.indexOf("if (!clipText && hasUrlImage(cs.backgroundImage)") >= 0, "its gradient and picture are not grounds either");
+  });
+})();
+assert(r61Checks.length === 0, r61Checks.length + " r61 check(s) failed:\n    " + r61Checks.join("\n    "));
+
 pass("r50: one final judgment per line of copy, stripped marks, background shade, page-drawn placeholders, small pictures and negatives (r49 Safari run)");
 pass("r51: repair sweep, late sheets, outranked forms, see-through pills over photos, grey wordmarks drawn for white (r50 Safari run)");
 pass("r52: hidden-by-colour copy kept hidden, picture copy left to the picture model, self-backed badges, logo links (r51 Safari run)");
@@ -2491,6 +2511,7 @@ pass("r56: point-sampled screen reads without the copy laid over pictures, CSS-p
 pass("r58: reads wait for paint and hold through screen noise, colour words, passed-over badges re-read, flat line art, late shadow roots, token-free log paths (r57 Mac run and Safari run)");
 pass("r59: copy over a picture is not its ink, lettering strips, pictures on their own white, see-through JPEG reads, halo on one light ground, copy queue sweep, crisp floor at every size (r58 Mac run and Safari run)");
 pass("r60: one owner per element colour, the final on-screen check, picture verdict as a pure function of read and facts, reads logged for replay (r59 Mac run and Safari run)");
+pass("r61: light panels no element owns (pseudo layers) darkened from the screen, photos kept (r60 review)");
 pass("r57: tiles keep the picture's shape, guessed verdicts read on screen, small self-backed icons and logo tiles keep their pair, copy reads follow their ground (r55 Safari run)");
 
 print("ALL " + passes + " JSC v4 SUITES PASSED");

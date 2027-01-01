@@ -1,4 +1,4 @@
-/* Noir Enhance v4 — lazy geometry / pixel / motion engine (2026.3.2-r60).
+/* Noir Enhance v4 — lazy geometry / pixel / motion engine (2026.3.2-r61).
  * Core Noir owns every colour (and, Patch 19, exposes the author's originals as --noir-o-bg / --noir-o-fg).
  * This layer decides only what CSS cannot: text that Core left below min(author contrast, WCAG AA), transparent
  * images whose backdrop flipped light -> dark (pixels decide invert vs. author plate, one verdict per visual group),
@@ -164,7 +164,7 @@
     var host = "";
     try { host = String(location.hostname || ""); } catch (_) {}
     return {
-      version: "2026.3.2-r60",
+      version: "2026.3.2-r61",
       exportedAt: new Date().toISOString(),
       enabled: diagEnabled,
       host: host,
@@ -861,6 +861,8 @@
       pre + "[data-noir-swatch=\"1\"] { background-color: var(--noir-enh-bg) !important; filter: none !important; }\n" +
       pre + "[data-noir-swatch=\"g\"] { background-image: var(--noir-o-bi) !important; filter: none !important; }\n" +
       pre + "[data-noir-scrim=\"1\"] { background-color: var(--noir-enh-bg) !important; }\n" +
+      // r60: a light panel that a box's ::before / ::after paints (no element owns that ground): darkened like a backdrop.
+      pre + "[data-noir-scrim=\"pb\"]::before, " + pre + "[data-noir-scrim=\"pa\"]::after { filter: brightness(0.32) saturate(0.85) !important; }\n" +
       pre + "[data-noir-surface=\"lift\"] { background-color: var(--noir-enh-bg) !important; }\n" +
       pre + "[data-noir-surface=\"mark\"] { background: linear-gradient(var(--noir-enh-bg), var(--noir-enh-bg)) var(--noir-enh-bg) !important; }\n" +
       pre + "[data-noir-surface=\"fill\"] { background-image: var(--noir-enh-fill) !important; }\n" +
@@ -1917,17 +1919,22 @@
       }
       var ao = authorOwnBg(el, cs, curOwn);
       authOwn = ao.c; unknown = !!ao.unknown;
+      // r61: a background clipped to the text (background-clip: text) paints inside the glyphs only: it is ink, not a
+      // ground for anything in the box. Shopify's headline laid its white words in a box whose grey-mint gradient is
+      // clipped to text; the gradient's average was taken as their ground and they were darkened to near-black on black.
+      var clipText = /text/.test(cs.webkitBackgroundClip || cs.backgroundClip || "");
+      if (clipText) { curOwn = TRANSPARENT; authOwn = TRANSPARENT; unknown = false; }
       // A loaded <img>'s own background-image is a load placeholder (Next.js blur, LQIP) painted only until the file
       // arrives — not media under it. A transparent 1-2px carrier image (sprite tricks) is the exception: its
       // background IS what it shows.
-      if (hasUrlImage(cs.backgroundImage) && !/^(HTML|BODY)$/.test(el.tagName) && !(el.tagName === "IMG" && el.complete && el.naturalWidth > 2)) {
+      if (!clipText && hasUrlImage(cs.backgroundImage) && !/^(HTML|BODY)$/.test(el.tagName) && !(el.tagName === "IMG" && el.complete && el.naturalWidth > 2)) {
         // A url() that does not load (url("") resolving to the page itself, a 404) paints nothing: not media. Unknown
         // urls are looked up once (a cache hit of what the page loaded); a failure re-plans what is near.
         var bu = glyphUrl(cs.backgroundImage), be = bu ? glyphImgs.get(bu) : null;
         if (bu && !be && bgImage(bu, null, null)) { be = glyphImgs.get(bu); if (be) be.probe = true; }
         if (!(be && be.state === 2)) media = el;
       }
-      else if (cs.backgroundImage && cs.backgroundImage.indexOf("gradient(") !== -1 && !(rec && rec.ovBg && rec.bg === "mark")) gstops = gradientStops(cs.backgroundImage);   // r47: a mark's solid layer is ours
+      else if (!clipText && cs.backgroundImage && cs.backgroundImage.indexOf("gradient(") !== -1 && !(rec && rec.ovBg && rec.bg === "mark")) gstops = gradientStops(cs.backgroundImage);   // r47: a mark's solid layer is ours
       motion = ownMotion(el, cs);
     }
     var base = under ? under.cur : (themeVars ? themeVars.bgRgb : BLACK);
@@ -4875,6 +4882,7 @@
       var tr = textRect(T);
       if (tr.bottom > 0 && tr.top < vh && tr.width >= 1) { copySweepTries.set(T, (copySweepTries.get(T) || 0) + 1); screenNoteCopy(T); any = true; }
     }
+    if (!any && !SCR.copy.length && screenFinalGlare(vh, window.innerWidth || 0)) return;   // r60: light panels first, then the copy on them
     if (!any && !SCR.copy.length && screenFinalSweep(vh, window.innerWidth || 0)) any = true;
     if (any && SCR.copy.length) screenSoon();
   }
@@ -4909,6 +4917,83 @@
       var cs = layerOf(a).cs, bc = cs ? parseColor(cs.backgroundColor) : null;
       if ((bc && bc.a >= 0.3) || (cs && cs.backgroundImage && cs.backgroundImage !== "none") || (cs && cs.backdropFilter && cs.backdropFilter !== "none")) return true;
     }
+    return true;
+  }
+  // r60 — light boxes no element owns. A box whose ::before or ::after paints a light panel (a raster, a gradient, a
+  // colour) shows a glaring box on the dark page, and the page model never sees it: it walks elements, not their pseudo
+  // layers. The final check looks at the screen: one coarse read of the viewport, the flat light regions in it large
+  // enough to read as a box; at each region's centre, the box under the point whose pseudo layer paints it. That layer is
+  // darkened like a backdrop. Pictures keep their own rules (an <img>, a video, a canvas, a box's own background picture
+  // stop the search), and a region that is not flat (a photo) is never taken. Copy fixed on that ground is read again.
+  var scrClaims = [], glareKey = "", finalDimmed = 0;
+  function pseudoPanel(el, which) {
+    var ps = null;
+    try { ps = getComputedStyle(el, which); } catch (_) { return false; }
+    if (!ps || !ps.content || ps.content === "none" || ps.content === "normal") return false;
+    if (ps.position !== "absolute" && ps.position !== "fixed") return false;
+    if (ps.filter && ps.filter !== "none") return false;
+    var bc = parseColor(ps.backgroundColor), bi = ps.backgroundImage && ps.backgroundImage !== "none";
+    return !!(bi || (bc && bc.a >= 0.5 && relativeLuminance(bc) >= 0.4));
+  }
+  function screenFinalGlare(vh, vw) {
+    if (!vh || !vw || SCR.busy) return false;
+    var key = Math.round((window.scrollY || 0) / 40) + ":" + Math.round((window.scrollX || 0) / 40) + ":" + gen;
+    if (key === glareKey) return false;
+    glareKey = key;
+    var tw = 96, th = Math.max(8, Math.min(160, Math.round(96 * vh / vw)));
+    SCR.busy = true;
+    screenGrab([[0, 0, vw, vh, tw, th]], function (A) {
+      SCR.busy = false;
+      var B = A && A[0], dimmed = 0;
+      if (B && active) {
+        var cw = vw / tw, ch = vh / th, L = new Float32Array(tw * th), d = B.data;
+        for (var i = 0; i < tw * th; i++) L[i] = 0.2126 * srgbToLinear(d[i * 4] / 255) + 0.7152 * srgbToLinear(d[i * 4 + 1] / 255) + 0.0722 * srgbToLinear(d[i * 4 + 2] / 255);
+        var seen = new Uint8Array(tw * th);
+        for (var s0 = 0; s0 < tw * th; s0++) {
+          if (seen[s0] || L[s0] < 0.5) continue;
+          var st = [s0], cells = [], x0 = tw, x1 = 0, y0 = th, y1 = 0; seen[s0] = 1;
+          while (st.length) {
+            var c = st.pop(), cx = c % tw, cy = (c / tw) | 0; cells.push(c);
+            if (cx < x0) x0 = cx; if (cx > x1) x1 = cx; if (cy < y0) y0 = cy; if (cy > y1) y1 = cy;
+            var nb = [cx > 0 ? c - 1 : -1, cx < tw - 1 ? c + 1 : -1, cy > 0 ? c - tw : -1, cy < th - 1 ? c + tw : -1];
+            for (var k = 0; k < 4; k++) { var q = nb[k]; if (q >= 0 && !seen[q] && L[q] >= 0.5) { seen[q] = 1; st.push(q); } }
+          }
+          var bw = (x1 - x0 + 1) * cw, bh = (y1 - y0 + 1) * ch;
+          if (bw < 160 || bh < 90 || cells.length * cw * ch < 30000 || cells.length < 0.6 * (x1 - x0 + 1) * (y1 - y0 + 1)) continue;
+          var m = 0, v = 0;
+          for (var j = 0; j < cells.length; j++) m += L[cells[j]];
+          m /= cells.length;
+          for (var j2 = 0; j2 < cells.length; j2++) v += (L[cells[j2]] - m) * (L[cells[j2]] - m);
+          if (m < 0.6 || Math.sqrt(v / cells.length) > 0.1) continue;      // not one flat light ground: a photo, a busy picture
+          var px = (x0 + x1 + 1) / 2 * cw, py = (y0 + y1 + 1) / 2 * ch, stack = null;
+          try { stack = document.elementsFromPoint(Math.min(vw - 1, px), Math.min(vh - 1, py)); } catch (_) {}
+          for (var si = 0; stack && si < stack.length && si < 16; si++) {
+            var E = stack[si];
+            if (/^(IMG|VIDEO|CANVAS|PICTURE|IFRAME|svg|SVG|INPUT|HTML|BODY)$/.test(E.tagName)) break;
+            var which = pseudoPanel(E, "::before") ? "pb" : pseudoPanel(E, "::after") ? "pa" : null;
+            var ecs = layerOf(E).cs;
+            if (which) {
+              var r = E.getBoundingClientRect();
+              // the panel is this box's size (inset: 0), and the light region lies inside it
+              if (r.width * r.height < 0.5 * bw * bh || r.width < 0.6 * bw || r.height < 0.6 * bh) break;
+              var cur = E.getAttribute("data-noir-scrim");
+              if (cur && cur !== "pb" && cur !== "pa") break;            // a scrim or a placeholder of Noir's owns it
+              if (cur !== which) { writes.push({ el: E, attr: "data-noir-scrim", val: which }); dimmed++; finalDimmed++; if (diagEnabled) diagRecord("glare-dim", { el: diagSel(E), pseudo: which, box: Math.round(r.width) + "x" + Math.round(r.height), lum: +m.toFixed(3) }, "gld:" + diagSel(E)); }
+              break;
+            }
+            var ebc = ecs ? parseColor(ecs.backgroundColor) : null;
+            if ((ebc && ebc.a >= 0.5) || (ecs && ecs.backgroundImage && ecs.backgroundImage !== "none")) break;   // the box paints it itself
+          }
+        }
+      }
+      if (dimmed) {
+        // copy whose colour the screen fixed on those grounds is read again on the darkened panel
+        for (var ci = 0; ci < scrClaims.length; ci++) { var T = scrClaims[ci]; if (!T.isConnected) continue; var rc = record.get(T); if (rc) { rc.scr = null; rc.scrFix = null; } screenCopy.delete(T); copySweepTries.delete(T); }
+        finalKey = "";
+        schedule();
+      }
+      SCR.lastSweep = 0; screenDone();
+    });
     return true;
   }
   function screenFinalSweep(vh, vw) {
@@ -5207,7 +5292,7 @@
     for (var e = T, d = 0; e && e.nodeType === 1 && d < 8; e = parentOf(e), d++) {
       var cs = layerOf(e).cs;
       if (!cs) continue;
-      sig += cs.backgroundColor + "|";
+      sig += cs.backgroundColor + (e.getAttribute("data-noir-scrim") || "") + "|";
       var c = parseColor(cs.backgroundColor);
       if (c && c.a >= 0.95) break;
     }
@@ -5366,7 +5451,7 @@
   function screenFixCopy(T, fg, g) {
     var target = screenFixTarget(T, g);
     var c = screenPick(T, fg, g, target);
-    var rec = record.get(T) || {}; rec.scrFix = rgbStr({ r: c.r, g: c.g, b: c.b, a: 1 }); rec.scr = rec.scrFix; record.set(T, rec);
+    var rec = record.get(T) || {}; rec.scrFix = rgbStr({ r: c.r, g: c.g, b: c.b, a: 1 }); rec.scr = rec.scrFix; record.set(T, rec); if (scrClaims.indexOf(T) === -1) { if (scrClaims.length >= 500) scrClaims.shift(); scrClaims.push(T); }
     queueFg(T, rec.scrFix, fg, true, false, true);
   }
   // The colour a rule proposes for copy, checked against the ground the screen showed around it (same place).
@@ -7851,7 +7936,7 @@
     shadowReach: shadowReach,           // r59: how far a box's shadows paint past it (read masks reach that far)
     letteringStrip: letteringStrip,     // r59: lettering in a see-through strip (inverted, not outlined)
     glareGround: glareGround,           // r59: an opaque picture on its own white ground that glares on the dark page
-    finalCheck: function () { return { reads: finalReads, differ: finalDiffer, fixed: finalFixed, held: arbiterHeld, dbg: finalDbg, scr: { on: screenOn(), off: SCR.off, copyQ: SCR.copy.length } }; },   // r60
+    finalCheck: function () { return { reads: finalReads, differ: finalDiffer, fixed: finalFixed, held: arbiterHeld, dimmed: finalDimmed, dbg: finalDbg, scr: { on: screenOn(), off: SCR.off, copyQ: SCR.copy.length } }; },   // r60
     decidePicture: decidePicture,       // r60: the picture verdict as a pure function of the read and the page's facts (replayable)
     pictureProduct: pictureProduct,
     flatLineArtPix: flatLineArtPix,

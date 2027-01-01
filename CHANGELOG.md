@@ -11,6 +11,26 @@ All notable changes to the patched Noir Safari extension (macOS WebExtension, ma
 
 ---
 
+## [2026.3.2-r61] - 2027-01-01
+What the cloud could still settle before the next Mac and Safari round. fixtures/gates/r61.html fails 2 of 8 checks on
+r60 and passes 8 of 8 on r61.
+- **Light panels no element owns.** A box whose ::before or ::after paints a light panel (a raster, a gradient, a colour)
+  glared on the dark page; the page model walks elements, not pseudo layers. The final check now also takes one coarse
+  read of the viewport, finds flat light regions large enough to read as a box, and at each one's centre darkens the
+  pseudo layer that paints it (data-noir-scrim="pb"/"pa", filter like a backdrop). Pictures keep their own rules, a busy
+  region (a photo) is never taken, and copy the screen had fixed on that ground is read again.
+- **Backgrounds clipped to text are ink.** A box with background-clip: text paints its gradient inside its glyphs only;
+  layerOf() took the gradient's average as the ground of everything in the box. Shopify's white headline was darkened to
+  near-black on black below the fold. Such a background is no ground now (colour, gradient or picture).
+- **Measure.** The 65-page measure scrolls at a reading pace (one screen a second; the old 0.14 s passed content Noir
+  plans when it comes near, so below-the-fold verdicts were judged unplanned), and copy behind a page's own open-dialog
+  dimmer is counted apart. At that pace: r61 loses 1 of 981 originally readable lines on the 12 tuned pages and 21 of
+  4,892 on the 52 others (r60: 22); 8 more lines sit behind the pages' own dimmers. Light boxes unchanged (the ones left
+  are saved-page artefacts: an icon blown up by a missing stylesheet, a gradient over a missing picture).
+- **Pictures in the measure: not possible here.** The saved pages' picture files come from the sites' own servers, and
+  this session's network refuses them; nothing was fetched another way. Picture verdicts are checked on the Mac's
+  logged reads (tools/replay_reads.js) instead.
+
 ## [2026.3.2-r60] - 2027-01-01
 The r59 Mac run (every page r33-r58 passed) and Gemini's r59 Safari run, read for their shared causes instead of per site.
 The new test page fixtures/gates/r60.html fails 3 of 6 checks on r59 and passes 6 of 6 on r60.

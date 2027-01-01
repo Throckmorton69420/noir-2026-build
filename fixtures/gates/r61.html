@@ -1,0 +1,27 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>r61 gates</title>
+<style>
+body{margin:0;font-family:-apple-system,Helvetica,Arial,sans-serif;background:#fff;color:#222}
+.wrap{padding:24px 40px}
+.box{position:relative;width:720px;padding:34px 40px;margin:18px 0;border-radius:14px;overflow:hidden}
+.box>*{position:relative;z-index:1}
+/* A light panel painted by the card's ::before (a raster): no element owns that ground. */
+#pb::before{content:"";position:absolute;inset:0;background:url(noir-ext://fixtures/r61/cream.png) center/cover;z-index:0}
+/* The same drawn by ::after as a light gradient. */
+#pa::after{content:"";position:absolute;inset:0;background:linear-gradient(135deg,#fffaf0,#f3ecdc);z-index:0}
+/* A photograph in the ::before: a picture, never darkened as a panel. */
+#ph{height:150px;padding:0}
+#ph::before{content:"";position:absolute;inset:0;background:url(noir-ext://fixtures/r61/photo.jpg) center/cover;z-index:0}
+/* A dark section with a headline box whose gradient is clipped to the letters; a white line inside it paints itself. */
+.dark{background:#0b0f14;color:#fff;padding:30px 40px;width:720px;margin:18px 0}
+.grad{-webkit-background-clip:text;background-clip:text;background-image:linear-gradient(135deg,#71717a 25%,#5fd5b6 40%,#2b61a8 60%,#71717a 75%);background-size:200% 200%;font-size:56px;font-weight:600;line-height:1.1}
+#gw{color:#fff}
+h2{font-size:28px;font-weight:700;color:#2b2b2b;margin:0 0 8px}
+p{font-size:16px;color:#444;margin:0}
+</style></head>
+<body><div class="wrap">
+<div class="box" id="pb"><h2 id="pbh">Save on spring planting</h2><p id="pbp">Seeds, soil and tools for the season.</p></div>
+<div class="box" id="pa"><h2 id="pah">Members save more</h2><p id="pap">Free delivery on orders over $35.</p></div>
+<div class="box" id="ph"></div>
+<div style="height:260px"></div><section class="dark" id="ds"><div class="grad"><span id="gw">Sell everywhere people shop.</span></div></section>
+</div></body></html>
