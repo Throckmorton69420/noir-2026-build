@@ -1,4 +1,12 @@
-# STATE — Noir 2026.3.2 patched build   (updated 2026-12-31, 2026.3.2-r59)
+# STATE — Noir 2026.3.2 patched build   (updated 2027-01-01, 2026.3.2-r60)
+
+## r60 (2027-01-01): shared causes, not sites
+- One owner per colour (queueFg): a screen fix outranks rule writes until copyGroundSig changes.
+- Final check: idle sweep reads every visible line off the screen; fixes only where the model's ground differs (>=1.25:1) from the screen's.
+- Picture verdict = decidePicture(kind, stats, pictureFacts, pixels), pure; "img-read" log entries carry the classifier's pixels;
+  tools/replay_reads.js <build> <log.json> replays a Mac log (logs stay out of the repo).
+- Measure per build (site corpus tools/paired.py + glare.py): r59 and r60 both 28-29 of 5,790 originally readable lines lost;
+  no light-box change. Light boxes (Target skyline, ::before panels) and Nike lettering wait on live reads from the next log.
 
 ## Goal
 Zero-lag, zero-pop-in OLED dark mode across macOS Extension.appex, Mac Extension.appex and the unsigned iOS .ipa,

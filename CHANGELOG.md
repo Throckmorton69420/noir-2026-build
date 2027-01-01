@@ -11,6 +11,37 @@ All notable changes to the patched Noir Safari extension (macOS WebExtension, ma
 
 ---
 
+## [2026.3.2-r60] - 2027-01-01
+The r59 Mac run (every page r33-r58 passed) and Gemini's r59 Safari run, read for their shared causes instead of per site.
+The new test page fixtures/gates/r60.html fails 3 of 6 checks on r59 and passes 6 of 6 on r60.
+### The causes, and what changed for each
+- **Several parts set one colour; the last writer won.** The text floor, the media model, the halo and the screen check each
+  proposed a colour for the same copy from their own evidence. A fix the screen had shown to be needed was undone by the
+  next rule pass: Student Aid's label read 5.9:1 on load after load and was never brought to the floor; Stripe's card copy
+  read 1.2:1 on white again and again (both in the r59 log). Now queueFg() is the colour's one owner: what the screen
+  showed outranks every rule while the ground it read is unchanged. A rule's colour is taken only when it also reads on
+  that ground; a changed ground (new picture, new verdict, new background) drops the screen's word and the copy is read
+  again. On the r60 page the owner held the screen's fix against 6 rule writes that would have undone it.
+- **Nothing checked the final screen.** The page model judges copy against the ground it thinks is behind it (the
+  element's own backgrounds and ancestors). Grounds it cannot see (a panel painted by a card's ::before, a raster it did
+  not read) left light copy on light panels. The final check: once the engine is idle, every line of copy on screen is
+  read off the screen, once per place it is scrolled to. Where the screen's ground agrees with the model's, the model's
+  colour stands (an author's muted caption stays muted); where it differs, the copy is brought to the floor on the ground
+  the screen shows and the owner keeps that fix. Copy under something that paints over it (a dialog's dimmer) is left as
+  drawn; a transparent link stretched over a card is not a cover.
+- **Picture thresholds were checked only on pictures drawn for test pages.** The live Target skyline and Nike lettering
+  missed rules that fire on the test pictures, and the log held no read statistics to say why. The picture verdict is now
+  decidePicture(kind, read, facts, pixels): a pure function of the screen read and the page's facts (size, product
+  context, logo name, control) gathered once by pictureFacts(). Every screen read is logged whole ("img-read": the pixels
+  the classifier saw, the grounds it was given, the facts, both verdicts), and tools/replay_reads.js replays a Mac log's
+  reads through this build's classifier and decision. Logs stay on the device and in /tmp here; none is committed.
+- **Measurement.** Every build is measured on all 65 saved pages: lines readable on the original page that are not
+  readable with Noir (tuned and untuned sites apart), and light boxes left on the dark page (tools/paired.py,
+  tools/glare.py in the site corpus). r59: 28 of 5,790 lines (3 of 929 on the 12 tuned pages, 25 of 4,861 on the 52
+  others), nearly all copy behind a page's own pop-up dimmer in the saved pages.
+### Tests
+- fixtures/gates/r60.html + probe-r60.js; Swift runR60Gates (6 gates); JSC Suite r60 (I1-I4); GTK r60 gates.
+
 ## [2026.3.2-r59] - 2026-12-31
 The r58 Mac run (one gate failed on the Mac only: r48's card photo inverted) and Gemini's r58 Safari run. The new test
 page fixtures/gates/r59.html fails 5 of 7 checks on r58 and passes 7 of 7 on r59.

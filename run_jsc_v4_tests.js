@@ -7,7 +7,7 @@
  */
 var BUILD = arguments[0];
 var chrome;   // r35: set by Suite 29 L6 only
-var NOIR_VERSION = "2026.3.2-r59";   // the one version every suite checks (r33: was repeated literally in each suite)
+var NOIR_VERSION = "2026.3.2-r60";   // the one version every suite checks (r33: was repeated literally in each suite)
 var passes = 0;
 function assert(cond, msg) { if (!cond) throw new Error("ASSERT FAILED: " + msg); }
 function pass(msg) { passes++; print("PASS " + passes + ": " + msg); }
@@ -1616,7 +1616,7 @@ function r37check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) {
     assert(E.resolveTimg("unread-mark", { level: 2, readable: true, members: new Set([1, 2]) }, false, "smart", false) === "outline", "r42: a row whose readable peer was plated outlines the mark (no white tile)");
     assert(E.resolveTimg("unread-mark", null, true, "smart", false) === null, "a moving mark is left alone");
     assert(E.resolveTimg("unknown", null, false, "smart", false) === "outline", "r46: a large unreadable picture is outlined, not plated (no tile without copy over it)");
-    assert(src.indexOf('if (kind === "unknown") return thumbSized(rect) && !mark && lightPage && !FMT_FLAT.test(String(src || "")) ? "dim-photo" : "unread-mark";') >= 0, "r46 treatPicture: an unreadable picture with no copy is outlined or dimmed, never plated");
+    assert(src.indexOf('if (kind === "unknown") return thumbSized(rect) && !mark && lightPage && !f.flat ? "dim-photo" : "unread-mark";') >= 0, "r46 treatPicture: an unreadable picture with no copy is outlined or dimmed, never plated");
     assert(readFile(BUILD + "/noir-prepaint.js").indexOf('img[data-noir-timg=\\"outline\\"]') >= 0, "Stage-0 prepaint lacks the outline rule");
   });
   r37check("M4 background-clip:text gradients Core darkened get the author gradient back, stop by stop", function () {
@@ -1771,7 +1771,7 @@ function r42check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) {
   });
   r42check("R4 no white plate behind a mark: mark-sized plates become outlines (pictures and inline SVG), wide SVG charts get no tile", function () {
     assert(src.indexOf('if (kind === "plate") return "unread-mark";') >= 0, "picture plates (r46: any size)");
-    assert(src.indexOf('if (kind === "unknown") return thumbSized(rect) && !mark && lightPage && !FMT_FLAT.test(String(src || "")) ? "dim-photo" : "unread-mark";') >= 0, "unreadable icons and marks");
+    assert(src.indexOf('if (kind === "unknown") return thumbSized(rect) && !mark && lightPage && !f.flat ? "dim-photo" : "unread-mark";') >= 0, "unreadable icons and marks");
     assert(src.indexOf('else if (sk === "plate" && !L.motion) sk = "unread-mark";') >= 0, "SVG plates (r46: any size)");
     assert(src.indexOf("(rect.width > 800 || rect.width > 0.6 * (window.innerWidth || 1280))) sk = \"none\";") >= 0 || src.indexOf('(rect.width > 800 || rect.width > 0.6 * (window.innerWidth || 1280))) sk = "none";') >= 0, "wide SVG");
     ["smart", "studio-gray"].forEach(function (m) { assert(E.resolveTimg("unread-mark", { level: 2, readable: true, members: new Set([1, 2]) }, false, m, false) !== "plate", m); });
@@ -1822,7 +1822,7 @@ function r44check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) {
     assert(src.indexOf('if (cs.position === "fixed") break;') >= 0, "stops at a fixed layer");
   });
   r44check("T2 a readable cutout up to 160 px on a page that sells nothing is outlined, not staged on the studio tile", function () {
-    assert(src.indexOf('var product = object && !mark && !strip && (gridSlot(img) === "product" || productContext(img, rect));') >= 0, "r46: the studio tile only for a presented product (not a mark, not a strip)");
+    assert(src.indexOf('var product = object && !mark && !strip && f.prodCtx;') >= 0 && src.indexOf('prodCtx: gridSlot(img) === "product" || productContext(img, rect)') >= 0, "r46: the studio tile only for a presented product (not a mark, not a strip)");
     assert(src.indexOf('return readable && stats.vanish < 0.1 && !mark ? "none" : "unread-mark";') >= 0, "an object as art: outlined where lost");
   });
 })();
@@ -1844,7 +1844,7 @@ function r45check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) {
     assert(src.indexOf("function scrimSolid(scr)") >= 0, "solid author scrims keep the author's pairing");
   });
   r45check("U3 a readable strip three times as wide as tall is shown as drawn; a readable white-edged opaque picture is dimmed", function () {
-    assert(src.indexOf('var product = object && !mark && !strip && (gridSlot(img) === "product" || productContext(img, rect));') >= 0, "strip: no tile");
+    assert(src.indexOf('var product = object && !mark && !strip && f.prodCtx;') >= 0 && src.indexOf('prodCtx: gridSlot(img) === "product" || productContext(img, rect)') >= 0, "strip: no tile");
     assert(src.indexOf('if (kind === "none-light" && stats.opaqueShare > 0.94 && stats.edgeLight > 0.8 && thumbSized(rect)) return "dim-photo";') >= 0, "white picture dimmed");
   });
   r45check("U4 dimmed thumbnails in a strip of 3 or more carry a faint 1 px light rim (enhance and Stage-0 alike); a lone one is dimmed only", function () {
@@ -2162,7 +2162,7 @@ function r54check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) {
     assert(src.indexOf('if (!(fcs && /flex|grid/.test(fcs.display))) return;') >= 0, "flex item");
   });
   r54check("D3 an unreadable picture named a logo, laid as a wide strip on a light page, is inverted", function () {
-    assert(src.indexOf("function logoNamed(img, src)") >= 0 && src.indexOf("if (!readable && strip && rect.width >= 0.5 * (window.innerWidth || 1) && lightPage && logoNamed(img, src)) return \"invert\";") >= 0, "logo strip");
+    assert(src.indexOf("function logoNamed(img, src)") >= 0 && src.indexOf("if (!readable && strip && rect.width >= 0.5 * VW && lightPage && f.logo) return \"invert\";") >= 0, "logo strip");
   });
   r54check("D4 an app store badge is shown as drawn and never takes its row's verdict", function () {
     assert(src.indexOf("function storeBadge(img)") >= 0 && src.indexOf('whyPic(img, "store-badge"); decide(img, "none", L, rect);') >= 0, "store badge");
@@ -2440,6 +2440,47 @@ function r59check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) {
 })();
 assert(r59Checks.length === 0, r59Checks.length + " r59 check(s) failed:\n    " + r59Checks.join("\n    "));
 
+// ---- r60: the shared causes behind the r59 Safari run (writers undoing fixes, no look at the final screen, thresholds
+// checked only on drawn pictures) ----
+var r60Checks = [];
+function r60check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) { r60Checks.push(name + ": " + (e && e.message || e)); print("  FAIL " + name + ": " + (e && e.message || e)); } }
+(function () {
+  var E = window.__noirEnhance, src = readFile(BUILD + "/noir-enhance.js");
+  r60check("I1 one owner per colour: the screen's fix outranks a rule until the ground it read changes", function () {
+    assert(src.indexOf("function queueFg(el, val, baseFg, over, halo, fromScreen) {") >= 0, "queueFg knows who proposes");
+    assert(src.indexOf("if (!sc0 || !sc0.g || sc0.sig !== copyGroundSig(el)) { rec.scr = null;") >= 0, "a changed ground drops the screen's word");
+    assert(src.indexOf("if (want0 && contrastRatio(want0, sc0.g) + 0.02 >= screenFixTarget(el, sc0.g)) { rec.scr = null;") >= 0, "a rule's colour that reads on the shown ground is taken");
+    assert(src.indexOf("if (rec.fg !== rec.scr) { val = rec.scr; over = true; } else return;") >= 0, "otherwise the screen's fix stays");
+    assert(src.indexOf("rec.scr = rec.scrFix; record.set(T, rec);") >= 0 && src.indexOf("queueFg(T, rec.scrFix, fg, true, false, true);") >= 0, "the screen fix claims the colour");
+  });
+  r60check("I2 the picture verdict is a pure function of the read and the page's facts", function () {
+    var sky = { opaqueShare: 1, lumMean: 0.8, ringBg: 0.71, ringMean: 0.96, ringDev: 0.02, vanish: 0.016, vanishChrom: 0.16, colour: 0.09, inkShare: 0.12, edgeLight: 0.7, achromLevels: 20, lumDev: 0.2, detail: 0.11, drift: 0, parts: 1, mainBody: 1, tainted: false };
+    var facts = { w: 562, h: 212, vw: 1440, authLum: 1, motion: false, prodCtx: false, imageInput: false, control: false, logo: false, flat: false };
+    assert(E.decidePicture("none-light", sky, facts, null) === "backdrop", "a light picture on its own white ground is darkened");
+    var prod = JSON.parse(JSON.stringify(facts)); prod.w = 300; prod.h = 300; prod.prodCtx = true;
+    assert(E.decidePicture("stage", sky, prod, null) === "stage", "a presented product keeps its studio tile");
+    var strip = JSON.parse(JSON.stringify(facts)); strip.w = 1400; strip.h = 120; strip.logo = true;
+    assert(E.decidePicture("unknown", null, strip, null) === "invert", "an unreadable logo strip on a light page is inverted");
+    var dark = JSON.parse(JSON.stringify(facts)); dark.authLum = 0.02;
+    assert(E.decidePicture("none-light", sky, dark, null) === "none-light", "drawn for a dark page: shown as drawn");
+    assert(src.indexOf("return decidePicture(kind, stats, f, screenPix.get(img));") >= 0, "treatPicture hands the decision to it");
+  });
+  r60check("I3 screen reads are logged whole and replay through the same classifier", function () {
+    var b = E.readB64(new Uint8ClampedArray([0, 1, 2, 255, 254, 253]));
+    assert(b === "AAEC//79", "bytes as base64");
+    assert(src.indexOf('diagRecord("img-read", { el: diagSel(img), src: diagSrcTail(img), f: f, cur: rgbStr(L.curBase || L.cur), auth: rgbStr(L.auth), pw: sp.w, ph: sp.h, px: readB64(sp.data), kind: kind0, verdict: kind }') >= 0, "what the classifier saw, logged");
+    var tool = readFile(BUILD + "/tools/replay_reads.js");
+    assert(tool.indexOf("E.classifyImagePixels(px, d.pw, d.ph, col(d.cur), col(d.auth))") >= 0 && tool.indexOf("E.decidePicture(kind, st, d.f,") >= 0, "the replay runs the build's own classifier and decision");
+  });
+  r60check("I4 the final check reads every visible line and fixes only where the model's ground was wrong", function () {
+    assert(src.indexOf("function screenFinalSweep(vh, vw) {") >= 0 && src.indexOf("if (!any && !SCR.copy.length && screenFinalSweep(vh, window.innerWidth || 0)) any = true;") >= 0, "swept once the reads are done");
+    assert(src.indexOf("var modelRight = !!(e.fin && e.mg && g && contrastRatio(g, e.mg) < 1.25);") >= 0, "the model's colour stands where its ground was right");
+    assert(src.indexOf('if (ecs && ecs.pointerEvents === "none") return false;') >= 0 && src.indexOf("if (a === e || e.contains(a) || a.contains(e)) return false;") >= 0, "copy under a dimmer is left alone, a transparent link over it is not a cover");
+    assert(src.indexOf("} else finalSoon();") >= 0, "runs when the engine goes idle");
+  });
+})();
+assert(r60Checks.length === 0, r60Checks.length + " r60 check(s) failed:\n    " + r60Checks.join("\n    "));
+
 pass("r50: one final judgment per line of copy, stripped marks, background shade, page-drawn placeholders, small pictures and negatives (r49 Safari run)");
 pass("r51: repair sweep, late sheets, outranked forms, see-through pills over photos, grey wordmarks drawn for white (r50 Safari run)");
 pass("r52: hidden-by-colour copy kept hidden, picture copy left to the picture model, self-backed badges, logo links (r51 Safari run)");
@@ -2449,6 +2490,7 @@ pass("r55: pictures and copy judged on screen pixels (the extension's own screen
 pass("r56: point-sampled screen reads without the copy laid over pictures, CSS-picture badges, copy over CSS pictures, hidden placeholders (r55 Safari run, r55 Mac gates)");
 pass("r58: reads wait for paint and hold through screen noise, colour words, passed-over badges re-read, flat line art, late shadow roots, token-free log paths (r57 Mac run and Safari run)");
 pass("r59: copy over a picture is not its ink, lettering strips, pictures on their own white, see-through JPEG reads, halo on one light ground, copy queue sweep, crisp floor at every size (r58 Mac run and Safari run)");
+pass("r60: one owner per element colour, the final on-screen check, picture verdict as a pure function of read and facts, reads logged for replay (r59 Mac run and Safari run)");
 pass("r57: tiles keep the picture's shape, guessed verdicts read on screen, small self-backed icons and logo tiles keep their pair, copy reads follow their ground (r55 Safari run)");
 
 print("ALL " + passes + " JSC v4 SUITES PASSED");

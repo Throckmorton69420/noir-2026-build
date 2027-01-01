@@ -1,4 +1,4 @@
-/* Noir Enhance v4 — lazy geometry / pixel / motion engine (2026.3.2-r59).
+/* Noir Enhance v4 — lazy geometry / pixel / motion engine (2026.3.2-r60).
  * Core Noir owns every colour (and, Patch 19, exposes the author's originals as --noir-o-bg / --noir-o-fg).
  * This layer decides only what CSS cannot: text that Core left below min(author contrast, WCAG AA), transparent
  * images whose backdrop flipped light -> dark (pixels decide invert vs. author plate, one verdict per visual group),
@@ -164,7 +164,7 @@
     var host = "";
     try { host = String(location.hostname || ""); } catch (_) {}
     return {
-      version: "2026.3.2-r59",
+      version: "2026.3.2-r60",
       exportedAt: new Date().toISOString(),
       enabled: diagEnabled,
       host: host,
@@ -654,6 +654,8 @@
 
   // Per-generation read caches.
   var layerCache = new WeakMap();   // el -> { g, cur, auth, media, motion }
+  var finalReads = 0, finalDiffer = 0, finalFixed = 0;   // r60: the final check's reads, grounds the model had wrong, fixes
+  var arbiterHeld = 0;              // r60: rule colours the screen's verdict held back (diagnostics)
   var record = new WeakMap();       // el -> what we wrote { fg, baseFg, bg, baseBg, timg, kind, group, over }
   var overMedia = new WeakMap();    // text el -> gen it was decided by the media model
   var shapeAuth = new WeakMap();    // r15: svg shape -> its author fill, while it is flipped as a label's surface (never reset)
@@ -1649,7 +1651,19 @@
       catchSpent += now() - t0;
       if (frameGap > CATCH_GAP_MS && catchSpent < frameGap * CATCH_SHARE && viewportWork()) { sliceHandle = starvedFrame ? CATCH_SYNC : nextTask(runSlice); return; }
       schedule(true);
-    }
+    } else finalSoon();
+  }
+  // r60: the final check runs once the engine is idle (no planning queued, no screen read running) and the page has been
+  // still for a moment: every pass that settles leads to one look at what is actually on screen.
+  var finalTimer = 0;
+  function finalSoon() {
+    if (finalTimer || !screenOn()) return;
+    finalTimer = setTimeout(function () {
+      finalTimer = 0;
+      if (!active || !screenOn()) return;
+      if (hasWork() || SCR.busy || SCR.timer || scrollBusy()) { finalSoon(); return; }
+      SCR.lastSweep = 0; screenDone();
+    }, 900);
   }
 
   function startRegion(r) {
@@ -2535,9 +2549,24 @@
     }
     return rec.baseFg;
   }
-  function queueFg(el, val, baseFg, over, halo) {
+  function queueFg(el, val, baseFg, over, halo, fromScreen) {
     var rec = record.get(el) || {};
     halo = !!(val && halo);
+    // r60 — one owner per element's colour. Several parts propose a colour for the same copy (the text floor, the media
+    // model, the halo, the screen check); each ran on its own evidence and the last writer won, so a fix the screen had
+    // shown to be needed was undone by the next rule pass (Student Aid's label read 5.9:1 and was lifted, then put back;
+    // Stripe's card copy read 1.2:1 on white over and over, r59 run). What the screen showed outranks every guess while
+    // the ground it read is unchanged: a rule's colour is taken only when it reads on that ground too; a changed ground
+    // (new picture, new verdict, new background) drops the screen's word and has the copy read again.
+    if (!fromScreen && rec.scr) {
+      var sc0 = screenCopy.get(el);
+      if (!sc0 || !sc0.g || sc0.sig !== copyGroundSig(el)) { rec.scr = null; rec.scrFix = null; if (sc0) { screenCopy.delete(el); screenQueueCopy(el); } }
+      else if (!halo) {
+        var want0 = val ? parseColor(val) : (baseFg || rec.baseFg || null);
+        if (want0 && contrastRatio(want0, sc0.g) + 0.02 >= screenFixTarget(el, sc0.g)) { rec.scr = null; rec.scrFix = null; }
+        else { arbiterHeld++; if (diagEnabled) diagRecord("fg-held", { el: diagSel(el), want: val || null, keep: rec.scr, g: rgbStr(sc0.g) }, "fgh:" + diagSel(el) + ":" + (val || "null")); if (rec.fg !== rec.scr) { val = rec.scr; over = true; } else return; }
+      }
+    }
     if (val === rec.fg && halo === !!rec.halo) { if (val) rec.over = !!over; return; }
     if (val && !rec.fg) {
       rec.baseFg = baseFg;
@@ -3766,6 +3795,7 @@
     var kind0 = kind;
     kind = treatPicture(img, src, kind, stats, rect, L, over);
     whyPic(img, (stats && !stats.tainted ? (stats.screen ? "scr:" : "px:") : "tainted:") + kind0 + ">" + kind + (over ? ":over" : ""));
+    if (diagEnabled && stats && stats.screen && !over) logRead(img, src, L, kind0, kind);
     decide(img, kind, L, rect);
     if (over && mediaIO) { mediaScanned.delete(img); try { mediaIO.unobserve(img); mediaIO.observe(img); } catch (_) {} }
   }
@@ -3778,24 +3808,56 @@
   //  3. A light opaque picture (shot on white) is dimmed, never boxed; one that cannot be read and is sized like a
   //     thumbnail on a page drawn light is assumed shot on white.
   //  4. Everything else is shown as drawn, and classify() keeps inverting flat dark ink.
+  // r60: a screen read, logged whole (the pixels the classifier saw, the grounds it was given, the page's facts, both
+  // verdicts) so that a Mac run's reads replay in the cloud through the same classifier and the same decision: the
+  // thresholds are then checked on the pixels a real Mac produced, not only on pictures drawn for a test page. Kept in
+  // the local log only (it leaves the device only when the user exports the log). Bytes: RGBA, base64.
+  function readB64(d) {
+    var A = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/", out = [], i = 0, n = d.length;
+    for (; i + 2 < n; i += 3) { var v = d[i] << 16 | d[i + 1] << 8 | d[i + 2]; out.push(A[v >> 18 & 63] + A[v >> 12 & 63] + A[v >> 6 & 63] + A[v & 63]); }
+    if (i < n) { var w = d[i] << 16 | (i + 1 < n ? d[i + 1] << 8 : 0); out.push(A[w >> 18 & 63] + A[w >> 12 & 63] + (i + 1 < n ? A[w >> 6 & 63] : "=") + "="); }
+    return out.join("");
+  }
+  function logRead(img, src, L, kind0, kind) {
+    var sp = screenPix.get(img) || screenBySrc.get(src), r = record.get(img) || {}, f = r.facts;
+    if (!sp || !sp.data || !f || f.w * f.h < 2400) return;
+    diagRecord("img-read", { el: diagSel(img), src: diagSrcTail(img), f: f, cur: rgbStr(L.curBase || L.cur), auth: rgbStr(L.auth), pw: sp.w, ph: sp.h, px: readB64(sp.data), kind: kind0, verdict: kind }, "ird:" + diagSel(img) + ":" + diagSrcTail(img) + ":" + f.w + "x" + f.h);
+  }
+  // r60: what the page says about a picture (its size, its place, its markup), gathered once: with the read, everything the
+  // verdict depends on. decidePicture() is a pure function of the two, so a read logged on the Mac replays exactly.
+  function pictureFacts(img, src, rect, L) {
+    var vw = window.innerWidth || 1;
+    return { w: Math.round(rect.width), h: Math.round(rect.height), vw: vw, authLum: +relativeLuminance(L.auth).toFixed(3), motion: !!L.motion,
+      prodCtx: gridSlot(img) === "product" || productContext(img, rect), imageInput: isImageInput(img), control: controlPicture(img, rect), logo: logoNamed(img, src),
+      flat: FMT_FLAT.test(String(src || "")) };
+  }
   function treatPicture(img, src, kind, stats, rect, L, over) {
     if (L.motion) return kind;                       // moving pictures: classify() already chose, never boxed
-    var readable = !!(stats && !stats.tainted), object = kind === "stage" || kind === "merge";
-    var mark = markSized(rect), strip = rect.width >= 3 * rect.height || rect.height >= 3 * rect.width;
-    var product = object && !mark && !strip && (gridSlot(img) === "product" || productContext(img, rect));
+    var f = pictureFacts(img, src, rect, L);
+    var rec = record.get(img) || {}; rec.facts = f; record.set(img, rec);
     if (over) {
       // Copy over the picture: the picture is that copy's backdrop (rule 1).
-      if (product) return kind;
-      return (!readable && stats && darkCopyOverUnreadable(img, src, rect, copyOver(img, rect))) ? "plate" : "none";
+      var readable0 = !!(stats && !stats.tainted), object0 = kind === "stage" || kind === "merge";
+      if (object0 && pictureProduct(f)) return kind;
+      return (!readable0 && stats && darkCopyOverUnreadable(img, src, rect, copyOver(img, rect))) ? "plate" : "none";
     }
+    return decidePicture(kind, stats, f, screenPix.get(img));
+  }
+  function pictureProduct(f) { var r = { width: f.w, height: f.h }; return !markSized(r) && !(f.w >= 3 * f.h || f.h >= 3 * f.w) && f.prodCtx; }
+  function decidePicture(kind, stats, f, pix) {
+    if (f.motion) return kind;
+    var rect = { width: f.w, height: f.h }, VW = f.vw;
+    var readable = !!(stats && !stats.tainted), object = kind === "stage" || kind === "merge";
+    var mark = markSized(rect), strip = rect.width >= 3 * rect.height || rect.height >= 3 * rect.width;
+    var product = object && !mark && !strip && f.prodCtx;
     // r53 (rule 6): a WIDE flat light field (a banner strip, a spacer, a band across the page: Nike's white strip with a
     // black Jumpman, its white-to-grey band) is page furniture drawn for a white page, not a photo. Its ring is one light,
     // even colour and its ink is small, flat and achromatic: inverted when that ink is lost on the dark page (the field
     // goes dark, the mark goes light), dimmed as a wash when it has no ink. Shaded art (a monochrome product shot) never.
     // r58: the same band drawn as LIGHT GLASS (a translucent white field, no ink): drawn for the white page it lost, it
     // shows as a grey-white band on the dark one; an outline only rims it. It is dimmed as a wash.
-    if (readable && !product && (strip || rect.width >= 0.6 * (window.innerWidth || 1)) && wideGlassField(stats)) return "wash";
-    if (readable && !product && (strip || rect.width >= 0.6 * (window.innerWidth || 1)) && wideFlatField(stats)) {
+    if (readable && !product && (strip || rect.width >= 0.6 * VW) && wideGlassField(stats)) return "wash";
+    if (readable && !product && (strip || rect.width >= 0.6 * VW) && wideFlatField(stats)) {
       if (stats.vanish >= 0.002 && stats.vanishChrom < 0.2) return "invert";
       if (stats.inkShare < 0.01) return "wash";
     }
@@ -3803,12 +3865,12 @@
     // one even light ring, a small share of flat dark ink, no shading. It is page furniture drawn for the white page:
     // shown as drawn it is a white box on the dark page (Target's footer skyline, r57 run), dimmed it is a grey one.
     // Inverted, the ground goes dark and the lost dark ink goes light, hue kept. Never a product or a shaded picture.
-    if (readable && !product && rect.width >= 120 && rect.height >= 48 && flatLineArt(img, stats) && stats.vanish >= 0.002 && stats.vanishChrom < 0.2) return "invert";
+    if (readable && !product && rect.width >= 120 && rect.height >= 48 && flatLineArtPix(pix, stats) && stats.vanish >= 0.002 && stats.vanishChrom < 0.2) return "invert";
     // r48 (rule 5): a control or a mark drawn as flat light art with dark ink (Student Aid's chat button, a white pill with
     // a black outline and lettering in an <input type="image">; a wordmark on its own white box) is ink on a light box:
     // on the dark page it is inverted like flat ink. Never a product, a photo or anything with copy over it.
-    if (!product && readable && flatLightArt(stats, isImageInput(img) || controlPicture(img, rect)) && (isImageInput(img) || mark || controlPicture(img, rect))) return "invert";
-    var lightPage = relativeLuminance(L.auth) > 0.6;
+    if (!product && readable && flatLightArt(stats, f.imageInput || f.control) && (f.imageInput || mark || f.control)) return "invert";
+    var lightPage = f.authLum > 0.6;
     // r59 (rule 9): LETTERING laid as a wide see-through strip, larger than a mark (Nike's "NIKE TRAINING": black block letters, a swoosh on a
     // small paper patch): many separate marks, most of the strip clear, its lost ink achromatic. An outline drew a 1 px rim
     // round black letters (hollow on black, r58 run); inverted, the letters go light, the patch dark, hues kept. One object
@@ -3830,9 +3892,9 @@
     // r54 (rule 7): a picture whose pixels cannot be read but whose markup says it is a LOGO, laid as a wide strip across
     // a light page (Nike's "Jordan Logo" and "ACG Logo" bands: a mark on a white field drawn for the white page). An
     // outline would only rim the white field; inverted, the field goes dark and the mark goes light, hue kept.
-    if (!readable && strip && rect.width >= 0.5 * (window.innerWidth || 1) && lightPage && logoNamed(img, src)) return "invert";
+    if (!readable && strip && rect.width >= 0.5 * VW && lightPage && f.logo) return "invert";
     if (!readable) {
-      if (kind === "unknown") return thumbSized(rect) && !mark && lightPage && !FMT_FLAT.test(String(src || "")) ? "dim-photo" : "unread-mark";
+      if (kind === "unknown") return thumbSized(rect) && !mark && lightPage && !f.flat ? "dim-photo" : "unread-mark";
       if (kind === "none-light" || kind === "none") return thumbSized(rect) && lightPage ? "dim-photo" : mark ? "unread-mark" : kind;
       return kind;
     }
@@ -3884,9 +3946,10 @@
   // r58: flat line art on a white ground: an even light ring, light the main tone, a small share of crisp dark ink and few
   // tones between (a drawing's strokes add only edges; a photo shot on white, a shaded object, fills its subject with
   // mid-tones; a dark object shot on white has far more dark than a drawing's lines).
-  function flatLineArt(img, st) {
+  function flatLineArt(img, st) { return flatLineArtPix(screenPix.get(img), st); }
+  // r60: on the read's own pixels (the screen read), so a logged read replays the same answer.
+  function flatLineArtPix(sp, st) {
     if (!st || st.opaqueShare < 0.95 || st.colour > 0.2 || st.ringBg < 0.9 || st.ringMean < 0.8 || st.ringDev > 0.04 || st.inkShare < 0.01 || st.inkShare > 0.3) return false;
-    var sp = screenPix.get(img);
     if (!sp || !sp.data) return wideFlatField(st);
     var d = sp.data, op = 0, li = 0, dk = 0, mid = 0;
     for (var i = 0; i < d.length; i += 4) {
@@ -4497,7 +4560,7 @@
     if (hasSafariAppExt() && safari.self && typeof safari.self.addEventListener === "function") return "appext";
     return null;
   }
-  function screenOn() { return !SCR.off && !themeVars.isLightTheme && !!screenBackend() && document.visibilityState !== "hidden"; }
+  function screenOn() { return !SCR.off && !!themeVars && !themeVars.isLightTheme && !!screenBackend() && document.visibilityState !== "hidden"; }
   function b64Bytes(s) {
     try { var bin = atob(s), n = bin.length, out = new Uint8ClampedArray(n); for (var i = 0; i < n; i++) out[i] = bin.charCodeAt(i); return out; } catch (_) { return null; }
   }
@@ -4812,7 +4875,66 @@
       var tr = textRect(T);
       if (tr.bottom > 0 && tr.top < vh && tr.width >= 1) { copySweepTries.set(T, (copySweepTries.get(T) || 0) + 1); screenNoteCopy(T); any = true; }
     }
+    if (!any && !SCR.copy.length && screenFinalSweep(vh, window.innerWidth || 0)) any = true;
     if (any && SCR.copy.length) screenSoon();
+  }
+  // r60 — the final check. Once nothing else waits, every line of copy on screen is read off the screen, once per place
+  // it is scrolled to. The page model (Core's colours, Noir's floor, the media model) judges copy against the ground it
+  // THINKS is behind it; the screen shows the ground that IS there. Where the two grounds agree the model's colour stands
+  // (the read only confirms it); where they differ (a box laid over the copy from elsewhere in the page, a gradient, a
+  // picture the model did not see) the copy is brought to the floor on the ground the screen showed, and the colour owner
+  // keeps that fix until the ground changes. Copy covered by something on top (a dialog's dimmer) is left as drawn.
+  var finalOnly = new WeakSet(), finalKey = "", finalDbg = { sweeps: 0, samekey: 0, had: 0, off: 0, size: 0, covered: 0, filt: 0, q: 0 };
+  function filteredAncestor(e) {
+    for (var a = e, d = 0; a && a.nodeType === 1 && d < 16; a = parentOf(a), d++) {
+      var cs = layerOf(a).cs;
+      if (cs && ((cs.filter && cs.filter !== "none") || (cs.mixBlendMode && cs.mixBlendMode !== "normal"))) return true;
+    }
+    return false;
+  }
+  // Something that paints (a background, a picture, a drawing) lies over the copy at its centre: a dialog's dimmer, a
+  // badge. A transparent box on top (a link stretched over a whole card) hides nothing.
+  function coveredBy(x, y, e) {
+    // Copy that takes no pointer hits (pointer-events: none, common on text laid over a card's picture) never shows in the
+    // hit stack: nothing can be said about what lies over it, so it is read like any copy.
+    var ecs = layerOf(e).cs;
+    if (ecs && ecs.pointerEvents === "none") return false;
+    var st = null;
+    try { st = document.elementsFromPoint(x, y); } catch (_) { return false; }
+    if (!st || !st.length) return true;
+    for (var i = 0; i < st.length && i < 30; i++) {
+      var a = st[i];
+      if (a === e || e.contains(a) || a.contains(e)) return false;      // reached the copy: nothing above it painted
+      if (/^(IMG|VIDEO|CANVAS|PICTURE|svg|SVG|path|use|INPUT|IFRAME|SELECT|TEXTAREA)$/.test(a.tagName)) return true;
+      var cs = layerOf(a).cs, bc = cs ? parseColor(cs.backgroundColor) : null;
+      if ((bc && bc.a >= 0.3) || (cs && cs.backgroundImage && cs.backgroundImage !== "none") || (cs && cs.backdropFilter && cs.backdropFilter !== "none")) return true;
+    }
+    return true;
+  }
+  function screenFinalSweep(vh, vw) {
+    if (!vh || !vw || !document.body) return false;
+    var key = Math.round((window.scrollY || 0) / 40) + ":" + Math.round((window.scrollX || 0) / 40) + ":" + gen;
+    if (key === finalKey) { finalDbg.samekey++; return false; }
+    finalKey = key; finalDbg.sweeps++;
+    var tw = null;
+    try { tw = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); } catch (_) { return false; }
+    var n, visited = 0, done = new Set(), q = 0;
+    while ((n = tw.nextNode()) && visited < 4000 && q < 160 && SCR.copy.length < 240) {
+      visited++;
+      var e = n.parentElement;
+      if (!e || done.has(e) || SKIP_TAGS[e.tagName] || !/\S\S/.test(n.nodeValue || "")) continue;
+      done.add(e);
+      if (screenCopy.has(e) || (copySweepTries.get(e) || 0) >= 2) { finalDbg.had++; continue; }
+      var r = e.getBoundingClientRect();
+      if (r.bottom <= 0 || r.top >= vh || r.right <= 0 || r.left >= vw || r.width < 4 || r.height < 6) { finalDbg.off++; continue; }
+      var tr = textRect(e);
+      if (tr.height > 200 || tr.width < 4 || tr.top < 0 || tr.bottom > vh) { finalDbg.size++; continue; }
+      if (coveredBy(Math.min(vw - 1, Math.max(0, tr.left + tr.width / 2)), Math.min(vh - 1, Math.max(0, tr.top + tr.height / 2)), e)) { finalDbg.covered++; continue; }   // something else paints on top
+      if (invertedAncestor(e, true) || filteredAncestor(e)) { finalDbg.filt++; continue; }      // shown through a filter: its colour is not its paint
+      copySweepTries.set(e, (copySweepTries.get(e) || 0) + 1);
+      finalOnly.add(e); screenQueueCopy(e); q++; finalDbg.q++;
+    }
+    return q > 0;
   }
   function screenRunPics() {
     var batch = [], rects = [];
@@ -5156,7 +5278,10 @@
         if (et <= 8) { setTimeout(function (t) { return function () { screenQueueCopy(t); }; }(T), 400); continue; }
       }
       var sz = screenSize(p.w, p.h, 160, 40);
-      batch.push({ el: T, fg: fg, p: p, x: tr.left, y: tr.top, sy: window.scrollY, sig: copyGroundSig(T) });
+      // r60: copy read by the final check only: the ground the page model judged it on, to compare with the screen's.
+      var fin = finalOnly.has(T) && screenCands.indexOf(T) === -1;
+      var mg = fin ? layerOf(T).cur : null;
+      batch.push({ el: T, fg: fg, p: p, x: tr.left, y: tr.top, sy: window.scrollY, sig: copyGroundSig(T), fin: fin, mg: mg && mg.a >= 0.95 ? mg : null });
       rects.push([p.x, p.y, p.w, p.h, sz[0], sz[1]]);
     }
     if (!batch.length) { if (SCR.pics.length) screenSoon(); return; }
@@ -5171,7 +5296,11 @@
           // r58: no ground found (a picture under the copy still changing, a busy photo): read again a little later.
           if (!g) { var nt = (copyNullTries.get(e.el) || 0) + 1; copyNullTries.set(e.el, nt); if (nt <= 3) setTimeout(function (t) { return function () { if (t.isConnected && active) screenQueueCopy(t); }; }(e.el), 600 * nt); }
           screenCopy.set(e.el, { x: e.x, y: e.y, t: Date.now(), g: g, fg: e.fg, sig: e.sig });
-          if (g && contrastRatio(e.fg, g) < screenFixTarget(e.el, g) - 0.05) { redo = true; screenFixCopy(e.el, e.fg, g); }
+          // r60: the final check fixes only where the model's ground was wrong (or unknown); where the screen shows the ground
+          // the model used, the model's colour was chosen on the right evidence (an author's muted caption stays muted).
+          var modelRight = !!(e.fin && e.mg && g && contrastRatio(g, e.mg) < 1.25);
+          if (e.fin && g) { finalReads++; if (!modelRight) finalDiffer++; }
+          if (g && !modelRight && contrastRatio(e.fg, g) < screenFixTarget(e.el, g) - 0.05) { redo = true; if (e.fin) finalFixed++; screenFixCopy(e.el, e.fg, g); }
           if (diagEnabled && g) diagRecord("copy-screen", { el: diagSel(e.el), fg: rgbStr(e.fg), g: rgbStr(g), cr: +contrastRatio(e.fg, g).toFixed(2) }, "cscr:" + diagSel(e.el) + ":" + rgbStr(g));
         }
         if (redo && active) schedule();
@@ -5237,8 +5366,8 @@
   function screenFixCopy(T, fg, g) {
     var target = screenFixTarget(T, g);
     var c = screenPick(T, fg, g, target);
-    var rec = record.get(T) || {}; rec.scrFix = rgbStr({ r: c.r, g: c.g, b: c.b, a: 1 }); record.set(T, rec);
-    queueFg(T, rec.scrFix, fg, true);
+    var rec = record.get(T) || {}; rec.scrFix = rgbStr({ r: c.r, g: c.g, b: c.b, a: 1 }); rec.scr = rec.scrFix; record.set(T, rec);
+    queueFg(T, rec.scrFix, fg, true, false, true);
   }
   // The colour a rule proposes for copy, checked against the ground the screen showed around it (same place).
   function screenCheckCopy(T, want) {
@@ -6430,7 +6559,7 @@
     if (!active) return;
     auditCoverage();
     setTimeout(repairSweep, 600);
-    setTimeout(screenRescan, 300);
+    setTimeout(screenRescan, 300); finalSoon();
     if (diagEnabled) setTimeout(diagAudit, 1500);
     if (!mediaIO) return;
     var vh = window.innerHeight, any = false;
@@ -7722,6 +7851,11 @@
     shadowReach: shadowReach,           // r59: how far a box's shadows paint past it (read masks reach that far)
     letteringStrip: letteringStrip,     // r59: lettering in a see-through strip (inverted, not outlined)
     glareGround: glareGround,           // r59: an opaque picture on its own white ground that glares on the dark page
+    finalCheck: function () { return { reads: finalReads, differ: finalDiffer, fixed: finalFixed, held: arbiterHeld, dbg: finalDbg, scr: { on: screenOn(), off: SCR.off, copyQ: SCR.copy.length } }; },   // r60
+    decidePicture: decidePicture,       // r60: the picture verdict as a pure function of the read and the page's facts (replayable)
+    pictureProduct: pictureProduct,
+    flatLineArtPix: flatLineArtPix,
+    readB64: readB64,
     screenSeeThrough: screenSeeThrough, // r59: the see-through share of a read (a JPEG's read is never see-through)
     screenFill: screenFill,             // r56: what is laid over a picture is filled from the picture around it
     lightBoxPixels: lightBoxPixels,     // r56: a light box with crisp dark ink (a white badge) on its own pixels

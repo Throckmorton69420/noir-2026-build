@@ -1,0 +1,27 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>r60 gates</title>
+<style>
+body{margin:0;font-family:-apple-system,Helvetica,Arial,sans-serif;background:#fff;color:#222}
+.wrap{padding:24px 40px}
+/* A promo card whose light panel is painted by its ::before (a raster): no element in the page owns that ground. */
+.promo{position:relative;width:720px;padding:36px 40px;margin:20px 0;border-radius:14px;overflow:hidden}
+.promo::before{content:"";position:absolute;inset:0;background:url(noir-ext://fixtures/r60/cream.png) center/cover;z-index:0}
+.promo>*{position:relative;z-index:1}
+#pph{font-size:30px;font-weight:700;color:#2b2b2b;margin:0 0 10px}
+#ppp{font-size:16px;color:#444;margin:0}
+/* A muted caption on the plain page: the author drew it light grey on white on purpose; its ground is the page's own. */
+#mc{font-size:13px;color:#9a9a9a;margin:18px 0}
+/* Ordinary copy on an ordinary card. */
+.card{background:#f4f6f8;border-radius:10px;padding:20px 24px;width:520px}
+#cc{font-size:16px;color:#333;margin:0}
+/* A dialog's dimmer over copy: the copy under it stays as drawn (dimmed with the page). */
+.under{margin-top:26px;position:relative;width:560px;padding:16px 20px}
+#uc{font-size:16px;color:#333;margin:0}
+.dim{position:absolute;inset:0;background:rgba(0,0,0,.55)}
+</style></head>
+<body><div class="wrap">
+<div class="promo" id="pp"><h2 id="pph">Save on spring planting</h2><p id="ppp">Seeds, soil and tools for the season, delivered this week.</p></div>
+<p id="mc">Prices shown before tax. Offer ends Sunday.</p>
+<div class="card"><p id="cc">Your order ships in two business days.</p></div>
+<div class="under"><p id="uc">Copy under a dialog's dimmer.</p><div class="dim"></div></div>
+</div></body></html>

@@ -2572,6 +2572,40 @@ final class Harness {
         return r
     }
 
+    func runR60Gates() async throws -> [String: Any] {
+        print("== r60 gates (copy on a light panel its card's ::before paints, a muted caption the model had right, ordinary card copy, copy under a dialog's dimmer, the final check and the colour owner)")
+        _ = try newWebView(noir: true, config: config(theme: "black"), width: 1280, height: 900)
+        try await load(html: try read((buildDir as NSString).appendingPathComponent("fixtures/gates/r60.html")), base: "http://\(siteHost)/r60.html")
+        await sleep(14000)
+        let probe = try read((buildDir as NSString).appendingPathComponent("fixtures/probe-r60.js"))
+        let r = try await call("return " + probe, world: noirWorld)
+        let v = try await vis()
+        func obj(_ id: String) -> [String: Any] { (r[id] as? [String: Any]) ?? [:] }
+        func rect(_ id: String) -> [Double] { (obj(id)["r"] as? [Double]) ?? [0, 0, 0, 0] }
+        func lumOf(_ c: String) -> Double {
+            let nums = c.split(whereSeparator: { !"0123456789.".contains($0) }).compactMap { Double($0) }
+            if c.hasPrefix("oklch") { return nums.isEmpty ? 0 : pow(nums[0], 3) }
+            guard nums.count >= 3 else { return 0 }
+            let q = nums.prefix(3).map { x -> Double in let y = x / 255; return y <= 0.04045 ? y / 12.92 : pow((y + 0.055) / 1.055, 2.4) }
+            return 0.2126 * q[0] + 0.7152 * q[1] + 0.0722 * q[2]
+        }
+        func ratio(_ a: Double, _ b: Double) -> Double { (max(a, b) + 0.05) / (min(a, b) + 0.05) }
+        // The ground just under each line box (the panel the copy sits on), its median luminance.
+        func ground(_ id: String) -> Double { let b = rect(id); return v.box([b[0] + 4, b[1] + b[3] + 2, min(b[2], 600), 4]).mean }
+        let hR = ratio(lumOf((obj("pph")["c"] as? String) ?? ""), ground("pph")), pR = ratio(lumOf((obj("ppp")["c"] as? String) ?? ""), ground("ppp"))
+        func untouched(_ id: String) -> Bool { let f = obj(id)["fg"]; return f == nil || f is NSNull || (f as? String) == "" }
+        let fc = (r["fc"] as? [String: Any]) ?? [:]
+        let reads = (fc["reads"] as? Double) ?? 0, fixed = (fc["fixed"] as? Double) ?? 0
+        print("   r60 values: heading \(String(format: "%.2f", hR)) paragraph \(String(format: "%.2f", pR)) caption \(untouched("mc") ? "model" : "changed") card \(untouched("cc") ? "model" : "changed") dimmed \(untouched("uc") ? "as drawn" : "changed") final \(fc)")
+        gate("r60/a-heading-on-a-light-panel-painted-by-its-card's-::before-reads-on-that-panel", hR >= 4.5, r)
+        gate("r60/the-paragraph-under-it-reads-too", pR >= 4.5, r)
+        gate("r60/a-muted-caption-whose-ground-the-model-had-right-keeps-the-model's-colour", untouched("mc"), r)
+        gate("r60/ordinary-copy-on-an-ordinary-card-is-left-to-the-model", untouched("cc"), r)
+        gate("r60/copy-under-a-dialog's-dimmer-is-left-as-drawn", untouched("uc"), r)
+        gate("r60/the-final-check-ran-and-the-colour-owner-held-its-fix", reads >= 3 && fixed >= 2, r)
+        return r
+    }
+
     /// Viewport snapshot as RGBA bytes + scale (device px per CSS px).
     func snapRGBA() async throws -> (buf: [UInt8], w: Int, h: Int, scale: Double, cg: CGImage) {
         guard let wv = webView else { throw HarnessError.badResult("no webview") }
@@ -2957,6 +2991,7 @@ final class Harness {
                 if want.contains("r57") { report["r57"] = try await runR57Gates() }
                 if want.contains("r58") { report["r58"] = try await runR58Gates() }
                 if want.contains("r59") { report["r59"] = try await runR59Gates() }
+                if want.contains("r60") { report["r60"] = try await runR60Gates() }
                 if want.contains("gemini") { report["gemini"] = try await runGeminiGates() }
                 if want.contains("lifecycle") { report["lifecycle"] = try await runLifecycle() }
                 if want.contains("closedShadow") { try await runClosedShadowSepia() }
@@ -3034,6 +3069,7 @@ final class Harness {
             report["r57"] = try await runR57Gates()
             report["r58"] = try await runR58Gates()
             report["r59"] = try await runR59Gates()
+            report["r60"] = try await runR60Gates()
             report["gemini"] = try await runGeminiGates()
             report["legibilityQuick"] = try await runLegibility(full: false, filter: nil, gate: true)
             report["lifecycle"] = try await runLifecycle()
