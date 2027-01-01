@@ -1,0 +1,25 @@
+<!doctype html><html><head><meta charset="utf-8"><title>r63</title>
+<!-- r63 gates, from the r62 Mac run and Gemini's r62 round. Synthetic page and pictures (no real site's assets).
+     (1) A blue link on a button whose fill the screen shows too light for 7:1 in blue (a picture fill, read on screen):
+         the link keeps its hue at its readable floor instead of turning white or grey.
+     (2) The same link on a lighter blue fill, where dark copy reads better than light: it turns dark, in its hue.
+     (3) Lettering laid as a wide see-through strip, read in 4 rows (letters merge): inverted, not rimmed.
+     (4) A white band right under a sticky header, mostly off screen: read on its visible part and dimmed. -->
+<style>
+body{margin:0;font:14px/1.4 -apple-system,Helvetica,Arial,sans-serif;background:#fff;color:#111}
+.hdr{position:fixed;top:0;left:0;right:0;height:60px;background:#111;color:#fff;z-index:5;display:flex;align-items:center;padding:0 24px}
+.band{display:block;width:1280px;height:187px;margin-top:60px}
+.tile{background:#000;color:#f5f5f7;padding:30px 40px;width:520px;margin:20px 24px}
+.btn{display:inline-block;padding:8px 16px;border-radius:980px;border:1px solid #2997ff;color:#2997ff;text-decoration:none;font-size:14px;margin-right:12px;background-size:100% 100%}
+.mid{background-image:url(noir-ext://fixtures/r63/fill-mid.png)}
+.light{background-image:url(noir-ext://fixtures/r63/fill-light.png)}
+.let{display:block;width:1216px;height:83px;margin:20px 32px}
+.tall{height:1600px}
+</style></head><body>
+<div class="hdr">Header</div>
+<img class="band" id="bd" alt="" src="noir-ext://fixtures/r63/band.jpg">
+<img class="let" id="lt" alt="Lettering" src="noir-ext://fixtures/r63/lettering.png">
+<div class="tile"><h3>Dark tile</h3><a class="btn mid" id="bm" href="#a">Buy</a><a class="btn light" id="bl" href="#b">Buy</a></div>
+<div class="tall"></div>
+<script>addEventListener("load",function(){setTimeout(function(){scrollTo(0,137)},300)})</script>
+</body></html>

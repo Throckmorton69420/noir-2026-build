@@ -11,6 +11,36 @@ All notable changes to the patched Noir Safari extension (macOS WebExtension, ma
 
 ---
 
+## [2026.3.2-r63] - 2027-01-01
+The r62 Mac run and Gemini's Safari round, closed in the cloud. fixtures/gates/r63.html fails 4 of 4 checks on r62 and
+passes 4 of 4 on r63; fixtures/gates/r63q.html fails 2 of 2 on r62 and passes 2 of 2. Gemini's 53 picture reads replayed
+through r63: 49 give the verdict the Mac gave, 4 change (Nike's lettering, Zillow's three spot pictures), as intended.
+- **The blue button (the one failed Mac check).** On the Mac the screen showed the button's fill lighter than the cloud's
+  (Core caps a blue fill's darkness in WebKitGTK), so no blue reached the crisp 7:1 and the pick fell back to white
+  (6.69:1). pickReadable now tries the copy's own hue at the crisp aim, then its own hue at its floor, then the
+  fallbacks, and the settle check and the screen fix both use it. The cloud test reproduces the Mac's fill with
+  picture-painted fills, which go through the same screen path the Mac took.
+- **Nike's "NIKE TRAINING" lettering.** A 1824 x 124 strip is read in 64 x 4; its letters merged into one part beside the
+  swoosh patch, so it missed the lettering rule and was outlined (hollow black letters). Below 8 rows, two parts of thin
+  stroke ink with no solid blob now count as lettering: inverted.
+- **Nike's white band under the sticky header.** The band was passed over as covered (under half of it on screen, under
+  the header). A band wider than half the window whose full width shows is now read on the rows where hit tests reach
+  it: dimmed as a wash.
+- **Target's footer skyline.** It loaded with a row of carousel tiles; the read queue (24) was full, and the picture was
+  dropped without being marked a guess, so its guessed verdict was taken for a read one and no later scroll read it.
+  A full queue now passes the picture over as a guess and keeps it, and the queue reads it once it drains.
+- **Zillow's spot pictures.** 160 x 160 art on an exactly flat white ground passed as thumbnails shot on white and were
+  dimmed to light cream boxes. Art on a flat pure-white ground (no noise in its ring, outside a product grid) is now
+  darkened like the skyline; only flat line art is ever inverted (a shaded picture never becomes a negative).
+- **The settle check no longer waits for screen reads.** It reads styles, not the screen, yet it waited for every
+  screen read in flight; with more pictures read (the point above), ESPN's video row kept the reader busy and the check
+  ran seconds after the last write, so the 65-page measure caught the duration digits dark again (6 lines, in some runs).
+  It now waits only for planning and scrolling: fixed in 3 runs of 3.
+- **Left as drawn, by design.** CVS's right footer column (grey at about 8:1 on black, the author's secondary shade);
+  Stripe's grey card panels (white headings at about 8:1); Target's dimmed QR code (dark modules on grey, scannable).
+- **Measured on all 65 saved pages (reading pace).** Tuned 1 of 981 lines lost, untuned 14 of 4979, the same as r62;
+  no site worse, light-box area unchanged.
+
 ## [2026.3.2-r62] - 2027-01-01
 Every line the 65-page measure still lost on r61 (22) traced to its cause. fixtures/gates/r62.html fails 4 of 5 checks on
 r61 and passes 5 of 5 on r62.

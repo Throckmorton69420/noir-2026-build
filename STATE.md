@@ -1,4 +1,11 @@
-# STATE — Noir 2026.3.2 patched build   (updated 2027-01-01, 2026.3.2-r62)
+# STATE — Noir 2026.3.2 patched build   (updated 2027-01-01, 2026.3.2-r63)
+
+## r63 (2027-01-01)
+- pickReadable (own hue at crisp, then at floor); letteringStrip(st, rows) for reads under 8 rows; screenBandPart for bands
+  under sticky headers; screenOverflowAdd/Drain (a full read queue keeps the picture as a guess); flatWhiteGround rule 8 at
+  spot size (backdrop; invert only flat line art).
+- finalSoon: the settle check waits only for hasWork/scrollBusy (not for screen reads); the screen sweep still waits.
+- Gates r63 (4) and r63q (2) in Swift runR63Gates and macgates.sh; JSC suite M1-M5. tools/replay_reads.js prints lv/ldev.
 
 ## r62 (2027-01-01)
 - Settle check (settleCheck/settleStep/settleDecide, paintedRange, groundIsOwn/ByTree, insetFill): every line against the

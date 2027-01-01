@@ -31,6 +31,6 @@ for (const e of (log.entries || log)) {
   n++; if (v === d.verdict) same++;
   const r = x => typeof x === "number" ? +x.toFixed(3) : x;
   console.log([(e.host || "").padEnd(18), (d.el || "").slice(0, 34).padEnd(34), (d.f.w + "x" + d.f.h).padEnd(10), ("mac " + d.kind + ">" + d.verdict).padEnd(28), "now " + kind + ">" + v,
-    JSON.stringify({ op: r(st.opaqueShare), lum: r(st.lumMean), ink: r(st.inkShare), col: r(st.colour), van: r(st.vanish), vch: r(st.vanishChrom), ring: [r(st.ringBg), r(st.ringMean), r(st.ringDev)], parts: st.parts, edge: r(st.edgeLight), det: r(st.detail) })].join(" "));
+    JSON.stringify({ op: r(st.opaqueShare), lum: r(st.lumMean), ink: r(st.inkShare), col: r(st.colour), van: r(st.vanish), vch: r(st.vanishChrom), ring: [r(st.ringBg), r(st.ringMean), r(st.ringDev)], parts: st.parts, mb: r(st.mainBody), blob: r(st.inkBlob), fill: r(st.bodyFill), rows: d.ph, edge: r(st.edgeLight), det: r(st.detail), lv: st.achromLevels, ldev: r(st.lumDev) })].join(" "));
 }
 console.log(n + " reads, " + same + " same verdict as the Mac gave, " + (n - same) + " changed by this build");

@@ -1,4 +1,4 @@
-/* Noir Enhance v4 — lazy geometry / pixel / motion engine (2026.3.2-r62).
+/* Noir Enhance v4 — lazy geometry / pixel / motion engine (2026.3.2-r63).
  * Core Noir owns every colour (and, Patch 19, exposes the author's originals as --noir-o-bg / --noir-o-fg).
  * This layer decides only what CSS cannot: text that Core left below min(author contrast, WCAG AA), transparent
  * images whose backdrop flipped light -> dark (pixels decide invert vs. author plate, one verdict per visual group),
@@ -164,7 +164,7 @@
     var host = "";
     try { host = String(location.hostname || ""); } catch (_) {}
     return {
-      version: "2026.3.2-r62",
+      version: "2026.3.2-r63",
       exportedAt: new Date().toISOString(),
       enabled: diagEnabled,
       host: host,
@@ -1733,7 +1733,7 @@
       if (R.unknown || now >= 0.8 * need || !ownGround) return null;
       // the same crisp floor the screen's own fix aims for on a dark ground (7:1), the copy's floor on a light one
       var darkG = relativeLuminance(R.hi) < 0.4, aim = darkG ? Math.max(need, 7) : need;
-      var c = adaptiveContrastColor(fg, 1, [R.lo, R.hi], aim + 0.05, darkG), b = c ? rangeWorst(c, R) : 0;
+      var c = pickReadable(fg, [R.lo, R.hi], aim, need), b = c ? rangeWorst(c, R) : 0;
       return b >= need ? { pick: { r: c.r, g: c.g, b: c.b, a: 1 }, need: need } : null;
     }
     if (!R.unknown && !ownGround) return null;   // a known ground the stack may not bear out (a sibling panel): leave it
@@ -1862,8 +1862,12 @@
     finalTimer = setTimeout(function () {
       finalTimer = 0;
       if (!active) return;
-      if (hasWork() || SCR.busy || SCR.timer || scrollBusy()) { finalSoon(); return; }
+      // r63: the settle check waits only for planning and scrolling. It reads styles, not the screen, so screen reads in
+      // flight never hold it back: on a page whose pictures keep the reader busy (ESPN's video row, read once the read
+      // queue kept what it had no room for) it waited seconds past the last write and dark digits stayed on the pills.
+      if (hasWork() || scrollBusy()) { finalSoon(); return; }
       if (settleCheck()) return;   // r62: the painted styles first (every line, on screen or not), then the screen
+      if (SCR.busy || SCR.timer) { finalSoon(); return; }
       if (!screenOn()) return;
       SCR.lastSweep = 0; screenDone();
     }, 900);
@@ -4086,13 +4090,22 @@
     // small paper patch): many separate marks, most of the strip clear, its lost ink achromatic. An outline drew a 1 px rim
     // round black letters (hollow on black, r58 run); inverted, the letters go light, the patch dark, hues kept. One object
     // (a car or a shoe cut out wide) is never lettering.
-    if (readable && !product && !mark && strip && lightPage && letteringStrip(stats)) return "invert";
+    if (readable && !product && !mark && strip && lightPage && letteringStrip(stats, pix && pix.h)) return "invert";
     // r59 (rule 8): a light picture on its OWN white ground, larger than a mark (Target's footer skyline: flat buildings on
     // a white sky, r58 run): shown as drawn it is a white box on the dark page, dimmed a light grey one. Darkened like a
     // backdrop its art stays (no negative of a photo, ever); when its ink is lost achromatic ink (a chart, line art) it is
     // inverted so that ink turns light. Products, thumbnails shot on white (rule 3) and pictures under copy keep their rules.
     if (readable && !product && !mark && lightPage && kind === "none-light" && !(thumbSized(rect) && stats.edgeLight > 0.8) && glareGround(stats, rect)) {
       return stats.vanish >= 0.02 && stats.vanishChrom < 0.2 ? "invert" : "backdrop";
+    }
+    // r63 (rule 8 at spot size): the same, drawn on an EXACTLY flat white ground (every ring pixel pure white: digital art;
+    // a photo shot on white carries noise and falloff in its ground), outside a product grid. Zillow's "Buy a home" spot
+    // art (160 x 160, a cream disc and figures on pure white) passed as a thumbnail shot on white and was dimmed to a light
+    // cream box on the dark page (r62 run).
+    if (readable && !mark && !f.prodCtx && lightPage && (kind === "none-light" || kind === "merge") && flatWhiteGround(stats) &&
+        stats.opaqueShare > 0.94 && stats.lumMean >= 0.6 && rect.width >= 120 && rect.height >= 90) {
+      // Inverted only when it is flat line art (a shaded picture on that ground, r58's sphere, is never a negative).
+      return flatLineArtPix(pix, stats) && stats.vanish >= 0.02 && stats.vanishChrom < 0.2 ? "invert" : "backdrop";
     }
     if (object) {
       if (product) return kind;                                                   // a presented product: studio tile
@@ -4114,11 +4127,16 @@
   }
   // r59: lettering in a see-through strip: several separate marks, most of the box clear, a real share of lost ink that is
   // achromatic, and not one cut-out object.
-  function letteringStrip(st) {
-    return !!st && st.opaqueShare >= 0.08 && st.opaqueShare < 0.7 && st.vanish >= 0.1 && st.vanishChrom < 0.25 && st.parts >= 3 && !isObjectCutout(st);
+  // r63: separate marks can only be counted on a read at least 8 rows tall. A wide strip is read in fewer (64 x 4 for Nike's
+  // 1824 x 124 "NIKE TRAINING": its letters merge into one part beside the swoosh patch, r62 Mac run); there, two parts of
+  // thin stroke ink (no solid blob: not a cut-out object) are the lettering's evidence.
+  function letteringStrip(st, rows) {
+    if (!st || !(st.opaqueShare >= 0.08 && st.opaqueShare < 0.7 && st.vanish >= 0.1 && st.vanishChrom < 0.25) || isObjectCutout(st)) return false;
+    return st.parts >= 3 || (rows > 0 && rows < 8 && st.parts >= 2 && st.inkBlob < 0.3);
   }
   // r59: an opaque picture on its own white ground that glares on a dark page: mostly light, its light ground running
   // round most of its edge, and big enough to read as a box (not a mark, not a sliver).
+  function flatWhiteGround(st) { return !!st && st.ringBg >= 0.97 && st.ringMean >= 0.98 && st.ringDev <= 0.01; }
   function glareGround(st, rect) {
     return !!st && st.opaqueShare > 0.94 && st.lumMean >= 0.75 && st.ringBg >= 0.6 && st.ringMean >= 0.88 && st.ringDev <= 0.08 &&
       !!rect && rect.width >= 160 && rect.height >= 90 && rect.width * rect.height >= 30000;
@@ -4828,6 +4846,38 @@
     if ((x1 - x0) * (y1 - y0) < minShare * r.width * r.height) return null;
     return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
   }
+  // r63 — a band across the page (at least half the viewport wide) is read on its visible part when most of it is off
+  // screen or under a sticky header: such a band sits right under the header as the page scrolls, and never had half its
+  // area in view (Nike's white band under the menu stayed white until a later scroll, r62 run). The part read spans the
+  // band's whole width and starts below whatever is laid over its top; it must be at least 24 px and a fifth of its height.
+  function screenBandPart(el, cb) {
+    var vw = window.innerWidth || 0, vh = window.innerHeight || 0;
+    if (!(cb.width >= 0.5 * vw)) return null;
+    var x0 = Math.max(0, cb.left), x1 = Math.min(vw, cb.left + cb.width), y0 = Math.max(0, cb.top), y1 = Math.min(vh, cb.top + cb.height);
+    if (x1 - x0 < 0.9 * cb.width || y1 - y0 < 24) return null;
+    function hits(y) {
+      var xs = [x0 + 0.25 * (x1 - x0), x0 + 0.5 * (x1 - x0), x0 + 0.75 * (x1 - x0)];
+      for (var i = 0; i < xs.length; i++) {
+        var st = hitStackOf(el, xs[i], y), ok = false;
+        for (var j = 0; j < st.length && j < 12; j++) {
+          var E = st[j];
+          if (E === el) { ok = true; break; }
+          var EL = layerOf(E);
+          if (/^(IMG|VIDEO|CANVAS|PICTURE|IFRAME|svg|SVG)$/.test(E.tagName) || EL.curOwn.a >= 0.5 || (EL.cs && hasUrlImage(EL.cs.backgroundImage))) break;
+        }
+        if (!ok) return false;
+      }
+      return true;
+    }
+    var pe0 = el.style.getPropertyValue("pointer-events"), pp0 = el.style.getPropertyPriority("pointer-events");
+    el.style.setProperty("pointer-events", "auto", "important");
+    try {
+      while (y0 < y1 - 24 && !hits(y0 + 2)) y0 += 6;
+      while (y1 > y0 + 24 && !hits(y1 - 2)) y1 -= 6;
+    } finally { if (pe0) el.style.setProperty("pointer-events", pe0, pp0); else el.style.removeProperty("pointer-events"); }
+    if (y1 - y0 < Math.max(24, 0.2 * cb.height)) return null;
+    return { x: x0, y: y0, w: x1 - x0, h: y1 - y0, band: true };
+  }
   // Nothing opaque is laid over the picture where it is read (a sticky header, a modal): its pixels would be read as the
   // picture's. Copy laid over the picture is allowed (its glyphs are a small share).
   function screenClear(img, p) {
@@ -4988,7 +5038,10 @@
     if (SCR.pics.some(function (q) { return q.el === img; })) return true;
     var guessed = screenSkip.get(img) === src;
     if (!force && guessed) return false;
-    if (SCR.pics.length >= 24) return false;
+    // r63: a full queue passes the picture over like a read that could not be taken (its verdict now is a guess), and keeps
+    // it for when the queue drains. r62 dropped it with no mark: the guessed verdict was taken for a read one, so no later
+    // scroll read it (Target's footer skyline, loaded with a row of carousel tiles, stayed a white box, r62 run).
+    if (SCR.pics.length >= 24) { screenOverflowAdd(img, src, glyph); return false; }
     // r57: a verdict given without a read (the picture was passed over: off screen, covered) is a guess, and a guess is
     // read when the picture comes on screen, whatever treatment it got. r56 refused a read under any tile, so a picture
     // passed over once kept its guessed tile for good (Target's "Store Events" picture, last in a sideways-scrolling row).
@@ -5005,6 +5058,33 @@
     return !!screenPart({ left: r.left, top: r.top, width: r.width, height: r.height }, 0.5);
   }
   function screenSoon() { if (!SCR.timer) SCR.timer = setTimeout(screenRun, 260); }
+  var screenOverflow = [];
+  function screenOverflowAdd(el, src, glyph) {
+    if (screenTried.get(el) === src) return;
+    screenSkip.set(el, src);
+    for (var i = 0; i < screenOverflow.length; i++) if (screenOverflow[i].el === el) { screenOverflow[i].src = src; return; }
+    if (screenOverflow.length >= 200) screenOverflow.shift();
+    screenOverflow.push({ el: el, src: src, glyph: !!glyph });
+  }
+  // Once the queue has room: the pictures it had no room for that are on screen now are read; those off screen wait for
+  // the read a scroll brings (document.images for <img>, the passed-over list for CSS picture boxes).
+  function screenOverflowDrain() {
+    if (!screenOverflow.length) return false;
+    var vh = window.innerHeight || 0, vw = window.innerWidth || 0, any = false, keep = [];
+    for (var i = 0; i < screenOverflow.length; i++) {
+      var o = screenOverflow[i], el = o.el;
+      if (!el.isConnected || screenSkip.get(el) !== o.src || screenTried.get(el) === o.src) continue;
+      if (SCR.pics.length >= 24) { keep.push(o); continue; }
+      var r = el.getBoundingClientRect();
+      if (r.bottom <= 0 || r.top >= vh || r.right <= 0 || r.left >= vw || r.width < 4 || r.height < 4) {
+        if (o.glyph && screenGlyphPassed.indexOf(el) === -1) { if (screenGlyphPassed.length >= 200) screenGlyphPassed.shift(); screenGlyphPassed.push(el); }
+        continue;
+      }
+      if (screenQueuePic(el, o.src, true, o.glyph)) any = true;
+    }
+    screenOverflow = keep;
+    return any;
+  }
   // r58: a picture is painted once its file has arrived and decoded. Until then it waits off the queue and comes back
   // when it loads (or after a short wait for a decode that has no event).
   function screenPicPainted(el, q) {
@@ -5076,6 +5156,7 @@
   function screenDone() {
     SCR.busy = false; SCR.last = Date.now();
     if (SCR.pics.length || SCR.copy.length) { screenSoon(); return; }
+    if (screenOverflowDrain()) { screenSoon(); return; }
     if (Date.now() - (SCR.lastSweep || 0) < 1200) return;
     SCR.lastSweep = Date.now();
     var vh = window.innerHeight || 0, any = false;
@@ -5252,8 +5333,11 @@
       // Until then its verdict is a guess (planned now), so whatever treatment that guess gives does not bar the read.
       if (!q.glyph && !screenPicPainted(el, q)) { screenSkip.set(el, q.src); imageJobs.push({ el: el }); passed++; continue; }
       var cb = q.glyph ? el.getBoundingClientRect() : contentBox(el, cs), p = screenPart(cb, 0.5);
-      if (!p) { pass(el, q.src, "off-screen", q.glyph); passed++; continue; }
-      if (!screenClear(el, p)) { pass(el, q.src, "covered", q.glyph); passed++; continue; }
+      if (!p || !screenClear(el, p)) {
+        var bp = q.glyph ? null : screenBandPart(el, cb);   // r63: a band half off screen or under a sticky header
+        if (bp && screenClear(el, bp)) p = bp;
+        else { pass(el, q.src, p ? "covered" : "off-screen", q.glyph); passed++; continue; }
+      }
       var sz = screenPicSize(p.w, p.h);
       batch.push({ el: el, src: q.src, p: p, sy: window.scrollY, sx: window.scrollX, k: /^dim/.test(at || "") ? SCR_DIM : 1, glyph: q.glyph, masks: screenMasks(el, p) });
       rects.push([p.x, p.y, p.w, p.h, sz[0], sz[1]]);
@@ -5648,9 +5732,30 @@
   function screenPick(T, fg, g, target) {
     var cs = layerOf(T).cs, af = cs ? authorFgKnown(T, cs) : null;
     if (af && af.a >= 0.9 && contrastRatio(af, g) >= target) return { r: af.r, g: af.g, b: af.b, a: 1 };
-    var c = adaptiveContrastColor(fg, 1, [g], target + 0.05, relativeLuminance(g) < 0.4);
-    if (!c || contrastRatio(c, g) + 0.02 < target) c = relativeLuminance(g) < 0.4 ? (parseColor(themeVars && themeVars.text) || { r: 232, g: 232, b: 232, a: 1 }) : { r: 17, g: 17, b: 17, a: 1 };
-    return c;
+    return pickReadable(fg, [g], target, cs ? aaTarget(cs) : 4.5);
+  }
+  // r63 — the colour copy takes on a ground it does not read on: its own hue at the crisp floor when one reaches it; else
+  // its own hue at its readable floor (a blue link on a mid-blue button stays blue at 4.5:1 rather than turning white at
+  // 6.7:1, r62 Mac run); else the polarity that reads better on those grounds (light on a mid ground that dark copy reads
+  // better on was the old default, 3.6:1).
+  function pickReadable(fg, grounds, crisp, floor) {
+    var lo = grounds[0];
+    for (var i = 1; i < grounds.length; i++) if (relativeLuminance(grounds[i]) < relativeLuminance(lo)) lo = grounds[i];
+    var darkG = relativeLuminance(lo) < 0.4;
+    function reach(c) { return c ? minContrastOver(c, 1, grounds) : 0; }
+    // still coloured where the copy was (the search keeps the hue; only the gamut edge bends it), not the white or black fallback
+    function own(c) { var a = rgbToOklch(c.r, c.g, c.b), b = rgbToOklch(fg.r, fg.g, fg.b); return b.C < 0.04 || a.C >= 0.04; }
+    var c = adaptiveContrastColor(fg, 1, grounds, crisp + 0.05, darkG);
+    if (c && reach(c) + 0.02 >= crisp && own(c)) return { r: c.r, g: c.g, b: c.b, a: 1 };
+    if (floor < crisp) {
+      var c2 = adaptiveContrastColor(fg, 1, grounds, floor + 0.05, darkG);
+      if (c2 && reach(c2) + 0.02 >= floor && own(c2)) return { r: c2.r, g: c2.g, b: c2.b, a: 1 };
+    }
+    if (c && reach(c) + 0.02 >= crisp) return { r: c.r, g: c.g, b: c.b, a: 1 };
+    var light = parseColor(themeVars && themeVars.text) || { r: 232, g: 232, b: 232, a: 1 }, dark = { r: 17, g: 17, b: 17, a: 1 };
+    var rl = reach(light), rd = reach(dark);
+    if (rl >= crisp || (darkG && rl >= rd)) return light;
+    return rd > rl ? dark : light;
   }
   function screenFixCopy(T, fg, g) {
     var target = screenFixTarget(T, g);
@@ -8141,6 +8246,7 @@
     letteringStrip: letteringStrip,     // r59: lettering in a see-through strip (inverted, not outlined)
     glareGround: glareGround,           // r59: an opaque picture on its own white ground that glares on the dark page
     settleDecide: settleDecide, rangeWorst: rangeWorst,
+    pickReadable: pickReadable, flatWhiteGround: flatWhiteGround,   // r63: the copy's own hue at its floor; spot art on a flat white ground
     // r62 gates: a pass's colour write, as any rule makes it (the settle check and the colour owner then judge it)
     testRuleWrite: function (el, val) { queueFg(el, val, null, true, false, false); schedule(); },
     paintedRangeOf: function (e, tr) { try { var R = paintedRange(e, tr || textRect(e)); return { lo: rgbStr(R.lo), hi: rgbStr(R.hi), unknown: R.unknown }; } catch (x) { return String(x); } },   // r62 diagnostics

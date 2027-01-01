@@ -2696,6 +2696,43 @@ final class Harness {
         return r
     }
 
+    func runR63Gates() async throws -> [String: Any] {
+        print("== r63 gates (a blue link on a fill too light for 7:1, a lighter fill, lettering read in 4 rows, a white band under a sticky header, a picture that finds the read queue full, spot art on flat white)")
+        _ = try newWebView(noir: true, config: config(theme: "black"), width: 1280, height: 900)
+        try await load(html: try read((buildDir as NSString).appendingPathComponent("fixtures/gates/r63.html")), base: "http://\(siteHost)/r63.html")
+        await sleep(14000)
+        let probe = try read((buildDir as NSString).appendingPathComponent("fixtures/probe-r63.js"))
+        let r = try await call("return " + probe, world: noirWorld)
+        let v = try await vis()
+        func obj(_ d: [String: Any], _ id: String) -> [String: Any] { (d[id] as? [String: Any]) ?? [:] }
+        func rect(_ d: [String: Any], _ id: String) -> [Double] { (obj(d, id)["r"] as? [Double]) ?? [0, 0, 0, 0] }
+        func nums(_ c: String) -> [Double] { c.split(whereSeparator: { !"0123456789.".contains($0) }).compactMap { Double($0) } }
+        func blue(_ c: String) -> Bool { let n = nums(c); return c.hasPrefix("rgb") && n.count >= 3 && n[2] > n[0] + 25 }
+        let bmC = (obj(r, "bm")["c"] as? String) ?? "", blC = (obj(r, "bl")["c"] as? String) ?? ""
+        let bm = v.box(rect(r, "bm")).ink, bl = v.box(rect(r, "bl")).ink, lt = v.box(rect(r, "lt")).ink
+        let ltT = (obj(r, "lt")["t"] as? String) ?? "none", bdT = (obj(r, "bd")["t"] as? String) ?? "none"
+        let bdr = rect(r, "bd"), top = max(60, bdr[1]), bd = v.box([bdr[0], top, bdr[2], bdr[1] + bdr[3] - top]).mean
+        print("   r63 values: blue \(bmC) \(String(format: "%.2f", bm)) lighter \(blC) \(String(format: "%.2f", bl)) lettering \(ltT) \(String(format: "%.2f", lt)) band \(bdT) \(String(format: "%.3f", bd))")
+        gate("r63/a-blue-link-on-a-fill-too-light-for-7-to-1-keeps-its-blue-at-its-readable-floor", bm >= 4.5 && blue(bmC), r)
+        gate("r63/on-a-lighter-fill-it-turns-dark-in-its-hue-where-dark-reads-better", bl >= 4.5 && blue(blC), r)
+        gate("r63/lettering-in-a-wide-strip-read-in-4-rows-is-inverted-not-rimmed", ltT == "invert" && lt >= 4.5, r)
+        gate("r63/a-white-band-under-a-sticky-header-is-read-on-its-visible-part-and-dimmed", bdT == "wash" && bd < 0.1, r)
+        // The second page: thirty pictures arrive at once, the footer picture last; spot art on a flat white ground.
+        _ = try newWebView(noir: true, config: config(theme: "black"), width: 1280, height: 900)
+        try await load(html: try read((buildDir as NSString).appendingPathComponent("fixtures/gates/r63q.html")), base: "http://\(siteHost)/r63q.html")
+        await sleep(14000)
+        let probeQ = try read((buildDir as NSString).appendingPathComponent("fixtures/probe-r63q.js"))
+        let q = try await call("return " + probeQ, world: noirWorld)
+        let vq = try await vis()
+        let sky = obj(q, "sky"), spot = obj(q, "spot")
+        let skyT = (sky["timg"] as? String) ?? "none", skyW = (sky["why"] as? String) ?? "", spotT = (spot["timg"] as? String) ?? "none"
+        let skyL = vq.box(rect(q, "sky")).mean, spotL = vq.box(rect(q, "spot")).mean
+        print("   r63q values: footer picture \(skyT) \(skyW) \(String(format: "%.3f", skyL)) spot \(spotT) \(String(format: "%.3f", spotL))")
+        gate("r63q/a-picture-that-finds-the-read-queue-full-is-read-later-and-darkened", skyW.hasPrefix("scr:") && (skyT == "backdrop" || skyT == "invert") && skyL < 0.35, q)
+        gate("r63q/spot-art-on-a-flat-white-ground-is-darkened-not-a-light-box", (spotT == "backdrop" || spotT == "invert") && spotL < 0.35, q)
+        return ["r63": r, "r63q": q]
+    }
+
     /// Viewport snapshot as RGBA bytes + scale (device px per CSS px).
     func snapRGBA() async throws -> (buf: [UInt8], w: Int, h: Int, scale: Double, cg: CGImage) {
         guard let wv = webView else { throw HarnessError.badResult("no webview") }
@@ -3084,6 +3121,7 @@ final class Harness {
                 if want.contains("r60") { report["r60"] = try await runR60Gates() }
                 if want.contains("r61") { report["r61"] = try await runR61Gates() }
                 if want.contains("r62") { report["r62"] = try await runR62Gates() }
+                if want.contains("r63") { report["r63"] = try await runR63Gates() }
                 if want.contains("gemini") { report["gemini"] = try await runGeminiGates() }
                 if want.contains("lifecycle") { report["lifecycle"] = try await runLifecycle() }
                 if want.contains("closedShadow") { try await runClosedShadowSepia() }
@@ -3164,6 +3202,7 @@ final class Harness {
             report["r60"] = try await runR60Gates()
             report["r61"] = try await runR61Gates()
             report["r62"] = try await runR62Gates()
+            report["r63"] = try await runR63Gates()
             report["gemini"] = try await runGeminiGates()
             report["legibilityQuick"] = try await runLegibility(full: false, filter: nil, gate: true)
             report["lifecycle"] = try await runLifecycle()

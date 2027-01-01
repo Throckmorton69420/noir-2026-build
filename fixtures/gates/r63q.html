@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>r63q: a picture that finds the read queue full is still read; spot art on a flat white ground</title>
+<style>
+body{margin:0;background:#fff;color:#111;font:16px/1.4 sans-serif}
+.row{display:grid;grid-template-columns:repeat(14,70px);gap:6px;padding:12px}
+.row img{width:64px;height:64px;display:block}
+.foot{padding:16px 24px;display:flex;gap:40px;align-items:flex-end}
+</style></head><body>
+<div class="foot"><img id="spot" src="noir-ext://fixtures/r63q/spot.png" width="160" height="160" alt=""><p>Buy a home</p></div>
+<div class="row" id="row"></div>
+<div class="foot"><img id="sky" data-src="noir-ext://fixtures/r59/skyline.png" width="560" height="210" alt="Store: Expect more."></div>
+<script>
+(function(){
+  var row=document.getElementById("row");
+  for (var i=0;i<28;i++){ var im=document.createElement("img"); im.className="tile"; im.alt=""; im.setAttribute("data-src","noir-ext://fixtures/r63q/t"+(i<10?"0":"")+i+".png"); row.appendChild(im); }
+  // Lazy pictures arrive together, the footer picture last (Target's carousel row and footer skyline).
+  setTimeout(function(){ var all=document.querySelectorAll("img[data-src]"); for (var j=0;j<all.length;j++) all[j].src=all[j].getAttribute("data-src"); }, 1500);
+})();
+</script>
+</body></html>

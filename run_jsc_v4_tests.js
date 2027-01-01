@@ -7,7 +7,7 @@
  */
 var BUILD = arguments[0];
 var chrome;   // r35: set by Suite 29 L6 only
-var NOIR_VERSION = "2026.3.2-r62";   // the one version every suite checks (r33: was repeated literally in each suite)
+var NOIR_VERSION = "2026.3.2-r63";   // the one version every suite checks (r33: was repeated literally in each suite)
 var passes = 0;
 function assert(cond, msg) { if (!cond) throw new Error("ASSERT FAILED: " + msg); }
 function pass(msg) { passes++; print("PASS " + passes + ": " + msg); }
@@ -2208,7 +2208,7 @@ function r55check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) {
   });
   r55check("E4 only a picture shown as drawn is read, on screen, unobstructed, and the page's own styles come back after the read", function () {
     assert(src.indexOf('if (at && !q.guess && !(q.glyph ? SCR_GLYPH_READABLE : SCR_READABLE).test(at)) { pass(el, q.src, "verdict:" + at, q.glyph); passed++; continue; }') >= 0 && src.indexOf("var SCR_READABLE = /^(none|outline|unread-mark|dim|dim-rim)$/") >= 0, "shown as drawn or dimmed by brightness at read time");
-    assert(src.indexOf('if (!screenClear(el, p)) { pass(el, q.src, "covered", q.glyph); passed++; continue; }') >= 0 && src.indexOf("screenStyle(batch[i].el, null)") >= 0, "on screen, clear, restored");
+    assert(src.indexOf('else { pass(el, q.src, p ? "covered" : "off-screen", q.glyph); passed++; continue; }') >= 0 && src.indexOf("screenStyle(batch[i].el, null)") >= 0, "on screen, clear, restored");
   });
   r55check("E5 the copy rule's proposal is checked against the screen's ground", function () {
     assert(src.indexOf("fixS = wantS ? screenCheckCopy(T, wantS) : null;") >= 0, "check");
@@ -2546,6 +2546,48 @@ function r62check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) {
 })();
 assert(r62Checks.length === 0, r62Checks.length + " r62 check(s) failed:\n    " + r62Checks.join("\n    "));
 
+// ---- r63: the r62 Mac run and Safari findings ----
+var r63Checks = [];
+function r63check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) { r63Checks.push(name + ": " + (e && e.message || e)); print("  FAIL " + name + ": " + (e && e.message || e)); } }
+(function () {
+  var src = readFile(BUILD + "/noir-enhance.js");
+  r63check("AA1 a blue link on a fill too light for 7:1 keeps its blue at its readable floor; white only when no blue reads", function () {
+    var fill = { r: 40, g: 90, b: 180, a: 1 }, fg = { r: 40, g: 151, b: 255, a: 1 };
+    var p = E.pickReadable(fg, [fill], 7, 4.5);
+    assert(p && p.b > p.r + 25, "still blue: " + JSON.stringify(p));
+    assert(E.contrastRatio(p, fill) >= 4.5, "at its floor: " + E.contrastRatio(p, fill).toFixed(2));
+    var grey = { r: 128, g: 128, b: 128, a: 1 }, q = E.pickReadable({ r: 150, g: 150, b: 150, a: 1 }, [grey], 7, 4.5);
+    assert(q && E.contrastRatio(q, grey) >= 4.5, "grey copy on grey still reaches a readable floor: " + JSON.stringify(q));
+  });
+  r63check("AA2 lettering read in fewer than 8 rows: two parts of thin stroke ink count; one solid object never", function () {
+    var st = { opaqueShare: 0.113, vanish: 0.759, vanishChrom: 0.045, parts: 2, inkBlob: 0, inkShare: 0.759 };
+    assert(E.letteringStrip(st, 4) === true, "4 rows, 2 parts, no blob");
+    assert(E.letteringStrip({ opaqueShare: 0.113, vanish: 0.759, vanishChrom: 0.045, parts: 2, inkBlob: 0.6, inkShare: 0.759 }, 4) === false, "a solid blob is an object");
+    assert(E.letteringStrip(st, 32) === false, "at 32 rows, parts are counted as before");
+  });
+  r63check("AA3 spot art on an exactly flat white ground is darkened; a photo shot on white (noisy ground) and a product keep their rules", function () {
+    var st = { opaqueShare: 1, lumMean: 0.689, inkShare: 0.328, colour: 0.319, vanish: 0.108, vanishChrom: 0.892, ringBg: 1, ringMean: 1, ringDev: 0, edgeLight: 1, parts: 1, tainted: false };
+    var f = { motion: false, w: 160, h: 160, vw: 1920, authLum: 1, prodCtx: false, flat: false, imageInput: false, logo: false, control: false };
+    assert(E.decidePicture("merge", st, f, null) === "backdrop", "spot art: " + E.decidePicture("merge", st, f, null));
+    var ph = {}; for (var k in st) ph[k] = st[k]; ph.ringMean = 0.917; ph.ringBg = 0.83; ph.ringDev = 0.026;
+    assert(E.decidePicture("merge", ph, f, null) === "dim-photo", "photo shot on white: " + E.decidePicture("merge", ph, f, null));
+    var fp = {}; for (var j in f) fp[j] = f[j]; fp.prodCtx = true;
+    assert(E.decidePicture("merge", st, fp, null) === "merge", "a product keeps its studio tile");
+  });
+  r63check("AA4 a band half off screen or under a sticky header is read on the part of it that shows", function () {
+    assert(src.indexOf("function screenBandPart(el, cb)") >= 0 && src.indexOf("var bp = q.glyph ? null : screenBandPart(el, cb);") >= 0, "band part");
+  });
+  r63check("AA5 a picture that finds the read queue full is passed over as a guess and read once the queue drains", function () {
+    assert(src.indexOf("if (SCR.pics.length >= 24) { screenOverflowAdd(img, src, glyph); return false; }") >= 0, "kept, marked a guess");
+    assert(src.indexOf("if (screenOverflowDrain()) { screenSoon(); return; }") >= 0, "drained when the queue empties");
+  });
+  r63check("AA6 the settle check waits only for planning and scrolling, never for screen reads in flight", function () {
+    assert(src.indexOf("if (hasWork() || scrollBusy()) { finalSoon(); return; }\n      if (settleCheck()) return;") >= 0, "not held back by the reader");
+    assert(src.indexOf("if (SCR.busy || SCR.timer) { finalSoon(); return; }\n      if (!screenOn()) return;") >= 0, "the screen sweep still waits for the reader");
+  });
+})();
+assert(r63Checks.length === 0, r63Checks.length + " r63 check(s) failed:\n    " + r63Checks.join("\n    "));
+
 pass("r50: one final judgment per line of copy, stripped marks, background shade, page-drawn placeholders, small pictures and negatives (r49 Safari run)");
 pass("r51: repair sweep, late sheets, outranked forms, see-through pills over photos, grey wordmarks drawn for white (r50 Safari run)");
 pass("r52: hidden-by-colour copy kept hidden, picture copy left to the picture model, self-backed badges, logo links (r51 Safari run)");
@@ -2558,6 +2600,7 @@ pass("r59: copy over a picture is not its ink, lettering strips, pictures on the
 pass("r60: one owner per element colour, the final on-screen check, picture verdict as a pure function of read and facts, reads logged for replay (r59 Mac run and Safari run)");
 pass("r61: light panels no element owns (pseudo layers) darkened from the screen, photos kept (r60 review)");
 pass("r62: the settle check: every line against what its boxes paint once Noir is idle, the ground a picture could be, the copy's own hue on a certain ground (r61 review)");
+pass("r63: blue kept at its floor, lettering on short reads, bands under sticky headers, pictures read past a full queue, spot art on flat white (r62 Mac run and Safari run)");
 pass("r57: tiles keep the picture's shape, guessed verdicts read on screen, small self-backed icons and logo tiles keep their pair, copy reads follow their ground (r55 Safari run)");
 
 print("ALL " + passes + " JSC v4 SUITES PASSED");
