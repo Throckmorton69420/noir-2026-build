@@ -2768,6 +2768,30 @@ final class Harness {
         return r
     }
 
+    func runR65Gates() async throws -> [String: Any] {
+        print("== r65 gates (a card picture under a graphic drawn in a layer hit testing skips, the card's title)")
+        _ = try newWebView(noir: true, config: config(theme: "black"), width: 1920, height: 1080)
+        try await load(html: try read((buildDir as NSString).appendingPathComponent("fixtures/gates/r65.html")), base: "http://\(siteHost)/r65.html")
+        await sleep(14000)
+        let probe = try read((buildDir as NSString).appendingPathComponent("fixtures/probe-r65.js"))
+        let r = try await call("return " + probe, world: noirWorld)
+        let v = try await vis()
+        func obj(_ d: [String: Any], _ id: String) -> [String: Any] { (d[id] as? [String: Any]) ?? [:] }
+        func med(_ a: [Double]) -> Double { let s = a.sorted(); return s.isEmpty ? -1 : s[s.count / 2] }
+        let ir = (obj(r, "img")["r"] as? [Double]) ?? [0, 0, 0, 0], tr = (obj(r, "head")["tr"] as? [Double]) ?? [0, 0, 0, 0]
+        var vp: [Double] = []; for x in stride(from: 20.0, to: 250.0, by: 10.0) { for y in stride(from: 250.0, to: 440.0, by: 10.0) { vp.append(v.at([ir[0] + x, ir[1] + y])) } }
+        var gp: [Double] = []; for x in stride(from: 0.0, to: min(tr[2], 200.0), by: 8.0) { for y in stride(from: 0.0, to: 20.0, by: 4.0) { gp.append(v.at([tr[0] + x, tr[1] + tr[3] + 14 + y])) } }
+        let vis0 = med(vp), gnd = med(gp)
+        let hc = (obj(r, "head")["c"] as? String) ?? "", hn = hc.split(whereSeparator: { !"0123456789.".contains($0) }).compactMap { Double($0) }
+        let hl = hn.count >= 3 ? Harness.lumOf((hn[0], hn[1], hn[2])) : 0
+        let con = max(gnd < 0 ? 0 : Harness.wcag(hl, gnd) * (hn.count >= 3 && hc.hasPrefix("rgb") ? 1 : 0), v.box(tr).ink)
+        let imgT = (obj(r, "img")["timg"] as? String) ?? "none"
+        print("   r65 values: card \(imgT) \(String(format: "%.3f", vis0)) title \(hc) on \(String(format: "%.3f", gnd)) \(String(format: "%.2f", con))")
+        gate("r65/a-card-picture-under-a-graphic-drawn-in-a-layer-hit-testing-skips-is-darkened", vis0 >= 0 && vis0 < 0.35, r)
+        gate("r65/its-title-reads-on-the-darkened-card", con >= 4.5, r)
+        return r
+    }
+
     /// Viewport snapshot as RGBA bytes + scale (device px per CSS px).
     func snapRGBA() async throws -> (buf: [UInt8], w: Int, h: Int, scale: Double, cg: CGImage) {
         guard let wv = webView else { throw HarnessError.badResult("no webview") }
@@ -3158,6 +3182,7 @@ final class Harness {
                 if want.contains("r62") { report["r62"] = try await runR62Gates() }
                 if want.contains("r63") { report["r63"] = try await runR63Gates() }
                 if want.contains("r64") { report["r64"] = try await runR64Gates() }
+                if want.contains("r65") { report["r65"] = try await runR65Gates() }
                 if want.contains("gemini") { report["gemini"] = try await runGeminiGates() }
                 if want.contains("lifecycle") { report["lifecycle"] = try await runLifecycle() }
                 if want.contains("closedShadow") { try await runClosedShadowSepia() }
@@ -3240,6 +3265,7 @@ final class Harness {
             report["r62"] = try await runR62Gates()
             report["r63"] = try await runR63Gates()
             report["r64"] = try await runR64Gates()
+            report["r65"] = try await runR65Gates()
             report["gemini"] = try await runGeminiGates()
             report["legibilityQuick"] = try await runLegibility(full: false, filter: nil, gate: true)
             report["lifecycle"] = try await runLifecycle()

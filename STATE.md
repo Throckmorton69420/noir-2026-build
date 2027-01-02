@@ -1,4 +1,12 @@
-# STATE — Noir 2026.3.2 patched build   (updated 2027-01-02, 2026.3.2-r64)
+# STATE — Noir 2026.3.2 patched build   (updated 2027-01-02, 2026.3.2-r65)
+
+## r65 (2027-01-02)
+- hitAllOn(el): a constructed sheet (* { pointer-events: auto !important }) adopted for a synchronous hit grid, then
+  dropped. Used by screenMasks (boxes over a picture in pointer-events:none layers are masked; opacity < 0.05 masks nothing)
+  and by copyMediaUnder for copy the hit test misses (cached 1 s per line), so copyGroundSig sees the picture's verdict.
+- askBackdrop(img, src, kind): after planImage (and the huge path) shows a decorative picture as drawn, a media scan that
+  already passed it runs again, once per file, so judgeBackdrop can darken it.
+- Gate r65 (2, viewport 1920x1080) in Swift runR65Gates and macgates.sh; JSC suite AC1-AC3.
 
 ## r64 (2027-01-02)
 - classifyImagePixels: a dark colour (ink luminance < 0.08) drawn at AA for white and under 3:1 on the current ground is

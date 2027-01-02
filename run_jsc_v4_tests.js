@@ -7,7 +7,7 @@
  */
 var BUILD = arguments[0];
 var chrome;   // r35: set by Suite 29 L6 only
-var NOIR_VERSION = "2026.3.2-r64";   // the one version every suite checks (r33: was repeated literally in each suite)
+var NOIR_VERSION = "2026.3.2-r65";   // the one version every suite checks (r33: was repeated literally in each suite)
 var passes = 0;
 function assert(cond, msg) { if (!cond) throw new Error("ASSERT FAILED: " + msg); }
 function pass(msg) { passes++; print("PASS " + passes + ": " + msg); }
@@ -2645,6 +2645,27 @@ function r64check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) {
 })();
 assert(r64Checks.length === 0, r64Checks.length + " r64 check(s) failed:\n    " + r64Checks.join("\n    "));
 
+// ---- r65: the r64 Mac run and Gemini's findings ----
+var r65Checks = [];
+function r65check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) { r65Checks.push(name + ": " + (e && e.message || e)); print("  FAIL " + name + ": " + (e && e.message || e)); } }
+(function () {
+  var src = readFile(BUILD + "/noir-enhance.js");
+  r65check("AC1 a picture's read masks boxes laid over it even in a layer hit testing skips (a sheet adopted only for the grid)", function () {
+    assert(src.indexOf("var hitOff = hitAllOn(img);") >= 0 && src.indexOf("finally { hitOff();") >= 0, "grid runs with every box hit-testable, then restores");
+    assert(src.indexOf('sh.replaceSync("* { pointer-events: auto !important; }");') >= 0, "a constructed sheet, no element written");
+    assert(src.indexOf('ecs.visibility !== "visible" || parseFloat(ecs.opacity) < 0.05') >= 0, "a box at no opacity masks nothing");
+  });
+  r65check("AC2 copy hit testing skips finds the picture under it, so its read follows the picture's verdict", function () {
+    assert(src.indexOf("if (st.indexOf(T) < 0 && !st.some(function (x) { return T.contains(x); })) {") >= 0, "fallback only for copy the hit test misses");
+    assert(src.indexOf("hitAllMedia.set(T, { t: now, x: cx, y: cy, st: st });") >= 0, "once a second per line");
+  });
+  r65check("AC3 a decorative picture shown as drawn that the media scan passed first is scanned again, once per file", function () {
+    assert(src.indexOf("else askBackdrop(img, src, kind);") >= 0 && src.indexOf("else if (!hasCopy) askBackdrop(img, bsrc,") >= 0, "both picture paths ask");
+    assert(src.indexOf("if (rec.kind === \"backdrop\" || rec.bdAsked === src) return;") >= 0, "once per file");
+  });
+})();
+assert(r65Checks.length === 0, r65Checks.length + " r65 check(s) failed:\n    " + r65Checks.join("\n    "));
+
 pass("r50: one final judgment per line of copy, stripped marks, background shade, page-drawn placeholders, small pictures and negatives (r49 Safari run)");
 pass("r51: repair sweep, late sheets, outranked forms, see-through pills over photos, grey wordmarks drawn for white (r50 Safari run)");
 pass("r52: hidden-by-colour copy kept hidden, picture copy left to the picture model, self-backed badges, logo links (r51 Safari run)");
@@ -2659,6 +2680,7 @@ pass("r61: light panels no element owns (pseudo layers) darkened from the screen
 pass("r62: the settle check: every line against what its boxes paint once Noir is idle, the ground a picture could be, the copy's own hue on a certain ground (r61 review)");
 pass("r63: blue kept at its floor, lettering on short reads, bands under sticky headers, pictures read past a full queue, spot art on flat white (r62 Mac run and Safari run)");
 pass("r64: dark colours lost on black (navy wordmarks), flat art grounded on one edge inverted hue-kept (r63 Mac run and Gemini run)");
+pass("r65: boxes laid over a picture masked in layers hit testing skips, copy there follows its picture, decorative pictures scanned after their verdict (r64 Mac run and Gemini run)");
 pass("r57: tiles keep the picture's shape, guessed verdicts read on screen, small self-backed icons and logo tiles keep their pair, copy reads follow their ground (r55 Safari run)");
 
 print("ALL " + passes + " JSC v4 SUITES PASSED");

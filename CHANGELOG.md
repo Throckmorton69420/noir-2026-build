@@ -11,6 +11,25 @@ All notable changes to the patched Noir Safari extension (macOS WebExtension, ma
 
 ---
 
+## [2026.3.2-r65] - 2027-01-02
+Gemini's r64 Safari round. Confirmed fixed: USPS's "USPS.COM" wordmark (light, header and footer) and Target's footer
+skyline (dark, with white lettering and a red bullseye). Nike, Zillow, Stripe's marketplace icons, CVS's ExtraCare card
+and Student Aid stayed right; Reddit, Etsy and YouTube clean. One regression, closed here. fixtures/gates/r65.html fails
+1 of its 2 checks on r64 and passes 2 of 2 on r65.
+- **Stripe's "Embed payments in your platform" card was a white box.** Stripe draws the whole card in a layer hit testing
+  skips (pointer-events: none on the card, its background picture and the product graphic over it). In r64 the card's
+  picture was read from the screen for the first time: the read saw the graphic's dark dashboard as the picture's own
+  pixels, found no light ground and kept the picture as drawn. Three general fixes:
+  - While a read's masks are found, every box takes hit tests (a style sheet adopted for the moment and then dropped;
+    no element is written and nothing paints in between). Boxes laid over a picture are now masked out of its read
+    whatever their pointer-events, and a read that is mostly covered is passed over.
+  - Copy that hit testing skips now finds the picture under it, so a screen read of that copy is dropped when the
+    picture's verdict changes, and the copy is judged again on the darkened picture (the card's title turned light).
+  - The media scan darkens a decorative picture under its card's content only once the picture has a verdict, and it
+    could run first and never again (a card whose copy comes before its picture in the markup). A picture shown as
+    drawn that the scan already passed is now scanned again, once per picture file.
+- CVS's footer right column (muted grey, about 8:1) and Nike's grey spacer band above "NIKE TRAINING" are as intended.
+
 ## [2026.3.2-r64] - 2027-01-02
 Gemini's r63 Safari round, closed in the cloud. Gemini confirmed Nike's lettering and band, Zillow's spot pictures,
 Stripe's marketplace tiles and CVS's ExtraCare card fixed, and Student Aid, Reddit, Etsy and YouTube clean. Two findings

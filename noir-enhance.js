@@ -1,4 +1,4 @@
-/* Noir Enhance v4 — lazy geometry / pixel / motion engine (2026.3.2-r64).
+/* Noir Enhance v4 — lazy geometry / pixel / motion engine (2026.3.2-r65).
  * Core Noir owns every colour (and, Patch 19, exposes the author's originals as --noir-o-bg / --noir-o-fg).
  * This layer decides only what CSS cannot: text that Core left below min(author contrast, WCAG AA), transparent
  * images whose backdrop flipped light -> dark (pixels decide invert vs. author plate, one verdict per visual group),
@@ -164,7 +164,7 @@
     var host = "";
     try { host = String(location.hostname || ""); } catch (_) {}
     return {
-      version: "2026.3.2-r64",
+      version: "2026.3.2-r65",
       exportedAt: new Date().toISOString(),
       enabled: diagEnabled,
       host: host,
@@ -3992,6 +3992,7 @@
       whyPic(img, "huge:" + (big && !big.tainted ? (big.screen ? "scr" : "px") : "tainted") + ":" + bk);
       decide(img, bk === "stage" || bk === "merge" || bk === "plate" ? bk : "none-light", L, rect);
       if (hasCopy && (bk === "stage" || bk === "merge" || bk === "plate") && mediaIO) { mediaScanned.delete(img); try { mediaIO.unobserve(img); mediaIO.observe(img); } catch (_) {} }
+      else if (!hasCopy) askBackdrop(img, bsrc, bk === "stage" || bk === "merge" || bk === "plate" ? bk : "none-light");
       return;
     }
     var src = px.currentSrc || px.src || "";
@@ -4013,6 +4014,20 @@
     if (diagEnabled && stats && stats.screen && !over) logRead(img, src, L, kind0, kind);
     decide(img, kind, L, rect);
     if (over && mediaIO) { mediaScanned.delete(img); try { mediaIO.unobserve(img); mediaIO.observe(img); } catch (_) {} }
+    else askBackdrop(img, src, kind);
+  }
+  // r65: the media scan judges a decorative picture as its card's backdrop only once the picture is shown as drawn, and
+  // the scan can run first: a card whose copy comes before its background picture in the markup (Stripe's bento cards)
+  // was scanned before its verdict and never again, so it stayed a white card (r64 run, where a screen read had hidden
+  // this until then). Once per picture file, a picture shown as drawn that the scan already passed is scanned again.
+  function askBackdrop(img, src, kind) {
+    if (kind !== "none" && kind !== "none-light" && kind !== "dim-photo") return;
+    if (!mediaIO || !mediaScanned.has(img) || !decorativePicture(img)) return;
+    var rec = record.get(img) || {};
+    if (rec.kind === "backdrop" || rec.bdAsked === src) return;
+    rec.bdAsked = src; record.set(img, rec);
+    mediaScanned.delete(img);
+    if (mediaQueue.indexOf(img) === -1) mediaQueue.push(img);
   }
   // r46: one decision for every picture, from what the page shows and what is known of its pixels. It replaces the
   // r37-r45 chain of exceptions, each written for one Safari run (white tiles behind marks, grey tiles behind
@@ -5022,6 +5037,22 @@
     }
     return out;
   }
+  // r65: while the masks are found, every box in the picture's tree takes hit tests. A page that draws a whole card in a
+  // layer hit testing skips (Stripe's bento cards: pointer-events: none on the card, its background picture and the
+  // product graphic laid over it) gave the grid nothing over the picture, so the read took the graphic's dark dashboard
+  // for the picture's own pixels, found no light ground and kept the card as drawn: a white box (r64 Gemini run). A
+  // constructed sheet is adopted for the synchronous grid and dropped after it: no element is written, nothing paints.
+  function hitAllOn(el) {
+    var tgt = null, sh = null;
+    try {
+      var root = el.getRootNode ? el.getRootNode() : document;
+      tgt = root && root.adoptedStyleSheets !== undefined ? root : document;
+      if (typeof CSSStyleSheet !== "function" || !tgt.adoptedStyleSheets) return function () {};
+      sh = new CSSStyleSheet(); sh.replaceSync("* { pointer-events: auto !important; }");
+      tgt.adoptedStyleSheets = tgt.adoptedStyleSheets.concat([sh]);
+    } catch (_) { return function () {}; }
+    return function () { try { tgt.adoptedStyleSheets = tgt.adoptedStyleSheets.filter(function (x) { return x !== sh; }); } catch (_) {} };
+  }
   // r56: what the page lays over a picture (its copy, a graphic, a badge) is on screen too, and a read would count it as the
   // picture's own pixels (the r48 card's UI graphic made its light photo read as a shaded object). Those boxes are found
   // with a grid of hit tests and the copy's own text boxes, and their pixels are filled from the picture around them.
@@ -5037,6 +5068,7 @@
     var cols = Math.max(8, Math.min(24, Math.ceil(p.w / 32))), rows = Math.max(4, Math.min(16, Math.ceil(p.h / 24)));
     var pe0 = img.style.getPropertyValue("pointer-events"), pp0 = img.style.getPropertyPriority("pointer-events");
     img.style.setProperty("pointer-events", "auto", "important");
+    var hitOff = hitAllOn(img);
     try {
       for (var gy = 0; gy < rows; gy++) for (var gx = 0; gx < cols; gx++) {
         var st = hitStackOf(img, p.x + p.w * (gx + 0.5) / cols, p.y + p.h * (gy + 0.5) / rows);
@@ -5046,14 +5078,14 @@
           if (seen.indexOf(E) !== -1 || composedContains(E, img)) continue;
           seen.push(E);
           var EL = layerOf(E), ecs = EL.cs;
-          if (!ecs || ecs.visibility !== "visible") continue;
+          if (!ecs || ecs.visibility !== "visible" || parseFloat(ecs.opacity) < 0.05) continue;
           if (hasDirectText(E)) add(textRect(E), textReach(ecs));
           if (EL.curOwn.a >= 0.05 || hasUrlImage(ecs.backgroundImage) || /gradient\(/.test(ecs.backgroundImage || "") || /^(IMG|VIDEO|CANVAS|svg|SVG|PICTURE|IFRAME|INPUT|BUTTON|SELECT|TEXTAREA)$/.test(E.tagName)) add(E.getBoundingClientRect(), 1 + shadowReach(ecs.boxShadow));
         }
       }
       var oc = overlayCopy(img, p);
       for (var o = 0; o < oc.length; o++) add(oc[o].r, oc[o].pad);
-    } catch (_) {} finally { if (pe0) img.style.setProperty("pointer-events", pe0, pp0); else img.style.removeProperty("pointer-events"); }
+    } catch (_) {} finally { hitOff(); if (pe0) img.style.setProperty("pointer-events", pe0, pp0); else img.style.removeProperty("pointer-events"); }
     try { var co = copyOver(img, img.getBoundingClientRect()); for (var c = 0; c < co.length; c++) add(textRect(co[c]), textReach(layerOf(co[c]).cs)); } catch (_) {}
     return out;
   }
@@ -5178,6 +5210,10 @@
   // r58: the pictures under a line of copy (what elementsFromPoint stacks below its middle): img, video, canvas and boxes
   // with a background url(). A copy read is taken only once these have painted, and it holds only while they show the
   // same file under the same treatment.
+  // r65: copy that hit testing skips (pointer-events: none, Stripe's bento card titles over their background pictures)
+  // found no picture under it, so its screen read never knew the picture was darkened afterwards and kept the dark ink it
+  // chose for the picture as drawn. Its stack is taken with every box hit-testable (once a second per line of copy).
+  var hitAllMedia = new WeakMap();
   function copyMediaUnder(T) {
     var out = [];
     try {
@@ -5185,6 +5221,15 @@
       if (!(tr.width > 0)) return out;
       var cx = tr.left + tr.width / 2, cy = tr.top + tr.height / 2;
       var st = (root && root.elementsFromPoint ? root.elementsFromPoint(cx, cy) : document.elementsFromPoint(cx, cy)) || [];
+      if (st.indexOf(T) < 0 && !st.some(function (x) { return T.contains(x); })) {
+        var hc = hitAllMedia.get(T), now = Date.now();
+        if (hc && now - hc.t < 1000 && hc.x === cx && hc.y === cy) st = hc.st;
+        else {
+          var off = hitAllOn(T);
+          try { st = (root && root.elementsFromPoint ? root.elementsFromPoint(cx, cy) : document.elementsFromPoint(cx, cy)) || []; } finally { off(); }
+          hitAllMedia.set(T, { t: now, x: cx, y: cy, st: st });
+        }
+      }
       for (var i = 0; i < st.length && out.length < 4; i++) {
         var e = st[i], ln = e.localName;
         if (e === document.documentElement || e === document.body) break;
