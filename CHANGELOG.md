@@ -11,6 +11,32 @@ All notable changes to the patched Noir Safari extension (macOS WebExtension, ma
 
 ---
 
+## [2026.3.2-r66] - 2027-01-02
+The r65 Mac run passed every check but one: on r65's own page (fixtures/gates/r65.html) the darkened card's title came out
+rgb(150, 150, 150) on the card, 2.77:1. Gemini's r65 Safari round showed the same card on stripe.com: the card is dark now,
+its title a slate blue at 3.06:1. fixtures/gates/r66.html (two darkened cards, a muted title and a navy one, with every
+colour each title takes recorded frame by frame) fails 1 of its 3 checks on r65 and passes 3 of 3 on r66.
+- **Large copy over a darkened picture aimed for 3:1.** When a picture under copy turns into a backdrop (darkened with
+  brightness(0.32)), the copy over it is judged again on the darkened ground. A new colour the model made there aimed for
+  the bare 3:1 that large text needs, a 161 grey, and the screen read that lifts it to the crisp 7:1 came half a second
+  later in the cloud and never came in time on the Mac. A colour the model makes for copy on a dark ground now aims for
+  the same crisp floor a screen fix does, so the title reads from the frame the card darkens.
+- **The own-hue step of a screen fix stopped at 3:1 for large copy.** pickReadable keeps the copy's own hue at a lower
+  floor when the crisp one would wash the hue out (r63: a blue link on a mid-blue button stays blue at 4.5:1). For large
+  copy that floor was 3:1, so Stripe's slate title kept its hue at 3.06:1. The own-hue floor is now never below 4.5:1.
+- **A read of the copy's ground matched a picture whose verdict was written in the same slice.** copyGroundSig now reads
+  the picture's pending verdict from the record, as authorGround does since r48, so a colour chosen on the picture as it
+  was drawn is not held once the picture has a new verdict.
+- Gate r66 (3, viewport 1920x1080) in Swift runR66Gates and the cloud gate set; JSC suite AD1-AD3; mac_update.sh gates
+  through r66.
+- Measured: JSC 59/59, cloud verify OK, every cloud gate passes (34 of 34, normal and Mac-like), the 14 fixtures unchanged,
+  the 65 saved pages the same as r65 site by site (tuned 1 of 981 lines lost, untuned 17 of 4979; Google's saved page
+  shows 3 more lost lines on r65 too when measured today), no new light boxes. The r65 Gemini log's 106 picture reads
+  replay to the same verdicts as on r65.
+- Left for the next round: Target's "Deals" QR banner is darkened since r65 (its copy reads; the QR code is two-tone grey
+  on dark now). Stripe's animated Pay button in the Embed payments card never reached the engine in the log; the next
+  Gemini round captures its frames.
+
 ## [2026.3.2-r65] - 2027-01-02
 Gemini's r64 Safari round. Confirmed fixed: USPS's "USPS.COM" wordmark (light, header and footer) and Target's footer
 skyline (dark, with white lettering and a red bullseye). Nike, Zillow, Stripe's marketplace icons, CVS's ExtraCare card

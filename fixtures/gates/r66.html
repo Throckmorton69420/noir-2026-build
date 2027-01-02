@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>r66: copy over a picture that turns into a backdrop is judged on the darkened picture</title>
+<style>
+body{margin:0;background:#fff;color:#111;font:16px/1.4 sans-serif}
+.wrap{padding:16px 24px}
+.card+.card{margin-top:24px}
+.card{position:relative;width:1232px;height:450px;border-radius:8px}
+.inner{position:absolute;inset:0;pointer-events:none;border-radius:8px;overflow:hidden;background:#fff}
+.inner img{pointer-events:none}
+.bg{position:absolute;inset:0}
+.bg img{display:block;width:100%;height:100%}
+.graphic{position:absolute;inset:0;z-index:1}
+.dash{position:absolute;left:420px;top:16px;width:720px;height:434px;background:#fff;border-radius:8px 8px 0 0;box-shadow:0 10px 30px rgba(50,50,93,.25)}
+.dash h4{margin:16px 24px;color:#061b31;font-size:15px}
+.dash .row{margin:0 24px;padding:9px 0;border-top:1px solid #e3e8ee;color:#425466;font-size:13px}
+.pay{position:absolute;left:270px;top:100px;width:296px;height:326px;background:#fff;border-radius:10px;box-shadow:0 16px 32px rgba(50,50,93,.2)}
+.pay p{margin:16px;color:#061b31;font-size:14px}
+.content{position:absolute;inset:0;z-index:2}
+.text{position:absolute;top:32px;left:24px;max-width:21ch;font-size:26px;line-height:1.2;color:#64748d;pointer-events:none}
+</style></head><body>
+<div class="wrap"><h2>Modular solutions</h2>
+<div class="card" id="card"><div class="inner">
+<div class="content"><h3 class="text" id="head">Embed payments in your platform</h3></div>
+<div class="graphic"><div class="pay"><p>Order summary</p><p>Single class</p><p>Total</p></div><div class="dash"><h4>Connected accounts</h4><div class="row">Vital Flow</div><div class="row">Daybreak Yoga</div><div class="row">Sacred Space</div><div class="row">Harmony Flow</div><div class="row">Zenith Zen</div></div></div>
+<div class="bg"><picture><img id="bgimg" src="noir-ext://fixtures/r65/bento.jpg" width="1232" height="450" alt=""></picture></div>
+</div></div>
+<div class="card" id="cardB"><div class="inner">
+<div class="content"><h3 class="text" id="headB" style="color:#061b31">Accept payments globally</h3></div>
+<div class="graphic"><div class="pay"><p>Order summary</p><p>Single class</p><p>Total</p></div><div class="dash"><h4>Connected accounts</h4><div class="row">Vital Flow</div><div class="row">Daybreak Yoga</div><div class="row">Sacred Space</div><div class="row">Harmony Flow</div><div class="row">Zenith Zen</div></div></div>
+<div class="bg"><picture><img id="bgimgB" src="noir-ext://fixtures/r65/bento.jpg" width="1232" height="450" alt=""></picture></div>
+</div></div></div>
+<div id="r66log" hidden></div>
+<script>
+// r66: every colour a heading takes while its picture is a backdrop, frame by frame (the page's own world).
+window.__r66 = { A: [], B: [] };
+(function () {
+  var t0 = performance.now();
+  function look(k, hid, iid) {
+    var h = document.getElementById(hid), i = document.getElementById(iid); if (!h || !i) return;
+    var st = { tim: i.getAttribute("data-noir-timg"), c: getComputedStyle(h).color, f: getComputedStyle(i).filter };
+    var L = window.__r66[k], p = L[L.length - 1];
+    if (!p || p.tim !== st.tim || p.c !== st.c || p.f !== st.f) { st.t = Math.round(performance.now() - t0); st.n = 1; L.push(st); } else p.n++;
+  }
+  (function tick() { look("A", "head", "bgimg"); look("B", "headB", "bgimgB"); if (performance.now() - t0 < 13000) requestAnimationFrame(tick); else document.getElementById("r66log").setAttribute("data-log", JSON.stringify(window.__r66)); })();
+})();
+</script>
+</body></html>

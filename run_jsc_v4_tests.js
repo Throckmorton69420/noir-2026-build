@@ -7,7 +7,7 @@
  */
 var BUILD = arguments[0];
 var chrome;   // r35: set by Suite 29 L6 only
-var NOIR_VERSION = "2026.3.2-r65";   // the one version every suite checks (r33: was repeated literally in each suite)
+var NOIR_VERSION = "2026.3.2-r66";   // the one version every suite checks (r33: was repeated literally in each suite)
 var passes = 0;
 function assert(cond, msg) { if (!cond) throw new Error("ASSERT FAILED: " + msg); }
 function pass(msg) { passes++; print("PASS " + passes + ": " + msg); }
@@ -2666,6 +2666,27 @@ function r65check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) {
 })();
 assert(r65Checks.length === 0, r65Checks.length + " r65 check(s) failed:\n    " + r65Checks.join("\n    "));
 
+// ---- r66: the r65 Mac run and Gemini's findings ----
+var r66Checks = [];
+function r66check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) { r66Checks.push(name + ": " + (e && e.message || e)); print("  FAIL " + name + ": " + (e && e.message || e)); } }
+(function () {
+  var src = readFile(BUILD + "/noir-enhance.js"), P = E.parseColor;
+  r66check("AD1 a large heading's own hue is kept only at 4.5:1 or more (Stripe's slate card title, 3.06:1 on the darkened card)", function () {
+    var c = E.pickReadable(P("rgb(6,27,49)"), [P("rgb(80,80,80)")], 7, 3), cr = E.contrastRatio(c, P("rgb(80,80,80)"));
+    assert(cr >= 4.5, "heading reads " + cr.toFixed(2) + ":1");
+    var o = E.rgbToOklch(c.r, c.g, c.b); assert(o.C >= 0.04, "still its own hue: C " + o.C.toFixed(3));
+    var b = E.pickReadable(P("rgb(0,90,220)"), [P("rgb(40,90,200)")], 7, 4.5);
+    assert(E.contrastRatio(b, P("rgb(40,90,200)")) >= 4.5, "r63's blue link on a mid-blue button still reads at its floor");
+  });
+  r66check("AD2 a colour the model makes for copy over a dark ground aims for the crisp floor (the 161 grey on the darkened card)", function () {
+    assert(src.indexOf("else if (choice === \"adapt\" && pick) {") >= 0 && src.indexOf("Math.max(target, 7), target); if (adP && minContrastOver(adP, 1, adG) > minContrastOver(pick, 1, adG)) pick = adP;") >= 0, "adapted picks lifted on dark grounds");
+  });
+  r66check("AD3 a read of the copy's ground is stale once a picture under it has a new verdict, even before the verdict's attribute is written", function () {
+    assert(src.indexOf("var mrc = record.get(me), mt = mrc && mrc.timg !== undefined ? mrc.timg : me.getAttribute(\"data-noir-timg\");") >= 0, "sig reads the pending verdict");
+  });
+})();
+assert(r66Checks.length === 0, r66Checks.length + " r66 check(s) failed:\n    " + r66Checks.join("\n    "));
+
 pass("r50: one final judgment per line of copy, stripped marks, background shade, page-drawn placeholders, small pictures and negatives (r49 Safari run)");
 pass("r51: repair sweep, late sheets, outranked forms, see-through pills over photos, grey wordmarks drawn for white (r50 Safari run)");
 pass("r52: hidden-by-colour copy kept hidden, picture copy left to the picture model, self-backed badges, logo links (r51 Safari run)");
@@ -2681,6 +2702,7 @@ pass("r62: the settle check: every line against what its boxes paint once Noir i
 pass("r63: blue kept at its floor, lettering on short reads, bands under sticky headers, pictures read past a full queue, spot art on flat white (r62 Mac run and Safari run)");
 pass("r64: dark colours lost on black (navy wordmarks), flat art grounded on one edge inverted hue-kept (r63 Mac run and Gemini run)");
 pass("r65: boxes laid over a picture masked in layers hit testing skips, copy there follows its picture, decorative pictures scanned after their verdict (r64 Mac run and Gemini run)");
+pass("r66: copy over a picture that turns into a backdrop reads from the moment it darkens, large copy's own hue kept only at 4.5:1 or more (r65 Mac run and Gemini run)");
 pass("r57: tiles keep the picture's shape, guessed verdicts read on screen, small self-backed icons and logo tiles keep their pair, copy reads follow their ground (r55 Safari run)");
 
 print("ALL " + passes + " JSC v4 SUITES PASSED");

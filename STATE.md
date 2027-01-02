@@ -1,4 +1,12 @@
-# STATE — Noir 2026.3.2 patched build   (updated 2027-01-02, 2026.3.2-r65)
+# STATE — Noir 2026.3.2 patched build   (updated 2027-01-02, 2026.3.2-r66)
+
+## r66 (2027-01-02)
+- planTextOverMedia: an "adapt" pick on a dark ground (band, else the sampled range; every ground below 0.4) is lifted with
+  pickReadable to max(target, 7), like screenFixTarget. Screen fixes (fixS) are already at that floor.
+- pickReadable: the own-hue fallback floor is min(crisp, max(floor, 4.5)).
+- copyGroundSig: the media's verdict comes from record.get(me).timg when set (pending writes), else the attribute.
+- Gate r66 (3, viewport 1920x1080, page-world recorder of each title's colours, flushed to #r66log at 13 s) in Swift
+  runR66Gates and macgates.sh; JSC suite AD1-AD3.
 
 ## r65 (2027-01-02)
 - hitAllOn(el): a constructed sheet (* { pointer-events: auto !important }) adopted for a synchronous hit grid, then

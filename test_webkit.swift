@@ -2792,6 +2792,45 @@ final class Harness {
         return r
     }
 
+    func runR66Gates() async throws -> [String: Any] {
+        print("== r66 gates (copy over a picture that turns into a backdrop reads from the moment it darkens)")
+        _ = try newWebView(noir: true, config: config(theme: "black"), width: 1920, height: 1080)
+        try await load(html: try read((buildDir as NSString).appendingPathComponent("fixtures/gates/r66.html")), base: "http://\(siteHost)/r66.html")
+        await sleep(14000)
+        let probe = try read((buildDir as NSString).appendingPathComponent("fixtures/probe-r66.js"))
+        let r = try await call("return " + probe, world: noirWorld)
+        let v = try await vis()
+        func obj(_ d: [String: Any], _ id: String) -> [String: Any] { (d[id] as? [String: Any]) ?? [:] }
+        func med(_ a: [Double]) -> Double { let s = a.sorted(); return s.isEmpty ? -1 : s[s.count / 2] }
+        var vis0: [Double] = []
+        for k in ["img", "imgB"] {
+            let ir = (obj(r, k)["r"] as? [Double]) ?? [0, 0, 0, 0]
+            var vp: [Double] = []; for x in stride(from: 20.0, to: 250.0, by: 10.0) { for y in stride(from: 250.0, to: 440.0, by: 10.0) { vp.append(v.at([ir[0] + x, ir[1] + y])) } }
+            vis0.append(med(vp))
+        }
+        var bad: [String] = []
+        let hist = obj(r, "hist")
+        for k in ["A", "B"] {
+            for s in (hist[k] as? [[String: Any]]) ?? [] {
+                let n = (s["n"] as? Double) ?? Double((s["n"] as? Int) ?? 0), cr = (s["cr"] as? Double) ?? 0
+                if (s["tim"] as? String) == "backdrop" && n >= 4 && cr < 4.5 { bad.append("\(k) \((s["c"] as? String) ?? "?") \(cr) x\(Int(n))") }
+            }
+        }
+        var fin: [Double] = []
+        for hk in ["head", "headB"] {
+            let tr = (obj(r, hk)["tr"] as? [Double]) ?? [0, 0, 0, 0]
+            var gp: [Double] = []; for x in stride(from: 0.0, to: min(tr[2], 200.0), by: 8.0) { for y in stride(from: 0.0, to: 20.0, by: 4.0) { gp.append(v.at([tr[0] + x, tr[1] + tr[3] + 14 + y])) } }
+            let gnd = med(gp), hc = (obj(r, hk)["c"] as? String) ?? "", hn = hc.split(whereSeparator: { !"0123456789.".contains($0) }).compactMap { Double($0) }
+            let hl = hn.count >= 3 ? Harness.lumOf((hn[0], hn[1], hn[2])) : 0
+            fin.append(max(gnd < 0 ? 0 : Harness.wcag(hl, gnd) * (hn.count >= 3 && hc.hasPrefix("rgb") ? 1 : 0), v.box(tr).ink))
+        }
+        print("   r66 values: cards \(vis0.map { String(format: "%.3f", $0) }) titles \(obj(r, "head")["c"] ?? "?") / \(obj(r, "headB")["c"] ?? "?") end at \(fin.map { String(format: "%.2f", $0) }) states below 4.5: \(bad)")
+        gate("r66/both-cards-darkened", vis0.allSatisfy { $0 >= 0 && $0 < 0.35 }, vis0)
+        gate("r66/titles-read-from-the-moment-their-card-darkens", hist.count > 0 && bad.isEmpty, bad)
+        gate("r66/titles-end-crisp-on-the-darkened-cards", fin.allSatisfy { $0 >= 6.5 }, fin)
+        return r
+    }
+
     /// Viewport snapshot as RGBA bytes + scale (device px per CSS px).
     func snapRGBA() async throws -> (buf: [UInt8], w: Int, h: Int, scale: Double, cg: CGImage) {
         guard let wv = webView else { throw HarnessError.badResult("no webview") }
@@ -3183,6 +3222,7 @@ final class Harness {
                 if want.contains("r63") { report["r63"] = try await runR63Gates() }
                 if want.contains("r64") { report["r64"] = try await runR64Gates() }
                 if want.contains("r65") { report["r65"] = try await runR65Gates() }
+                if want.contains("r66") { report["r66"] = try await runR66Gates() }
                 if want.contains("gemini") { report["gemini"] = try await runGeminiGates() }
                 if want.contains("lifecycle") { report["lifecycle"] = try await runLifecycle() }
                 if want.contains("closedShadow") { try await runClosedShadowSepia() }
@@ -3266,6 +3306,7 @@ final class Harness {
             report["r63"] = try await runR63Gates()
             report["r64"] = try await runR64Gates()
             report["r65"] = try await runR65Gates()
+            report["r66"] = try await runR66Gates()
             report["gemini"] = try await runGeminiGates()
             report["legibilityQuick"] = try await runLegibility(full: false, filter: nil, gate: true)
             report["lifecycle"] = try await runLifecycle()

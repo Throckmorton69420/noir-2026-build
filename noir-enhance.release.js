@@ -1,4 +1,4 @@
-/* Noir Enhance v4 — lazy geometry / pixel / motion engine (2026.3.2-r65).
+/* Noir Enhance v4 — lazy geometry / pixel / motion engine (2026.3.2-r66).
  * Core Noir owns every colour (and, Patch 19, exposes the author's originals as --noir-o-bg / --noir-o-fg).
  * This layer decides only what CSS cannot: text that Core left below min(author contrast, WCAG AA), transparent
  * images whose backdrop flipped light -> dark (pixels decide invert vs. author plate, one verdict per visual group),
@@ -164,7 +164,7 @@
     var host = "";
     try { host = String(location.hostname || ""); } catch (_) {}
     return {
-      version: "2026.3.2-r65",
+      version: "2026.3.2-r66",
       exportedAt: new Date().toISOString(),
       enabled: diagEnabled,
       host: host,
@@ -5691,7 +5691,11 @@
       // r59: and how it is shown now (its filter and opacity): a verdict's filter easing in after the read (a backdrop
       // darkening the picture under the copy) is another ground than the one read.
       var mcs = layerOf(me).cs;
-      sig += me.localName + ":" + (me.currentSrc || me.src || "") + ":" + (mediaPainted(me) ? 1 : 0) + ":" + (me.getAttribute("data-noir-timg") || "") + ":" + (mcs ? mcs.filter + "/" + mcs.opacity : "") + "|";
+      // r66: the verdict this slice wrote counts before its attribute is flushed (as authorGround reads it, r48). The copy
+      // over a picture turning into a backdrop was re-judged in the same slice, the old read still matched, and the colour
+      // made for the white picture (a 3:1 grey) was put on the darkened one (2.77:1 on the r65 Mac run).
+      var mrc = record.get(me), mt = mrc && mrc.timg !== undefined ? mrc.timg : me.getAttribute("data-noir-timg");
+      sig += me.localName + ":" + (me.currentSrc || me.src || "") + ":" + (mediaPainted(me) ? 1 : 0) + ":" + (mt || "") + ":" + (mcs ? mcs.filter + "/" + mcs.opacity : "") + "|";
     }
     for (var e = T, d = 0; e && e.nodeType === 1 && d < 8; e = parentOf(e), d++) {
       var cs = layerOf(e).cs;
@@ -5863,6 +5867,9 @@
     function own(c) { var a = rgbToOklch(c.r, c.g, c.b), b = rgbToOklch(fg.r, fg.g, fg.b); return b.C < 0.04 || a.C >= 0.04; }
     var c = adaptiveContrastColor(fg, 1, grounds, crisp + 0.05, darkG);
     if (c && reach(c) + 0.02 >= crisp && own(c)) return { r: c.r, g: c.g, b: c.b, a: 1 };
+    // r66: never below 4.5 for the own-hue step. Large copy's bare 3:1 floor let Stripe's card heading keep its slate hue at
+    // 3.06:1 on the darkened card (r65 run): the colour is chosen because the copy does not read, so it reads as body copy.
+    floor = Math.min(crisp, Math.max(floor, 4.5));
     if (floor < crisp) {
       var c2 = adaptiveContrastColor(fg, 1, grounds, floor + 0.05, darkG);
       if (c2 && reach(c2) + 0.02 >= floor && own(c2)) return { r: c2.r, g: c2.g, b: c2.b, a: 1 };
@@ -7475,6 +7482,14 @@
       if (scH && scH.g && scH.g.share >= 0.85 && relativeLuminance(scH.g) >= 0.4) { fixS = screenCheckCopy(T, fgCur); }
     }
     if (fixS) { choice = "adapt"; pick = fixS; halo = false; }
+    // r66: a colour the model makes for copy over a DARK ground aims for the same crisp floor a screen fix does (7:1, large
+    // copy too). The bare 3:1 for large copy put a 161 grey on the darkened card (2.98:1), and the screen was left to lift
+    // it; on the Mac its read never came in time and the title stayed mid-grey (r65 run, 2.77:1).
+    else if (choice === "adapt" && pick) {
+      var adG = band || (smp ? over([smp.lo, smp.hi], false) : null), adDark = !!adG;
+      if (adG) for (var ag = 0; ag < adG.length; ag++) if (relativeLuminance(adG[ag]) >= 0.4) adDark = false;
+      if (adDark && minContrastOver(pick, 1, adG) + 0.02 < Math.max(target, 7)) { var adP = pickReadable({ r: pick.r, g: pick.g, b: pick.b, a: 1 }, adG, Math.max(target, 7), target); if (adP && minContrastOver(adP, 1, adG) > minContrastOver(pick, 1, adG)) pick = adP; }
+    }
     overMedia.set(T, gen);
     if (smp) noteJudgedMedia(M, T);
     var trc = record.get(T) || {}; trc.overM = M; record.set(T, trc);
