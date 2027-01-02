@@ -1,4 +1,11 @@
-# STATE — Noir 2026.3.2 patched build   (updated 2027-01-01, 2026.3.2-r63)
+# STATE — Noir 2026.3.2 patched build   (updated 2027-01-02, 2026.3.2-r64)
+
+## r64 (2027-01-02)
+- classifyImagePixels: a dark colour (ink luminance < 0.08) drawn at AA for white and under 3:1 on the current ground is
+  lost ink (USPS's navy wordmark was neither lost nor visible, so it stayed navy on black).
+- clearSides(sp) and grounded art in flatLineArtPix: three clear light sides (the fourth carries the art) stand in for the
+  ring; grounded art allows at most a tenth dark ink. The flat-line-art invert no longer needs its lost ink achromatic.
+- Gate r64 (3) in Swift runR64Gates and macgates.sh; JSC suite AB1-AB3.
 
 ## r63 (2027-01-01)
 - pickReadable (own hue at crisp, then at floor); letteringStrip(st, rows) for reads under 8 rows; screenBandPart for bands

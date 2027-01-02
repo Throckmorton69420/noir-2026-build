@@ -7,7 +7,7 @@
  */
 var BUILD = arguments[0];
 var chrome;   // r35: set by Suite 29 L6 only
-var NOIR_VERSION = "2026.3.2-r63";   // the one version every suite checks (r33: was repeated literally in each suite)
+var NOIR_VERSION = "2026.3.2-r64";   // the one version every suite checks (r33: was repeated literally in each suite)
 var passes = 0;
 function assert(cond, msg) { if (!cond) throw new Error("ASSERT FAILED: " + msg); }
 function pass(msg) { passes++; print("PASS " + passes + ": " + msg); }
@@ -2596,6 +2596,55 @@ function r63check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) {
 })();
 assert(r63Checks.length === 0, r63Checks.length + " r63 check(s) failed:\n    " + r63Checks.join("\n    "));
 
+// ---- r64: the r63 Mac run and Gemini's findings ----
+var r64Checks = [];
+function r64check(name, fn) { try { fn(); print("  ok   " + name); } catch (e) { r64Checks.push(name + ": " + (e && e.message || e)); print("  FAIL " + name + ": " + (e && e.message || e)); } }
+(function () {
+  function sky(w, h, ground) {   // white sky, a red disc, black lettering, red vans standing on the bottom edge
+    var d = new Uint8ClampedArray(w * h * 4);
+    for (var y = 0; y < h; y++) for (var x = 0; x < w; x++) {
+      var i = (y * w + x) * 4, c = [255, 255, 255];
+      if (x >= 29 && x <= 34 && y >= 1 && y <= 6) c = [204, 0, 0];
+      if ((y === 11 || y === 12) && x >= 17 && x <= 36 && x % 3) c = [17, 17, 17];
+      if (ground && y >= 20 && x >= 2 && x <= 39 && (x - 2) % 8 < 6) c = [204, 0, 0];
+      if (ground && y === 23 && (x === 45 || x === 50)) c = [150, 150, 150];
+      d[i] = c[0]; d[i + 1] = c[1]; d[i + 2] = c[2]; d[i + 3] = 255;
+    }
+    return d;
+  }
+  var W = { r: 255, g: 255, b: 255, a: 1 }, K = { r: 7, g: 7, b: 7, a: 1 };
+  r64check("AB1 flat art grounded on its bottom edge (three sides clear) is inverted hue-kept so its black and red lettering reads", function () {
+    var px = sky(64, 24, true), st = E.classifyImagePixels(px, 64, 24, K, W); st.screen = true;
+    assert(E.clearSides({ w: 64, h: 24, data: px }) === 3, "three clear sides: " + E.clearSides({ w: 64, h: 24, data: px }));
+    var f = { motion: false, w: 562, h: 212, vw: 1920, authLum: 1, prodCtx: true, flat: false, imageInput: false, logo: false, control: false };
+    var kind = E.classifyImage(st, false, { width: 562, height: 212 });
+    assert(E.decidePicture(kind, st, f, { w: 64, h: 24, data: px }) === "invert", "grounded skyline: " + E.decidePicture(kind, st, f, { w: 64, h: 24, data: px }));
+  });
+  r64check("AB2 a shaded picture grounded on one edge is never a negative", function () {
+    var w = 32, h = 32, d = new Uint8ClampedArray(w * h * 4);
+    for (var y = 0; y < h; y++) for (var x = 0; x < w; x++) {
+      var i = (y * w + x) * 4, dx = x - 16, dy = y - 25, r = Math.sqrt(dx * dx + dy * dy), v = 255;
+      if (r <= 12) v = Math.round(255 * Math.max(0, Math.min(1, 0.15 + 0.75 * (Math.sqrt(1 - (r / 12) * (r / 12)) * 0.7 + (-dx - dy) / 12 * 0.3))));
+      d[i] = d[i + 1] = d[i + 2] = v; d[i + 3] = 255;
+    }
+    var st = E.classifyImagePixels(d, w, h, K, W); st.screen = true;
+    var f = { motion: false, w: 300, h: 300, vw: 1920, authLum: 1, prodCtx: false, flat: false, imageInput: false, logo: false, control: false };
+    var kind = E.classifyImage(st, false, { width: 300, height: 300 }), v = E.decidePicture(kind, st, f, { w: w, h: h, data: d });
+    assert(v !== "invert", "ball: " + kind + ">" + v);
+  });
+  r64check("AB3 a dark colour drawn at AA for white and under 3:1 on black (a navy wordmark) is lost ink, turned light", function () {
+    var w = 64, h = 8, d = new Uint8ClampedArray(w * h * 4);
+    for (var y = 1; y < 7; y++) for (var x = 2; x < 62; x++) if ((x % 6) < 3) { var i = (y * w + x) * 4; d[i] = 51; d[i + 1] = 51; d[i + 2] = 102; d[i + 3] = 255; }
+    var st = E.classifyImagePixels(d, w, h, { r: 13, g: 13, b: 13, a: 1 }, W);
+    assert(st.vanish > 0.9, "navy counted lost: " + st.vanish);
+    assert(E.classifyImage(st, false, { width: 243, height: 29 }) === "invert", "wordmark: " + E.classifyImage(st, false, { width: 243, height: 29 }));
+    var b = new Uint8ClampedArray(d); for (var k = 0; k < b.length; k += 4) if (b[k + 3]) { b[k] = 0; b[k + 1] = 90; b[k + 2] = 220; }
+    var sb = E.classifyImagePixels(b, w, h, { r: 13, g: 13, b: 13, a: 1 }, W);
+    assert(sb.vanish < 0.02, "a mid blue that still reads on black is not lost: " + sb.vanish);
+  });
+})();
+assert(r64Checks.length === 0, r64Checks.length + " r64 check(s) failed:\n    " + r64Checks.join("\n    "));
+
 pass("r50: one final judgment per line of copy, stripped marks, background shade, page-drawn placeholders, small pictures and negatives (r49 Safari run)");
 pass("r51: repair sweep, late sheets, outranked forms, see-through pills over photos, grey wordmarks drawn for white (r50 Safari run)");
 pass("r52: hidden-by-colour copy kept hidden, picture copy left to the picture model, self-backed badges, logo links (r51 Safari run)");
@@ -2609,6 +2658,7 @@ pass("r60: one owner per element colour, the final on-screen check, picture verd
 pass("r61: light panels no element owns (pseudo layers) darkened from the screen, photos kept (r60 review)");
 pass("r62: the settle check: every line against what its boxes paint once Noir is idle, the ground a picture could be, the copy's own hue on a certain ground (r61 review)");
 pass("r63: blue kept at its floor, lettering on short reads, bands under sticky headers, pictures read past a full queue, spot art on flat white (r62 Mac run and Safari run)");
+pass("r64: dark colours lost on black (navy wordmarks), flat art grounded on one edge inverted hue-kept (r63 Mac run and Gemini run)");
 pass("r57: tiles keep the picture's shape, guessed verdicts read on screen, small self-backed icons and logo tiles keep their pair, copy reads follow their ground (r55 Safari run)");
 
 print("ALL " + passes + " JSC v4 SUITES PASSED");

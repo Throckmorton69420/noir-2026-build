@@ -2739,6 +2739,35 @@ final class Harness {
         return ["r63": r, "r63q": q]
     }
 
+    func runR64Gates() async throws -> [String: Any] {
+        print("== r64 gates (a navy wordmark lost on black, flat art grounded on its bottom edge, a shaded picture grounded on its bottom edge)")
+        _ = try newWebView(noir: true, config: config(theme: "black"), width: 1280, height: 900)
+        try await load(html: try read((buildDir as NSString).appendingPathComponent("fixtures/gates/r64.html")), base: "http://\(siteHost)/r64.html")
+        await sleep(14000)
+        let probe = try read((buildDir as NSString).appendingPathComponent("fixtures/probe-r64.js"))
+        let r = try await call("return " + probe, world: noirWorld)
+        let v = try await vis()
+        func obj(_ d: [String: Any], _ id: String) -> [String: Any] { (d[id] as? [String: Any]) ?? [:] }
+        func rect(_ d: [String: Any], _ id: String) -> [Double] { (obj(d, id)["r"] as? [Double]) ?? [0, 0, 0, 0] }
+        func med(_ a: [Double]) -> Double { let s = a.sorted(); return s.isEmpty ? -1 : s[s.count / 2] }
+        // A point of the picture in its own pixels (natural size w0 x h0), read on the screen where the picture is drawn.
+        func pt(_ rc: [Double], _ w0: Double, _ h0: Double, _ x: Double, _ y: Double) -> Double { v.at([rc[0] + (x * rc[2] / w0).rounded(), rc[1] + (y * rc[3] / h0).rounded()]) }
+        let mr = rect(r, "mark"), sr = rect(r, "sky")
+        let letters: [Double] = [0, 1, 2, 3, 5, 6, 7]
+        let ink = med(letters.map { pt(mr, 243, 29, 52 + 22 * $0 + 8, 6) } + letters.map { pt(mr, 243, 29, 52 + 22 * $0 + 2, 14) })
+        let lx: [Double] = [1, 2, 4, 5].map { 150 + 13 * $0 + 4 } + [1, 2, 4, 5].map { 240 + 13 * $0 + 4 }
+        let let0 = med(lx.map { pt(sr, 562, 212, $0, 103) })
+        var gp: [Double] = []; for x in [60.0, 100, 200, 330] { for y in [80.0, 140, 150] { gp.append(pt(sr, 562, 212, x, y)) } }
+        let gnd = med(gp), con = (max(let0, gnd) + 0.05) / (min(let0, gnd) + 0.05)
+        let markT = (obj(r, "mark")["timg"] as? String) ?? "none", skyT = (obj(r, "sky")["timg"] as? String) ?? "none"
+        let ballT = (obj(r, "ball")["timg"] as? String) ?? "none", ballF = (obj(r, "ball")["filter"] as? String) ?? ""
+        print("   r64 values: wordmark \(markT) \(String(format: "%.3f", ink)) skyline \(skyT) lettering \(String(format: "%.3f", let0)) ground \(String(format: "%.3f", gnd)) \(String(format: "%.2f", con)) ball \(ballT)")
+        gate("r64/a-navy-wordmark-lost-on-black-is-turned-light", ink >= 0.18, r)
+        gate("r64/flat-art-grounded-on-one-edge-is-dark-and-its-lettering-reads", gnd >= 0 && gnd < 0.2 && con >= 4.5, r)
+        gate("r64/a-shaded-picture-grounded-on-one-edge-is-never-a-negative", ballT != "invert" && !ballF.contains("invert"), r)
+        return r
+    }
+
     /// Viewport snapshot as RGBA bytes + scale (device px per CSS px).
     func snapRGBA() async throws -> (buf: [UInt8], w: Int, h: Int, scale: Double, cg: CGImage) {
         guard let wv = webView else { throw HarnessError.badResult("no webview") }
@@ -3128,6 +3157,7 @@ final class Harness {
                 if want.contains("r61") { report["r61"] = try await runR61Gates() }
                 if want.contains("r62") { report["r62"] = try await runR62Gates() }
                 if want.contains("r63") { report["r63"] = try await runR63Gates() }
+                if want.contains("r64") { report["r64"] = try await runR64Gates() }
                 if want.contains("gemini") { report["gemini"] = try await runGeminiGates() }
                 if want.contains("lifecycle") { report["lifecycle"] = try await runLifecycle() }
                 if want.contains("closedShadow") { try await runClosedShadowSepia() }
@@ -3209,6 +3239,7 @@ final class Harness {
             report["r61"] = try await runR61Gates()
             report["r62"] = try await runR62Gates()
             report["r63"] = try await runR63Gates()
+            report["r64"] = try await runR64Gates()
             report["gemini"] = try await runGeminiGates()
             report["legibilityQuick"] = try await runLegibility(full: false, filter: nil, gate: true)
             report["lifecycle"] = try await runLifecycle()

@@ -1,4 +1,4 @@
-/* Noir Enhance v4 — lazy geometry / pixel / motion engine (2026.3.2-r63).
+/* Noir Enhance v4 — lazy geometry / pixel / motion engine (2026.3.2-r64).
  * Core Noir owns every colour (and, Patch 19, exposes the author's originals as --noir-o-bg / --noir-o-fg).
  * This layer decides only what CSS cannot: text that Core left below min(author contrast, WCAG AA), transparent
  * images whose backdrop flipped light -> dark (pixels decide invert vs. author plate, one verdict per visual group),
@@ -164,7 +164,7 @@
     var host = "";
     try { host = String(location.hostname || ""); } catch (_) {}
     return {
-      version: "2026.3.2-r63",
+      version: "2026.3.2-r64",
       exportedAt: new Date().toISOString(),
       enabled: diagEnabled,
       host: host,
@@ -4080,7 +4080,9 @@
     // one even light ring, a small share of flat dark ink, no shading. It is page furniture drawn for the white page:
     // shown as drawn it is a white box on the dark page (Target's footer skyline, r57 run), dimmed it is a grey one.
     // Inverted, the ground goes dark and the lost dark ink goes light, hue kept. Never a product or a shaded picture.
-    if (readable && !product && rect.width >= 120 && rect.height >= 48 && flatLineArtPix(pix, stats) && stats.vanish >= 0.002 && stats.vanishChrom < 0.2) return "invert";
+    // r64: the lost ink may be partly coloured (the skyline's red bullseye and vans beside its black lettering): the art
+    // is mostly achromatic (flatLineArtPix caps colour at a fifth) and the invert turns hues back, so a red stays red.
+    if (readable && !product && rect.width >= 120 && rect.height >= 48 && flatLineArtPix(pix, stats) && stats.vanish >= 0.002) return "invert";
     // r48 (rule 5): a control or a mark drawn as flat light art with dark ink (Student Aid's chat button, a white pill with
     // a black outline and lettering in an <input type="image">; a wordmark on its own white box) is ink on a light box:
     // on the dark page it is inverted like flat ink. Never a product, a photo or anything with copy over it.
@@ -4187,8 +4189,30 @@
   // mid-tones; a dark object shot on white has far more dark than a drawing's lines).
   function flatLineArt(img, st) { return flatLineArtPix(screenPix.get(img), st); }
   // r60: on the read's own pixels (the screen read), so a logged read replays the same answer.
+  // r64: art GROUNDED on one edge (Target's footer skyline: flat buildings, vans and lettering standing on the bottom edge
+  // of a white sky) has its ring light on the other three sides only; the ring share alone (0.73) said it was not on its
+  // own white ground, so it was darkened as a backdrop and its black and red lettering sank into the grey (r63 run).
+  // Counted per side from the read: three sides all light ground, the fourth carrying the art.
+  function clearSides(sp) {
+    var d = sp.data, w = sp.w, h = sp.h, n = 0;
+    if (!d || !w || !h || d.length < w * h * 4) return 0;
+    function light(x, y) {
+      var i = (y * w + x) * 4, r = d[i], g = d[i + 1], b = d[i + 2];
+      if (d[i + 3] < 200 || Math.max(r, g, b) - Math.min(r, g, b) > 30) return 0;
+      return 0.2126 * srgbToLinear(r / 255) + 0.7152 * srgbToLinear(g / 255) + 0.0722 * srgbToLinear(b / 255) >= 0.8 ? 1 : 0;
+    }
+    var t = 0, bt = 0, l = 0, rt = 0, x, y;
+    for (x = 0; x < w; x++) { t += light(x, 0); bt += light(x, h - 1); }
+    for (y = 0; y < h; y++) { l += light(0, y); rt += light(w - 1, y); }
+    [t / w, bt / w, l / h, rt / h].forEach(function (v) { if (v >= 0.9) n++; });
+    return n;
+  }
   function flatLineArtPix(sp, st) {
-    if (!st || st.opaqueShare < 0.95 || st.colour > 0.2 || st.ringBg < 0.9 || st.ringMean < 0.8 || st.ringDev > 0.04 || st.inkShare < 0.01 || st.inkShare > 0.3) return false;
+    if (!st || st.opaqueShare < 0.95 || st.colour > 0.2 || st.inkShare < 0.01 || st.inkShare > 0.3) return false;
+    // The ring's even light is read on the whole ring, or, for grounded art, on its three clear sides (the art's own edge
+    // carries the art, so its spread says nothing about the ground).
+    var grounded = false;
+    if (st.ringBg < 0.9 || st.ringMean < 0.8 || st.ringDev > 0.04) { if (!sp || !sp.data || clearSides(sp) < 3) return false; grounded = true; }
     if (!sp || !sp.data) return wideFlatField(st);
     var d = sp.data, op = 0, li = 0, dk = 0, mid = 0;
     for (var i = 0; i < d.length; i += 4) {
@@ -4197,7 +4221,7 @@
       var l = 0.2126 * srgbToLinear(d[i] / 255) + 0.7152 * srgbToLinear(d[i + 1] / 255) + 0.0722 * srgbToLinear(d[i + 2] / 255);
       if (l >= 0.6) li++; else if (l <= 0.12) dk++; else mid++;
     }
-    return op > 0 && li >= 0.6 * op && dk >= 0.01 * op && dk <= 0.3 * op && mid <= 0.15 * op;
+    return op > 0 && li >= 0.6 * op && dk >= 0.01 * op && dk <= (grounded ? 0.1 : 0.3) * op && mid <= 0.15 * op;
   }
   function lightBoxArt(st) {
     if (!st || st.opaqueShare < 0.6 || st.lumMean < 0.6 || st.inkShare < 0.02 || st.inkShare > 0.6 || st.colour > 0.35) return false;
@@ -5942,7 +5966,10 @@
         // The AA test reads the ink's own colour (sampled at <= 64 x 32, thin lettering is all edge pixels, whose blend with
         // either backdrop says nothing about the colour the author chose for that lettering).
         var iC = (Math.max(inkL, curL) + 0.05) / (Math.min(inkL, curL) + 0.05), iA = (Math.max(inkL, authL) + 0.05) / (Math.min(inkL, authL) + 0.05);
-        if ((cC < 1.6 && cA >= 2) || (!chromatic && iC < 4.5 && iA >= 4.5 && cC < 4.5)) { vanish++; if (chromatic) vanishC++; }
+        // r63: a DARK colour (navy, forest green: ink luminance under 0.08) drawn at AA for white and under 3:1 on the
+        // dark page is lost as well: USPS's navy "USPS.COM" wordmark showed 1.7:1 on black and counted neither lost nor
+        // visible, so the wordmark was left as drawn. Inverting with the hue turned back keeps a dark colour's hue too.
+        if ((cC < 1.6 && cA >= 2) || (!chromatic && iC < 4.5 && iA >= 4.5 && cC < 4.5) || (chromatic && inkL < 0.08 && iA >= 4.5 && cC < 3)) { vanish++; if (chromatic) vanishC++; }
         else if (cC >= 3) visible++;
         if (chromatic) colour++;
         if (isEdge) { edge++; if (lum > 0.75) edgeLight++; }
@@ -8300,7 +8327,7 @@
     finalCheck: function () { return { reads: finalReads, differ: finalDiffer, fixed: finalFixed, held: arbiterHeld, dimmed: finalDimmed, settled: settleChecked, settleFixed: settleFixed, settleDbg: settleDbg, dbg: finalDbg, scr: { on: screenOn(), off: SCR.off, copyQ: SCR.copy.length } }; },   // r60
     decidePicture: decidePicture,       // r60: the picture verdict as a pure function of the read and the page's facts (replayable)
     pictureProduct: pictureProduct,
-    flatLineArtPix: flatLineArtPix,
+    flatLineArtPix: flatLineArtPix, clearSides: clearSides,   // r64: art grounded on one edge
     readB64: readB64,
     screenSeeThrough: screenSeeThrough, // r59: the see-through share of a read (a JPEG's read is never see-through)
     screenFill: screenFill,             // r56: what is laid over a picture is filled from the picture around it

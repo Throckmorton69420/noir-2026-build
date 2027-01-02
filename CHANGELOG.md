@@ -11,6 +11,26 @@ All notable changes to the patched Noir Safari extension (macOS WebExtension, ma
 
 ---
 
+## [2026.3.2-r64] - 2027-01-02
+Gemini's r63 Safari round, closed in the cloud. Gemini confirmed Nike's lettering and band, Zillow's spot pictures,
+Stripe's marketplace tiles and CVS's ExtraCare card fixed, and Student Aid, Reddit, Etsy and YouTube clean. Two findings
+were still wrong. fixtures/gates/r64.html fails 2 of its 3 checks on r63 and passes 3 of 3 on r64. Gemini's 101 picture
+reads replayed through r64: the Target skyline changes (backdrop to invert), the rest as before.
+- **USPS's navy "USPS.COM" wordmark.** Navy (#333366) drawn for white shows 1.8:1 on black: above the 1.6:1 that counted a
+  pixel lost, yet far below readable, so the wordmark was neither lost nor visible and was left navy on black. A dark
+  colour (ink luminance under 0.08) that the author drew at AA and that shows under 3:1 on the current ground now counts
+  as lost ink. The wordmark is inverted with its hue turned back: a light lavender-blue.
+- **Target's footer skyline.** Its buildings, vans and lettering stand on the picture's bottom edge, so its ring was only
+  73 per cent light ground and it missed the flat-line-art rule; it was darkened as a backdrop and its black lettering
+  and red bullseye sank into the grey. Art with three clear light sides (the fourth carrying the art) now counts as on its
+  own white ground, with at most a tenth dark ink; and flat line art is inverted even when part of its lost ink is a
+  colour (the invert turns hues back, so the red stays red). A shaded picture standing on an edge is never a negative
+  (gate r64/a-shaded-picture-grounded-on-one-edge-is-never-a-negative).
+- **Target's "Deals" QR code** is part of the 1200 x 300 "Deals: now just a text away" banner, one raster that is
+  inverted as a whole (a cream field). The code shows light modules on dark. Many phone scanners read inverted codes,
+  but not every one does. Left as is: one raster cannot be half inverted, and drawing the banner as drawn would put a
+  cream box back on the page. Noir's QR guard keeps a picture whose own name or label says QR code as drawn; this one is named for nothing.
+
 ## [2026.3.2-r63] - 2027-01-01
 The r62 Mac run and Gemini's Safari round, closed in the cloud. fixtures/gates/r63.html fails 4 of 4 checks on r62 and
 passes 4 of 4 on r63; fixtures/gates/r63q.html fails 4 of 4 on r62 and passes 4 of 4. Gemini's 53 picture reads replayed
